@@ -730,6 +730,27 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::ContactInfo { jid } => {
+            // With a sidecar there is no bridge to ask, and the address book is
+            // the only thing that knows a name. Everything else stays unknown
+            // rather than being filled with a guess.
+            if daemon.session.name() == "sidecar" {
+                let name = daemon.store.contact_name(&jid).ok().flatten();
+                return match name {
+                    Some(name) => Reply::ok(
+                        id,
+                        serde_json::json!({
+                            "jid": jid,
+                            "name": name,
+                            "phone": joney_bridge::phone_of(&jid),
+                        }),
+                    ),
+                    None => Reply::err(
+                        id,
+                        ErrorCode::NotFound,
+                        "that person is not in the address book this session has",
+                    ),
+                };
+            }
             let client = daemon.bridge_client();
             let phone = joney_bridge::phone_of(&jid);
             let phone = if phone.is_empty() { &jid } else { phone };
