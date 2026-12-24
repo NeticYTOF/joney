@@ -8,8 +8,6 @@
 //! Wire format: one JSON object per line. Requests carry an `id`, replies echo
 //! it, and pushes arrive unsolicited as `{"event":…}`.
 
-use std::collections::HashMap;
-
 use joney_protocol::{Command, Push, Reply, Request};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
@@ -34,6 +32,11 @@ impl Conn {
         platform::connect(path).await
     }
 
+    /// A connection over anything that can be read and written.
+    pub fn over(stream: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static) -> Conn {
+        Conn { inner: Box::new(stream) }
+    }
+
     /// A client that owns the connection and hands back parsed lines.
     pub fn into_client(self) -> Client {
         let (tx, rx) = mpsc::channel(256);
@@ -41,7 +44,7 @@ impl Conn {
         let Conn { inner } = self;
         let (rd, mut wr) = tokio::io::split(inner);
 
-        tokio::spawn(async move {
+        let writer = tokio::spawn(async move {
             while let Some(line) = write_rx.recv().await {
                 if wr.write_all(line.as_bytes()).await.is_err() || wr.write_all(b"\n").await.is_err()
                 {
@@ -76,7 +79,7 @@ impl Conn {
             tx: write_tx,
             rx,
             next_id: 0,
-            waiting: HashMap::new(),
+            writer,
         }
     }
 }
@@ -86,9 +89,7 @@ pub struct Client {
     tx: mpsc::Sender<String>,
     rx: mpsc::Receiver<Incoming>,
     next_id: u64,
-    /// id -> the command that is waiting for it, for error messages that name
-    /// what failed rather than just "a request".
-    waiting: HashMap<String, &'static str>,
+    writer: tokio::task::JoinHandle<()>,
 }
 
 impl Client {
@@ -101,7 +102,6 @@ impl Client {
             command,
         };
         let line = serde_json::to_string(&request).ok()?;
-        self.waiting.insert(id.clone(), command_name(&request.command));
         if self.tx.send(line).await.is_err() {
             return None;
         }
@@ -110,25 +110,18 @@ impl Client {
 
     /// The next thing the daemon said. `None` means the connection is gone.
     pub async fn recv(&mut self) -> Option<Incoming> {
-        let incoming = self.rx.recv().await?;
-        if let Incoming::Reply(r) = &incoming {
-            self.waiting.remove(&r.id);
-        }
-        Some(incoming)
+        self.rx.recv().await
     }
-}
 
-fn command_name(command: &Command) -> &'static str {
-    match command {
-        Command::ChatsList { .. } => "load chats",
-        Command::LoadMessages { .. } => "load messages",
-        Command::LoadOlder { .. } => "load older messages",
-        Command::ChatGet { .. } => "load that chat",
-        Command::SendText { .. } => "send",
-        Command::SendMedia { .. } => "send a file",
-        Command::MarkRead { .. } => "mark read",
-        Command::DaemonStatus => "check the daemon",
-        _ => "do that",
+    /// Another thing it has already said, without waiting for one.
+    pub fn waiting(&mut self) -> Option<Incoming> {
+        self.rx.try_recv().ok()
+    }
+
+    /// Let what was sent last get out before joney closes, but not for ever.
+    pub async fn finish(self) {
+        drop(self.tx);
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), self.writer).await;
     }
 }
 

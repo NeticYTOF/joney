@@ -1,0 +1,406 @@
+//! Everything that opens over the window. They are all one thing: a title, some
+//! words, perhaps a line to type in, and rows to choose from.
+
+use joney_protocol::{Chat, ChatKind, Command, Contact, Message, MessageKind};
+
+use crate::app::{clock, gist};
+use crate::text::Field;
+use crate::themes::THEMES;
+
+/// How many emoji there are in a row.
+pub const ACROSS: usize = 8;
+
+/// What a row or a button does.
+#[derive(Debug, Clone)]
+pub enum Act {
+    Nothing,
+    Close,
+    Open { jid: String, name: String },
+    Help,
+    Themes,
+    Theme(usize),
+    NextTheme,
+    ToggleMotion,
+    NewChat,
+    MainMenu,
+    ChatMenu(String),
+    MessageMenu(String),
+    Find,
+    Attach,
+    /// For the box, or for a message to react to.
+    EmojiMenu(Option<String>),
+    Emoji(String),
+    React(String, String),
+    Reply(String),
+    Edit(String),
+    Copy(String),
+    Star(String, bool),
+    Forward(String),
+    ForwardTo { id: String, to: String, name: String },
+    Retry(String),
+    Media(String),
+    Vote(String, String),
+    Pin(String, bool),
+    MuteMenu(String),
+    /// For so many hours, or not any more.
+    Mute(String, Option<i64>),
+    Archive(String, bool),
+    Unread(String, bool),
+    Ask { title: String, note: String, yes: String, then: Box<Command> },
+    Send(Command),
+    Link,
+    LinkByPhone,
+    StopLinking,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Kind {
+    Menu,
+    Help,
+    /// The theme to go back to if none is chosen.
+    Themes { was: usize },
+    Emoji,
+    Contacts,
+    Forward,
+    Find,
+    Attach,
+    Phone,
+    Confirm,
+}
+
+#[derive(Debug, Clone)]
+pub struct Row {
+    pub label: String,
+    pub detail: String,
+    pub act: Act,
+    /// It takes something away.
+    pub grave: bool,
+}
+
+impl Row {
+    fn new(label: impl Into<String>, detail: impl Into<String>, act: Act) -> Row {
+        Row { label: label.into(), detail: detail.into(), act, grave: false }
+    }
+
+    fn grave(label: &str, act: Act) -> Row {
+        Row { grave: true, ..Row::new(label, "", act) }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Popup {
+    pub kind: Kind,
+    pub title: String,
+    pub note: String,
+    pub field: Option<Field>,
+    pub placeholder: &'static str,
+    pub rows: Vec<Row>,
+    /// Which of the rows that are showing is chosen.
+    pub at: usize,
+    /// The last thing that was searched for.
+    pub asked: String,
+    /// Where it was opened from, when that was a click.
+    pub near: Option<(u16, u16)>,
+}
+
+impl Popup {
+    fn new(kind: Kind, title: impl Into<String>, rows: Vec<Row>) -> Popup {
+        Popup { kind, title: title.into(), note: String::new(), field: None, placeholder: "", rows, at: 0, asked: String::new(), near: None }
+    }
+
+    fn typed(mut self, placeholder: &'static str) -> Popup {
+        (self.field, self.placeholder) = (Some(Field::default()), placeholder);
+        self
+    }
+
+    fn noted(mut self, note: impl Into<String>) -> Popup {
+        self.note = note.into();
+        self
+    }
+
+    pub fn is_grid(&self) -> bool {
+        self.kind == Kind::Emoji
+    }
+
+    /// The rows that match what is typed. A search has already been answered by
+    /// the daemon, and is not filtered twice.
+    pub fn showing(&self) -> Vec<&Row> {
+        let wanted = match (&self.kind, &self.field) {
+            (Kind::Find, _) | (_, None) => String::new(),
+            (_, Some(field)) => field.text.trim().to_lowercase(),
+        };
+        self.rows
+            .iter()
+            .filter(|r| wanted.is_empty() || r.label.to_lowercase().contains(&wanted) || r.detail.to_lowercase().contains(&wanted))
+            .collect()
+    }
+
+    pub fn chosen(&self) -> Option<&Row> {
+        self.showing().get(self.at).copied()
+    }
+
+    pub fn step(&mut self, by: isize) {
+        let last = self.showing().len().saturating_sub(1);
+        self.at = self.at.saturating_add_signed(by).min(last);
+    }
+
+    // -- the ones there are ----------------------------------------------------
+
+    pub fn main_menu(motion: bool) -> Popup {
+        Popup::new(Kind::Menu, "joney", vec![
+            Row::new("New chat", "Ctrl+N", Act::NewChat),
+            Row::new("Themes", "F3", Act::Themes),
+            Row::new(if motion { "Turn motion off" } else { "Turn motion on" }, "", Act::ToggleMotion),
+            Row::new("Link a phone", "", Act::Link),
+            Row::new("Help", "F1", Act::Help),
+            Row::new("Quit", "Ctrl+Q", Act::Quit),
+        ])
+    }
+
+    pub fn themes(was: usize) -> Popup {
+        let rows = THEMES.iter().enumerate().map(|(i, t)| Row::new(t.name, t.about, Act::Theme(i))).collect();
+        let mut popup = Popup::new(Kind::Themes { was }, "Themes", rows).typed("Search themes");
+        popup.at = was;
+        popup
+    }
+
+    pub fn help() -> Popup {
+        let row = |key: &str, what: &str| Row::new(what, key, Act::Close);
+        Popup::new(Kind::Help, "How joney works", vec![
+            row("just type", "Write to the open chat"),
+            row("Enter", "Send, or open what is chosen"),
+            row("Shift+Enter", "Start a new line (or Ctrl+J)"),
+            row("Esc", "Go back"),
+            row("Tab", "Switch between chats and writing"),
+            row("Up", "Choose a message, then Enter for its menu"),
+            row("Alt+Up / Down", "Go to the next chat"),
+            row("Page Up / Down", "Scroll"),
+            row("Ctrl+K", "Search your chats"),
+            row("Ctrl+F", "Search inside this chat"),
+            row("Ctrl+N", "Start a new chat"),
+            row("Ctrl+E", "Emoji"),
+            row("Ctrl+O", "Send a file"),
+            row("F2 / F3", "Next theme / all themes"),
+            row("Ctrl+Q", "Quit"),
+        ])
+        .noted("You can click anything. Right-click a chat or a message for its menu.")
+    }
+
+    pub fn contacts() -> Popup {
+        Popup::new(Kind::Contacts, "New chat", Vec::new()).typed("Search your contacts").noted("Getting your contacts…")
+    }
+
+    pub fn fill_contacts(&mut self, mut contacts: Vec<Contact>) {
+        contacts.sort_by_key(|c| c.name.to_lowercase());
+        self.note = if contacts.is_empty() { "No contacts came back from your phone.".into() } else { String::new() };
+        self.rows = contacts
+            .into_iter()
+            .map(|c| {
+                let name = if c.name.is_empty() { c.phone.clone() } else { c.name };
+                Row::new(name.clone(), c.phone, Act::Open { jid: c.jid, name })
+            })
+            .collect();
+    }
+
+    pub fn find() -> Popup {
+        Popup::new(Kind::Find, "Search this chat", Vec::new()).typed("What are you looking for?").noted("Type a word and press Enter.")
+    }
+
+    pub fn searching(&mut self, what: String) {
+        self.note = format!("Looking for \"{what}\"…");
+        self.asked = what;
+        self.rows.clear();
+    }
+
+    pub fn fill_found(&mut self, found: &[Message]) {
+        self.note = match found.len() {
+            0 => format!("Nothing here says \"{}\".", self.asked),
+            1 => "1 message".into(),
+            n => format!("{n} messages"),
+        };
+        self.at = 0;
+        self.rows = found
+            .iter()
+            .map(|m| {
+                let who = if m.from_me { "You" } else { &m.sender_name };
+                let said = gist(m);
+                Row::new(joney_protocol::one_line(&said, 80), format!("{who}, {}", clock(m.ts)), Act::Copy(said))
+            })
+            .collect();
+    }
+
+    pub fn attach() -> Popup {
+        Popup::new(Kind::Attach, "Send a file", Vec::new())
+            .typed("C:\\Users\\you\\Pictures\\photo.jpg")
+            .noted("Paste or drag in where the file is, then press Enter. What you had written goes with it.")
+    }
+
+    pub fn phone() -> Popup {
+        Popup::new(Kind::Phone, "Link with your phone number", Vec::new())
+            .typed("919876543210")
+            .noted("Your number with its country code. You will get a code to type into WhatsApp.")
+    }
+
+    pub fn forward(id: &str, chats: &[Chat]) -> Popup {
+        let rows = chats
+            .iter()
+            .filter(|c| matches!(c.kind, ChatKind::Dm | ChatKind::Group))
+            .map(|c| Row::new(c.name.clone(), "", Act::ForwardTo { id: id.into(), to: c.jid.clone(), name: c.name.clone() }))
+            .collect();
+        Popup::new(Kind::Forward, "Forward to", rows).typed("Search your chats")
+    }
+
+    /// Nothing is chosen for you: the safe answer is the one enter gives.
+    pub fn confirm(title: &str, note: &str, yes: &str, then: Command) -> Popup {
+        Popup::new(Kind::Confirm, title, vec![Row::new("Cancel", "", Act::Close), Row::grave(yes, Act::Send(then))]).noted(note)
+    }
+
+    pub fn mute(jid: &str) -> Popup {
+        Popup::new(Kind::Menu, "Mute for", vec![
+            Row::new("8 hours", "", Act::Mute(jid.into(), Some(8))),
+            Row::new("A week", "", Act::Mute(jid.into(), Some(168))),
+            Row::new("Always", "", Act::Mute(jid.into(), Some(87_600))),
+        ])
+    }
+
+    pub fn chat_menu(chat: &Chat) -> Popup {
+        let jid = || chat.jid.clone();
+        let muted = chat.muted_until.is_some_and(|until| until > chrono::Utc::now().timestamp_millis());
+        let mut rows = vec![
+            Row::new(if chat.pinned { "Unpin" } else { "Pin to the top" }, "", Act::Pin(jid(), !chat.pinned)),
+            if muted {
+                Row::new("Unmute", "", Act::Mute(jid(), None))
+            } else {
+                Row::new("Mute", "", Act::MuteMenu(jid()))
+            },
+            Row::new(if chat.unread { "Mark as read" } else { "Mark as unread" }, "", Act::Unread(jid(), !chat.unread)),
+            Row::new(if chat.archived { "Take out of the archive" } else { "Archive" }, "", Act::Archive(jid(), !chat.archived)),
+        ];
+        rows.push(Row::grave("Clear messages", Act::Ask {
+            title: format!("Clear {}?", chat.name),
+            note: "Every message in this chat goes from joney. Your phone keeps them.".into(),
+            yes: "Clear".into(),
+            then: Box::new(Command::ChatClear { chat_jid: jid() }),
+        }));
+        rows.push(Row::grave("Delete chat", Act::Ask {
+            title: format!("Delete {}?", chat.name),
+            note: "The chat goes from joney and from your phone. The other side keeps theirs.".into(),
+            yes: "Delete".into(),
+            then: Box::new(Command::ChatDelete { chat_jid: jid() }),
+        }));
+        Popup::new(Kind::Menu, chat.name.clone(), rows)
+    }
+
+    pub fn message_menu(m: &Message, failed: bool) -> Popup {
+        let id = || m.id.clone();
+        let delete_here = Act::Ask {
+            title: "Delete for you?".into(),
+            note: "It goes from joney. Everybody else still has it.".into(),
+            yes: "Delete".into(),
+            then: Box::new(Command::DeleteLocal { chat_jid: m.chat_jid.clone(), message_id: id() }),
+        };
+        let mut rows = Vec::new();
+        if failed {
+            rows.push(Row::new("Try again", "", Act::Retry(id())));
+            rows.extend(m.text.clone().map(|t| Row::new("Copy", "", Act::Copy(t))));
+            rows.push(Row::grave("Delete", Act::Send(Command::DeleteLocal { chat_jid: m.chat_jid.clone(), message_id: id() })));
+            return Popup::new(Kind::Menu, "This wasn't sent", rows);
+        }
+        if m.kind != MessageKind::Revoked && m.kind != MessageKind::System {
+            rows.push(Row::new("Reply", "", Act::Reply(id())));
+            rows.push(Row::new("React", "", Act::EmojiMenu(Some(id()))));
+            if m.media.is_some() {
+                rows.push(Row::new("Open", "", Act::Media(id())));
+            }
+            for option in m.poll.iter().flat_map(|p| &p.options) {
+                rows.push(Row::new(format!("Vote for {}", option.name), "", Act::Vote(id(), option.name.clone())));
+            }
+            rows.extend(m.text.clone().map(|t| Row::new("Copy", "", Act::Copy(t))));
+            rows.push(Row::new("Forward", "", Act::Forward(id())));
+            rows.push(Row::new(if m.starred { "Take the star off" } else { "Star" }, "", Act::Star(id(), !m.starred)));
+            // whatsapp lets a message be changed for fifteen minutes
+            let age = chrono::Utc::now().timestamp_millis() - m.ts;
+            if m.from_me && m.kind == MessageKind::Text && age < 15 * 60_000 {
+                rows.push(Row::new("Edit", "", Act::Edit(id())));
+            }
+        }
+        rows.push(Row::grave("Delete for me", delete_here));
+        if m.from_me && m.kind != MessageKind::Revoked {
+            rows.push(Row::grave("Delete for everyone", Act::Ask {
+                title: "Delete for everyone?".into(),
+                note: "It goes from every phone in this chat. They will see that a message was deleted.".into(),
+                yes: "Delete".into(),
+                then: Box::new(Command::Revoke { chat_jid: m.chat_jid.clone(), message_id: id() }),
+            }));
+        }
+        Popup::new(Kind::Menu, joney_protocol::one_line(&gist(m), 30), rows)
+    }
+
+    pub fn emoji(to: Option<String>) -> Popup {
+        let rows = EMOJI
+            .iter()
+            .map(|(emoji, words)| {
+                let act = match &to {
+                    Some(id) => Act::React(id.clone(), (*emoji).into()),
+                    None => Act::Emoji((*emoji).into()),
+                };
+                Row::new(*emoji, *words, act)
+            })
+            .collect();
+        Popup::new(Kind::Emoji, if to.is_some() { "React" } else { "Emoji" }, rows).typed("Search, like heart or laugh")
+    }
+}
+
+/// The ones people send, the usual reactions first. All of them are two cells
+/// wide in every terminal, which the ones made of several parts are not.
+#[rustfmt::skip]
+const EMOJI: &[(&str, &str)] = &[
+    ("👍", "thumbs up yes ok like"), ("💛", "heart love yellow"), ("😂", "laugh cry funny lol"), ("😮", "wow surprised shock"),
+    ("😢", "sad cry tear"), ("🙏", "please thanks pray"), ("🔥", "fire hot lit"), ("🎉", "party tada congratulations"),
+    ("😀", "happy smile grin"), ("😄", "happy smile laugh"), ("😅", "sweat phew nervous laugh"), ("🤣", "rofl laugh floor"),
+    ("😊", "blush smile warm"), ("😉", "wink"), ("😍", "love heart eyes"), ("😘", "kiss love"),
+    ("🥰", "love hearts smile"), ("😋", "yum tasty"), ("😎", "cool sunglasses"), ("🤔", "thinking hmm"),
+    ("🙄", "eye roll"), ("😴", "sleep tired"), ("😭", "sob cry loud"), ("😡", "angry mad"),
+    ("🤯", "mind blown"), ("😱", "scream scared"), ("🥺", "pleading please puppy"), ("😬", "grimace awkward"),
+    ("🤗", "hug"), ("🤝", "handshake deal"), ("🫡", "salute yes sir"), ("🤷", "shrug dunno"),
+    ("👎", "thumbs down no"), ("👏", "clap applause"), ("🙌", "hooray hands"), ("💪", "strong muscle"),
+    ("👀", "eyes look"), ("👋", "wave hello bye"), ("🤞", "fingers crossed luck"), ("👌", "ok perfect"),
+    ("💔", "broken heart"), ("💙", "heart blue love"), ("💚", "heart green love"), ("💜", "heart purple love"),
+    ("💯", "hundred perfect"), ("✨", "sparkles nice"), ("⭐", "star"), ("🎂", "cake birthday"),
+    ("🎁", "gift present"), ("🌸", "flower blossom"), ("🌙", "moon night"), ("🌈", "rainbow"),
+    ("☕", "coffee tea chai"), ("🍕", "pizza food"), ("🍻", "beer cheers"), ("🍔", "burger food"),
+    ("🐶", "dog"), ("🐱", "cat"), ("🐟", "fish koi"), ("🚀", "rocket ship launch"),
+    ("🚗", "car drive"), ("🏠", "home house"), ("📍", "pin place here"), ("📞", "phone call"),
+    ("💻", "laptop computer work"), ("📷", "camera photo"), ("🎵", "music note song"), ("⏰", "alarm clock time"),
+    ("✅", "done check yes"), ("❌", "no cross wrong"), ("❓", "question what"), ("💤", "sleep zzz"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_emoji_offered_is_two_cells_wide() {
+        for (emoji, _) in EMOJI {
+            assert_eq!(crate::text::width(emoji), 2, "{emoji}");
+        }
+    }
+
+    #[test]
+    fn rows_are_found_by_what_they_say_or_what_they_mean() {
+        let mut popup = Popup::emoji(None);
+        popup.field = Some(Field::with("fire"));
+        assert_eq!(popup.chosen().unwrap().label, "🔥");
+        popup.field = Some(Field::with("no such thing"));
+        assert!(popup.chosen().is_none());
+        popup.step(5);
+        assert_eq!(popup.at, 0);
+    }
+
+    #[test]
+    fn asking_starts_on_the_answer_that_does_nothing() {
+        let popup = Popup::confirm("Sure?", "", "Yes", Command::DaemonStatus);
+        assert!(matches!(popup.chosen().unwrap().act, Act::Close));
+    }
+}

@@ -23,6 +23,8 @@ struct Cli {
 enum Cmd {
     /// Open the terminal client. Starts a daemon if none is running.
     Ui,
+    /// Look round with made-up chats. No phone, no network, nothing kept.
+    Demo,
     /// Run the daemon in the foreground.
     Daemon,
     /// Check the bridge, the config and the store, then exit.
@@ -48,11 +50,12 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }),
+        Cmd::Demo => runtime.block_on(async { joney_tui::run_with(joney_tui::demo::conn(), None).await }),
         Cmd::Ui => {
             let socket = daemon_socket();
             runtime.block_on(async move {
                 let conn = ensure_daemon(&socket).await?;
-                joney_tui::run_with(conn).await
+                joney_tui::run_with(conn, Some(ui_settings())).await
             })
         }
     }
@@ -65,6 +68,11 @@ fn init_tracing() {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .try_init();
+}
+
+/// Where the interface keeps its theme: beside the config.
+fn ui_settings() -> std::path::PathBuf {
+    joney_daemon::default_config_path().with_file_name("ui.json")
 }
 
 /// The socket path, read from the config the daemon would use.

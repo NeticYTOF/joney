@@ -64,7 +64,6 @@ terminal yet — that is the first item below.
 - Viewing other people's statuses: not in the bridge.
 - Group voice and video calls: not in the bridge.
 - Anything that reads messages with a model.
-- A theme system: one dark palette, and later one light one for accessibility.
 
 ## Testing posture
 
