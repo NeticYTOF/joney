@@ -60,7 +60,12 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
         tokio::select! {
             Some(event) = client.recv() => {
                 match event {
-                    Incoming::Reply(reply) => app.on_reply(reply),
+                    Incoming::Reply(reply) => {
+                        app.on_reply(reply);
+                        for command in app.drain_pending() {
+                            client.send(command).await;
+                        }
+                    }
                     Incoming::Push(push) => app.on_event(push.event),
                 }
             }

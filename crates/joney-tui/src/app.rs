@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 
 use joney_protocol::{
-    Account, Ack, BridgeConnState, Chat, ChatKind, Command, Event, Message, MessageKind, Pairing,
-    Reply, Timestamp,
+    Account, AccountState, Ack, BridgeConnState, Chat, ChatKind, Command, Event, Message,
+    MessageKind, Pairing, Reply, Timestamp,
 };
 
 /// How many messages the open chat keeps. The spec's cap is 5,000 for a UI that
@@ -62,6 +62,10 @@ pub struct App {
     pub too_small: Option<(u16, u16)>,
     /// A pairing offer on screen. While this is set, it owns the frame.
     pub pairing: Option<crate::pairing::PairingScreen>,
+    /// Commands this state wants sent, drained by the event loop after every
+    /// reply, push and key. A reply cannot send anything itself, so it queues
+    /// here and the loop sends it.
+    pub outbox: Vec<Command>,
 }
 
 impl Default for App {
@@ -83,6 +87,7 @@ impl Default for App {
             daemon_version: String::new(),
             too_small: None,
             pairing: None,
+            outbox: Vec::new(),
         }
     }
 }
@@ -159,6 +164,19 @@ impl App {
         }
         if let Ok(accounts) = serde_json::from_value::<Vec<Account>>(result.clone()) {
             self.accounts = accounts;
+            // Nothing paired is not an empty chat list to explain away: the
+            // first thing a person needs is a code to scan (ui-spec 10.1).
+            if !self
+                .accounts
+                .iter()
+                .any(|a| a.state == AccountState::LoggedIn)
+                && self.pairing.is_none()
+            {
+                self.status = String::from("getting a code...");
+                self.outbox.push(Command::AccountLoginQr {
+                    device_id: String::new(),
+                });
+            }
             return;
         }
         if let Ok(status) = serde_json::from_value::<joney_protocol::DaemonStatus>(result.clone()) {
@@ -175,6 +193,11 @@ impl App {
         if let Ok(media) = serde_json::from_value::<joney_protocol::Media>(result.clone()) {
             let _ = media;
         }
+    }
+
+    /// Hand over the commands this state wants sent, and forget them.
+    pub fn drain_pending(&mut self) -> Vec<Command> {
+        std::mem::take(&mut self.outbox)
     }
 
     // -- pushes ---------------------------------------------------------
