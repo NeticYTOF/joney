@@ -17,6 +17,10 @@ Thumbs.db
 .vscode/
 *.swp
 
+# commit message scratch files: written, used, deleted, never tracked
+MSG.txt
+COMMIT_MSG.txt
+
 # the sidecar's built binary, and a session store pointed at the checkout
 sidecar/joney-sidecar
 sidecar/joney-sidecar.exe
