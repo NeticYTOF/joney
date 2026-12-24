@@ -419,6 +419,15 @@ pub struct CallPayload {
     pub state: Option<String>,
 }
 
+/// Which participant change to make. Four routes, one shape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupAction {
+    Add,
+    Remove,
+    Promote,
+    Demote,
+}
+
 /// `POST /send/*` request bodies that are JSON rather than multipart.
 #[derive(Debug, Clone, Serialize)]
 pub struct SendTextBody<'a> {

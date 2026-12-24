@@ -36,6 +36,9 @@ pub use state::Daemon;
 pub async fn run(config_path: PathBuf) -> anyhow::Result<()> {
     let config = config::Config::load_or_create(&config_path)?;
     let socket_path = config.socket_path();
+    // Two daemons would both hold a pipe instance and both write the store.
+    // One lock, held for the process's life.
+    let _lock = acquire_lock()?;
     let daemon = Daemon::new(config)?;
 
     // The link runs whether or not a UI is attached: messages arriving while
@@ -45,6 +48,44 @@ pub async fn run(config_path: PathBuf) -> anyhow::Result<()> {
 
     socket::serve(daemon, &socket_path).await?;
     Ok(())
+}
+
+/// Take the single-instance lock, or explain who holds it.
+///
+/// The lock file carries the pid so the message can name the process instead of
+/// saying "already running" and leaving someone to guess.
+fn acquire_lock() -> anyhow::Result<std::fs::File> {
+    let path = config::home().join("joney.lock");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)?;
+    match file.try_lock() {
+        Ok(()) => {
+            use std::io::Write;
+            let mut f = &file;
+            let _ = f.set_len(0);
+            let _ = write!(f, "{}", std::process::id());
+            Ok(file)
+        }
+        Err(_) => {
+            let pid = std::fs::read_to_string(&path).unwrap_or_default();
+            anyhow::bail!(
+                "another joney daemon is already running{} (lock: {})",
+                if pid.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" as pid {}", pid.trim())
+                },
+                path.display()
+            )
+        }
+    }
 }
 
 /// Start a daemon in the background on a socket, for the UI to talk to.

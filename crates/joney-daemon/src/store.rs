@@ -40,6 +40,12 @@ type Result<T> = std::result::Result<T, StoreError>;
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Connection>>,
+    /// Which account the rows being read and written belong to. The UI shows
+    /// one account at a time (spec 10.3: switching reloads from that account's
+    /// store), so the store scopes every query to the account the daemon is
+    /// currently speaking for. Adding this column now costs a line; adding it
+    /// after a hundred thousand rows costs a migration and a week of bugs.
+    account: Arc<std::sync::RwLock<String>>,
 }
 
 impl Store {
@@ -55,6 +61,7 @@ impl Store {
         Self::init(&conn)?;
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
+            account: Arc::new(std::sync::RwLock::new(String::new())),
         })
     }
 
@@ -64,6 +71,7 @@ impl Store {
         Self::init(&conn)?;
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
+            account: Arc::new(std::sync::RwLock::new(String::new())),
         })
     }
 
@@ -71,6 +79,23 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // There is no shipped data yet, so a schema change is handled by
+        // starting the local store over rather than by a migration. Once joney
+        // is in someone's hands this becomes a real migration step, keyed on the
+        // version in `meta`.
+        let has_account: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'account'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(1);
+        if has_account == 0 {
+            conn.execute_batch(
+                "DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS chats;
+                 DROP TABLE IF EXISTS reactions; DROP TABLE IF EXISTS edits;",
+            )?;
+        }
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS meta (
@@ -88,7 +113,8 @@ impl Store {
             );
 
             CREATE TABLE IF NOT EXISTS chats (
-                jid              TEXT PRIMARY KEY,
+                account          TEXT NOT NULL DEFAULT '',
+                jid              TEXT NOT NULL,
                 kind             TEXT NOT NULL,
                 name             TEXT NOT NULL DEFAULT '',
                 last_message_at  INTEGER NOT NULL DEFAULT 0,
@@ -102,11 +128,13 @@ impl Store {
                 pinned           INTEGER NOT NULL DEFAULT 0,
                 muted_until      INTEGER,
                 draft            TEXT,
-                last_read_at     INTEGER
+                last_read_at     INTEGER,
+                PRIMARY KEY (account, jid)
             );
 
             CREATE TABLE IF NOT EXISTS messages (
-                id           TEXT PRIMARY KEY,
+                account      TEXT NOT NULL DEFAULT '',
+                id           TEXT NOT NULL,
                 chat_jid     TEXT NOT NULL,
                 sender_jid   TEXT NOT NULL DEFAULT '',
                 sender_name  TEXT NOT NULL DEFAULT '',
@@ -127,23 +155,26 @@ impl Store {
                 location     TEXT,
                 contacts     TEXT,
                 deleted      INTEGER NOT NULL DEFAULT 0,
-                client_id    TEXT
+                client_id    TEXT,
+                PRIMARY KEY (account, id)
             );
 
             -- the only access pattern a thread has: newest first inside a chat
             CREATE INDEX IF NOT EXISTS messages_by_chat
-                ON messages (chat_jid, ts DESC, id DESC);
+                ON messages (account, chat_jid, ts DESC, id DESC);
 
             CREATE TABLE IF NOT EXISTS reactions (
+                account     TEXT NOT NULL DEFAULT '',
                 message_id  TEXT NOT NULL,
                 sender_jid  TEXT NOT NULL,
                 emoji       TEXT NOT NULL,
                 sender_name TEXT NOT NULL DEFAULT '',
                 ts          INTEGER NOT NULL,
-                PRIMARY KEY (message_id, sender_jid)
+                PRIMARY KEY (account, message_id, sender_jid)
             );
 
             CREATE TABLE IF NOT EXISTS edits (
+                account    TEXT NOT NULL DEFAULT '',
                 message_id TEXT NOT NULL,
                 old_text   TEXT NOT NULL,
                 at         INTEGER NOT NULL
@@ -162,6 +193,20 @@ impl Store {
     fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let guard = self.conn.lock().expect("store mutex poisoned");
         f(&guard)
+    }
+
+    /// Point the store at an account. Every read and write from here on is
+    /// scoped to it.
+    pub fn set_account(&self, account: &str) {
+        let mut guard = self.account.write().expect("account lock poisoned");
+        if guard.as_str() != account {
+            guard.clear();
+            guard.push_str(account);
+        }
+    }
+
+    pub fn account(&self) -> String {
+        self.account.read().expect("account lock poisoned").clone()
     }
 
     // -- meta -----------------------------------------------------------
@@ -251,9 +296,9 @@ impl Store {
             c.execute(
                 "INSERT INTO chats (jid, kind, name, last_message_at, preview, preview_kind,
                                     archived, ephemeral_secs, labels, unread, unread_count,
-                                    pinned, muted_until, draft, last_read_at)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
-                 ON CONFLICT(jid) DO UPDATE SET
+                                    pinned, muted_until, draft, last_read_at, account)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16)
+                 ON CONFLICT(account, jid) DO UPDATE SET
                     kind = excluded.kind,
                     name = excluded.name,
                     last_message_at = excluded.last_message_at,
@@ -280,6 +325,7 @@ impl Store {
                     chat.muted_until,
                     chat.draft,
                     chat.last_read_at,
+                    self.account(),
                 ],
             )?;
             Ok(())
@@ -296,32 +342,10 @@ impl Store {
                 "SELECT jid, kind, name, last_message_at, preview, preview_kind, archived,
                         ephemeral_secs, labels, unread, unread_count, pinned, muted_until,
                         draft, last_read_at
-                 FROM chats WHERE archived = ?1
+                 FROM chats WHERE account = ?1 AND archived = ?2
                  ORDER BY pinned DESC, last_message_at DESC",
             )?;
-            let rows = st.query_map([archived as i32], |r| {
-                let labels: String = r.get(8)?;
-                let preview_kind: Option<String> = r.get(5)?;
-                Ok(Chat {
-                    jid: r.get(0)?,
-                    kind: chat_kind_from(&r.get::<_, String>(1)?),
-                    name: r.get(2)?,
-                    last_message_at: r.get(3)?,
-                    preview: r.get(4)?,
-                    preview_kind: preview_kind.and_then(|k| serde_json::from_value(
-                        serde_json::Value::String(k),
-                    ).ok()),
-                    archived: r.get::<_, i32>(6)? != 0,
-                    ephemeral_secs: r.get(7)?,
-                    labels: serde_json::from_str(&labels).unwrap_or_default(),
-                    unread: r.get::<_, i32>(9)? != 0,
-                    unread_count: r.get(10)?,
-                    pinned: r.get::<_, i32>(11)? != 0,
-                    muted_until: r.get(12)?,
-                    draft: r.get(13)?,
-                    last_read_at: r.get(14)?,
-                })
-            })?;
+            let rows = st.query_map(params![self.account(), archived as i32], row_to_chat)?;
             let mut out = Vec::new();
             for row in rows {
                 out.push(row?);
@@ -330,10 +354,22 @@ impl Store {
         })
     }
 
+    /// One chat by jid. This is called for every incoming message, so it is a
+    /// single indexed row and not a scan of the list.
     pub fn chat(&self, jid: &str) -> Result<Option<Chat>> {
-        Ok(self.chats(false)?.into_iter().find(|c| c.jid == jid).or_else(|| {
-            self.chats(true).ok().and_then(|v| v.into_iter().find(|c| c.jid == jid))
-        }))
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT jid, kind, name, last_message_at, preview, preview_kind, archived,
+                        ephemeral_secs, labels, unread, unread_count, pinned, muted_until,
+                        draft, last_read_at
+                 FROM chats WHERE account = ?1 AND jid = ?2",
+            )?;
+            let mut rows = st.query(params![self.account(), jid])?;
+            match rows.next()? {
+                Some(r) => Ok(Some(row_to_chat(r)?)),
+                None => Ok(None),
+            }
+        })
     }
 
     /// Update the flags the daemon owns, leaving everything else alone.
@@ -348,23 +384,24 @@ impl Store {
         last_read_at: Option<Timestamp>,
     ) -> Result<()> {
         self.with(|c| {
+            let account = self.account();
             if let Some(v) = archived {
-                c.execute("UPDATE chats SET archived = ?2 WHERE jid = ?1", params![jid, v as i32])?;
+                c.execute("UPDATE chats SET archived = ?3 WHERE account = ?1 AND jid = ?2", params![account, jid, v as i32])?;
             }
             if let Some(v) = pinned {
-                c.execute("UPDATE chats SET pinned = ?2 WHERE jid = ?1", params![jid, v as i32])?;
+                c.execute("UPDATE chats SET pinned = ?3 WHERE account = ?1 AND jid = ?2", params![account, jid, v as i32])?;
             }
             if let Some(v) = muted_until {
-                c.execute("UPDATE chats SET muted_until = ?2 WHERE jid = ?1", params![jid, v])?;
+                c.execute("UPDATE chats SET muted_until = ?3 WHERE account = ?1 AND jid = ?2", params![account, jid, v])?;
             }
             if let Some(v) = unread {
-                c.execute("UPDATE chats SET unread = ?2 WHERE jid = ?1", params![jid, v as i32])?;
+                c.execute("UPDATE chats SET unread = ?3 WHERE account = ?1 AND jid = ?2", params![account, jid, v as i32])?;
             }
             if let Some(v) = unread_count {
-                c.execute("UPDATE chats SET unread_count = ?2 WHERE jid = ?1", params![jid, v])?;
+                c.execute("UPDATE chats SET unread_count = ?3 WHERE account = ?1 AND jid = ?2", params![account, jid, v])?;
             }
             if let Some(v) = last_read_at {
-                c.execute("UPDATE chats SET last_read_at = ?2 WHERE jid = ?1", params![jid, v])?;
+                c.execute("UPDATE chats SET last_read_at = ?3 WHERE account = ?1 AND jid = ?2", params![account, jid, v])?;
             }
             Ok(())
         })
@@ -382,10 +419,10 @@ impl Store {
             .and_then(|v| v.as_str().map(str::to_string));
         self.with(|c| {
             c.execute(
-                "UPDATE chats SET preview = ?2, preview_kind = ?3,
-                    last_message_at = MAX(last_message_at, ?4)
-                 WHERE jid = ?1",
-                params![jid, preview, kind, last_message_at],
+                "UPDATE chats SET preview = ?3, preview_kind = ?4,
+                    last_message_at = MAX(last_message_at, ?5)
+                 WHERE account = ?1 AND jid = ?2",
+                params![self.account(), jid, preview, kind, last_message_at],
             )?;
             Ok(())
         })
@@ -393,8 +430,9 @@ impl Store {
 
     pub fn remove_chat(&self, jid: &str) -> Result<()> {
         self.with(|c| {
-            c.execute("DELETE FROM messages WHERE chat_jid = ?1", [jid])?;
-            c.execute("DELETE FROM chats WHERE jid = ?1", [jid])?;
+            let account = self.account();
+            c.execute("DELETE FROM messages WHERE account = ?1 AND chat_jid = ?2", params![account, jid])?;
+            c.execute("DELETE FROM chats WHERE account = ?1 AND jid = ?2", params![account, jid])?;
             Ok(())
         })
     }
@@ -419,9 +457,9 @@ impl Store {
                 "INSERT INTO messages (id, chat_jid, sender_jid, sender_name, ts, from_me, kind,
                                        text, reply_to, reply_preview, media, edited_at, starred,
                                        forwarded, view_once, expires_at, ack, poll, location,
-                                       contacts, deleted, client_id)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,0,NULL)
-                 ON CONFLICT(id) DO UPDATE SET
+                                       contacts, deleted, client_id, account)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,0,NULL,?21)
+                 ON CONFLICT(account, id) DO UPDATE SET
                     text = COALESCE(excluded.text, messages.text),
                     kind = excluded.kind,
                     media = COALESCE(excluded.media, messages.media),
@@ -454,12 +492,14 @@ impl Store {
                     poll,
                     location,
                     contacts,
+                    self.account(),
                 ],
             )?;
             // keep the chat row's ordering honest
             c.execute(
-                "UPDATE chats SET last_message_at = MAX(last_message_at, ?2) WHERE jid = ?1",
-                params![m.chat_jid, m.ts],
+                "UPDATE chats SET last_message_at = MAX(last_message_at, ?3)
+                 WHERE account = ?1 AND jid = ?2",
+                params![self.account(), m.chat_jid, m.ts],
             )?;
             Ok(())
         })
@@ -476,27 +516,23 @@ impl Store {
     ) -> Result<(Vec<Message>, bool)> {
         let limit = limit.clamp(1, 500);
         self.with(|c| {
-            let mut sql = String::from(
-                "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text, reply_to,
-                        reply_preview, media, edited_at, starred, forwarded, view_once,
-                        expires_at, ack, poll, location, contacts
-                 FROM messages WHERE chat_jid = ?1 AND deleted = 0",
-            );
-            if before.is_some() {
-                // Row-value comparison: strictly older than the cursor, and
-                // ties broken by id so a burst with the same millisecond pages
-                // deterministically.
-                sql.push_str(
-                    " AND (ts, id) < (SELECT ts, id FROM messages WHERE id = ?3)",
-                );
-            }
-            sql.push_str(" ORDER BY ts DESC, id DESC LIMIT ?2");
-            let mut st = c.prepare(&sql)?;
+            // One statement, four bindings, whichever way the window is paged.
+            // A null cursor means "the newest page"; otherwise the row must be
+            // strictly older, with ties broken by id so a burst in the same
+            // millisecond pages deterministically.
+            let sql = "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text,
+                              reply_to, reply_preview, media, edited_at, starred, forwarded,
+                              view_once, expires_at, ack, poll, location, contacts
+                       FROM messages
+                       WHERE account = ?4 AND chat_jid = ?1 AND deleted = 0
+                         AND (?3 IS NULL
+                              OR (ts, id) < (SELECT ts, id FROM messages
+                                             WHERE id = ?3 AND account = ?4))
+                       ORDER BY ts DESC, id DESC
+                       LIMIT ?2";
+            let mut st = c.prepare(sql)?;
             let fetch = limit + 1;
-            let mut rows = match before {
-                Some(cursor) => st.query(params![chat_jid, fetch, cursor])?,
-                None => st.query(params![chat_jid, fetch])?,
-            };
+            let mut rows = st.query(params![chat_jid, fetch, before, self.account()])?;
             let mut out = Vec::new();
             while let Some(r) = rows.next()? {
                 out.push(row_to_message(r)?);
@@ -513,9 +549,9 @@ impl Store {
                 "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text, reply_to,
                         reply_preview, media, edited_at, starred, forwarded, view_once,
                         expires_at, ack, poll, location, contacts
-                 FROM messages WHERE id = ?1",
+                 FROM messages WHERE account = ?2 AND id = ?1",
             )?;
-            let mut rows = st.query([id])?;
+            let mut rows = st.query(params![id, self.account()])?;
             match rows.next()? {
                 Some(r) => Ok(Some(row_to_message(r)?)),
                 None => Ok(None),
@@ -534,8 +570,9 @@ impl Store {
                 // a late "delivered" must never downgrade a "read"
                 tx.execute(
                     "UPDATE messages SET ack = ?2
-                     WHERE id = ?1 AND NOT (ack = 'read' AND ?2 IN ('delivered','sent'))",
-                    params![id, ack],
+                     WHERE account = ?3 AND id = ?1
+                       AND NOT (ack = 'read' AND ?2 IN ('delivered','sent'))",
+                    params![id, ack, self.account()],
                 )?;
             }
             tx.commit()?;
@@ -546,8 +583,8 @@ impl Store {
     pub fn set_star(&self, id: &str, on: bool) -> Result<()> {
         self.with(|c| {
             c.execute(
-                "UPDATE messages SET starred = ?2 WHERE id = ?1",
-                params![id, on as i32],
+                "UPDATE messages SET starred = ?2 WHERE account = ?3 AND id = ?1",
+                params![id, on as i32, self.account()],
             )?;
             Ok(())
         })
@@ -556,7 +593,10 @@ impl Store {
     pub fn set_media(&self, id: &str, media: &Media) -> Result<()> {
         let json = serde_json::to_string(media)?;
         self.with(|c| {
-            c.execute("UPDATE messages SET media = ?2 WHERE id = ?1", params![id, json])?;
+            c.execute(
+                "UPDATE messages SET media = ?2 WHERE account = ?3 AND id = ?1",
+                params![id, json, self.account()],
+            )?;
             Ok(())
         })
     }
@@ -564,17 +604,21 @@ impl Store {
     pub fn edit_text(&self, id: &str, text: &str, at: Timestamp) -> Result<()> {
         self.with(|c| {
             let old: Option<String> = c
-                .query_row("SELECT text FROM messages WHERE id = ?1", [id], |r| r.get(0))
+                .query_row(
+                    "SELECT text FROM messages WHERE account = ?2 AND id = ?1",
+                    params![id, self.account()],
+                    |r| r.get(0),
+                )
                 .optional()?;
             if let Some(old) = old {
                 c.execute(
-                    "INSERT INTO edits (message_id, old_text, at) VALUES (?1, ?2, ?3)",
-                    params![id, old, at],
+                    "INSERT INTO edits (account, message_id, old_text, at) VALUES (?1, ?2, ?3, ?4)",
+                    params![self.account(), id, old, at],
                 )?;
             }
             c.execute(
-                "UPDATE messages SET text = ?2, edited_at = ?3 WHERE id = ?1",
-                params![id, text, at],
+                "UPDATE messages SET text = ?2, edited_at = ?3 WHERE account = ?4 AND id = ?1",
+                params![id, text, at, self.account()],
             )?;
             Ok(())
         })
@@ -583,9 +627,9 @@ impl Store {
     pub fn edit_history(&self, id: &str) -> Result<Vec<(String, Timestamp)>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT old_text, at FROM edits WHERE message_id = ?1 ORDER BY at DESC",
+                "SELECT old_text, at FROM edits WHERE account = ?2 AND message_id = ?1 ORDER BY at DESC",
             )?;
-            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let rows = st.query_map(params![id, self.account()], |r| Ok((r.get(0)?, r.get(1)?)))?;
             let mut out = Vec::new();
             for row in rows {
                 out.push(row?);
@@ -597,8 +641,9 @@ impl Store {
     /// Delete for this device only: the row goes, the chat stays.
     pub fn delete_message(&self, id: &str) -> Result<()> {
         self.with(|c| {
-            c.execute("DELETE FROM reactions WHERE message_id = ?1", [id])?;
-            c.execute("DELETE FROM messages WHERE id = ?1", [id])?;
+            let account = self.account();
+            c.execute("DELETE FROM reactions WHERE account = ?1 AND message_id = ?2", params![account, id])?;
+            c.execute("DELETE FROM messages WHERE account = ?1 AND id = ?2", params![account, id])?;
             Ok(())
         })
     }
@@ -612,8 +657,9 @@ impl Store {
             .unwrap_or_else(|| "revoked".into());
         self.with(|c| {
             c.execute(
-                "UPDATE messages SET kind = ?2, text = NULL, media = NULL WHERE id = ?1",
-                params![id, kind],
+                "UPDATE messages SET kind = ?2, text = NULL, media = NULL
+                 WHERE account = ?3 AND id = ?1",
+                params![id, kind, self.account()],
             )?;
             Ok(())
         })
@@ -634,17 +680,17 @@ impl Store {
         self.with(|c| {
             if emoji.is_empty() {
                 c.execute(
-                    "DELETE FROM reactions WHERE message_id = ?1 AND sender_jid = ?2",
-                    params![message_id, sender_jid],
+                    "DELETE FROM reactions WHERE account = ?3 AND message_id = ?1 AND sender_jid = ?2",
+                    params![message_id, sender_jid, self.account()],
                 )?;
             } else {
                 c.execute(
-                    "INSERT INTO reactions (message_id, sender_jid, emoji, sender_name, ts)
-                     VALUES (?1,?2,?3,?4,?5)
-                     ON CONFLICT(message_id, sender_jid) DO UPDATE SET
+                    "INSERT INTO reactions (message_id, sender_jid, emoji, sender_name, ts, account)
+                     VALUES (?1,?2,?3,?4,?5,?6)
+                     ON CONFLICT(account, message_id, sender_jid) DO UPDATE SET
                         emoji = excluded.emoji, sender_name = excluded.sender_name,
                         ts = excluded.ts",
-                    params![message_id, sender_jid, emoji, sender_name, ts],
+                    params![message_id, sender_jid, emoji, sender_name, ts, self.account()],
                 )?;
             }
             Ok(())
@@ -655,9 +701,9 @@ impl Store {
         self.with(|c| {
             let mut st = c.prepare(
                 "SELECT emoji, sender_jid, sender_name, ts FROM reactions
-                 WHERE message_id = ?1 ORDER BY ts",
+                 WHERE account = ?2 AND message_id = ?1 ORDER BY ts",
             )?;
-            let rows = st.query_map([message_id], |r| {
+            let rows = st.query_map(params![message_id, self.account()], |r| {
                 Ok(Reaction {
                     emoji: r.get(0)?,
                     sender_jid: r.get(1)?,
@@ -712,8 +758,17 @@ impl Store {
 
     pub fn counts(&self) -> Result<(u64, u64)> {
         self.with(|c| {
-            let messages: i64 = c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
-            let chats: i64 = c.query_row("SELECT COUNT(*) FROM chats", [], |r| r.get(0))?;
+            let account = self.account();
+            let messages: i64 = c.query_row(
+                "SELECT COUNT(*) FROM messages WHERE account = ?1",
+                params![account],
+                |r| r.get(0),
+            )?;
+            let chats: i64 = c.query_row(
+                "SELECT COUNT(*) FROM chats WHERE account = ?1",
+                params![account],
+                |r| r.get(0),
+            )?;
             Ok((messages as u64, chats as u64))
         })
     }
@@ -728,6 +783,29 @@ fn opt_json<T: serde::Serialize>(v: &Option<T>) -> Result<Option<String>> {
 
 fn from_json<T: serde::de::DeserializeOwned>(raw: Option<String>) -> Option<T> {
     raw.and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn row_to_chat(r: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
+    let labels: String = r.get(8)?;
+    let preview_kind: Option<String> = r.get(5)?;
+    Ok(Chat {
+        jid: r.get(0)?,
+        kind: chat_kind_from(&r.get::<_, String>(1)?),
+        name: r.get(2)?,
+        last_message_at: r.get(3)?,
+        preview: r.get(4)?,
+        preview_kind: preview_kind
+            .and_then(|k| serde_json::from_value(serde_json::Value::String(k)).ok()),
+        archived: r.get::<_, i32>(6)? != 0,
+        ephemeral_secs: r.get(7)?,
+        labels: serde_json::from_str(&labels).unwrap_or_default(),
+        unread: r.get::<_, i32>(9)? != 0,
+        unread_count: r.get(10)?,
+        pinned: r.get::<_, i32>(11)? != 0,
+        muted_until: r.get(12)?,
+        draft: r.get(13)?,
+        last_read_at: r.get(14)?,
+    })
 }
 
 fn row_to_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {

@@ -156,11 +156,13 @@ where
         };
         let id = request.id.clone();
         let command = request.command;
+        let name = command.name();
         let wants_pushes = matches!(command, Command::Subscribe);
         if wants_pushes {
             subscribed.notify_one();
         }
-        let reply = commands::handle(daemon.clone(), id, command).await;
+        let mut reply = commands::handle(daemon.clone(), id, command).await;
+        reply.cmd = Some(name.to_string());
         if let Ok(text) = serde_json::to_string(&reply)
             && tx.send(text).await.is_err()
         {

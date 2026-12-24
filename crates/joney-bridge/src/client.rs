@@ -767,6 +767,143 @@ impl Client {
         Ok(list.data)
     }
 
+    /// `POST /group/participants{,/remove,/promote,/demote}`. One shape, four
+    /// routes, so the action is a parameter rather than four near-copies.
+    pub async fn group_update_participants(
+        &self,
+        group_jid: &str,
+        participants: &[String],
+        action: GroupAction,
+    ) -> Result<(), BridgeError> {
+        let path = match action {
+            GroupAction::Add => "/group/participants",
+            GroupAction::Remove => "/group/participants/remove",
+            GroupAction::Promote => "/group/participants/promote",
+            GroupAction::Demote => "/group/participants/demote",
+        };
+        let body = serde_json::json!({
+            "group_id": group_jid,
+            "participants": participants,
+        });
+        let _: serde_json::Value = self.post_json(path, &body).await?;
+        Ok(())
+    }
+
+    pub async fn set_group_name(&self, group_jid: &str, name: &str) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json("/group/name", &serde_json::json!({ "group_id": group_jid, "name": name }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_group_topic(&self, group_jid: &str, topic: &str) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json("/group/topic", &serde_json::json!({ "group_id": group_jid, "topic": topic }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_group_locked(&self, group_jid: &str, locked: bool) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json("/group/locked", &serde_json::json!({ "group_id": group_jid, "locked": locked }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_group_announce(&self, group_jid: &str, announce: bool) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json("/group/announce", &serde_json::json!({ "group_id": group_jid, "announce": announce }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_group_member_add_mode(&self, group_jid: &str, mode: &str) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json("/group/member-add-mode", &serde_json::json!({ "group_id": group_jid, "mode": mode }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_group_join_approval(&self, group_jid: &str, required: bool) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json("/group/join-approval", &serde_json::json!({ "group_id": group_jid, "required": required }))
+            .await?;
+        Ok(())
+    }
+
+    /// The invite link, or a fresh one when `reset` is set.
+    pub async fn group_invite_link(&self, group_jid: &str, reset: bool) -> Result<String, BridgeError> {
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Invite {
+            invite_link: String,
+            link: String,
+        }
+        let r: Invite = self
+            .get(
+                "/group/invite-link",
+                &[("group_id", group_jid.to_string()), ("reset", reset.to_string())],
+            )
+            .await?;
+        Ok(if r.invite_link.is_empty() { r.link } else { r.invite_link })
+    }
+
+    pub async fn group_join(&self, link: String) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json("/group/join-with-link", &serde_json::json!({ "link": link }))
+            .await?;
+        Ok(())
+    }
+
+    pub async fn group_requests(&self, group_jid: &str) -> Result<Vec<serde_json::Value>, BridgeError> {
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct List {
+            data: Vec<serde_json::Value>,
+        }
+        let l: List = self
+            .get("/group/participant-requests", &[("group_id", group_jid.to_string())])
+            .await?;
+        Ok(l.data)
+    }
+
+    pub async fn group_request(&self, group_jid: &str, participant: &str, approve: bool) -> Result<(), BridgeError> {
+        let path = if approve {
+            "/group/participant-requests/approve"
+        } else {
+            "/group/participant-requests/reject"
+        };
+        let _: serde_json::Value = self
+            .post_json(path, &serde_json::json!({ "group_id": group_jid, "participants": [participant] }))
+            .await?;
+        Ok(())
+    }
+
+    /// `POST /message/{id}/poll-vote`. An empty list withdraws the vote.
+    pub async fn poll_vote(&self, message_id: &str, phone: &str, options: Vec<String>) -> Result<(), BridgeError> {
+        let _: serde_json::Value = self
+            .post_json(
+                &format!("/message/{message_id}/poll-vote"),
+                &serde_json::json!({ "phone": phone, "options": options }),
+            )
+            .await?;
+        Ok(())
+    }
+
+    pub async fn set_profile_photo(&self, bytes: Vec<u8>, filename: &str) -> Result<(), BridgeError> {
+        let form = reqwest::multipart::Form::new().part(
+            "avatar",
+            reqwest::multipart::Part::bytes(bytes).file_name(filename.to_string()),
+        );
+        let url = self.url("/user/avatar")?;
+        let mut req = self.http.post(url).multipart(form);
+        if let Some(d) = &self.cfg.device_id {
+            req = req.header("X-Device-Id", d);
+        }
+        let _: serde_json::Value = self.send(req).await?;
+        Ok(())
+    }
+
     pub async fn group_leave(&self, group_jid: &str) -> Result<(), BridgeError> {
         let _: serde_json::Value = self
             .post_json("/group/leave", &serde_json::json!({ "group_id": group_jid }))

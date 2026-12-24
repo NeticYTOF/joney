@@ -74,21 +74,28 @@ async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
         }
     };
     daemon.set_device(Some(device.clone()));
+    // Every row from here on belongs to this account. Switching accounts points
+    // the store at the other one instead of mixing two people's chats.
+    if let Some(account) = accounts.iter().find(|a| a.device_id == device) {
+        daemon.store.set_account(&account.jid);
+    }
     let client = daemon.bridge_client();
 
     // 3. Listen.
     let mut socket = joney_bridge::Socket::connect(client.config(), &device).await?;
     daemon.set_bridge_status(|s| s.ws_connected = true);
+    tracing::info!(device = %device, accounts = accounts.len(), "bridge socket connected");
+
+    // 4. The chat list, because events missed while we were away are not replayed.
+    // `Ok` is announced only once the refetch has landed, so a UI that sees it
+    // knows its view is current rather than merely connected.
+    if let Err(err) = refresh_chats(&daemon).await {
+        tracing::warn!(error = %err, "chat refresh failed");
+    }
     daemon.emit(Event::BridgeState {
         state: BridgeConnState::Ok,
         detail: None,
     });
-    tracing::info!(device = %device, accounts = accounts.len(), "bridge socket connected");
-
-    // 4. The chat list, because events missed while we were away are not replayed.
-    if let Err(err) = refresh_chats(&daemon).await {
-        tracing::warn!(error = %err, "chat refresh failed");
-    }
 
     // 5. Pump.
     while let Some(event) = socket.next_event().await {
@@ -140,12 +147,14 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
         .clamp(1, 100);
     let mut offset = 0u32;
     let mut changed = 0usize;
+    let mut seen: Vec<String> = Vec::new();
     loop {
         let page = client.chats(None, None, None, page_size, offset, true).await?;
         if page.data.is_empty() {
             break;
         }
         for wire in &page.data {
+            seen.push(wire.jid.clone());
             let chat = chat_from_wire(wire);
             let before = daemon.store.chat(&chat.jid).ok().flatten();
             let materially_different = match &before {
@@ -179,6 +188,16 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
         offset += page.data.len() as u32;
         if page.data.len() < page_size as usize || offset as i64 >= page.pagination.total {
             break;
+        }
+    }
+    // A chat the bridge no longer lists has been removed on the phone. Saying so
+    // is better than leaving a row the user can open and find nothing in.
+    if !seen.is_empty() {
+        for stored in daemon.store.chats(false).unwrap_or_default() {
+            if !seen.contains(&stored.jid) {
+                let _ = daemon.store.remove_chat(&stored.jid);
+                daemon.emit(Event::ChatRemoved { jid: stored.jid });
+            }
         }
     }
     Ok(changed)

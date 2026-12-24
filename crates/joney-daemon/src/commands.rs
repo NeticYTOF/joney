@@ -16,6 +16,8 @@ use joney_protocol::{
     GroupParticipant, MediaState, MediaWant, Message, MessagePage, Pairing, Reply, Timestamp,
 };
 
+use joney_bridge::models::GroupAction;
+
 use crate::link;
 use crate::state::{Daemon, now_ms};
 
@@ -23,6 +25,15 @@ use crate::state::{Daemon, now_ms};
 pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply {
     match command {
         Command::Subscribe => Reply::ok_empty(id),
+
+        Command::Hello { protocol } => Reply::ok(
+            id,
+            serde_json::json!({
+                "protocol": joney_protocol::PROTOCOL_VERSION,
+                "daemon": env!("CARGO_PKG_VERSION"),
+                "compatible": protocol == joney_protocol::PROTOCOL_VERSION,
+            }),
+        ),
 
         // -- reading ----------------------------------------------------
         Command::ChatsList { archived } => match daemon.store.chats(archived) {
@@ -724,19 +735,127 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::GroupAdd { .. }
-        | Command::GroupRemove { .. }
-        | Command::GroupPromote { .. }
-        | Command::GroupDemote { .. }
-        | Command::GroupSet { .. }
-        | Command::GroupRevokeInvite { .. }
-        | Command::GroupJoin { .. }
-        | Command::GroupRequests { .. }
-        | Command::GroupRequest { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "group administration is declared in the protocol and not built yet (roadmap tier 2)",
-        ),
+        Command::GroupAdd { jid, participants } => {
+            group_change(&daemon, id, &jid, &participants, GroupAction::Add).await
+        }
+        Command::GroupRemove { jid, participants } => {
+            group_change(&daemon, id, &jid, &participants, GroupAction::Remove).await
+        }
+        Command::GroupPromote { jid, participants } => {
+            group_change(&daemon, id, &jid, &participants, GroupAction::Promote).await
+        }
+        Command::GroupDemote { jid, participants } => {
+            group_change(&daemon, id, &jid, &participants, GroupAction::Demote).await
+        }
+
+        Command::GroupSet { jid, field, value } => {
+            let client = daemon.bridge_client();
+            let result = match field {
+                joney_protocol::GroupField::Name => client.set_group_name(&jid, &value).await,
+                joney_protocol::GroupField::Topic => client.set_group_topic(&jid, &value).await,
+                joney_protocol::GroupField::Locked => {
+                    client.set_group_locked(&jid, truthy(&value)).await
+                }
+                joney_protocol::GroupField::Announce => {
+                    client.set_group_announce(&jid, truthy(&value)).await
+                }
+                joney_protocol::GroupField::MemberAddMode => {
+                    client.set_group_member_add_mode(&jid, &value).await
+                }
+                joney_protocol::GroupField::JoinApproval => {
+                    client.set_group_join_approval(&jid, truthy(&value)).await
+                }
+                joney_protocol::GroupField::Photo => {
+                    return Reply::err(
+                        id,
+                        ErrorCode::BadRequest,
+                        "a group photo is a file; the bridge has no read-back for it yet",
+                    );
+                }
+            };
+            match result {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupRevokeInvite { jid } => {
+            let client = daemon.bridge_client();
+            match client.group_invite_link(&jid, true).await {
+                Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupJoin { link } => {
+            let client = daemon.bridge_client();
+            match client.group_join(link).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupRequests { jid } => {
+            let client = daemon.bridge_client();
+            match client.group_requests(&jid).await {
+                Ok(list) => Reply::ok(id, list),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupRequest { jid, participant, approve } => {
+            let client = daemon.bridge_client();
+            match client.group_request(&jid, &participant, approve).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::SendPoll { chat_jid, question, options, max_answers, client_id } => {
+            if options.len() < 2 {
+                return Reply::err(id, ErrorCode::BadRequest, "a poll needs at least two options");
+            }
+            daemon.emit(Event::SendQueued {
+                client_id: client_id.clone(),
+                chat_jid: chat_jid.clone(),
+            });
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let result = client
+                .send_poll(&target, &question, options.clone(), max_answers)
+                .await;
+            let row_jid = chat_jid.clone();
+            finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
+                let mut m = Message::new(sent.message_id.clone(), row_jid.clone(), ts);
+                m.from_me = true;
+                m.kind = joney_protocol::MessageKind::Poll;
+                m.poll = Some(joney_protocol::Poll {
+                    question: question.clone(),
+                    options: options
+                        .iter()
+                        .map(|o| joney_protocol::PollOption {
+                            name: o.clone(),
+                            votes: 0,
+                            voters: None,
+                        })
+                        .collect(),
+                    max_answers,
+                    my_votes: Vec::new(),
+                });
+                m.ack = joney_protocol::Ack::Sent;
+                m
+            });
+            Reply::ok_empty(id)
+        }
+
+        Command::PollVote { chat_jid, message_id, options } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.poll_vote(&message_id, &target, options).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
 
         Command::PresenceSubscribe { jid } => {
             let client = daemon.bridge_client();
@@ -849,11 +968,23 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 joney_protocol::ProfileField::Pushname => client.set_pushname(&value).await,
                 joney_protocol::ProfileField::About => client.set_about(&value).await,
                 joney_protocol::ProfileField::Photo => {
-                    return Reply::err(
-                        id,
-                        ErrorCode::Unsupported,
-                        "setting a profile photo needs a file upload; not built yet",
-                    );
+                    // The value is a path: a photo is bytes, and bytes do not
+                    // belong in a JSON command.
+                    let path = std::path::Path::new(&value);
+                    let filename = path
+                        .file_name()
+                        .map(|f| f.to_string_lossy().to_string())
+                        .unwrap_or_else(|| "avatar.jpg".into());
+                    match tokio::fs::read(path).await {
+                        Ok(bytes) => client.set_profile_photo(bytes, &filename).await,
+                        Err(e) => {
+                            return Reply::err(
+                                id,
+                                ErrorCode::BadRequest,
+                                format!("couldn't read {value}: {e}"),
+                            );
+                        }
+                    }
                 }
             };
             match result {
@@ -1030,10 +1161,12 @@ async fn download_media(
     let bytes = client.fetch_bytes(&info.file_url).await?;
     let dir = daemon_media_dir(daemon).join(sanitise(chat_jid));
     tokio::fs::create_dir_all(&dir).await?;
+    // The message id leads the name: two people sending "photo.jpg" must not
+    // overwrite each other, and a file's identity is the message it came with.
     let filename = if info.filename.is_empty() {
         format!("{message_id}.bin")
     } else {
-        sanitise(&info.filename)
+        format!("{message_id}-{}", sanitise(&info.filename))
     };
     let path = dir.join(filename);
     tokio::fs::write(&path, &bytes).await?;
@@ -1057,6 +1190,29 @@ async fn download_media(
         media,
     });
     Ok(())
+}
+
+/// A boolean that arrived as a string, the way a settings screen sends it.
+fn truthy(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "true" | "1" | "on" | "yes")
+}
+
+/// One participant change, whichever of the four it is.
+async fn group_change(
+    daemon: &Arc<Daemon>,
+    id: String,
+    jid: &str,
+    participants: &[String],
+    action: joney_bridge::models::GroupAction,
+) -> Reply {
+    if participants.is_empty() {
+        return Reply::err(id, ErrorCode::BadRequest, "no participants named");
+    }
+    let client = daemon.bridge_client();
+    match client.group_update_participants(jid, participants, action).await {
+        Ok(()) => Reply::ok_empty(id),
+        Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+    }
 }
 
 fn media_endpoint(kind: joney_protocol::MediaKind) -> (&'static str, &'static str) {

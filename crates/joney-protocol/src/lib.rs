@@ -33,6 +33,13 @@ use serde::{Deserialize, Serialize};
 /// Unix milliseconds, UTC. See the module docs.
 pub type Timestamp = i64;
 
+/// The protocol revision this crate speaks.
+///
+/// Bumped when a field changes meaning or a command's shape changes. The UI
+/// sends it in `hello` and refuses to run against a daemon that answers with a
+/// different number, which is a better failure than a half-understood frame.
+pub const PROTOCOL_VERSION: u32 = 2;
+
 // ---------------------------------------------------------------------------
 // Entities
 // ---------------------------------------------------------------------------
@@ -523,6 +530,15 @@ pub enum Command {
         view_once: bool,
         client_id: String,
     },
+    /// Create a poll. The spec's screen 10.13 needs this and section 2.2 of the
+    /// spec forgot it, so it is added here rather than left to be invented.
+    SendPoll {
+        chat_jid: String,
+        question: String,
+        options: Vec<String>,
+        max_answers: u32,
+        client_id: String,
+    },
     React { chat_jid: String, message_id: String, emoji: String },
     Unreact { chat_jid: String, message_id: String },
     Edit { chat_jid: String, message_id: String, text: String },
@@ -545,6 +561,12 @@ pub enum Command {
     Mute { chat_jid: String, until: Option<Timestamp> },
     Archive { chat_jid: String, on: bool },
     Disappearing { chat_jid: String, secs: i64 },
+    /// Vote on a poll. An empty list withdraws the vote.
+    PollVote {
+        chat_jid: String,
+        message_id: String,
+        options: Vec<String>,
+    },
     LabelAdd { chat_jid: String, label_id: String },
     LabelRemove { chat_jid: String, label_id: String },
 
@@ -593,11 +615,84 @@ pub enum Command {
     ProfileSet { field: ProfileField, value: String },
 
     // --- daemon -----------------------------------------------------------
+    /// The first thing a client says. Answers with the daemon's
+    /// [`PROTOCOL_VERSION`] and its own version.
+    Hello { protocol: u32 },
     /// Health of the daemon itself: the diagnostics screen's data.
     DaemonStatus,
     /// Subscribe to the push stream. The socket sends events only after this,
     /// so a client can choose to read replies only.
     Subscribe,
+}
+
+impl Command {
+    /// The wire name of this command, the same string that travels in `cmd`.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Command::ChatsList { .. } => "chats_list",
+            Command::LoadMessages { .. } => "load_messages",
+            Command::LoadOlder { .. } => "load_older",
+            Command::ChatGet { .. } => "chat_get",
+            Command::SendText { .. } => "send_text",
+            Command::SendMedia { .. } => "send_media",
+            Command::SendPoll { .. } => "send_poll",
+            Command::React { .. } => "react",
+            Command::Unreact { .. } => "unreact",
+            Command::Edit { .. } => "edit",
+            Command::Revoke { .. } => "revoke",
+            Command::DeleteLocal { .. } => "delete_local",
+            Command::Forward { .. } => "forward",
+            Command::Star { .. } => "star",
+            Command::MarkRead { .. } => "mark_read",
+            Command::MarkUnread { .. } => "mark_unread",
+            Command::MarkPlayed { .. } => "mark_played",
+            Command::Typing { .. } => "typing",
+            Command::Pin { .. } => "pin",
+            Command::Mute { .. } => "mute",
+            Command::Archive { .. } => "archive",
+            Command::Disappearing { .. } => "disappearing",
+            Command::PollVote { .. } => "poll_vote",
+            Command::LabelAdd { .. } => "label_add",
+            Command::LabelRemove { .. } => "label_remove",
+            Command::DownloadMedia { .. } => "download_media",
+            Command::PresenceSubscribe { .. } => "presence_subscribe",
+            Command::ContactList => "contact_list",
+            Command::ContactInfo { .. } => "contact_info",
+            Command::Avatar { .. } => "avatar",
+            Command::GroupInfo { .. } => "group_info",
+            Command::GroupParticipants { .. } => "group_participants",
+            Command::GroupAdd { .. } => "group_add",
+            Command::GroupRemove { .. } => "group_remove",
+            Command::GroupPromote { .. } => "group_promote",
+            Command::GroupDemote { .. } => "group_demote",
+            Command::GroupSet { .. } => "group_set",
+            Command::GroupInvite { .. } => "group_invite",
+            Command::GroupRevokeInvite { .. } => "group_revoke_invite",
+            Command::GroupJoin { .. } => "group_join",
+            Command::GroupLeave { .. } => "group_leave",
+            Command::GroupRequests { .. } => "group_requests",
+            Command::GroupRequest { .. } => "group_request",
+            Command::LabelsList => "labels_list",
+            Command::NewsletterFollow { .. } => "newsletter_follow",
+            Command::NewsletterUnfollow { .. } => "newsletter_unfollow",
+            Command::NewsletterMute { .. } => "newsletter_mute",
+            Command::NewsletterDirectory { .. } => "newsletter_directory",
+            Command::NewsletterMessages { .. } => "newsletter_messages",
+            Command::CallStart { .. } => "call_start",
+            Command::CallAnswer { .. } => "call_answer",
+            Command::CallReject { .. } => "call_reject",
+            Command::CallHangup { .. } => "call_hangup",
+            Command::AccountList => "account_list",
+            Command::AccountLoginQr { .. } => "account_login_qr",
+            Command::AccountLoginCode { .. } => "account_login_code",
+            Command::AccountLogout { .. } => "account_logout",
+            Command::AccountReconnect { .. } => "account_reconnect",
+            Command::ProfileSet { .. } => "profile_set",
+            Command::Hello { .. } => "hello",
+            Command::DaemonStatus => "daemon_status",
+            Command::Subscribe => "subscribe",
+        }
+    }
 }
 
 /// Which size of media to fetch.
@@ -861,6 +956,10 @@ pub struct Request {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {
     pub id: String,
+    /// Echoes the command that was answered, so a client never has to guess
+    /// which shape came back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cmd: Option<String>,
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<serde_json::Value>,
@@ -873,6 +972,7 @@ impl Reply {
     pub fn ok(id: impl Into<String>, value: impl Serialize) -> Reply {
         Reply {
             id: id.into(),
+            cmd: None,
             ok: true,
             result: serde_json::to_value(value).ok(),
             error: None,
@@ -883,6 +983,7 @@ impl Reply {
     pub fn ok_empty(id: impl Into<String>) -> Reply {
         Reply {
             id: id.into(),
+            cmd: None,
             ok: true,
             result: None,
             error: None,
@@ -893,6 +994,7 @@ impl Reply {
     pub fn err(id: impl Into<String>, code: ErrorCode, message: impl Into<String>) -> Reply {
         Reply {
             id: id.into(),
+            cmd: None,
             ok: false,
             result: None,
             error: Some(CommandError {
