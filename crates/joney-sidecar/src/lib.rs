@@ -19,6 +19,8 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+pub mod host;
+
 use serde::{Deserialize, Serialize};
 
 /// A frame the sidecar sends to the backend.
@@ -56,6 +58,8 @@ pub enum Frame {
         connected: bool,
         #[serde(default)]
         logged_in: bool,
+        #[serde(default)]
+        me: String,
     },
     /// A request the sidecar cannot answer, with the reason. Never an empty
     /// success.
@@ -86,6 +90,7 @@ pub struct Chat {
 #[serde(tag = "t", rename_all = "snake_case")]
 pub enum Request {
     PairStart,
+    State,
     ListChats,
     Logout,
     Shutdown,
@@ -291,6 +296,7 @@ mod tests {
     #[test]
     fn requests_serialize_to_the_frames_the_sidecar_reads() {
         assert_eq!(Request::PairStart.to_line(), "{\"t\":\"pair_start\"}\n");
+        assert_eq!(Request::State.to_line(), "{\"t\":\"state\"}\n");
         assert_eq!(Request::ListChats.to_line(), "{\"t\":\"list_chats\"}\n");
         assert_eq!(Request::Logout.to_line(), "{\"t\":\"logout\"}\n");
         assert_eq!(Request::Shutdown.to_line(), "{\"t\":\"shutdown\"}\n");

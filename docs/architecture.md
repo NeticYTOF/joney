@@ -1,3 +1,4 @@
+
 # Architecture
 
 Three pieces, and the boundaries between them are the design.
@@ -81,3 +82,37 @@ to the bridge. That is what keeps a slow bridge from freezing the UI.
 
 The UI is one tokio runtime with a crossterm event stream, one socket client, and
 the draw loop. There is no timer: a frame is drawn when something changes.
+
+## The session seam
+
+Two things can hold the WhatsApp session: the GOWA bridge, which joney started
+with, and the Go sidecar over whatsmeow, which it is moving to. The backend must
+not care which, so the session-level surface sits behind one trait in
+`joney-session`:
+
+```rust
+pub trait SessionHost: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn pair_start(&self) -> SessionFuture<'_, Pairing>;
+    fn state(&self) -> SessionFuture<'_, SessionState>;
+    fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>>;
+    fn logout(&self) -> SessionFuture<'_, ()>;
+}
+```
+
+`joney-session` holds the trait and the types and no implementation. The bridge
+implements it in `joney-bridge::host::BridgeHost`; the sidecar implements it in
+`joney-sidecar::host::SidecarHost`. The daemon will hold one
+`Arc<dyn SessionHost>` and be told which by config.
+
+The rule the trait exists to enforce: a host that cannot do something says so.
+There is no default method returning a plausible empty value. `SessionChat`
+carries `unread: Option<u32>` and `last_ts: Option<i64>` for exactly this
+reason: the bridge has no unread count at all, so `None` means "this host does
+not know", which is not the same thing as `Some(0)`.
+
+This covers pairing, session state, the chat list and logout, which is the
+whole of what the sidecar can do today. Sending, history, media and the rest
+still go through the bridge client directly and move behind the trait as the
+sidecar grows them. The daemon is not switched over to the trait yet: that is
+the next change, and until it happens the seam is tested but unused.

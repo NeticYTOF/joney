@@ -83,6 +83,8 @@ func main() {
 		switch in.T {
 		case "pair_start":
 			go sess.pair(ctx)
+		case "state":
+			sess.reportState()
 		case "list_chats":
 			sess.listChats()
 		case "logout":

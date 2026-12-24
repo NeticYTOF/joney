@@ -76,6 +76,17 @@ func (s *session) me() string {
 
 func (s *session) close() { s.client.Disconnect() }
 
+// reportState answers a state request with what the session actually is, not
+// what it was when the process started.
+func (s *session) reportState() {
+	s.out.send(Frame{
+		T:         "state",
+		Connected: s.client.IsConnected(),
+		LoggedIn:  s.paired(),
+		Me:        s.me(),
+	})
+}
+
 // run keeps the session connected for as long as the process lives. A paired
 // device reconnects on its own; an unpaired one waits for pair_start.
 func (s *session) run(ctx context.Context) {

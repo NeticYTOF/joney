@@ -8,10 +8,12 @@ authors.workspace = true
 
 [dependencies]
 joney-protocol = { workspace = true }
+joney-session = { workspace = true }
 qrcode = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+tokio = { workspace = true }
 
 [[bin]]
 name = "joney-sidecar-probe"

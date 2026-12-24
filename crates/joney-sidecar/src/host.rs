@@ -1,0 +1,257 @@
+//! The sidecar as a session host.
+//!
+//! The sidecar is a blocking child process: it writes frames and waits on a
+//! pipe. Every call therefore runs on the blocking pool, behind one lock, so a
+//! QR that takes ten seconds to arrive cannot hold the runtime still and cannot
+//! race a second request down the same pipe.
+//!
+//! What this host can do today is exactly what the sidecar can do: pair, say
+//! whether it is paired, list the conversations it has been told about, and
+//! unlink. Everything else it refuses with a sentence rather than pretending.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use joney_session::{
+    Pairing, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+};
+use tokio::sync::Mutex;
+
+use crate::{Frame, Request, Sidecar};
+
+/// How long a QR may take to arrive before the sidecar is called stuck.
+const QR_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long an ordinary request may take.
+const CALL_TIMEOUT: Duration = Duration::from_secs(20);
+
+pub struct SidecarHost {
+    exe: PathBuf,
+    data: PathBuf,
+    /// Arguments beyond the data directory. The product passes none; the tests
+    /// use them to point the fake sidecar at a mode.
+    extra: Vec<String>,
+    /// Spawned on first use, kept for the life of the host. `None` means the
+    /// process has not been started yet or has exited.
+    inner: Arc<Mutex<Option<Sidecar>>>,
+}
+
+impl SidecarHost {
+    pub fn new(exe: impl Into<PathBuf>, data: impl Into<PathBuf>) -> SidecarHost {
+        SidecarHost::with_args(exe, data, Vec::new())
+    }
+
+    pub fn with_args(
+        exe: impl Into<PathBuf>,
+        data: impl Into<PathBuf>,
+        extra: Vec<String>,
+    ) -> SidecarHost {
+        SidecarHost {
+            exe: exe.into(),
+            data: data.into(),
+            extra,
+            inner: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn exe(&self) -> &Path {
+        &self.exe
+    }
+
+    /// Run `f` against the live sidecar on the blocking pool, spawning it first
+    /// if it is not running.
+    async fn with<T, F>(&self, what: &'static str, f: F) -> Result<T, SessionError>
+    where
+        F: FnOnce(&mut Sidecar) -> Result<T, SessionError> + Send + 'static,
+        T: Send + 'static,
+    {
+        let inner = self.inner.clone();
+        let exe = self.exe.clone();
+        let data = self.data.clone();
+        let extra: Vec<String> = self.extra.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut guard = inner.blocking_lock();
+            if guard.is_none() {
+                let args: Vec<&str> = extra.iter().map(String::as_str).collect();
+                let spawned = Sidecar::spawn_with(&exe, &data, &args)
+                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+                *guard = Some(spawned);
+            }
+            let sidecar = guard
+                .as_mut()
+                .ok_or_else(|| SessionError::Transport("the sidecar did not start".into()))?;
+            let result = f(sidecar);
+            if result.is_err() {
+                // A transport failure leaves the pipe in an unknown state, so
+                // the next call starts a fresh process instead of reading
+                // someone else's leftovers.
+                if matches!(result, Err(SessionError::Transport(_))) {
+                    *guard = None;
+                }
+            }
+            result
+        })
+        .await
+        .map_err(|e| SessionError::Transport(format!("the {what} task failed: {e}")))?
+    }
+}
+
+impl SessionHost for SidecarHost {
+    fn name(&self) -> &'static str {
+        "sidecar"
+    }
+
+    fn pair_start(&self) -> SessionFuture<'_, Pairing> {
+        Box::pin(async move {
+            self.with("pair_start", |sidecar| {
+                sidecar
+                    .send(&Request::PairStart)
+                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+                let (code, expires_in) = sidecar
+                    .first_qr(QR_TIMEOUT)
+                    .map_err(|e| match e {
+                        crate::SidecarError::Refused { what, why } => {
+                            SessionError::Refused { what, why }
+                        }
+                        other => SessionError::Transport(other.to_string()),
+                    })?;
+                Ok(Pairing::Code { code, expires_in })
+            })
+            .await
+        })
+    }
+
+    fn state(&self) -> SessionFuture<'_, SessionState> {
+        Box::pin(async move {
+            self.with("state", |sidecar| {
+                sidecar
+                    .send(&Request::State)
+                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+                let deadline = std::time::Instant::now() + CALL_TIMEOUT;
+                loop {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return Err(SessionError::Transport(
+                            "the sidecar did not answer with its state".into(),
+                        ));
+                    }
+                    match sidecar
+                        .next_frame(left)
+                        .map_err(|e| SessionError::Transport(e.to_string()))?
+                    {
+                        Frame::State {
+                            connected,
+                            logged_in,
+                            me,
+                        } => {
+                            return Ok(SessionState {
+                                paired: logged_in,
+                                connected,
+                                me,
+                            });
+                        }
+                        Frame::Error { what, why } => {
+                            return Err(SessionError::Refused { what, why });
+                        }
+                        Frame::Bye => {
+                            return Err(SessionError::Transport("the sidecar exited".into()));
+                        }
+                        // Ready and other frames are not the answer; keep going.
+                        _ => continue,
+                    }
+                }
+            })
+            .await
+        })
+    }
+
+    fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>> {
+        Box::pin(async move {
+            self.with("list_chats", |sidecar| {
+                sidecar
+                    .send(&Request::ListChats)
+                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+                let deadline = std::time::Instant::now() + CALL_TIMEOUT;
+                loop {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return Err(SessionError::Transport(
+                            "the sidecar did not answer with a chat list".into(),
+                        ));
+                    }
+                    match sidecar
+                        .next_frame(left)
+                        .map_err(|e| SessionError::Transport(e.to_string()))?
+                    {
+                        Frame::Chats { chats } => {
+                            return Ok(chats
+                                .into_iter()
+                                .map(|c| SessionChat {
+                                    jid: c.jid,
+                                    name: c.name,
+                                    unread: Some(c.unread),
+                                    last_ts: Some(c.last_ts),
+                                })
+                                .collect());
+                        }
+                        Frame::Unsupported { what, why } => {
+                            return Err(SessionError::Refused { what, why });
+                        }
+                        Frame::Error { what, why } => {
+                            return Err(SessionError::Refused { what, why });
+                        }
+                        Frame::Bye => {
+                            return Err(SessionError::Transport("the sidecar exited".into()));
+                        }
+                        _ => continue,
+                    }
+                }
+            })
+            .await
+        })
+    }
+
+    fn logout(&self) -> SessionFuture<'_, ()> {
+        Box::pin(async move {
+            self.with("logout", |sidecar| {
+                sidecar
+                    .send(&Request::Logout)
+                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+                let deadline = std::time::Instant::now() + CALL_TIMEOUT;
+                loop {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return Err(SessionError::Transport(
+                            "the sidecar did not answer the logout".into(),
+                        ));
+                    }
+                    match sidecar
+                        .next_frame(left)
+                        .map_err(|e| SessionError::Transport(e.to_string()))?
+                    {
+                        Frame::State { logged_in, .. } => {
+                            if logged_in {
+                                return Err(SessionError::refused(
+                                    "logout",
+                                    "the sidecar still reports a paired session",
+                                ));
+                            }
+                            return Ok(());
+                        }
+                        Frame::Unsupported { what, why } => {
+                            return Err(SessionError::Refused { what, why });
+                        }
+                        Frame::Error { what, why } => {
+                            return Err(SessionError::Refused { what, why });
+                        }
+                        Frame::Bye => {
+                            return Err(SessionError::Transport("the sidecar exited".into()));
+                        }
+                        _ => continue,
+                    }
+                }
+            })
+            .await
+        })
+    }
+}

@@ -66,9 +66,24 @@ fn main() {
                     );
                 }
             }
+            "state" => {
+                send(
+                    &mut out,
+                    format!(
+                        r#"{{"t":"state","connected":{paired},"logged_in":{paired},"me":"919999999999@s.whatsapp.net"}}"#
+                    ),
+                );
+            }
             "logout" => {
-                paired = false;
-                send(&mut out, r#"{"t":"state","connected":false,"logged_in":false}"#.into());
+                if paired {
+                    paired = false;
+                    send(&mut out, r#"{"t":"state","connected":false,"logged_in":false}"#.into());
+                } else {
+                    send(
+                        &mut out,
+                        r#"{"t":"unsupported","what":"logout","why":"this store is not paired"}"#.into(),
+                    );
+                }
             }
             "shutdown" => {
                 send(&mut out, r#"{"t":"bye"}"#.into());

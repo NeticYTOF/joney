@@ -1,0 +1,148 @@
+//! The GOWA bridge as a session host.
+//!
+//! The bridge is what joney used before the sidecar existed, and it still does
+//! the session's work today. This adapter is the honest one: where the bridge
+//! has no answer, the field is `None` and the UI can say so, rather than a zero
+//! that looks like data.
+//!
+//! The bridge's own gaps that show up here:
+//!
+//! - `GET /chats` has no unread count, so `unread` is always `None`.
+//! - Its `last_message_time` is a string; it is parsed, and a string that does
+//!   not parse becomes `None` rather than a made-up timestamp.
+//! - Pairing hands back a PNG at a static URL, not a code string, so the offer
+//!   is `Pairing::Png`.
+
+use joney_session::{
+    Pairing, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+};
+
+use crate::models::WireChat;
+use crate::{Client, models};
+
+pub struct BridgeHost {
+    client: Client,
+    device_id: String,
+}
+
+impl BridgeHost {
+    pub fn new(client: Client, device_id: impl Into<String>) -> BridgeHost {
+        BridgeHost {
+            client,
+            device_id: device_id.into(),
+        }
+    }
+}
+
+/// The bridge's chat row, mapped without inventing anything.
+pub fn chat_from_wire(chat: &WireChat) -> SessionChat {
+    SessionChat {
+        jid: chat.jid.clone(),
+        name: chat.name.clone(),
+        // `GET /chats` returns no unread count at all.
+        unread: None,
+        last_ts: chrono::DateTime::parse_from_rfc3339(&chat.last_message_time)
+            .ok()
+            .map(|d| d.timestamp_millis()),
+    }
+}
+
+impl SessionHost for BridgeHost {
+    fn name(&self) -> &'static str {
+        "bridge"
+    }
+
+    fn pair_start(&self) -> SessionFuture<'_, Pairing> {
+        let client = self.client.clone();
+        let device_id = self.device_id.clone();
+        Box::pin(async move {
+            let qr = client
+                .login_qr(&device_id)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))?;
+            let png = client
+                .fetch_bytes(&qr.qr_link)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))?;
+            Ok(Pairing::Png {
+                png,
+                expires_in: qr.qr_duration.max(1),
+                source: qr.qr_link,
+            })
+        })
+    }
+
+    fn state(&self) -> SessionFuture<'_, SessionState> {
+        let client = self.client.clone();
+        let device_id = self.device_id.clone();
+        Box::pin(async move {
+            let status: models::DeviceStatus = client
+                .device_status(&device_id)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))?;
+            Ok(SessionState {
+                paired: status.is_logged_in,
+                connected: status.is_connected,
+                me: status.jid,
+            })
+        })
+    }
+
+    fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>> {
+        let client = self.client.clone();
+        Box::pin(async move {
+            let page = client
+                .chats(None, None, None, 200, 0, false)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))?;
+            Ok(page.data.iter().map(chat_from_wire).collect())
+        })
+    }
+
+    fn logout(&self) -> SessionFuture<'_, ()> {
+        let client = self.client.clone();
+        let device_id = self.device_id.clone();
+        Box::pin(async move {
+            client
+                .device_logout(&device_id)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wire(last: &str) -> WireChat {
+        WireChat {
+            jid: "919999999999@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            last_message_time: last.into(),
+            ephemeral_expiration: 0,
+            created_at: String::new(),
+            updated_at: String::new(),
+            archived: false,
+            labels: vec![],
+        }
+    }
+
+    #[test]
+    fn a_chat_maps_without_inventing_an_unread_count() {
+        let chat = chat_from_wire(&wire("2026-12-24T09:00:00Z"));
+        assert_eq!(chat.jid, "919999999999@s.whatsapp.net");
+        assert_eq!(chat.name, "Aarav");
+        // The bridge has no unread count, so it is absent rather than zero.
+        assert_eq!(chat.unread, None);
+        assert_eq!(chat.last_ts, Some(1_798_102_800_000));
+    }
+
+    #[test]
+    fn a_timestamp_that_does_not_parse_is_absent_not_zero() {
+        let chat = chat_from_wire(&wire(""));
+        assert_eq!(chat.last_ts, None);
+        let chat = chat_from_wire(&wire("yesterday"));
+        assert_eq!(chat.last_ts, None);
+    }
+}

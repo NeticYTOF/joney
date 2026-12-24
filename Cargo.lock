@@ -1187,6 +1187,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "joney-protocol",
+ "joney-session",
  "reqwest",
  "serde",
  "serde_json",
@@ -1225,14 +1226,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "joney-session"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
 name = "joney-sidecar"
 version = "0.1.0"
 dependencies = [
  "joney-protocol",
+ "joney-session",
  "qrcode",
  "serde",
  "serde_json",
  "thiserror 2.0.24",
+ "tokio",
 ]
 
 [[package]]

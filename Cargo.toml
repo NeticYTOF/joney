@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/joney-protocol",
     "crates/joney-bridge",
+    "crates/joney-session",
     "crates/joney-sidecar",
     "crates/joney-daemon",
     "crates/joney-tui",
@@ -19,6 +20,8 @@ authors = ["Aarav Singh"]
 [workspace.dependencies]
 joney-protocol = { path = "crates/joney-protocol" }
 joney-bridge = { path = "crates/joney-bridge" }
+joney-session = { path = "crates/joney-session" }
+joney-sidecar = { path = "crates/joney-sidecar" }
 joney-daemon = { path = "crates/joney-daemon" }
 joney-tui = { path = "crates/joney-tui" }
 

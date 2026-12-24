@@ -1,0 +1,187 @@
+//! The seam between joney's backend and whatever holds the WhatsApp session.
+//!
+//! Two things can hold a session: the GOWA bridge, which joney started with,
+//! and the sidecar over whatsmeow, which it is moving to. The backend must not
+//! care which. This crate is the only place that decides what "holding a
+//! session" means, and it holds no implementation: the bridge implements it in
+//! `joney-bridge`, the sidecar implements it in `joney-sidecar`.
+//!
+//! The rule the trait exists to enforce: a host that cannot do something says
+//! so. There is no default method that returns a plausible empty value, and no
+//! method returns `Ok(())` for work it did not do.
+
+use std::future::Future;
+use std::pin::Pin;
+
+/// A host's answer, boxed so the trait stays object-safe. The daemon holds one
+/// `Arc<dyn SessionHost>` and does not know which implementation it has.
+pub type SessionFuture<'a, T> =
+    Pin<Box<dyn Future<Output = Result<T, SessionError>> + Send + 'a>>;
+
+/// A pairing offer. The two hosts produce different shapes, so both are here
+/// rather than one being faked into the other.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pairing {
+    /// The raw string a phone scans, from the sidecar. Whoever draws it decides
+    /// how: the TUI already has a QR encoder.
+    Code { code: String, expires_in: u32 },
+    /// A PNG the bridge rendered and served. Kept because that is genuinely
+    /// what GOWA hands back, and re-encoding it would be pointless work.
+    Png {
+        png: Vec<u8>,
+        expires_in: u32,
+        source: String,
+    },
+}
+
+/// Whether there is a session, and whether it is up.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionState {
+    /// A device is paired. False means someone has to scan a code.
+    pub paired: bool,
+    /// The session is connected right now.
+    pub connected: bool,
+    /// The account the session belongs to, when it is known.
+    pub me: String,
+}
+
+/// One conversation, as the session sees it.
+///
+/// Deliberately thin. `unread` and `last_ts` are options because the bridge
+/// cannot report them: `GET /chats` has no unread count and its timestamp is a
+/// string this crate refuses to invent a number from. `None` means "this host
+/// does not know", which the UI can say, and `Some(0)` means "none unread",
+/// which the UI can also say. They are not the same thing.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionChat {
+    pub jid: String,
+    pub name: String,
+    pub unread: Option<u32>,
+    pub last_ts: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum SessionError {
+    /// The host is real and this capability is not in it yet, with the reason.
+    #[error("{0}")]
+    Unsupported(String),
+    /// The host understood the request and would not do it, with its reason.
+    #[error("{what}: {why}")]
+    Refused { what: String, why: String },
+    /// The host could not be reached or died.
+    #[error("{0}")]
+    Transport(String),
+}
+
+impl SessionError {
+    pub fn unsupported(what: &str, why: &str) -> SessionError {
+        SessionError::Unsupported(format!("{what} is not built in this session host: {why}"))
+    }
+
+    pub fn refused(what: &str, why: impl Into<String>) -> SessionError {
+        SessionError::Refused {
+            what: what.to_string(),
+            why: why.into(),
+        }
+    }
+}
+
+/// What the backend needs from a session host.
+///
+/// This is the session-level half of the surface, not the message half: who is
+/// paired, what conversations exist, how to pair and unlink. Sending, history
+/// and media still go through the bridge client directly and will move behind
+/// this trait as the sidecar grows them.
+pub trait SessionHost: Send + Sync {
+    /// Which host this is, for diagnostics: "bridge" or "sidecar".
+    fn name(&self) -> &'static str;
+
+    /// Start pairing and return the first offer.
+    fn pair_start(&self) -> SessionFuture<'_, Pairing>;
+
+    /// Whether there is a session, and whether it is up.
+    fn state(&self) -> SessionFuture<'_, SessionState>;
+
+    /// The conversations the session knows about. An empty list is only ever
+    /// returned when the list is genuinely empty.
+    fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>>;
+
+    /// Unlink the device.
+    fn logout(&self) -> SessionFuture<'_, ()>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The daemon holds `Arc<dyn SessionHost>`, so object safety is the trait's
+    /// first requirement. This is the test that keeps it that way.
+    struct Fixed {
+        chats: Vec<SessionChat>,
+    }
+
+    impl SessionHost for Fixed {
+        fn name(&self) -> &'static str {
+            "fixed"
+        }
+
+        fn pair_start(&self) -> SessionFuture<'_, Pairing> {
+            Box::pin(async {
+                Err(SessionError::unsupported("pairing", "this host is a fixture"))
+            })
+        }
+
+        fn state(&self) -> SessionFuture<'_, SessionState> {
+            Box::pin(async {
+                Ok(SessionState {
+                    paired: true,
+                    connected: true,
+                    me: "9199@s.whatsapp.net".into(),
+                })
+            })
+        }
+
+        fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>> {
+            Box::pin(async { Ok(self.chats.clone()) })
+        }
+
+        fn logout(&self) -> SessionFuture<'_, ()> {
+            Box::pin(async { Err(SessionError::refused("logout", "the fixture stays put")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_trait_is_object_safe_and_answers_through_a_box() {
+        let host: std::sync::Arc<dyn SessionHost> = std::sync::Arc::new(Fixed {
+            chats: vec![SessionChat {
+                jid: "1@s.whatsapp.net".into(),
+                name: "A".into(),
+                unread: Some(2),
+                last_ts: Some(9),
+            }],
+        });
+        assert_eq!(host.name(), "fixed");
+        let state = host.state().await.expect("state");
+        assert!(state.paired && state.connected);
+        let chats = host.list_chats().await.expect("chats");
+        assert_eq!(chats.len(), 1);
+        assert_eq!(chats[0].unread, Some(2));
+        let err = host.pair_start().await.expect_err("a fixture cannot pair");
+        assert!(err.to_string().contains("not built"), "{err}");
+    }
+
+    #[test]
+    fn a_refusal_names_what_was_refused_and_why() {
+        let err = SessionError::refused("logout", "this store is not paired");
+        assert_eq!(err.to_string(), "logout: this store is not paired");
+    }
+
+    #[test]
+    fn unsupported_says_what_and_why_in_one_sentence() {
+        let err = SessionError::unsupported("channels", "the sidecar has no newsletter path yet");
+        assert_eq!(
+            err.to_string(),
+            "channels is not built in this session host: the sidecar has no newsletter path yet"
+        );
+    }
+}
