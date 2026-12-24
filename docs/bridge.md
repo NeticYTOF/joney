@@ -1,0 +1,100 @@
+# The bridge: what it actually gives us
+
+Everything here was read from `aldinokemal/go-whatsapp-web-multidevice` at
+**v10.9.0**: `docs/openapi.yaml` and `docs/webhook-payload.md` in that repo. Not
+from memory, and not from the dashboard's behaviour.
+
+joney talks to it over REST plus one websocket. It never speaks WhatsApp's own
+protocol, and it never guesses a field that is not in the spec.
+
+## Auth and addressing
+
+- **Basic auth** on every request when the bridge was started with
+  `APP_BASIC_AUTH`. joney sends it on REST and on the websocket handshake.
+- **`X-Device-Id`** on everything device-scoped. The bridge holds several device
+  slots (one per paired account); the header says which one a call is about.
+- **`/statics/*`** (QR images, downloaded media) needs the same basic auth when
+  `GET /app/info` reports `statics_require_auth`.
+- `409 DEVICE_NOT_READY` means the slot needs a pairing or a reconnect. joney
+  reports that as `not_paired`, not as a generic failure.
+- `429` with `SEND_PACING_LIMITED` or `WA_REACHOUT_TIMELOCK` is WhatsApp's own
+  pacing; the body carries `retry_after` in seconds.
+
+## Endpoints joney uses
+
+| what | endpoint |
+|---|---|
+| is it up, what can it do | `GET /app/info`, `GET /health` |
+| accounts | `GET /devices`, `GET /devices/{id}/status`, `POST /devices`, `DELETE /devices/{id}` |
+| pairing | `GET /devices/{id}/login` (QR url + `qr_duration`), `POST /devices/{id}/login/code`, `POST /devices/{id}/logout`, `POST /devices/{id}/reconnect` |
+| chat list | `GET /chats` (`limit`, `offset`, `archived`, `label_id`, `search`, `include_labels`) |
+| messages | `GET /chat/{jid}/messages` (`limit`, `offset`, `search`, `start_time`, `end_time`, `media_only`), `POST /chat/{jid}/history` |
+| chat flags | `POST /chat/{jid}/read`, `/pin`, `/mute`, `/archive`, `/disappearing`, `/delete`, `/label` |
+| sending | `POST /send/message`, `/send/image`, `/send/file`, `/send/audio`, `/send/video`, `/send/sticker`, `/send/poll`, `/send/contact`, `/send/link`, `/send/location` |
+| presence | `POST /send/presence`, `POST /send/chat-presence`, `POST /user/presence/subscribe` |
+| message actions | `POST /message/{id}/reaction`, `/update`, `/revoke`, `/delete`, `/star`, `/unstar`, `/read`, `/played`, `/poll-vote`, `/forward` |
+| media | `GET /message/{id}/download?phone=<chat jid>` |
+| contacts | `GET /user/info`, `/user/avatar`, `/user/check`, `/user/my/contacts`, `/user/my/groups`, `/user/business-profile`, `/user/my/privacy`, `POST /user/block`, `/user/unblock`, `POST /user/pushname`, `/user/about` |
+| labels | `GET /labels`, `POST /labels`, `PATCH /labels/{id}`, `DELETE /labels/{id}` |
+| groups | `GET /group/info`, `GET /group/participants`, `POST /group/participants{,/remove,/promote,/demote}`, `/group/invite-link`, `/group/leave`, `/group/name`, `/group/topic`, `/group/photo`, `/group/locked`, `/group/announce`, `/group/member-add-mode`, `/group/join-approval`, `/group/participant-requests*` |
+| channels | `GET /user/my/newsletters`, `/newsletter/info`, `/newsletter/messages`, `/newsletter/directory`, `POST /newsletter/follow`, `/unfollow`, `/mute`, `/unmute` |
+| calls (beta) | `POST /call/start`, `/call/answer`, `/call/hangup`, `/call/reject`, `GET /call/status`, `/call/logs` |
+
+## The websocket
+
+`GET /ws?device_id=<id>&events=*`. Each frame is
+`{"code":"WEBHOOK_EVENT","message":"<event>","result":{…}}` where `result` is the
+same body an HTTP webhook would deliver: `event`, `device_id`, `device_jid`,
+`timestamp`, `payload`.
+
+Event names the bridge emits: `message`, `message.reaction`, `message.revoked`,
+`message.edited`, `message.ack`, `message.deleted`, `chat_presence`, `presence`,
+`group.participants`, `group.info`, `group.joined`, `label.edit`,
+`label.association`, `newsletter.joined`, `newsletter.left`,
+`newsletter.message`, `newsletter.mute`, `call.offer`, `call.accept`,
+`call.reject`, `call.terminate`, `device.paired`, `device.connected`,
+`device.disconnected`, `device.logged_out`, `device.temporary_ban`,
+`device.reachout_timelock`.
+
+Two properties that shape the daemon:
+
+- **Nothing is replayed.** Events missed while the socket is down are gone. On
+  reconnect joney refetches the chat list and lets the UI refetch the open chat.
+- **A socket that falls behind is disconnected by the server.** joney treats
+  that as a reconnect, not an error.
+
+Four payload shapes that are easy to get wrong, taken from the docs:
+
+- `message.ack` carries **`ids`** (an array) plus `receipt_type`
+  (`delivered` / `read` / `played`).
+- `message.edited` names the edited message **`original_message_id`**, not `id`.
+- `message.revoked` names it **`revoked_message_id`**.
+- `chat_presence` says **`composing`** / **`paused`**, not `start` / `stop`.
+
+## What the bridge does not give us
+
+This is the honest table. Each row is a thing WhatsApp Web shows that the bridge
+does not expose, and what joney does instead.
+
+| WhatsApp Web has | bridge reality | joney |
+|---|---|---|
+| last-message preview in the list | `GET /chats` returns jid, name, time, archived, ephemeral, labels — no preview | the daemon asks for one message per chat it is asked about (`load_messages{limit:1}`), caches it forever, and the row shows only the time until it lands |
+| unread count | no count anywhere | membership comes from the built-in Unread label list; the count is the daemon's own (incoming messages newer than the local read watermark) |
+| pinned state | settable, never returned | local: the daemon persists it and re-applies it |
+| muted state | settable, never returned | local, same caveat |
+| ticks on your own messages | not in the REST message row | `message.ack` events only; before one, `sent` |
+| "edited" marker | not on the stored message | the daemon keeps an edit map from `message.edited`; edits from before joney ran are invisible |
+| starred list | settable, never listed | local set: "starred on this device" |
+| group and channel photos | no read endpoint, only a write | initials tile, never a spinner |
+| viewing other people's statuses | not exposed | posting and deleting only; the screen says so in one line |
+| privacy settings | `GET /user/my/privacy` is read-only | read-only screen with the reason shown |
+| WhatsApp's linked-device list | not exposed | the screen lists bridge device slots and says that is what they are |
+| global message search | only `?search=` inside one chat | bounded fan-out over the N most recent chats, cancellable, with the scope shown |
+| communities | `group/info` carries `is_parent`, `linked_parent_jid`, `is_default_sub_group`; no admin routes | read-only view |
+| group calls, video calls | voice 1:1 only, beta | behind a setting, off by default |
+| view-once media | handed over like any other file | honour-system gate in the UI |
+| sending a GIF | no GIF endpoint; `gif_playback` is receive-only | a GIF is sent as an mp4 through `/send/video` and arrives as a looping video, stated in the picker |
+| typing and presence | receive works, but an "available" device stops the phone getting push notifications | presence is a setting, default off, with that consequence written next to it |
+
+Anything not in that table is fully supported and should be built without
+apology.
