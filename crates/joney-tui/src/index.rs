@@ -1,0 +1,358 @@
+//! The line index: message → its first line, and how many lines it takes.
+//!
+//! The thread used to wrap every message in the window on every frame and then
+//! throw away the part above the fold. That is the shape the spec forbids
+//! (ui-spec 9.1): the work is proportional to the chat, not to the screen, and
+//! scrolling has no honest unit to move in.
+//!
+//! Here each message is measured once per width, with ratatui's own wrapper, so
+//! the number agrees with what the paragraph will draw. Heights are cached by
+//! message id, so a page of older messages arriving at the top costs one
+//! measurement per new message and nothing else. The index holds numbers, never
+//! text: the lines themselves are built only for the messages the viewport
+//! actually touches.
+
+use std::collections::HashMap;
+
+use joney_protocol::Message;
+use ratatui::text::Line;
+
+use crate::ui::message_lines;
+
+/// One measured chat window.
+pub struct LineIndex {
+    /// The width the heights were measured at. A different width invalidates
+    /// every measurement, because wrapping is what the number means.
+    width: u16,
+    /// Visual lines per message id at this width.
+    heights: HashMap<String, usize>,
+    /// The ids in order, and the first line each one starts on.
+    ids: Vec<String>,
+    firsts: Vec<usize>,
+    total: usize,
+}
+
+impl Default for LineIndex {
+    fn default() -> Self {
+        LineIndex {
+            width: 0,
+            heights: HashMap::new(),
+            ids: Vec::new(),
+            firsts: Vec::new(),
+            total: 0,
+        }
+    }
+}
+
+impl LineIndex {
+    /// Bring the index up to date with the window. Cheap when nothing changed,
+    /// which is the common case: most frames draw the same messages again.
+    pub fn sync(&mut self, messages: &[Message], width: u16, chat_name: &str) {
+        if width != self.width {
+            self.width = width;
+            self.heights.clear();
+            self.ids.clear();
+        }
+        let same = self.ids.len() == messages.len()
+            && self
+                .ids
+                .iter()
+                .zip(messages)
+                .all(|(id, message)| id == &message.id);
+        if same {
+            return;
+        }
+
+        self.ids.clear();
+        self.firsts.clear();
+        self.total = 0;
+        for message in messages {
+            let height = match self.heights.get(&message.id) {
+                Some(height) => *height,
+                None => {
+                    let height = measure(message, width, chat_name);
+                    self.heights.insert(message.id.clone(), height);
+                    height
+                }
+            };
+            self.firsts.push(self.total);
+            self.total += height;
+            self.ids.push(message.id.clone());
+        }
+        // Keep the cache from growing without bound as pages come and go.
+        if self.heights.len() > messages.len() * 2 + 64 {
+            let live: std::collections::HashSet<&String> = self.ids.iter().collect();
+            self.heights.retain(|id, _| live.contains(id));
+        }
+    }
+
+    /// Forget everything. Called when the open chat changes.
+    pub fn clear(&mut self) {
+        self.heights.clear();
+        self.ids.clear();
+        self.firsts.clear();
+        self.total = 0;
+    }
+
+    /// The whole window's height in lines.
+    pub fn total(&self) -> usize {
+        self.total
+    }
+
+    /// How many lines a message takes, if it has been measured.
+    pub fn height_of(&self, id: &str) -> Option<usize> {
+        self.heights.get(id).copied()
+    }
+
+    /// The lines to draw: only the messages that overlap the viewport.
+    ///
+    /// `from_bottom` is how far the view is scrolled up from the newest line, so
+    /// 0 is the bottom. `height` is the viewport in lines.
+    pub fn visible(
+        &self,
+        messages: &[Message],
+        width: u16,
+        height: usize,
+        from_bottom: usize,
+        chat_name: &str,
+    ) -> Vec<Line<'static>> {
+        if height == 0 || self.firsts.is_empty() {
+            return Vec::new();
+        }
+        let start = self.total.saturating_sub(height.saturating_add(from_bottom));
+        let end = start.saturating_add(height).min(self.total);
+        if start >= end {
+            return Vec::new();
+        }
+        // The message that contains `start` is the last one whose first line is
+        // at or above it. Starting at the next one would lose the tail of a
+        // message that straddles the top of the viewport.
+        let first = self
+            .firsts
+            .partition_point(|&line| line <= start)
+            .saturating_sub(1);
+        let mut out: Vec<Line<'static>> = Vec::with_capacity(end - start);
+        for index in first..messages.len() {
+            let top = self.firsts[index];
+            if top >= end {
+                break;
+            }
+            // Wrapped here, exactly as `measure` wrapped it, so one entry in
+            // this vector is one row on screen.
+            let lines = wrap_lines(
+                message_lines(&messages[index], width, chat_name.to_string()),
+                width,
+            );
+            for (offset, line) in lines.into_iter().enumerate() {
+                let at = top + offset;
+                if at >= start && at < end {
+                    out.push(line);
+                }
+            }
+        }
+        out.truncate(end - start);
+        out
+    }
+}
+
+/// How many visual lines one message takes at this width.
+///
+/// This is the count of [`wrap_lines`], not a guess: the frame draws the same
+/// wrapped lines, so the number the index holds is the number of rows the
+/// paragraph takes. Measuring and drawing must not be two opinions about the
+/// same message.
+fn measure(message: &Message, width: u16, chat_name: &str) -> usize {
+    if width == 0 {
+        return 0;
+    }
+    let lines = message_lines(message, width, chat_name.to_string());
+    wrap_lines(lines, width).len().max(1)
+}
+
+/// Wrap each logical line to `width` cells, so one returned line is exactly one
+/// row on screen.
+///
+/// Word wrapping where there is a space to break at, and a hard break when a
+/// single word is wider than the column. Styles travel with the characters,
+/// because a split span is still the same span.
+pub(crate) fn wrap_lines(lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
+    use unicode_width::UnicodeWidthChar;
+
+    let width = width as usize;
+    if width == 0 {
+        return lines;
+    }
+    let mut out: Vec<Line<'static>> = Vec::new();
+    for line in lines {
+        let mut chars: Vec<(char, ratatui::style::Style)> = Vec::new();
+        for span in &line.spans {
+            for ch in span.content.chars() {
+                chars.push((ch, span.style));
+            }
+        }
+        if chars.is_empty() {
+            out.push(Line::from(Vec::<ratatui::text::Span>::new()));
+            continue;
+        }
+        let mut row: Vec<(char, ratatui::style::Style)> = Vec::new();
+        let mut used = 0usize;
+        let mut last_space: Option<usize> = None;
+        for (ch, style) in chars {
+            let w = ch.width().unwrap_or(0);
+            if used + w > width && !row.is_empty() {
+                let split = last_space.unwrap_or(row.len());
+                let tail: Vec<(char, ratatui::style::Style)> = row.split_off(split);
+                let tail = if tail.first().map(|(c, _)| *c == ' ').unwrap_or(false) {
+                    tail.into_iter().skip(1).collect()
+                } else {
+                    tail
+                };
+                out.push(row_to_line(row));
+                row = tail;
+                used = row.iter().map(|(c, _)| c.width().unwrap_or(0)).sum();
+                last_space = row.iter().rposition(|(c, _)| *c == ' ');
+            }
+            if ch == ' ' {
+                last_space = Some(row.len());
+            }
+            used += w;
+            row.push((ch, style));
+        }
+        out.push(row_to_line(row));
+    }
+    out
+}
+
+fn row_to_line(row: Vec<(char, ratatui::style::Style)>) -> Line<'static> {
+    let mut spans: Vec<ratatui::text::Span<'static>> = Vec::new();
+    for (ch, style) in row {
+        match spans.last_mut() {
+            Some(last) if last.style == style => last.content.to_mut().push(ch),
+            _ => spans.push(ratatui::text::Span::styled(ch.to_string(), style)),
+        }
+    }
+    Line::from(spans)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use joney_protocol::{Message, MessageKind};
+
+    fn message(id: &str, text: &str) -> Message {
+        let mut m = Message::new(id.to_string(), "c@s.whatsapp.net".to_string(), 1_700_000_000_000);
+        m.sender_name = "Aarav".into();
+        m.kind = MessageKind::Text;
+        m.text = Some(text.to_string());
+        m
+    }
+
+    fn line_text(line: &Line<'_>) -> String {
+        line.spans
+            .iter()
+            .map(|span| span.content.to_string())
+            .collect::<String>()
+    }
+
+    #[test]
+    fn the_total_is_the_sum_of_what_each_message_takes() {
+        let messages = vec![
+            message("a", "hello"),
+            message(
+                "b",
+                "a much longer message that has to wrap when the column is narrow, because a line of sixty characters cannot fit in thirty",
+            ),
+        ];
+        let mut index = LineIndex::default();
+        index.sync(&messages, 30, "Aarav");
+        let sum: usize = messages
+            .iter()
+            .map(|m| index.height_of(&m.id).expect("measured"))
+            .sum();
+        assert_eq!(index.total(), sum);
+        assert!(
+            index.height_of("b").expect("measured") > index.height_of("a").expect("measured"),
+            "the long message wraps and the short one does not"
+        );
+    }
+
+    #[test]
+    fn a_second_sync_of_the_same_window_measures_nothing_again() {
+        let messages = vec![message("a", "hello"), message("b", "hi")];
+        let mut index = LineIndex::default();
+        index.sync(&messages, 40, "Aarav");
+        let total = index.total();
+        index.sync(&messages, 40, "Aarav");
+        assert_eq!(index.total(), total);
+    }
+
+    #[test]
+    fn a_new_page_at_the_top_keeps_the_heights_it_already_had() {
+        let mut messages = vec![message("b", "hi"), message("c", "there")];
+        let mut index = LineIndex::default();
+        index.sync(&messages, 40, "Aarav");
+        let before = index.total();
+        messages.insert(0, message("a", "hello"));
+        index.sync(&messages, 40, "Aarav");
+        assert!(index.total() > before);
+        assert!(index.height_of("c").is_some_and(|height| height > 0));
+    }
+
+    #[test]
+    fn a_new_width_measures_again() {
+        let long = message(
+            "a",
+            "this is a message long enough to wrap at a narrow width but not at a wide one, or so the test hopes",
+        );
+        let messages = vec![long];
+        let mut index = LineIndex::default();
+        index.sync(&messages, 20, "Aarav");
+        let narrow = index.total();
+        index.sync(&messages, 120, "Aarav");
+        let wide = index.total();
+        assert!(
+            narrow > wide,
+            "narrow {narrow} should wrap more than wide {wide}"
+        );
+    }
+
+    #[test]
+    fn the_viewport_gets_exactly_its_own_height_of_lines() {
+        let messages: Vec<Message> = (0..20)
+            .map(|i| message(&format!("m{i}"), &format!("message number {i}")))
+            .collect();
+        let mut index = LineIndex::default();
+        index.sync(&messages, 60, "Aarav");
+        let visible = index.visible(&messages, 60, 5, 0, "Aarav");
+        assert_eq!(visible.len(), 5);
+    }
+
+    #[test]
+    fn scrolling_up_moves_by_lines_not_messages() {
+        let messages: Vec<Message> = (0..10)
+            .map(|i| message(&format!("m{i}"), &format!("message {i}")))
+            .collect();
+        let mut index = LineIndex::default();
+        index.sync(&messages, 60, "Aarav");
+        let bottom = index.visible(&messages, 60, 3, 0, "Aarav");
+        let up = index.visible(&messages, 60, 3, 2, "Aarav");
+        assert_eq!(bottom.len(), 3);
+        assert_eq!(up.len(), 3);
+        let bottom_text: Vec<String> = bottom.iter().map(line_text).collect();
+        let up_text: Vec<String> = up.iter().map(line_text).collect();
+        let bottom_all = bottom_text.join("\n");
+        let up_all = up_text.join("\n");
+        assert!(
+            bottom_all.contains("message 9"),
+            "the bottom viewport ends on the newest message: {bottom_all:?}"
+        );
+        assert!(
+            up_all.contains("message 8"),
+            "two lines up reaches the message before it: {up_all:?}"
+        );
+        assert!(
+            !up_all.contains("message 9"),
+            "and no longer shows the newest one: {up_all:?}"
+        );
+    }
+}

@@ -259,13 +259,16 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         },
     );
 
-    // Messages, newest at the bottom: draw only what fits.
-    let mut lines: Vec<Line> = Vec::new();
-    for message in &open.messages {
-        lines.extend(message_lines(message, area.width, open.name.clone()));
-    }
-    let skip = lines.len().saturating_sub(body.height as usize);
-    let visible: Vec<Line> = lines.into_iter().skip(skip).collect();
+    // Only the messages the viewport touches are laid out. The index says which
+    // ones those are, and holds numbers rather than lines, so a chat that is
+    // mostly above the fold costs nothing to scroll past (ui-spec 9.1).
+    let mut index = app.index.borrow_mut();
+    index.sync(&open.messages, body.width, &open.name);
+    let height = body.height as usize;
+    let max_scroll = index.total().saturating_sub(height);
+    let from_bottom = app.scroll.min(max_scroll);
+    let visible = index.visible(&open.messages, body.width, height, from_bottom, &open.name);
+    drop(index);
     frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), body);
 
     // Composer
@@ -297,7 +300,10 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     );
 }
 
-fn message_lines(message: &Message, width: u16, chat_name: String) -> Vec<Line<'static>> {
+/// The lines one message takes. `pub(crate)` because the line index measures
+/// with this exact function, and a measurement that used a different wrapper
+/// would disagree with the frame it is measured for.
+pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) -> Vec<Line<'static>> {
     let _ = chat_name;
     let mut out = Vec::new();
     let body_style = if message.from_me {

@@ -62,6 +62,12 @@ pub struct App {
     pub too_small: Option<(u16, u16)>,
     /// A pairing offer on screen. While this is set, it owns the frame.
     pub pairing: Option<crate::pairing::PairingScreen>,
+    /// How many lines the open thread is scrolled up from the newest one. The
+    /// unit is a line, not a message (ui-spec 9.1).
+    pub scroll: usize,
+    /// The line index for the open thread. `RefCell` because drawing needs to
+    /// update it and drawing gets the state by shared reference.
+    pub index: std::cell::RefCell<crate::index::LineIndex>,
     /// Commands this state wants sent, drained by the event loop after every
     /// reply, push and key. A reply cannot send anything itself, so it queues
     /// here and the loop sends it.
@@ -87,6 +93,8 @@ impl Default for App {
             daemon_version: String::new(),
             too_small: None,
             pairing: None,
+            scroll: 0,
+            index: std::cell::RefCell::new(crate::index::LineIndex::default()),
             outbox: Vec::new(),
         }
     }
@@ -454,6 +462,10 @@ impl App {
                         ..Default::default()
                     });
                     self.focus = Focus::Thread;
+                    // A new conversation starts at the bottom, with nothing
+                    // measured: the index belongs to the chat that was open.
+                    self.scroll = 0;
+                    self.index.borrow_mut().clear();
                     self.status = "loading messages…".into();
                     return Outcome::Send(Command::LoadMessages {
                         chat_jid: jid.clone(),
@@ -509,21 +521,27 @@ impl App {
         }
     }
 
+    /// Down in a thread scrolls one line towards the newest one.
     pub fn on_down(&mut self) -> Outcome {
         match self.focus {
             Focus::List => {
                 if self.selected + 1 < self.chats.len() {
                     self.selected += 1;
                 }
-                Outcome::None
             }
-            _ => Outcome::None,
+            Focus::Thread => self.scroll = self.scroll.saturating_sub(1),
+            Focus::Composer => {}
         }
+        Outcome::None
     }
 
+    /// Up in a thread scrolls one line into the past, and the draw clamps it to
+    /// how much history is actually loaded.
     pub fn on_up(&mut self) -> Outcome {
-        if self.focus == Focus::List {
-            self.selected = self.selected.saturating_sub(1);
+        match self.focus {
+            Focus::List => self.selected = self.selected.saturating_sub(1),
+            Focus::Thread => self.scroll = self.scroll.saturating_add(1),
+            Focus::Composer => {}
         }
         Outcome::None
     }

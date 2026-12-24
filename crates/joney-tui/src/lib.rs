@@ -222,5 +222,6 @@ pub fn subscribe() -> Command {
 /// Re-export so the binary can name the event type without another import.
 pub use joney_protocol::Event as DaemonEvent;
 
+pub mod index;
 pub mod pairing;
 pub mod qr;
