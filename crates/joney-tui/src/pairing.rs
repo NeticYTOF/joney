@@ -291,4 +291,29 @@ mod tests {
         assert!(text.contains("ABCD-1234"));
         assert!(text.contains("+919999999999"));
     }
+
+    #[test]
+    fn the_screen_renders_a_scannable_grid_inside_its_frame() {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let s = screen();
+        let mut terminal = Terminal::new(TestBackend::new(72, 30)).expect("terminal");
+        terminal.draw(|f| draw(f, &s)).expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut flat = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                flat.push_str(buffer[(x, y)].symbol());
+            }
+            flat.push('\n');
+        }
+        // The frame, the instructions and a block-character code all have to be
+        // on the screen at once, or the person cannot scan it.
+        assert!(flat.contains("Pair this device"));
+        assert!(flat.contains("Linked devices"));
+        assert!(flat.contains('\u{2588}') || flat.contains('\u{2580}') || flat.contains('\u{2584}'));
+        assert!(flat.contains("code refreshes in"));
+        eprintln!("{flat}");
+    }
 }
+
