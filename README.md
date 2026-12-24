@@ -23,6 +23,11 @@ then
 cargo run --release
 ```
 
+if you are building on a machine with less than about 4 GB of memory free, cap
+the parallelism: `cargo build -j 2`. Without it, a dozen rustc processes at once
+get killed mid-compile and the compiler reports nonsense like "cannot find
+Option in this scope", which reads like a broken toolchain and is not one.
+
 the first run writes a config next to your app data (on windows
 `%APPDATA%\joney\config.toml`) with the bridge address in it. `joney doctor`
 checks that the host answers before you sit in front of a blank screen.

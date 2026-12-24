@@ -36,6 +36,19 @@ streamed into the store conversation by conversation oldest-first without
 holding the sync in memory, and the address book as contacts. A stream-loop test
 covers the daemon half against a fake host.
 
+**The line index** (ui-spec 9.1). A message is measured once per width and the
+result is cached by message id; the thread lays out only the messages the
+viewport touches and scrolls in lines rather than messages. A view that is
+scrolled up is anchored to the message at the top, so arriving messages land
+below without moving what is being read. Two tests draw the real frame into a
+buffer and check exactly that.
+
+**The pairing screen** (ui-spec 10.2). A real sidecar QR string is drawn in half
+blocks with the quiet zone a camera needs, the countdown counts, an expired code
+is replaced by the next one, and a terminal too small for the code says so
+instead of drawing half of it. Proven on a real terminal against a real unpaired
+sidecar, not only in a buffer.
+
 **The UI shell.** The frame (rail, list, thread, composer, status bar, banner),
 the palette and glyphs from the spec, the chat list with previews and badges, a
 thread with grouping-by-sender, ticks, reactions, edited and revoked markers, and
@@ -51,9 +64,8 @@ item below.
 1. **Pairing screen** (`ui-spec` 10.2): draw the QR in half blocks at 2 cells per
    module, with the countdown and the `p` for a pairing code. The sidecar already
    hands over the raw string, so this is a drawing job, not a transport job.
-2. **The line index** (9.1): message → first line, message → line count, cached
-   per message while it is near the viewport, scroll position as a line number.
-   This replaces the per-frame wrapping in `ui::draw`.
+2. ~~**The line index** (9.1)~~ done: measured once per width, cached by id,
+   drawn only for the viewport, and anchored so a scrolled view stays put.
 3. **Media tiles**: half-block images decoded at display size, an LRU capped at
    24 MB / 64 entries, and culling when a tile scrolls away.
 4. **Overlays**: the overlay host, confirm dialogs, toasts, and the message
