@@ -8,11 +8,11 @@ was checked.
 
 ## Done
 
-**The workspace.** Five crates, `cargo check` and `cargo test` green on Windows
-with rustc 1.98.1. Unit tests cover the protocol's wire shapes, the store's
-paging and flag rules, the bridge's event parsing (including the four payload
-shapes that are easy to get wrong), the config's defaults, and the UI's sorting,
-window cap and key handling.
+**The workspace.** Six crates plus the sidecar, `cargo test` green on Windows
+with rustc 1.98.1 (80 tests). Unit tests cover the protocol's wire shapes, the
+store's paging and flag rules, the bridge's event parsing (including the four
+payload shapes that are easy to get wrong), the sidecar's frame codec, the
+config's defaults, and the UI's sorting, window cap and key handling.
 
 **The bridge client.** REST and websocket against the real v10.9.0 API surface,
 read from its own `openapi.yaml` and `webhook-payload.md`. Basic auth,
@@ -22,20 +22,35 @@ read from its own `openapi.yaml` and `webhook-payload.md`. Basic auth,
 suppression, the local socket on both platforms, and a reconnect loop that
 refetches the chat list because the bridge does not replay.
 
+**The session seam.** The daemon talks to `Arc<dyn SessionHost>`, chosen by
+`[session] host`. The bridge host and the sidecar host sit behind the same
+trait, so the daemon, the store and the UI do not know which one is underneath.
+`joney doctor` asks the configured host and prints what it answers.
+
+**The sidecar.** A Go binary holding whatsmeow and its own sqlite store
+(pure-Go sqlite, no cgo, because this machine has no gcc). It speaks
+length-prefixed JSON frames over a named pipe. Proven end to end on the pipe: a
+live 277-character QR arriving from the real unpaired sidecar, a text send, a
+media upload, a media download, incoming messages and receipts, history sync
+streamed into the store conversation by conversation oldest-first without
+holding the sync in memory, and the address book as contacts. A stream-loop test
+covers the daemon half against a fake host.
+
 **The UI shell.** The frame (rail, list, thread, composer, status bar, banner),
 the palette and glyphs from the spec, the chat list with previews and badges, a
 thread with grouping-by-sender, ticks, reactions, edited and revoked markers, and
 a composer that sends optimistically.
 
-**Pairing.** QR (fetched as a PNG from the bridge's statics) and pairing code,
-through `account_login_qr` / `account_login_code`. The QR is not drawn in the
-terminal yet — that is the first item below.
+**Pairing.** QR (fetched as a PNG from the bridge's statics, or as a raw string
+from the sidecar) and pairing code, through `account_login_qr` /
+`account_login_code`. The QR is not drawn in the terminal yet — that is the first
+item below.
 
 ## Next, in order
 
-1. **Pairing screen** (`ui-spec` 10.2): decode the QR PNG and draw it in half
-   blocks at 2 cells per module, with the countdown and the `p` for a pairing
-   code. The data is already there; this is a drawing job.
+1. **Pairing screen** (`ui-spec` 10.2): draw the QR in half blocks at 2 cells per
+   module, with the countdown and the `p` for a pairing code. The sidecar already
+   hands over the raw string, so this is a drawing job, not a transport job.
 2. **The line index** (9.1): message → first line, message → line count, cached
    per message while it is near the viewport, scroll position as a line number.
    This replaces the per-frame wrapping in `ui::draw`.
@@ -46,15 +61,20 @@ terminal yet — that is the first item below.
 5. **Unread properly**: the built-in Unread label list as membership, the
    daemon's count as the badge, mark read on open.
 6. **Search**: in-conversation first (10.6), then the bounded global fan-out.
-7. **Attachments out** with the file browser (10.9).
-8. **Group info and management** (10.15): the bridge has every route; the
-   daemon's `group_*` commands are declared and waiting.
+7. **Attachments out** with the file browser (10.9). The sidecar send path and
+   the upload already work; this is the picker and the progress row.
+8. **Group info and management** (10.15): the bridge has every route, and the
+   sidecar can answer participants and subject from whatsmeow; the daemon's
+   `group_*` commands are declared and waiting.
 9. **Channels** (10.17), including the directory and its opaque cursor.
 10. **Polls, labels, starred** (10.13, 10.21, 10.22).
 11. **Settings** (10.20), including the presence switch and its warning.
 12. **Status posting** (10.18), read-only privacy, and the diagnostics screen
     (10.23) fed by `daemon_status`.
-13. **Calls** (10.19), beta and off by default.
+13. **Calls** (10.19). whatsmeow parses incoming call events and can reject a
+    call; real 1:1 audio needs WhatsApp call signalling plus SRTP and DTLS, which
+    is weeks to months of work and carries account risk. Declared `unsupported`
+    with a sentence until someone decides it is worth that.
 
 ## Not doing
 
@@ -68,12 +88,13 @@ terminal yet — that is the first item below.
 
 ## Testing posture
 
-There is no live WhatsApp account behind any of this yet. The store, the protocol
-and the event parser are covered by unit tests; the bridge client is written
-against the published API and has not been run against a live bridge in this
-repo's history. `joney doctor` exists so the first live run starts with a
-reachability answer instead of a guess.
+No WhatsApp account has been paired to this repo, ever. So no real chat list, no
+real send, no real receipt and no real history sync has been exercised. What is
+proven is the machinery around that: the pipe carries real frames from the real
+sidecar, and everything above the frame boundary is covered by tests against a
+fake host and a fake bridge.
 
 The one thing that must never happen in a test is a write to a real account.
 Any live check runs against a bridge instance with a throwaway slot, and a send
-goes to a number that is not anyone's.
+goes to a number that is not anyone's. Pairing needs one scan of a phone; until
+that happens, `joney doctor` is the honest answer about what is reachable.
