@@ -218,6 +218,21 @@ impl Store {
         })
     }
 
+    /// Every contact the address book gave us, for a contact list that works
+    /// without the bridge.
+    pub fn contacts(&self) -> Result<Vec<(String, String)>> {
+        self.with(|c| {
+            let mut st =
+                c.prepare("SELECT jid, name FROM contacts WHERE account = ?1 ORDER BY name")?;
+            let mut rows = st.query(params![self.account()])?;
+            let mut out = Vec::new();
+            while let Some(row) = rows.next()? {
+                out.push((row.get(0)?, row.get(1)?));
+            }
+            Ok(out)
+        })
+    }
+
     /// What the address book calls someone, if it knows them.
     pub fn contact_name(&self, jid: &str) -> Result<Option<String>> {
         self.with(|c| {

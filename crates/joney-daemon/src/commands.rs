@@ -653,6 +653,20 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         // -- contacts and groups ----------------------------------------
         Command::ContactList => {
+            // A sidecar session never calls the bridge, so its contact list comes
+            // from the address book the sync brought in.
+            if daemon.session.name() == "sidecar" {
+                let known = daemon.store.contacts().unwrap_or_default();
+                let contacts: Vec<Contact> = known
+                    .into_iter()
+                    .map(|(jid, name)| Contact {
+                        phone: joney_bridge::phone_of(&jid).to_string(),
+                        jid,
+                        name,
+                    })
+                    .collect();
+                return Reply::ok(id, contacts);
+            }
             let client = daemon.bridge_client();
             match client.contacts().await {
                 Ok(list) => {

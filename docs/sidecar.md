@@ -43,6 +43,9 @@ Sidecar to backend:
 {"t":"receipt","chat":"...","from":"...","ids":["3EB1..."],"kind":"read","ts":1700000000456}
 {"t":"conversation","chat":"...","name":"A group","unread":2,"ts":1700000000000}
 {"t":"history_message","chat":"...","id":"3EB2...","from":"...","from_me":false,"text":"old","ts":1699999999000}
+{"t":"contact","jid":"...","name":"Aarav Singh"}
+{"t":"media","chat":"...","id":"3EB3...","kind":"image","mime":"image/jpeg","caption":"look","size":1234,"ts":1700000000222}
+{"t":"media_file","chat":"...","id":"3EB3...","path":"...\\joney-3EB3","size":1234}
 {"t":"unsupported","what":"list_chats","why":"this store is not paired"}
 {"t":"error","what":"connect","why":"..."}
 {"t":"bye"}
