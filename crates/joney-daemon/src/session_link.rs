@@ -488,6 +488,63 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn media_is_described_when_it_arrives_and_ready_when_it_is_fetched() {
+        let dir = scratch("media");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::new(vec![
+            SessionEvent::Message(history_message(jid, "m1", "", 100)),
+            SessionEvent::Media(SessionMedia {
+                chat: jid.into(),
+                id: "m1".into(),
+                kind: "image".into(),
+                mime: "image/jpeg".into(),
+                caption: "look".into(),
+                size: 1234,
+                ts: 100,
+            }),
+            SessionEvent::MediaFile(SessionMediaFile {
+                chat: jid.into(),
+                id: "m1".into(),
+                path: "fetched.jpg".into(),
+                size: 1234,
+            }),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut ready = None;
+        while ready.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::MediaReady { media, .. } = event {
+                ready = Some(media);
+            }
+        }
+        let media = ready.expect("a media-ready event");
+        assert_eq!(media.state, MediaState::Ready);
+        assert_eq!(media.local_path.as_deref(), Some("fetched.jpg"));
+        assert_eq!(media.kind, MediaKind::Image);
+        assert_eq!(media.mime, "image/jpeg");
+
+        let stored = daemon
+            .store
+            .message("m1")
+            .expect("store read")
+            .expect("the message was not stored");
+        let stored_media = stored.media.expect("the row has no media");
+        assert_eq!(stored_media.state, MediaState::Ready);
+        assert_eq!(stored_media.local_path.as_deref(), Some("fetched.jpg"));
+        task.abort();
+    }
+
+    #[tokio::test]
     async fn a_history_sync_lands_as_a_conversation_and_its_messages_in_order() {
         let dir = scratch("history");
         let mut config = crate::config::Config::default();
