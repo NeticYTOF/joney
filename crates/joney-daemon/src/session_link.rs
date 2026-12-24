@@ -123,3 +123,117 @@ mod tests {
         assert!(message.from_me);
     }
 }
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use joney_session::{
+        Pairing, SentText, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+    };
+    use std::sync::Mutex;
+
+    /// A host that says what it was given, once, and then goes quiet.
+    struct Scripted {
+        events: Mutex<Vec<SessionEvent>>,
+    }
+
+    impl Scripted {
+        fn new(events: Vec<SessionEvent>) -> Arc<Scripted> {
+            Arc::new(Scripted {
+                events: Mutex::new(events),
+            })
+        }
+    }
+
+    impl SessionHost for Scripted {
+        fn name(&self) -> &'static str {
+            "scripted"
+        }
+        fn pair_start(&self) -> SessionFuture<'_, Pairing> {
+            Box::pin(async { Err(SessionError::unsupported("pairing", "the script says no")) })
+        }
+        fn state(&self) -> SessionFuture<'_, SessionState> {
+            Box::pin(async { Ok(SessionState::default()) })
+        }
+        fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>> {
+            Box::pin(async { Ok(Vec::new()) })
+        }
+        fn logout(&self) -> SessionFuture<'_, ()> {
+            Box::pin(async { Ok(()) })
+        }
+        fn send_text(&self, _: &str, _: &str, _: &str) -> SessionFuture<'_, SentText> {
+            Box::pin(async { Err(SessionError::unsupported("sending", "the script says no")) })
+        }
+        fn next_event(&self, _timeout: Duration) -> SessionFuture<'_, Option<SessionEvent>> {
+            Box::pin(async move {
+                // The guard must not live across an await: take the next event
+                // out, drop the lock, then decide whether to wait.
+                let next = {
+                    let mut events = self.events.lock().expect("script lock");
+                    if events.is_empty() {
+                        None
+                    } else {
+                        Some(events.remove(0))
+                    }
+                };
+                if next.is_none() {
+                    // Quiet, not failed: the loop keeps waiting.
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                Ok(next)
+            })
+        }
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "joney-session-link-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir
+    }
+
+    #[tokio::test]
+    async fn a_reported_message_lands_in_the_store_and_is_pushed_to_the_ui() {
+        let dir = scratch("store");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+
+        let host = Scripted::new(vec![SessionEvent::Message(SessionMessage {
+            chat: "919999999999@s.whatsapp.net".into(),
+            id: "3EB1".into(),
+            from: "919999999999@s.whatsapp.net".into(),
+            from_me: false,
+            text: "hello".into(),
+            ts: 1_700_000_000_123,
+            push_name: "Aarav".into(),
+        })]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+
+        let task = tokio::spawn(run(daemon.clone()));
+        let pushed = tokio::time::timeout(Duration::from_secs(10), events.recv())
+            .await
+            .expect("no event was pushed")
+            .expect("event");
+        match pushed {
+            Event::MessageNew { message } => {
+                assert_eq!(message.id, "3EB1");
+                assert_eq!(message.text.as_deref(), Some("hello"));
+            }
+            other => panic!("{other:?}"),
+        }
+
+        let stored = daemon
+            .store
+            .message("3EB1")
+            .expect("store read")
+            .expect("the message was not stored");
+        assert_eq!(stored.text.as_deref(), Some("hello"));
+        assert_eq!(stored.chat_jid, "919999999999@s.whatsapp.net");
+        task.abort();
+    }
+}

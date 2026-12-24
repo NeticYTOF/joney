@@ -53,9 +53,20 @@ pub struct Daemon {
 
 impl Daemon {
     pub fn new(config: Config) -> anyhow::Result<Arc<Daemon>> {
+        let session = Daemon::session_host(&config)?;
+        Daemon::with_session(config, session)
+    }
+
+    /// Build a daemon over a session host you supply.
+    ///
+    /// The product builds its host from the config. This door exists so the
+    /// session stream can be tested without a phone or a bridge.
+    pub fn with_session(
+        config: Config,
+        session: std::sync::Arc<dyn joney_session::SessionHost>,
+    ) -> anyhow::Result<Arc<Daemon>> {
         let store = Store::open(config.db_path())?;
         let client = Client::new(config.bridge_config())?;
-        let session = Daemon::session_host(&config)?;
         let (events, _) = tokio::sync::broadcast::channel(512);
         let accounts = store.accounts().unwrap_or_default();
         Ok(Arc::new(Daemon {
