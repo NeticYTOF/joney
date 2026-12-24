@@ -20,11 +20,22 @@ use tokio::sync::mpsc;
 use crate::app::{App, Focus, Outcome};
 use crate::ipc::{Conn, Incoming};
 
-/// Run the UI until the user quits. The daemon must already be listening.
+/// Run the UI until the user quits, connecting first. The daemon must already
+/// be listening.
 pub async fn run(socket: String) -> anyhow::Result<()> {
     let conn = Conn::connect(&socket).await.map_err(|e| {
         anyhow::anyhow!("could not reach the joney daemon on {socket}: {e}")
     })?;
+    run_with(conn).await
+}
+
+/// Run the UI on a connection that is already open.
+///
+/// The binary probes the daemon and then hands the *same* connection over. A
+/// probe that closed and reopened would race a named-pipe server that keeps one
+/// instance ready, and "all pipe instances are busy" is a confusing way to
+/// greet someone.
+pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
     let mut client = conn.into_client();
 
     for command in App::startup_commands() {
@@ -73,7 +84,27 @@ pub async fn run(socket: String) -> anyhow::Result<()> {
     result
 }
 
+/// Windows consoles default to a legacy code page, which turns every glyph in
+/// the spec's set (●, ▸, ☎, ✓) into a question mark. The output and input code
+/// pages are set to UTF-8 before the first frame is drawn.
+#[cfg(windows)]
+fn use_utf8_console() {
+    unsafe extern "system" {
+        fn SetConsoleOutputCP(code_page: u32) -> i32;
+        fn SetConsoleCP(code_page: u32) -> i32;
+    }
+    // SAFETY: both calls take an integer and have no other precondition.
+    unsafe {
+        SetConsoleOutputCP(65001);
+        SetConsoleCP(65001);
+    }
+}
+
+#[cfg(not(windows))]
+fn use_utf8_console() {}
+
 fn setup_terminal() -> anyhow::Result<ratatui::Terminal<ratatui::backend::CrosstermBackend<std::io::Stdout>>> {
+    use_utf8_console();
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     crossterm::execute!(

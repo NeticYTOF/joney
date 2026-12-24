@@ -79,13 +79,20 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         .constraints([
             Constraint::Length(5),
             Constraint::Length(32),
+            Constraint::Length(1),
             Constraint::Min(34),
         ])
         .split(rows[0]);
 
     draw_rail(frame, app, cols[0]);
     draw_list(frame, app, cols[1]);
-    draw_thread(frame, app, cols[2]);
+    // One blank column of ground between panes, per the spec: a gutter, not a
+    // border.
+    frame.render_widget(
+        Block::default().style(Style::default().bg(palette::GROUND)),
+        cols[2],
+    );
+    draw_thread(frame, app, cols[3]);
     draw_status(frame, app, rows[2]);
 }
 
@@ -125,13 +132,18 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let now = chrono::Utc::now().timestamp_millis();
 
     if app.chats.is_empty() {
-        lines.push(Line::from(""));
+        // Centred in the pane, per the spec's empty-state rule, and with the
+        // one hint that fixes it.
+        let pad = area.height.saturating_sub(2) / 2;
+        for _ in 0..pad {
+            lines.push(Line::from(""));
+        }
         lines.push(Line::from(Span::styled(
-            "  no chats yet",
+            centre("no chats yet", area.width),
             Style::default().fg(palette::DIM),
         )));
         lines.push(Line::from(Span::styled(
-            "  Ctrl-N to start one",
+            centre("Ctrl-N to start one", area.width),
             Style::default().fg(palette::FAINT),
         )));
     }
@@ -400,6 +412,13 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
         Paragraph::new(line).style(Style::default().bg(palette::GROUND)),
         area,
     );
+}
+
+/// Pad a line so it sits in the middle of `width` columns.
+fn centre(text: &str, width: u16) -> String {
+    let used = text.chars().count();
+    let pad = (width as usize).saturating_sub(used) / 2;
+    format!("{}{}", " ".repeat(pad), text)
 }
 
 /// Truncate to `max` display columns, with an ellipsis.

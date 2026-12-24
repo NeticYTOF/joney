@@ -51,8 +51,8 @@ fn main() -> anyhow::Result<()> {
         Cmd::Ui => {
             let socket = daemon_socket();
             runtime.block_on(async move {
-                ensure_daemon(&socket).await?;
-                joney_tui::run(socket).await
+                let conn = ensure_daemon(&socket).await?;
+                joney_tui::run_with(conn).await
             })
         }
     }
@@ -79,20 +79,25 @@ fn daemon_socket() -> String {
 /// A UI that refused to start because the daemon was not running yet would be a
 /// worse experience than a two-second wait, and the daemon is the only thing
 /// that can hold the session.
-async fn ensure_daemon(socket: &str) -> anyhow::Result<()> {
-    if joney_tui::ipc::Conn::connect(socket).await.is_ok() {
-        return Ok(());
+async fn ensure_daemon(socket: &str) -> anyhow::Result<joney_tui::ipc::Conn> {
+    // A few tries, because a named-pipe server that is between instances is
+    // briefly unreachable and that is not a reason to start a second daemon.
+    for _ in 0..5 {
+        if let Ok(conn) = joney_tui::ipc::Conn::connect(socket).await {
+            return Ok(conn);
+        }
+        tokio::time::sleep(Duration::from_millis(80)).await;
     }
     tracing::info!("no daemon on {socket}, starting one");
     let mut child = joney_daemon::spawn_daemon_process()?;
-    for _ in 0..40 {
+    for _ in 0..60 {
         tokio::time::sleep(Duration::from_millis(100)).await;
-        if joney_tui::ipc::Conn::connect(socket).await.is_ok() {
-            return Ok(());
+        if let Ok(conn) = joney_tui::ipc::Conn::connect(socket).await {
+            return Ok(conn);
         }
         if let Ok(Some(status)) = child.try_wait() {
             anyhow::bail!("the daemon exited while starting ({status}); run `joney daemon` to see why");
         }
     }
-    anyhow::bail!("the daemon did not come up on {socket} within 4s")
+    anyhow::bail!("the daemon did not come up on {socket} within 6s")
 }

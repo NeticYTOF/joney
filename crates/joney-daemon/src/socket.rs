@@ -214,13 +214,16 @@ mod platform {
 
     pub async fn serve(daemon: Arc<Daemon>, path: &str) -> std::io::Result<()> {
         tracing::info!(pipe = path, "daemon listening");
+        // A named pipe instance serves exactly one client. The next one is
+        // created *before* the connected one is handed off, so there is no
+        // window in which a second client finds every instance busy.
+        let mut server: NamedPipeServer = ServerOptions::new().create(path)?;
         loop {
-            // A named pipe instance serves exactly one client, so a fresh
-            // instance is created for each connection.
-            let server: NamedPipeServer = ServerOptions::new().create(path)?;
             server.connect().await?;
+            let next: NamedPipeServer = ServerOptions::new().create(path)?;
             let daemon = daemon.clone();
             tokio::spawn(async move { handle_connection(daemon, server).await });
+            server = next;
         }
     }
 
