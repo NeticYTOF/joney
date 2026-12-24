@@ -154,6 +154,29 @@ impl SidecarHost {
         })
         .await
     }
+
+    /// Decode a media file the sidecar wrote into a small RGB grid.
+    ///
+    /// Also not on the trait yet, for the same reason as `send_text`: the draw
+    /// path that needs it is the TUI's, and the trait is the daemon's surface.
+    pub async fn media_tile(
+        &self,
+        path: &str,
+        cols: u16,
+        rows: u16,
+    ) -> Result<(u16, u16, Vec<u8>), SessionError> {
+        let path = path.to_string();
+        self.with("media_tile", move |sidecar| {
+            sidecar
+                .media_tile(&path, cols, rows, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
 }
 
 /// One frame, as an event the backend can act on. Frames that answer a request
@@ -267,6 +290,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Chats { .. }
         | Frame::Sent { .. }
         | Frame::Unsupported { .. }
+        | Frame::Tile { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }

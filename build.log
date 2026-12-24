@@ -1,0 +1,246 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+   Compiling joney v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney)
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 34.27s
+     Running unittests src\main.rs (target\debug\build\joney/b747b87a18b4bc3d\out\joney-b747b87a18b4bc3d.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\joney-bridge/1af20beafa460309\out\joney_bridge-1af20beafa460309.exe)
+
+running 15 tests
+test client::tests::basic_auth_encoding ... ok
+test client::tests::jids_are_path_safe ... ok
+test events::tests::timestamps ... ok
+test host::tests::a_timestamp_that_does_not_parse_is_absent_not_zero ... ok
+test ws::tests::decodes_a_message_frame ... ok
+test events::tests::text_message_parses ... ok
+test events::tests::unknown_events_survive ... ok
+test events::tests::ack_reads_the_plural_ids_array ... ok
+test host::tests::a_chat_maps_without_inventing_an_unread_count ... ok
+test events::tests::edited_uses_original_message_id ... ok
+test tests::send_targets ... ok
+test events::tests::device_events_keep_their_kind ... ok
+test ws::tests::ignores_frames_without_a_body ... ok
+test events::tests::reaction_removal_is_an_empty_emoji ... ok
+test tests::phones ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\joney-daemon/3790abb4df1f94cd\out\joney_daemon-3790abb4df1f94cd.exe)
+
+running 31 tests
+test commands::tests::file_names_cannot_escape_their_directory ... ok
+test link::tests::a_voice_note_is_a_voice_note_not_an_audio_file ... ok
+test session_link::tests::a_media_kind_this_build_cannot_draw_is_not_stored ... ok
+test link::tests::previews_read_like_a_list_row ... ok
+test config::tests::missing_sections_fall_back ... ok
+test config::tests::defaults_are_usable ... ok
+test link::tests::unnamed_chats_get_something_readable ... ok
+test session_link::tests::a_missing_timestamp_is_stamped_now_rather_than_zero ... ok
+test link::tests::a_text_message_becomes_a_row ... ok
+test session_link::tests::a_receipt_kind_maps_to_the_tick_it_means ... ok
+test config::tests::round_trips_through_toml ... ok
+test session_link::tests::a_reported_conversation_keeps_its_kind_name_and_count ... ok
+test session_link::tests::a_reported_message_becomes_a_stored_message_without_invention ... ok
+test session_link::tests::an_empty_body_is_no_text_rather_than_an_empty_string ... ok
+test session_link::tests::our_own_message_keeps_from_me ... ok
+test state::tests::an_unknown_session_host_is_an_error_not_a_silent_bridge ... ok
+test state::tests::the_default_session_host_is_the_bridge ... ok
+test state::tests::dedup_keeps_recent_keys_and_forgets_old_ones ... ok
+test state::tests::a_sidecar_config_builds_a_sidecar_host_without_starting_it ... ok
+test store::tests::unreact_removes_the_row ... ok
+test store::tests::chats_sort_pinned_then_newest ... ok
+test store::tests::upserting_a_chat_keeps_its_local_flags ... ok
+test store::tests::revoke_keeps_the_row_and_drops_the_body ... ok
+test store::tests::read_receipts_never_downgrade ... ok
+test store::tests::edit_keeps_the_old_text ... ok
+test store::tests::deleting_a_message_hides_it_from_the_window ... ok
+test store::tests::message_windows_page_without_loading_everything ... ok
+test session_link::stream_tests::a_contact_name_fills_in_for_a_message_that_carried_none ... ok
+test session_link::stream_tests::media_is_described_when_it_arrives_and_ready_when_it_is_fetched ... ok
+test session_link::stream_tests::a_reported_message_lands_in_the_store_and_is_pushed_to_the_ui ... ok
+test session_link::stream_tests::a_history_sync_lands_as_a_conversation_and_its_messages_in_order ... ok
+
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+
+     Running unittests src\lib.rs (target\debug\build\joney-protocol/4ccb20bd3ae0ef94\out\joney_protocol-4ccb20bd3ae0ef94.exe)
+
+running 7 tests
+test tests::jid_kinds ... ok
+test tests::events_use_the_spec_names ... ok
+test tests::one_line_collapses_and_truncates ... ok
+test tests::phone_only_for_phone_jids ... ok
+test tests::reply_shapes ... ok
+test tests::request_flattens_its_command ... ok
+test tests::send_text_round_trips_with_defaults ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\joney-session/2b5d485f6a10570f\out\joney_session-2b5d485f6a10570f.exe)
+
+running 3 tests
+test tests::a_refusal_names_what_was_refused_and_why ... ok
+test tests::unsupported_says_what_and_why_in_one_sentence ... ok
+test tests::the_trait_is_object_safe_and_answers_through_a_box ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\lib.rs (target\debug\build\joney-sidecar/d129b5c1263af9ad\out\joney_sidecar-d129b5c1263af9ad.exe)
+
+running 7 tests
+test tests::a_pair_frame_is_the_end_of_the_flow_not_another_code ... ok
+test tests::a_refusal_carries_its_reason ... ok
+test tests::a_tile_frame_keeps_its_pixels_in_row_order ... ok
+test tests::requests_serialize_to_the_frames_the_sidecar_reads ... ok
+test tests::a_qr_frame_keeps_its_code_verbatim ... ok
+test tests::an_unknown_frame_is_an_error_not_a_shrug ... ok
+test tests::every_sidecar_frame_parses_into_its_own_variant ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\fake.rs (target\debug\build\joney-sidecar/ab07aaa073813f05\out\joney_sidecar_fake-ab07aaa073813f05.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\probe.rs (target\debug\build\joney-sidecar/08143ebdda675fe3\out\joney_sidecar_probe-08143ebdda675fe3.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\host.rs (target\debug\build\joney-sidecar/2053e503807c22b9\out\host-2053e503807c22b9.exe)
+
+running 6 tests
+test a_paired_host_reports_paired_and_gives_chats_with_a_real_unread_count ... ok
+test a_send_from_an_unpaired_host_is_refused_with_the_reason ... ok
+test logout_on_an_unpaired_host_is_refused_with_its_reason ... ok
+test an_unpaired_host_refuses_the_chat_list_rather_than_returning_nothing ... ok
+test a_send_comes_back_with_the_message_id_and_the_client_id_it_was_asked_for ... ok
+test pairing_comes_back_as_the_code_a_phone_scans ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests\link.rs (target\debug\build\joney-sidecar/583d9a73dc948f92\out\link-583d9a73dc948f92.exe)
+
+running 5 tests
+test pairing_hands_back_the_code_verbatim ... ok
+test a_frame_this_build_does_not_know_is_an_error_with_the_frame_in_it ... ok
+test an_incoming_message_arrives_typed_and_unformatted ... ok
+test an_unpaired_store_refuses_the_chat_list_instead_of_returning_an_empty_one ... ok
+test a_paired_store_gives_its_chats_back_typed_and_ordered ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running unittests src\lib.rs (target\debug\build\joney-tui/fe29eaa30ee0f12c\out\joney_tui-fe29eaa30ee0f12c.exe)
+
+running 42 tests
+test app::tests::empty_composer_sends_nothing ... ok
+test app::tests::a_duplicate_message_is_not_drawn_twice ... ok
+test app::tests::sending_clears_the_composer_and_keeps_an_id ... ok
+test app::tests::escape_never_quits ... ok
+test app::tests::chats_sort_with_pins_first ... ok
+test pairing::tests::a_pairing_code_is_shown_with_the_number_it_is_for ... ok
+test app::tests::the_open_chat_keeps_one_window ... ok
+test pairing::tests::a_png_offer_says_so_instead_of_drawing_nothing ... ok
+test app::tests::times_follow_the_spec ... ok
+test index::tests::a_new_page_at_the_top_keeps_the_heights_it_already_had ... ok
+test index::tests::the_total_is_the_sum_of_what_each_message_takes ... ok
+test index::tests::a_second_sync_of_the_same_window_measures_nothing_again ... ok
+test index::tests::a_new_width_measures_again ... ok
+test index::tests::scrolling_up_moves_by_lines_not_messages ... ok
+test index::tests::the_viewport_gets_exactly_its_own_height_of_lines ... ok
+test tile::tests::a_lookup_refreshes_an_entry_so_it_survives_eviction ... ok
+test tile::tests::a_pixel_count_that_does_not_match_the_size_is_refused ... ok
+test tile::tests::a_pixel_grid_becomes_half_blocks_with_the_right_colours ... ok
+test tile::tests::a_short_rgb_buffer_is_refused_rather_than_drawn ... ok
+test tile::tests::a_tile_frame_becomes_the_same_cells_as_a_pixel_grid ... ok
+test tile::tests::an_odd_height_leaves_the_last_lower_half_empty ... ok
+test tile::tests::a_tile_that_disagrees_with_its_size_is_refused ... ok
+test app::tests::an_expired_code_asks_for_the_next_one_once ... ok
+test tile::tests::retain_drops_everything_that_is_not_kept ... ok
+test tile::tests::the_cache_evicts_by_bytes_too ... ok
+test tile::tests::the_cache_evicts_the_least_recently_used_entry_by_count ... ok
+test app::tests::a_live_code_asks_for_nothing ... ok
+test tile::tests::the_screen_cache_has_the_specs_caps ... ok
+test app::tests::a_scan_ends_the_pairing_screen_and_asks_for_the_list_again ... ok
+test ui::tests::truncation_counts_display_columns ... ok
+test qr::tests::a_short_string_encodes_to_a_square_grid ... ok
+test qr::tests::the_rows_are_two_modules_tall_and_wide_enough_for_the_quiet_zone ... ok
+test qr::tests::the_first_and_last_rows_are_quiet_zone_only ... ok
+test qr::tests::the_finder_pattern_shows_up_where_it_should ... ok
+test pairing::tests::the_countdown_counts_down_and_stops_at_zero ... ok
+test pairing::tests::a_sidecar_qr_becomes_a_matrix_and_a_countdown ... ok
+test ui::anchor_tests::a_message_arriving_while_scrolled_up_does_not_move_the_view ... ok
+test ui::anchor_tests::at_the_bottom_a_new_message_is_what_you_see ... ok
+test pairing::tests::a_terminal_too_small_for_the_code_says_so_and_draws_no_half_code ... ok
+test pairing::tests::a_tall_terminal_gets_the_code_the_countdown_and_the_instructions ... ok
+test pairing::tests::a_short_terminal_keeps_the_code_and_drops_the_prose ... ok
+test qr::tests::a_long_string_still_encodes ... ok
+
+test result: ok. 42 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests joney_bridge
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests joney_daemon
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests joney_protocol
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests joney_session
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests joney_sidecar
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests joney_tui
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

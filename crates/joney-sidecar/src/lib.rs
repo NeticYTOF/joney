@@ -64,6 +64,15 @@ pub enum Frame {
         #[serde(default)]
         pushname: String,
     },
+    /// An image decoded to a grid small enough to draw. `rgb` is row major,
+    /// three bytes a pixel, and `width` x `height` pixels.
+    #[serde(rename = "tile")]
+    Tile {
+        path: String,
+        width: u16,
+        height: u16,
+        rgb: Vec<u8>,
+    },
     /// The chat list the session has been told about.
     #[serde(rename = "chats")]
     Chats { chats: Vec<Chat> },
@@ -235,6 +244,12 @@ pub enum Request {
     DownloadMedia {
         chat: String,
         id: String,
+    },
+    /// Decode an image file the sidecar wrote into a small RGB grid.
+    MediaTile {
+        path: String,
+        cols: u16,
+        rows: u16,
     },
     SendMedia {
         to: String,
@@ -622,6 +637,46 @@ impl Sidecar {
         }
     }
 
+    /// Ask the sidecar to decode a media file it wrote into a small RGB grid.
+    /// The answer is the grid size and the bytes, three a pixel, row major.
+    pub fn media_tile(
+        &mut self,
+        path: &str,
+        cols: u16,
+        rows: u16,
+        timeout: Duration,
+    ) -> Result<(u16, u16, Vec<u8>), SidecarError> {
+        self.send(&Request::MediaTile {
+            path: path.to_string(),
+            cols,
+            rows,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("media_tile".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Tile {
+                    path: tile_path,
+                    width,
+                    height,
+                    rgb,
+                } => {
+                    if tile_path != path {
+                        continue;
+                    }
+                    return Ok((width, height, rgb));
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Ask the sidecar to exit, then make sure it has.
     pub fn shutdown(mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let _ = self.send(&Request::Shutdown);
@@ -709,6 +764,15 @@ mod tests {
             "{\"t\":\"send_media\",\"to\":\"9199@s.whatsapp.net\",\"path\":\"a.jpg\",\"kind\":\"image\",\"caption\":\"hi\",\"client_id\":\"c1\"}\n"
         );
         assert_eq!(
+            Request::MediaTile {
+                path: "a.jpg".into(),
+                cols: 40,
+                rows: 20,
+            }
+            .to_line(),
+            "{\"t\":\"media_tile\",\"path\":\"a.jpg\",\"cols\":40,\"rows\":20}\n"
+        );
+        assert_eq!(
             Request::SendText {
                 to: "9199@s.whatsapp.net".into(),
                 text: "hi".into(),
@@ -731,6 +795,7 @@ mod tests {
             (r#"{"t":"media","chat":"9199@s.whatsapp.net","id":"3EB3","kind":"image","mime":"image/jpeg","caption":"look","size":1234,"ts":22}"#, "media"),
             (r#"{"t":"media_file","chat":"9199@s.whatsapp.net","id":"3EB3","path":"a.jpg","size":1234}"#, "media_file"),
             (r#"{"t":"contact","jid":"9199@s.whatsapp.net","name":"Aarav"}"#, "contact"),
+            (r#"{"t":"tile","path":"a.jpg","width":2,"height":1,"rgb":[1,2,3,4,5,6]}"#, "tile"),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -752,6 +817,7 @@ mod tests {
                 | (Frame::Receipt { .. }, "receipt")
                 | (Frame::Conversation { .. }, "conversation")
                 | (Frame::Contact { .. }, "contact")
+                | (Frame::Tile { .. }, "tile")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -761,6 +827,29 @@ mod tests {
                 _ => false,
             };
             assert!(matched, "{tag} parsed as {frame:?}");
+        }
+    }
+
+    #[test]
+    fn a_tile_frame_keeps_its_pixels_in_row_order() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"tile","path":"a.jpg","width":2,"height":2,"rgb":[0,0,0,255,255,255,9,9,9,1,2,3]}"#,
+        )
+        .unwrap();
+        match frame {
+            Frame::Tile {
+                path,
+                width,
+                height,
+                rgb,
+            } => {
+                assert_eq!(path, "a.jpg");
+                assert_eq!((width, height), (2, 2));
+                assert_eq!(rgb.len(), 12, "three bytes a pixel");
+                assert_eq!(&rgb[3..6], &[255, 255, 255], "second pixel is white");
+                assert_eq!(&rgb[9..12], &[1, 2, 3], "last pixel is its own colour");
+            }
+            other => panic!("{other:?}"),
         }
     }
 

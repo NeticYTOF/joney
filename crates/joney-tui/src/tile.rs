@@ -59,6 +59,40 @@ impl Tile {
             .get(y as usize * self.width as usize + x as usize)
     }
 
+    /// Build a tile straight from the flat RGB bytes a tile frame carries:
+    /// three bytes a pixel, row major. Reading the bytes in place means a
+    /// decoded image is never copied into a pixel array first.
+    pub fn from_rgb(rgb: &[u8], width: u16, height: u16) -> Option<Tile> {
+        let width = width as usize;
+        let height = height as usize;
+        if width == 0 || height == 0 || rgb.len() != width * height * 3 {
+            return None;
+        }
+        let pixel = |index: usize| {
+            let at = index * 3;
+            Color::Rgb(rgb[at], rgb[at + 1], rgb[at + 2])
+        };
+        let rows = height.div_ceil(2);
+        let mut cells = Vec::with_capacity(width * rows);
+        for row in 0..rows {
+            let top = row * 2;
+            for x in 0..width {
+                let fg = pixel(top * width + x);
+                let bg = if top + 1 < height {
+                    pixel((top + 1) * width + x)
+                } else {
+                    Color::Reset
+                };
+                cells.push(TileCell {
+                    ch: '\u{2580}',
+                    fg,
+                    bg,
+                });
+            }
+        }
+        Tile::new(width as u16, rows as u16, cells)
+    }
+
     /// What this tile costs the cache, in bytes.
     pub fn bytes(&self) -> usize {
         self.cells.len() * std::mem::size_of::<TileCell>()
@@ -254,6 +288,23 @@ mod tests {
         let second = t.cell(1, 0).expect("cell");
         assert_eq!(second.fg, Color::Rgb(0, 255, 0));
         assert_eq!(second.bg, Color::Rgb(255, 255, 255));
+    }
+
+    #[test]
+    fn a_tile_frame_becomes_the_same_cells_as_a_pixel_grid() {
+        let pixels = vec![pixel(9, 8, 7), pixel(6, 5, 4), pixel(3, 2, 1)];
+        let flat: Vec<u8> = pixels.iter().flatten().copied().collect();
+        let from_flat = Tile::from_rgb(&flat, 3, 1).expect("3x1 pixels");
+        let from_grid = half_blocks(&pixels, 3, 1).expect("3x1 pixels");
+        assert_eq!(from_flat, from_grid, "both routes make the same cells");
+    }
+
+    #[test]
+    fn a_short_rgb_buffer_is_refused_rather_than_drawn() {
+        assert!(Tile::from_rgb(&[0; 8], 3, 1).is_none(), "eight bytes is not three pixels");
+        assert!(Tile::from_rgb(&[0; 9], 3, 1).is_some(), "nine bytes is");
+        assert!(Tile::from_rgb(&[], 0, 1).is_none());
+        assert!(Tile::from_rgb(&[], 1, 0).is_none());
     }
 
     #[test]

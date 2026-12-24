@@ -1,0 +1,50 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling syn v3.0.10
+   Compiling serde_derive v1.0.230
+   Compiling thiserror-impl v2.0.24
+   Compiling thiserror v2.0.24
+   Compiling tokio-macros v2.7.2
+   Compiling tokio v1.55.0
+   Compiling serde v1.0.230
+   Compiling joney-session v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-session)
+   Compiling joney-protocol v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-protocol)
+   Compiling joney-sidecar v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-sidecar)
+error[E0004]: non-exhaustive patterns: `Frame::Tile { .. }` not covered
+   --> crates\joney-sidecar\src\host.rs:162:11
+    |
+162 |     match frame {
+    |           ^^^^^ pattern `Frame::Tile { .. }` not covered
+    |
+note: `Frame` defined here
+   --> crates\joney-sidecar\src\lib.rs:41:10
+    |
+ 41 | pub enum Frame {
+    |          ^^^^^
+...
+ 70 |     Tile {
+    |     ---- not covered
+    = note: the matched value is of type `Frame`
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern or an explicit pattern as shown
+    |
+271 ~         | Frame::Bye => None,
+272 ~         Frame::Tile { .. } => todo!(),
+    |
+
+For more information about this error, try `rustc --explain E0004`.
+error: could not compile `joney-sidecar` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
