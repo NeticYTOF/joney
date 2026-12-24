@@ -36,13 +36,13 @@ sidecar_path = 'C:\path\to\joney-sidecar.exe'
 
 the sidecar holds its own whatsmeow session and sqlite store, so there is nothing else to run. the first launch shows a qr; one scan on the phone pairs it and the session survives restarts. `joney doctor` then prints `session sidecar` and what the device is doing.
 
-## what works today
+## working today
 
-through either host: the frame, the chat list, one conversation, sending and receiving text, ticks, typing, read receipts, reactions, edits, deletes, media download, pin, mute, archive, and pairing by qr or by code.
+either host gives you the frame, the chat list, one conversation, sending and receiving text, ticks, typing, read receipts, reactions, edits, deletes, media download, pin, mute, archive, and pairing by qr or by code.
 
-through the sidecar as well: pairing by qr over the pipe, history sync streamed into the store conversation by conversation, oldest first, the address book as contacts, media up and down, receipts, and contact info from the address book.
+the sidecar adds pairing by qr over the pipe, history sync streamed into the store conversation by conversation, oldest first, the address book as contacts, media up and down, receipts, and contact info from the address book.
 
-what does not work yet is in `docs/roadmap.md`, in the order it will be built. nothing there pretends to work: a command that is declared but not built answers with `unsupported` and a sentence saying so.
+what does not work yet is in `docs/roadmap.md`, in the order it will be built. the roadmap does not pretend otherwise. a command that is declared but not built answers with `unsupported` and a sentence saying so.
 
 ## the shape
 
