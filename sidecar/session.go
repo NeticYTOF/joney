@@ -2,15 +2,18 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 )
 
 // Frame is one line of the sidecar protocol, in either direction. One struct
@@ -29,6 +32,9 @@ type Frame struct {
 	LoggedIn  bool   `json:"logged_in"`
 	What      string `json:"what,omitempty"`
 	Why       string `json:"why,omitempty"`
+	ClientID  string `json:"client_id,omitempty"`
+	ID        string `json:"id,omitempty"`
+	TS        int64  `json:"ts,omitempty"`
 }
 
 // Chat is the little the sidecar knows about a conversation: an id, a name and
@@ -38,17 +44,6 @@ type Chat struct {
 	Name   string `json:"name,omitempty"`
 	Unread int    `json:"unread,omitempty"`
 	LastTS int64  `json:"last_ts,omitempty"`
-}
-
-type writer struct {
-	mu  sync.Mutex
-	enc *json.Encoder
-}
-
-func (w *writer) send(f Frame) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	_ = w.enc.Encode(f)
 }
 
 type session struct {
@@ -139,9 +134,46 @@ func (s *session) pair(ctx context.Context) {
 	}
 }
 
+// sendText sends one text message and reports the id WhatsApp gave it.
+//
+// The frame carries the backend's client_id straight back, so the optimistic
+// row the UI already drew can be reconciled without guessing which send this
+// answers. Nothing is invented on failure: the error frame carries WhatsApp's
+// own words.
+func (s *session) sendText(ctx context.Context, to, text, clientID string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "send_text", Why: why, ClientID: clientID})
+	}
+	if !s.paired() {
+		fail("this store is not paired, so there is nothing to send from")
+		return
+	}
+	if strings.TrimSpace(text) == "" {
+		fail("the text is empty")
+		return
+	}
+	jid, err := types.ParseJID(to)
+	if err != nil {
+		fail("that is not a JID: " + err.Error())
+		return
+	}
+	resp, err := s.client.SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{
+		T:        "sent",
+		ClientID: clientID,
+		ID:       resp.ID,
+		JID:      jid.String(),
+		TS:       resp.Timestamp.UnixMilli(),
+	})
+}
+
 func (s *session) logout(ctx context.Context) {
 	if !s.paired() {
-		s.out.send(Frame{T: "error", What: "logout", Why: "this store is not paired"})
+		s.out.send(Frame{T: "unsupported", What: "logout", Why: "this store is not paired"})
 		return
 	}
 	if err := s.client.Logout(ctx); err != nil {
@@ -176,9 +208,9 @@ func (s *session) listChats() {
 func (s *session) handle(evt any) {
 	switch v := evt.(type) {
 	case *events.Connected:
-		s.out.send(Frame{T: "state", Connected: true, LoggedIn: s.paired()})
+		s.out.send(Frame{T: "state", Connected: true, LoggedIn: s.paired(), Me: s.me()})
 	case *events.Disconnected:
-		s.out.send(Frame{T: "state", Connected: false, LoggedIn: s.paired()})
+		s.out.send(Frame{T: "state", Connected: false, LoggedIn: s.paired(), Me: s.me()})
 	case *events.LoggedOut:
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 	case *events.HistorySync:

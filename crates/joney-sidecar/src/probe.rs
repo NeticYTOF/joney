@@ -14,16 +14,33 @@ use std::env;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use joney_sidecar::{Frame, Request, Sidecar};
+use joney_sidecar::{Frame, Request, Sidecar, Transport};
+
+/// Print a line and flush it. A probe that hangs must still show how far it got,
+/// and a piped stdout would otherwise hold every line until exit.
+fn say(args: std::fmt::Arguments) {
+    use std::io::Write;
+    println!("{args}");
+    let _ = std::io::stdout().flush();
+}
+
+macro_rules! say {
+    () => {
+        say(format_args!(""))
+    };
+    ($($arg:tt)*) => {
+        say(format_args!($($arg)*))
+    };
+}
 
 fn draw(code: &str) {
     let Ok(qr) = qrcode::QrCode::new(code.as_bytes()) else {
-        println!("  (the code could not be drawn as a QR)");
+        say!("  (the code could not be drawn as a QR)");
         return;
     };
     let matrix = qr.to_colors();
     let width = qr.width();
-    println!();
+    say!();
     for y in (0..width).step_by(2) {
         let mut line = String::with_capacity(width + 4);
         line.push_str("  ");
@@ -37,9 +54,9 @@ fn draw(code: &str) {
                 (false, false) => ' ',
             });
         }
-        println!("{line}");
+        say!("{line}");
     }
-    println!();
+    say!();
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -51,40 +68,57 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| env::temp_dir().join("joney-sidecar-probe"));
 
-    println!("spawning {}", exe.display());
-    let mut sidecar = Sidecar::spawn(&exe, &data)?;
+    // `--pipe <name>` proves the named-pipe transport; the default is stdio.
+    let args: Vec<String> = env::args().collect();
+    let transport = match args.iter().position(|a| a == "--pipe") {
+        #[cfg(windows)]
+        Some(i) => Transport::Pipe(
+            args.get(i + 1)
+                .cloned()
+                .unwrap_or_else(|| "joney-sidecar-probe".into()),
+        ),
+        #[cfg(not(windows))]
+        Some(_) => {
+            say!("the named-pipe transport is Windows-only; using stdio");
+            Transport::Stdio
+        }
+        None => Transport::Stdio,
+    };
+
+    say!("spawning {} over {transport:?}", exe.display());
+    let mut sidecar = Sidecar::spawn_transport(&exe, &data, &[], transport)?;
 
     match sidecar.ready(Duration::from_secs(20))? {
         Frame::Ready { store, paired, me } => {
-            println!("ready: store={store} paired={paired} me={me}");
+            say!("ready: store={store} paired={paired} me={me}");
             if paired {
-                println!("this store is already paired, so there is no QR to fetch");
+                say!("this store is already paired, so there is no QR to fetch");
                 let chats = sidecar.list_chats(Duration::from_secs(10));
                 match chats {
-                    Ok(chats) => println!("chat list: {} chats", chats.len()),
-                    Err(e) => println!("chat list: {e}"),
+                    Ok(chats) => say!("chat list: {} chats", chats.len()),
+                    Err(e) => say!("chat list: {e}"),
                 }
                 sidecar.shutdown()?;
                 return Ok(());
             }
         }
-        other => println!("unexpected first frame: {other:?}"),
+        other => say!("unexpected first frame: {other:?}"),
     }
 
     sidecar.send(&Request::PairStart)?;
-    println!("asked to pair; waiting for a QR from WhatsApp");
+    say!("asked to pair; waiting for a QR from WhatsApp");
 
     match sidecar.first_qr(Duration::from_secs(60)) {
         Ok((code, timeout)) => {
-            println!("QR received ({} chars, {timeout}s lifetime):", code.len());
+            say!("QR received ({} chars, {timeout}s lifetime):", code.len());
             draw(&code);
-            println!("PAIRED_WITH_PHONE=no  This is where a phone is needed: scan the code above");
-            println!("PROVEN: sidecar process, whatsmeow store, WhatsApp websocket, QR frame, Rust parse");
+            say!("PAIRED_WITH_PHONE=no  This is where a phone is needed: scan the code above");
+            say!("PROVEN: sidecar process, whatsmeow store, WhatsApp websocket, QR frame, Rust parse");
         }
         Err(e) => {
-            println!("no QR: {e}");
-            println!("PROVEN: sidecar process, whatsmeow store, frame pipe, Rust parse");
-            println!("NOT PROVEN: the QR step itself");
+            say!("no QR: {e}");
+            say!("PROVEN: sidecar process, whatsmeow store, frame pipe, Rust parse");
+            say!("NOT PROVEN: the QR step itself");
         }
     }
 

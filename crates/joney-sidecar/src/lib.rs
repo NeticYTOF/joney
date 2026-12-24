@@ -1,9 +1,9 @@
 //! The Rust half of the sidecar link.
 //!
 //! The sidecar is a Go process that holds the WhatsApp session and nothing
-//! else. It speaks newline-delimited JSON over its own stdin and stdout: the
-//! backend writes a request frame, the sidecar writes event frames. This crate
-//! is the only place that knows those frames exist.
+//! else. It speaks newline-delimited JSON: the backend writes a request frame,
+//! the sidecar writes event frames. This crate is the only place that knows
+//! those frames exist.
 //!
 //! Two rules hold the shape honest:
 //!
@@ -15,13 +15,25 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 pub mod host;
 
-use serde::{Deserialize, Serialize};
+/// Where the sidecar speaks.
+///
+/// Stdio is what a child process gives for free. A named pipe is what the spec
+/// asks for on Windows, and it is better: the frames stay out of the process's
+/// own stdout, so a log line can never be mistaken for a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Transport {
+    Stdio,
+    #[cfg(windows)]
+    Pipe(String),
+}
 
 /// A frame the sidecar sends to the backend.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -40,7 +52,11 @@ pub enum Frame {
     /// A QR code to draw. `code` is the raw string the phone scans; the TUI
     /// turns it into a matrix itself.
     #[serde(rename = "qr")]
-    Qr { code: String, #[serde(default)] timeout: u32 },
+    Qr {
+        code: String,
+        #[serde(default)]
+        timeout: u32,
+    },
     /// Pairing finished.
     #[serde(rename = "pair")]
     Pair {
@@ -51,7 +67,7 @@ pub enum Frame {
     /// The chat list the session has been told about.
     #[serde(rename = "chats")]
     Chats { chats: Vec<Chat> },
-    /// Connection state changed.
+    /// Connection state changed, or was asked for.
     #[serde(rename = "state")]
     State {
         #[serde(default)]
@@ -61,13 +77,31 @@ pub enum Frame {
         #[serde(default)]
         me: String,
     },
+    /// A message was accepted by WhatsApp. `client_id` is the backend's own
+    /// handle on the optimistic row, handed straight back.
+    #[serde(rename = "sent")]
+    Sent {
+        #[serde(default)]
+        client_id: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        ts: i64,
+    },
     /// A request the sidecar cannot answer, with the reason. Never an empty
     /// success.
     #[serde(rename = "unsupported")]
     Unsupported { what: String, why: String },
-    /// Something failed.
+    /// Something failed. `client_id` is present when the failure answers a send.
     #[serde(rename = "error")]
-    Error { what: String, why: String },
+    Error {
+        what: String,
+        why: String,
+        #[serde(default)]
+        client_id: String,
+    },
     /// The sidecar is exiting.
     #[serde(rename = "bye")]
     Bye,
@@ -92,6 +126,12 @@ pub enum Request {
     PairStart,
     State,
     ListChats,
+    SendText {
+        to: String,
+        text: String,
+        #[serde(default)]
+        client_id: String,
+    },
     Logout,
     Shutdown,
 }
@@ -125,61 +165,105 @@ pub enum SidecarError {
 /// A running sidecar process and the frames coming out of it.
 pub struct Sidecar {
     child: Child,
-    stdin: ChildStdin,
+    writer: Box<dyn Write + Send>,
     frames: Receiver<Result<Frame, String>>,
     path: PathBuf,
 }
 
 impl Sidecar {
-    /// Spawn the sidecar at `exe`, storing its session under `data`.
+    /// Spawn the sidecar at `exe` over stdio, storing its session under `data`.
     pub fn spawn(exe: &Path, data: &Path) -> Result<Sidecar, SidecarError> {
         Sidecar::spawn_with(exe, data, &[])
     }
 
     /// The same, with extra arguments. The tests use this to point the fake
-    /// sidecar at a different mode; nothing in the product passes anything
-    /// beyond the data directory today.
+    /// sidecar at a mode; the product passes nothing beyond the data directory.
     pub fn spawn_with(
         exe: &Path,
         data: &Path,
         extra: &[&str],
     ) -> Result<Sidecar, SidecarError> {
+        Sidecar::spawn_transport(exe, data, extra, Transport::Stdio)
+    }
+
+    /// The same, over the transport you choose.
+    pub fn spawn_transport(
+        exe: &Path,
+        data: &Path,
+        extra: &[&str],
+        transport: Transport,
+    ) -> Result<Sidecar, SidecarError> {
         let mut command = Command::new(exe);
         command.arg("-data").arg(data).args(extra);
+        match &transport {
+            Transport::Stdio => {
+                command.stdout(Stdio::piped());
+            }
+            #[cfg(windows)]
+            Transport::Pipe(name) => {
+                command.arg("-socket").arg(name);
+                // Frames go down the pipe; anything on stdout is a bug, and
+                // leaving it piped and unread could block the child.
+                command.stdout(Stdio::null());
+            }
+        }
         let mut child = command
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
             .stderr(Stdio::inherit())
             .spawn()
             .map_err(|e| SidecarError::Spawn(format!("{}: {e}", exe.display())))?;
-        let stdin = child.stdin.take().ok_or(SidecarError::Closed)?;
-        let stdout = child.stdout.take().ok_or(SidecarError::Closed)?;
+
+        let (writer, reader): (Box<dyn Write + Send>, Box<dyn BufRead + Send>) = match transport {
+            Transport::Stdio => {
+                let stdin = child.stdin.take().ok_or(SidecarError::Closed)?;
+                let stdout = child.stdout.take().ok_or(SidecarError::Closed)?;
+                (Box::new(stdin), Box::new(BufReader::new(stdout)))
+            }
+            #[cfg(windows)]
+            Transport::Pipe(name) => {
+                let file = open_pipe(&name)?;
+                let reader = file
+                    .try_clone()
+                    .map_err(|e| SidecarError::Spawn(format!("clone the pipe: {e}")))?;
+                (Box::new(file), Box::new(BufReader::new(reader)))
+            }
+        };
+
         let (tx, frames) = mpsc::channel();
         std::thread::Builder::new()
             .name("sidecar-frames".into())
             .spawn(move || {
-                let reader = BufReader::new(stdout);
-                for line in reader.lines() {
-                    let line = match line {
-                        Ok(l) => l,
+                let mut reader = reader;
+                let mut line = String::new();
+                loop {
+                    line.clear();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => return,
+                        Ok(_) => {}
                         Err(e) => {
                             let _ = tx.send(Err(format!("read failed: {e}")));
                             return;
                         }
-                    };
+                    }
                     let trimmed = line.trim();
                     if trimmed.is_empty() {
                         continue;
                     }
-                    let parsed = serde_json::from_str::<Frame>(trimmed)
-                        .map_err(|e| format!("{e}: {trimmed}"));
+                    let parsed =
+                        serde_json::from_str::<Frame>(trimmed).map_err(|e| format!("{e}: {trimmed}"));
                     if tx.send(parsed).is_err() {
                         return;
                     }
                 }
             })
             .map_err(|e| SidecarError::Spawn(e.to_string()))?;
-        Ok(Sidecar { child, stdin, frames, path: exe.to_path_buf() })
+
+        Ok(Sidecar {
+            child,
+            writer,
+            frames,
+            path: exe.to_path_buf(),
+        })
     }
 
     pub fn path(&self) -> &Path {
@@ -188,9 +272,9 @@ impl Sidecar {
 
     /// Send a request frame.
     pub fn send(&mut self, request: &Request) -> Result<(), SidecarError> {
-        self.stdin
+        self.writer
             .write_all(request.to_line().as_bytes())
-            .and_then(|()| self.stdin.flush())
+            .and_then(|()| self.writer.flush())
             .map_err(|e| SidecarError::Write(e.to_string()))
     }
 
@@ -215,7 +299,7 @@ impl Sidecar {
             match self.next_frame(left)? {
                 frame @ Frame::Ready { .. } => return Ok(frame),
                 // A sidecar that fails before it is ready says why.
-                Frame::Error { what, why } => return Err(SidecarError::Failed { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
                 other => return Err(SidecarError::Unknown(format!("{other:?} before ready"))),
             }
         }
@@ -232,7 +316,7 @@ impl Sidecar {
             }
             match self.next_frame(left)? {
                 Frame::Qr { code, timeout } => return Ok((code, timeout)),
-                Frame::Error { what, why } | Frame::Unsupported { what, why } => {
+                Frame::Error { what, why, .. } | Frame::Unsupported { what, why } => {
                     return Err(SidecarError::Failed { what, why });
                 }
                 Frame::Bye => return Err(SidecarError::Closed),
@@ -254,7 +338,64 @@ impl Sidecar {
             match self.next_frame(left)? {
                 Frame::Chats { chats } => return Ok(chats),
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
-                Frame::Error { what, why } => return Err(SidecarError::Failed { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Send one text message, and wait for WhatsApp to accept it.
+    ///
+    /// The `client_id` is the backend's handle on the optimistic row and comes
+    /// back on both `sent` and on a failure, so a send is never ambiguous.
+    pub fn send_text(
+        &mut self,
+        to: &str,
+        text: &str,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
+        self.send(&Request::SendText {
+            to: to.to_string(),
+            text: text.to_string(),
+            client_id: client_id.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("sent".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Sent {
+                    client_id: id,
+                    id: message_id,
+                    jid,
+                    ts,
+                } => {
+                    // A `sent` for someone else's send is not our answer; a
+                    // mismatched id would tie the wrong row to the wrong message.
+                    if !client_id.is_empty() && id != client_id {
+                        continue;
+                    }
+                    return Ok(Sent {
+                        id: message_id,
+                        jid,
+                        ts,
+                    });
+                }
+                Frame::Error {
+                    what,
+                    why,
+                    client_id: id,
+                } => {
+                    if !client_id.is_empty() && !id.is_empty() && id != client_id {
+                        continue;
+                    }
+                    return Err(SidecarError::Failed { what, why });
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Bye => return Err(SidecarError::Closed),
                 _ => continue,
             }
@@ -264,8 +405,6 @@ impl Sidecar {
     /// Ask the sidecar to exit, then make sure it has.
     pub fn shutdown(mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let _ = self.send(&Request::Shutdown);
-        // Give it a moment to leave on its own; a sidecar that will not go is
-        // killed rather than left behind.
         let deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < deadline {
             match self.child.try_wait() {
@@ -279,13 +418,39 @@ impl Sidecar {
     }
 }
 
+/// What WhatsApp said about a message that was accepted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sent {
+    pub id: String,
+    pub jid: String,
+    pub ts: i64,
+}
+
 impl Drop for Sidecar {
     fn drop(&mut self) {
         // A sidecar outliving its backend would hold the session against a
-        // second start. Closing stdin is the sidecar's own exit signal.
+        // second start.
         let _ = self.send(&Request::Shutdown);
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+#[cfg(windows)]
+fn open_pipe(name: &str) -> Result<std::fs::File, SidecarError> {
+    let path = format!(r"\\.\pipe\{name}");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        match std::fs::OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => return Ok(file),
+            Err(e) => {
+                if Instant::now() >= deadline {
+                    return Err(SidecarError::Spawn(format!("{path}: {e}")));
+                }
+                // The sidecar has to be listening before the pipe exists.
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
     }
 }
 
@@ -300,6 +465,15 @@ mod tests {
         assert_eq!(Request::ListChats.to_line(), "{\"t\":\"list_chats\"}\n");
         assert_eq!(Request::Logout.to_line(), "{\"t\":\"logout\"}\n");
         assert_eq!(Request::Shutdown.to_line(), "{\"t\":\"shutdown\"}\n");
+        assert_eq!(
+            Request::SendText {
+                to: "9199@s.whatsapp.net".into(),
+                text: "hi".into(),
+                client_id: "c1".into(),
+            }
+            .to_line(),
+            "{\"t\":\"send_text\",\"to\":\"9199@s.whatsapp.net\",\"text\":\"hi\",\"client_id\":\"c1\"}\n"
+        );
     }
 
     #[test]
@@ -310,8 +484,9 @@ mod tests {
             (r#"{"t":"pair","jid":"9199@s.whatsapp.net"}"#, "pair"),
             (r#"{"t":"chats","chats":[{"jid":"9199@s.whatsapp.net","name":"A","unread":2,"last_ts":17}]}"#, "chats"),
             (r#"{"t":"state","connected":true,"logged_in":true}"#, "state"),
+            (r#"{"t":"sent","client_id":"c1","id":"3EB0","jid":"9199@s.whatsapp.net","ts":17}"#, "sent"),
             (r#"{"t":"unsupported","what":"list_chats","why":"not paired"}"#, "unsupported"),
-            (r#"{"t":"error","what":"connect","why":"no route"}"#, "error"),
+            (r#"{"t":"error","what":"send_text","why":"no route","client_id":"c1"}"#, "error"),
             (r#"{"t":"bye"}"#, "bye"),
         ];
         for (json, tag) in cases {
@@ -322,6 +497,7 @@ mod tests {
                 | (Frame::Pair { .. }, "pair")
                 | (Frame::Chats { .. }, "chats")
                 | (Frame::State { .. }, "state")
+                | (Frame::Sent { .. }, "sent")
                 | (Frame::Unsupported { .. }, "unsupported")
                 | (Frame::Error { .. }, "error")
                 | (Frame::Bye, "bye") => true,

@@ -2,10 +2,12 @@
 //
 // It owns exactly two things: the whatsmeow client, and the device and key
 // store that client needs. It has no message store, no chat model, no
-// formatting and no opinions. Everything it learns leaves as a frame on
-// stdout; everything it is asked to do arrives as a frame on stdin.
+// formatting and no opinions. Everything it learns leaves as a frame; everything
+// it is asked to do arrives as a frame.
 //
-// The frames are newline-delimited JSON. docs/sidecar.md lists them.
+// Frames are newline-delimited JSON. They travel over a named pipe when the
+// backend passes -socket, and over stdin/stdout otherwise. docs/sidecar.md
+// lists them.
 package main
 
 import (
@@ -15,10 +17,12 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"go.mau.fi/whatsmeow"
@@ -28,8 +32,24 @@ import (
 	_ "modernc.org/sqlite"
 )
 
+// writer is the one door frames leave by. One lock, so two goroutines cannot
+// interleave halves of a line.
+type writer struct {
+	mu  sync.Mutex
+	enc *json.Encoder
+}
+
+func newWriter(w io.Writer) *writer { return &writer{enc: json.NewEncoder(w)} }
+
+func (w *writer) send(f Frame) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.enc.Encode(f)
+}
+
 func main() {
 	dataDir := flag.String("data", "", "directory holding the session database")
+	socket := flag.String("socket", "", "named pipe to listen on; empty means stdin/stdout")
 	flag.Parse()
 
 	if *dataDir == "" {
@@ -49,52 +69,77 @@ func main() {
 	}
 	dbPath := filepath.Join(*dataDir, "session.db")
 
-	out := &writer{enc: json.NewEncoder(os.Stdout)}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	sess, err := openSession(ctx, dbPath, out)
+	// The transport is chosen before anything is said, because the first frame
+	// has to go out on the right one.
+	var in io.Reader = os.Stdin
+	var out io.Writer = os.Stdout
+	if *socket != "" {
+		conn, err := listenPipe(*socket)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "joney-sidecar: %v\n", err)
+			os.Exit(1)
+		}
+		defer conn.Close()
+		in, out = conn, conn
+	}
+
+	outw := newWriter(out)
+
+	sess, err := openSession(ctx, dbPath, outw)
 	if err != nil {
-		out.send(Frame{T: "error", What: "open_store", Why: err.Error()})
+		outw.send(Frame{T: "error", What: "open_store", Why: err.Error()})
 		os.Exit(1)
 	}
 
-	out.send(Frame{T: "ready", Store: dbPath, Paired: sess.paired(), Me: sess.me()})
+	outw.send(Frame{T: "ready", Store: dbPath, Paired: sess.paired(), Me: sess.me()})
 
 	go sess.run(ctx)
 
-	// stdin: one JSON frame per line. EOF means the parent went away, and the
-	// session must not outlive it.
-	scanner := bufio.NewScanner(os.Stdin)
+	// One JSON frame per line. EOF means the backend went away, and the session
+	// must not outlive it.
+	scanner := bufio.NewScanner(in)
 	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
 		if line == "" {
 			continue
 		}
-		var in struct {
+		var req struct {
 			T string `json:"t"`
 		}
-		if err := json.Unmarshal([]byte(line), &in); err != nil {
-			out.send(Frame{T: "error", What: "bad_frame", Why: err.Error()})
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			outw.send(Frame{T: "error", What: "bad_frame", Why: err.Error()})
 			continue
 		}
-		switch in.T {
+		switch req.T {
 		case "pair_start":
 			go sess.pair(ctx)
 		case "state":
 			sess.reportState()
 		case "list_chats":
 			sess.listChats()
+		case "send_text":
+			var body struct {
+				To       string `json:"to"`
+				Text     string `json:"text"`
+				ClientID string `json:"client_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "send_text", Why: err.Error()})
+				continue
+			}
+			go sess.sendText(ctx, body.To, body.Text, body.ClientID)
 		case "logout":
 			sess.logout(ctx)
 		case "shutdown":
-			out.send(Frame{T: "bye"})
+			outw.send(Frame{T: "bye"})
 			sess.close()
 			return
 		default:
-			out.send(Frame{T: "unsupported", What: in.T, Why: "the sidecar does not know that frame"})
+			outw.send(Frame{T: "unsupported", What: req.T, Why: "the sidecar does not know that frame"})
 		}
 	}
 
@@ -118,8 +163,8 @@ func openSession(ctx context.Context, dbPath string, out *writer) (*session, err
 	if err := container.Upgrade(ctx); err != nil {
 		return nil, fmt.Errorf("upgrade store: %w", err)
 	}
-	// NewDevice returns a fresh device on an empty store, and the stored one
-	// on a store that has been paired before.
+	// NewDevice returns a fresh device on an empty store, and the stored one on
+	// a store that has been paired before.
 	client := whatsmeow.NewClient(container.NewDevice(), waLog.Noop)
 	return newSession(client, out), nil
 }

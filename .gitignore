@@ -17,6 +17,10 @@ Thumbs.db
 .vscode/
 *.swp
 
+# stray command output from a debugging session
+go.txt
+pipe.log
+
 # commit message scratch files: written, used, deleted, never tracked
 MSG.txt
 COMMIT_MSG.txt

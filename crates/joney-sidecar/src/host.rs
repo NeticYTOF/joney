@@ -18,7 +18,7 @@ use joney_session::{
 };
 use tokio::sync::Mutex;
 
-use crate::{Frame, Request, Sidecar};
+use crate::{Frame, Request, Sidecar, Transport};
 
 /// How long a QR may take to arrive before the sidecar is called stuck.
 const QR_TIMEOUT: Duration = Duration::from_secs(45);
@@ -31,6 +31,8 @@ pub struct SidecarHost {
     /// Arguments beyond the data directory. The product passes none; the tests
     /// use them to point the fake sidecar at a mode.
     extra: Vec<String>,
+    /// Stdio, or the named pipe the spec asks for on Windows.
+    transport: Transport,
     /// Spawned on first use, kept for the life of the host. `None` means the
     /// process has not been started yet or has exited.
     inner: Arc<Mutex<Option<Sidecar>>>,
@@ -50,8 +52,30 @@ impl SidecarHost {
             exe: exe.into(),
             data: data.into(),
             extra,
+            transport: Transport::Stdio,
             inner: Arc::new(Mutex::new(None)),
         }
+    }
+
+    /// The same host, speaking over a named pipe instead of stdio.
+    #[cfg(windows)]
+    pub fn over_pipe(
+        exe: impl Into<PathBuf>,
+        data: impl Into<PathBuf>,
+        pipe: impl Into<String>,
+    ) -> SidecarHost {
+        SidecarHost {
+            exe: exe.into(),
+            data: data.into(),
+            extra: Vec::new(),
+            transport: Transport::Pipe(pipe.into()),
+            inner: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    /// Which transport this host uses, for diagnostics.
+    pub fn transport(&self) -> &Transport {
+        &self.transport
     }
 
     pub fn exe(&self) -> &Path {
@@ -69,11 +93,12 @@ impl SidecarHost {
         let exe = self.exe.clone();
         let data = self.data.clone();
         let extra: Vec<String> = self.extra.clone();
+        let transport = self.transport.clone();
         tokio::task::spawn_blocking(move || {
             let mut guard = inner.blocking_lock();
             if guard.is_none() {
                 let args: Vec<&str> = extra.iter().map(String::as_str).collect();
-                let spawned = Sidecar::spawn_with(&exe, &data, &args)
+                let spawned = Sidecar::spawn_transport(&exe, &data, &args, transport)
                     .map_err(|e| SessionError::Transport(e.to_string()))?;
                 *guard = Some(spawned);
             }
@@ -93,6 +118,35 @@ impl SidecarHost {
         })
         .await
         .map_err(|e| SessionError::Transport(format!("the {what} task failed: {e}")))?
+    }
+}
+
+impl SidecarHost {
+    /// Send one text message through the session, and wait for WhatsApp to
+    /// accept it.
+    ///
+    /// This is not on the trait yet: the trait is the session-level surface, and
+    /// the daemon's send path still goes through the bridge client. When it
+    /// moves, this becomes the trait's method.
+    pub async fn send_text(
+        &self,
+        to: &str,
+        text: &str,
+        client_id: &str,
+    ) -> Result<crate::Sent, SessionError> {
+        let to = to.to_string();
+        let text = text.to_string();
+        let client_id = client_id.to_string();
+        self.with("send_text", move |sidecar| {
+            sidecar
+                .send_text(&to, &text, &client_id, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
     }
 }
 
@@ -150,7 +204,7 @@ impl SessionHost for SidecarHost {
                                 me,
                             });
                         }
-                        Frame::Error { what, why } => {
+                        Frame::Error { what, why, .. } => {
                             return Err(SessionError::Refused { what, why });
                         }
                         Frame::Bye => {
@@ -197,7 +251,7 @@ impl SessionHost for SidecarHost {
                         Frame::Unsupported { what, why } => {
                             return Err(SessionError::Refused { what, why });
                         }
-                        Frame::Error { what, why } => {
+                        Frame::Error { what, why, .. } => {
                             return Err(SessionError::Refused { what, why });
                         }
                         Frame::Bye => {
@@ -241,7 +295,7 @@ impl SessionHost for SidecarHost {
                         Frame::Unsupported { what, why } => {
                             return Err(SessionError::Refused { what, why });
                         }
-                        Frame::Error { what, why } => {
+                        Frame::Error { what, why, .. } => {
                             return Err(SessionError::Refused { what, why });
                         }
                         Frame::Bye => {

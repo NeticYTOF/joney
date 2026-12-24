@@ -80,3 +80,28 @@ async fn logout_on_an_unpaired_host_is_refused_with_its_reason() {
         other => panic!("{other}"),
     }
 }
+
+#[tokio::test]
+async fn a_send_comes_back_with_the_message_id_and_the_client_id_it_was_asked_for() {
+    let host = SidecarHost::with_args(
+        fake(),
+        scratch("send"),
+        vec!["-mode".into(), "paired".into()],
+    );
+    let sent = host
+        .send_text("919999999999@s.whatsapp.net", "hi", "c1")
+        .await
+        .expect("send");
+    assert_eq!(sent.id, "FAKE-3EB0");
+    assert_eq!(sent.jid, "919999999999@s.whatsapp.net");
+}
+
+#[tokio::test]
+async fn a_send_from_an_unpaired_host_is_refused_with_the_reason() {
+    let host = SidecarHost::new(fake(), scratch("send-unpaired"));
+    let err = host
+        .send_text("919999999999@s.whatsapp.net", "hi", "c1")
+        .await
+        .expect_err("there is no session to send from");
+    assert!(err.to_string().contains("not paired"), "{err}");
+}

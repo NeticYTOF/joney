@@ -22,10 +22,12 @@ only.
 Backend to sidecar:
 
 ```
-{"t":"pair_start"}      start the QR flow
-{"t":"list_chats"}      the conversations the session knows
-{"t":"logout"}          unlink the device
-{"t":"shutdown"}        exit
+{"t":"pair_start"}                              start the QR flow
+{"t":"state"}                                   what the session is right now
+{"t":"list_chats"}                              the conversations the session knows
+{"t":"send_text","to":"<jid>","text":"...","client_id":"..."}
+{"t":"logout"}                                  unlink the device
+{"t":"shutdown"}                                exit
 ```
 
 Sidecar to backend:
@@ -35,7 +37,8 @@ Sidecar to backend:
 {"t":"qr","code":"2@...","timeout":60}
 {"t":"pair","jid":"919...@s.whatsapp.net"}
 {"t":"chats","chats":[{"jid":"...","name":"...","unread":0,"last_ts":0}]}
-{"t":"state","connected":true,"logged_in":true}
+{"t":"state","connected":true,"logged_in":true,"me":"919...@s.whatsapp.net"}
+{"t":"sent","client_id":"...","id":"3EB0...","jid":"...","ts":1700000000000}
 {"t":"unsupported","what":"list_chats","why":"this store is not paired"}
 {"t":"error","what":"connect","why":"..."}
 {"t":"bye"}
@@ -71,14 +74,26 @@ Not proven, because it needs a phone:
   pairing. The code path is written and untested; `list_chats` refuses with a
   sentence rather than returning an empty list.
 
-Not built yet:
+Sending:
 
-- the socket transport. The sidecar speaks over stdio today, which is what the
-  backend spawning it as a child gives for free. The spec says a local socket;
-  that is a transport swap behind `joney_sidecar::Sidecar`, and it is the first
-  thing the next session should pick up.
-- sending anything. The sidecar has no send path at all yet. Messages still go
-  through the GOWA bridge client until the sidecar grows one.
+- the sidecar sends text messages (`send_text`), and the frame carries the
+  backend's `client_id` back on both `sent` and on a failure, so an optimistic
+  row is never left ambiguous. Tested against the fake sidecar in both states: a
+  paired store returns the message id, an unpaired one refuses with its reason.
+- the daemon does not route its send through this yet. `SendText` still goes to
+  the bridge client. That is the next change, and it is a wiring job rather than
+  new code.
+
+The transport:
+
+- stdio is the default, and what a spawned child gives for free.
+- a named pipe is the spec's transport on Windows, and it works: `-socket <name>`
+  on the sidecar (go-winio), `Transport::Pipe` on the Rust side, and
+  `joney-sidecar-probe --pipe <name>` proves it. A probe run over
+  `joney-probe-7` printed a real 277-character QR from WhatsApp, so the frames
+  really do travel down the pipe rather than through the process's stdout.
+- Unix sockets are not built. `listenPipe` on a non-Windows build refuses with a
+  sentence rather than pretending.
 
 ## Running the proof
 

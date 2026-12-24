@@ -74,6 +74,25 @@ fn main() {
                     ),
                 );
             }
+            "send_text" => {
+                let to = frame.get("to").and_then(|v| v.as_str()).unwrap_or("");
+                let client_id = frame.get("client_id").and_then(|v| v.as_str()).unwrap_or("");
+                if !paired {
+                    send(
+                        &mut out,
+                        format!(
+                            r#"{{"t":"error","what":"send_text","why":"this store is not paired, so there is nothing to send from","client_id":"{client_id}"}}"#
+                        ),
+                    );
+                } else {
+                    send(
+                        &mut out,
+                        format!(
+                            r#"{{"t":"sent","client_id":"{client_id}","id":"FAKE-3EB0","jid":"{to}","ts":1700000000000}}"#
+                        ),
+                    );
+                }
+            }
             "logout" => {
                 if paired {
                     paired = false;
