@@ -87,3 +87,43 @@ fn a_frame_this_build_does_not_know_is_an_error_with_the_frame_in_it() {
     }
     sidecar.shutdown().expect("shutdown");
 }
+
+#[test]
+fn an_incoming_message_arrives_typed_and_unformatted() {
+    let mut sidecar =
+        Sidecar::spawn_with(&fake(), &scratch("message"), &["-mode", "paired"]).expect("spawn");
+    sidecar.ready(Duration::from_secs(10)).expect("ready");
+    sidecar
+        .send_raw("{\"t\":\"inject_message\"}\n")
+        .expect("inject");
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        assert!(!left.is_zero(), "no message frame arrived");
+        match sidecar.next_frame(left).expect("frame") {
+            Frame::Message {
+                chat,
+                id,
+                from,
+                from_me,
+                text,
+                ts,
+                push_name,
+            } => {
+                assert_eq!(chat, "919999999999@s.whatsapp.net");
+                assert_eq!(id, "FAKE-3EB1");
+                assert_eq!(from, "919999999999@s.whatsapp.net");
+                assert!(!from_me);
+                assert_eq!(text, "hello");
+                assert_eq!(ts, 1_700_000_000_123);
+                assert_eq!(push_name, "Aarav");
+                break;
+            }
+            // State frames can arrive first; anything else is unexpected here.
+            Frame::State { .. } => continue,
+            other => panic!("{other:?}"),
+        }
+    }
+    sidecar.shutdown().expect("shutdown");
+}

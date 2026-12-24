@@ -66,6 +66,12 @@ fn main() {
                     );
                 }
             }
+            "inject_message" => {
+                send(
+                    &mut out,
+                    r#"{"t":"message","chat":"919999999999@s.whatsapp.net","id":"FAKE-3EB1","from":"919999999999@s.whatsapp.net","from_me":false,"text":"hello","ts":1700000000123,"push_name":"Aarav"}"#.into(),
+                );
+            }
             "state" => {
                 send(
                     &mut out,

@@ -33,6 +33,10 @@ type Frame struct {
 	What      string `json:"what,omitempty"`
 	Why       string `json:"why,omitempty"`
 	ClientID  string `json:"client_id,omitempty"`
+	Chat      string `json:"chat,omitempty"`
+	From      string `json:"from,omitempty"`
+	FromMe    bool   `json:"from_me,omitempty"`
+	Text      string `json:"text,omitempty"`
 	ID        string `json:"id,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
 }
@@ -205,6 +209,28 @@ func (s *session) listChats() {
 	s.out.send(Frame{T: "chats", Chats: chats})
 }
 
+// emitMessage reports one incoming message. The sidecar does not store it and
+// does not format it: it says what arrived, and the backend decides what that
+// means.
+func (s *session) emitMessage(v *events.Message) {
+	text := v.Message.GetConversation()
+	if text == "" {
+		if ext := v.Message.GetExtendedTextMessage(); ext != nil {
+			text = ext.GetText()
+		}
+	}
+	s.out.send(Frame{
+		T:        "message",
+		Chat:     v.Info.Chat.String(),
+		ID:       v.Info.ID,
+		From:     v.Info.Sender.String(),
+		FromMe:   v.Info.IsFromMe,
+		Text:     text,
+		TS:       v.Info.Timestamp.UnixMilli(),
+		PushName: v.Info.PushName,
+	})
+}
+
 func (s *session) handle(evt any) {
 	switch v := evt.(type) {
 	case *events.Connected:
@@ -213,6 +239,8 @@ func (s *session) handle(evt any) {
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: s.paired(), Me: s.me()})
 	case *events.LoggedOut:
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+	case *events.Message:
+		s.emitMessage(v)
 	case *events.HistorySync:
 		data := v.Data
 		if data == nil {

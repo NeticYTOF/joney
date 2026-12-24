@@ -39,6 +39,7 @@ Sidecar to backend:
 {"t":"chats","chats":[{"jid":"...","name":"...","unread":0,"last_ts":0}]}
 {"t":"state","connected":true,"logged_in":true,"me":"919...@s.whatsapp.net"}
 {"t":"sent","client_id":"...","id":"3EB0...","jid":"...","ts":1700000000000}
+{"t":"message","chat":"...","id":"3EB1...","from":"...","from_me":false,"text":"hello","ts":1700000000123,"push_name":"Aarav"}
 {"t":"unsupported","what":"list_chats","why":"this store is not paired"}
 {"t":"error","what":"connect","why":"..."}
 {"t":"bye"}
@@ -73,6 +74,16 @@ Not proven, because it needs a phone:
 - the chat list, which comes from the history sync WhatsApp pushes only after
   pairing. The code path is written and untested; `list_chats` refuses with a
   sentence rather than returning an empty list.
+
+Incoming messages:
+
+- the sidecar reports every incoming message as a `message` frame: chat, id,
+  sender, whether it is ours, the text, the timestamp and the push name. It
+  stores nothing and formats nothing; that is the backend's job.
+- the daemon does not consume those frames yet. Nothing reads the sidecar's
+  stream today: the bridge's websocket still drives the UI. Consuming them is
+  the next change, and it is the one that makes the sidecar the only session
+  host rather than a second one.
 
 Sending:
 

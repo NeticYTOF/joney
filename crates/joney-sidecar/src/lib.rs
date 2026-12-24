@@ -90,6 +90,25 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// One message arrived. The sidecar does not store or format it; the
+    /// backend decides what it means.
+    #[serde(rename = "message")]
+    Message {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        from_me: bool,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        ts: i64,
+        #[serde(default)]
+        push_name: String,
+    },
     /// A request the sidecar cannot answer, with the reason. Never an empty
     /// success.
     #[serde(rename = "unsupported")]
@@ -274,6 +293,15 @@ impl Sidecar {
     pub fn send(&mut self, request: &Request) -> Result<(), SidecarError> {
         self.writer
             .write_all(request.to_line().as_bytes())
+            .and_then(|()| self.writer.flush())
+            .map_err(|e| SidecarError::Write(e.to_string()))
+    }
+
+    /// Write a raw frame. Tests use it for requests the typed enum does not
+    /// cover; nothing in the product calls it.
+    pub fn send_raw(&mut self, line: &str) -> Result<(), SidecarError> {
+        self.writer
+            .write_all(line.as_bytes())
             .and_then(|()| self.writer.flush())
             .map_err(|e| SidecarError::Write(e.to_string()))
     }
@@ -485,6 +513,7 @@ mod tests {
             (r#"{"t":"chats","chats":[{"jid":"9199@s.whatsapp.net","name":"A","unread":2,"last_ts":17}]}"#, "chats"),
             (r#"{"t":"state","connected":true,"logged_in":true}"#, "state"),
             (r#"{"t":"sent","client_id":"c1","id":"3EB0","jid":"9199@s.whatsapp.net","ts":17}"#, "sent"),
+            (r#"{"t":"message","chat":"9199@s.whatsapp.net","id":"3EB1","from":"9199@s.whatsapp.net","from_me":false,"text":"hello","ts":18,"push_name":"Aarav"}"#, "message"),
             (r#"{"t":"unsupported","what":"list_chats","why":"not paired"}"#, "unsupported"),
             (r#"{"t":"error","what":"send_text","why":"no route","client_id":"c1"}"#, "error"),
             (r#"{"t":"bye"}"#, "bye"),
@@ -498,6 +527,7 @@ mod tests {
                 | (Frame::Chats { .. }, "chats")
                 | (Frame::State { .. }, "state")
                 | (Frame::Sent { .. }, "sent")
+                | (Frame::Message { .. }, "message")
                 | (Frame::Unsupported { .. }, "unsupported")
                 | (Frame::Error { .. }, "error")
                 | (Frame::Bye, "bye") => true,
