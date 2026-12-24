@@ -1,0 +1,23 @@
+[package]
+name = "joney-tui"
+description = "joney's terminal interface: the frame, the panes and the keys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+# Note the dependency list: the UI links the protocol and nothing else from the
+# project. It does not link the bridge, the store or the daemon, so no HTTP
+# client, no sqlite and no TLS stack is ever loaded into the process that has a
+# 45 MB budget. `docs/memory.md` explains why that matters.
+[dependencies]
+joney-protocol.workspace = true
+anyhow.workspace = true
+chrono.workspace = true
+crossterm.workspace = true
+futures-util.workspace = true
+ratatui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+unicode-width.workspace = true

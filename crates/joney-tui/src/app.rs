@@ -1,0 +1,702 @@
+//! The UI's state, and what a key does to it.
+//!
+//! This is the shell: the frame, the chat list, one thread, and a composer. It
+//! is deliberately small and deliberately honest about what it does not have —
+//! the overlays, pickers and info panes in `docs/ui-spec.md` come later, and
+//! until then nothing here pretends to offer them.
+//!
+//! **What it holds, and what it does not.** The open chat keeps at most
+//! [`WINDOW`] messages, because that is what the daemon hands over and because
+//! a terminal shows a screenful. There is no per-message rendered buffer and no
+//! copy of a body beyond the row the daemon sent. Scrolling past the window asks
+//! the daemon for another page and drops the far end.
+
+use std::collections::HashMap;
+
+use joney_protocol::{
+    Account, Ack, BridgeConnState, Chat, ChatKind, Command, Event, Message, MessageKind, Reply,
+    Timestamp,
+};
+
+/// How many messages the open chat keeps. The spec's cap is 5,000 for a UI that
+/// has been scrolling for an hour; this shell keeps one window and refetches.
+pub const WINDOW: usize = 200;
+
+/// Which pane has the keys.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Focus {
+    List,
+    Thread,
+    Composer,
+}
+
+/// One open conversation.
+#[derive(Debug, Default)]
+pub struct OpenChat {
+    pub jid: String,
+    pub name: String,
+    /// Newest last, which is the order they are drawn in.
+    pub messages: Vec<Message>,
+    pub has_more: bool,
+    pub loading: bool,
+}
+
+/// The whole UI state.
+pub struct App {
+    pub chats: Vec<Chat>,
+    pub selected: usize,
+    pub open: Option<OpenChat>,
+    pub focus: Focus,
+    pub composer: String,
+    pub accounts: Vec<Account>,
+    pub status: String,
+    pub banner: Option<String>,
+    pub bridge: BridgeConnState,
+    pub bridge_detail: Option<String>,
+    pub quit: bool,
+    /// Sends in flight, by the id the daemon echoes back.
+    pub pending: HashMap<String, String>,
+    pub next_client_id: u64,
+    pub daemon_version: String,
+    /// Set when the terminal is too small to draw anything useful.
+    pub too_small: Option<(u16, u16)>,
+}
+
+impl Default for App {
+    fn default() -> Self {
+        App {
+            chats: Vec::new(),
+            selected: 0,
+            open: None,
+            focus: Focus::List,
+            composer: String::new(),
+            accounts: Vec::new(),
+            status: String::from("connecting…"),
+            banner: None,
+            bridge: BridgeConnState::Reconnecting,
+            bridge_detail: None,
+            quit: false,
+            pending: HashMap::new(),
+            next_client_id: 1,
+            daemon_version: String::new(),
+            too_small: None,
+        }
+    }
+}
+
+/// What the caller should do after a key.
+pub enum Outcome {
+    /// Nothing to send.
+    None,
+    /// Send this to the daemon.
+    Send(Command),
+    /// Quit.
+    Quit,
+}
+
+impl App {
+    /// Ask for the things a fresh screen needs.
+    pub fn startup_commands() -> Vec<Command> {
+        vec![
+            Command::Subscribe,
+            Command::AccountList,
+            Command::ChatsList { archived: false },
+            Command::DaemonStatus,
+        ]
+    }
+
+    // -- replies --------------------------------------------------------
+
+    pub fn on_reply(&mut self, reply: Reply) {
+        if !reply.ok {
+            let what = reply
+                .error
+                .as_ref()
+                .map(|e| e.message.clone())
+                .unwrap_or_else(|| "something went wrong".into());
+            self.status = what.clone();
+            self.toast(&what);
+            return;
+        }
+        let Some(result) = reply.result else {
+            return;
+        };
+        // Each reply is matched on its shape, because the protocol is a tagged
+        // union on the way out and plain JSON on the way back.
+        if let Ok(list) = serde_json::from_value::<joney_protocol::ChatList>(result.clone()) {
+            self.chats = list.chats;
+            // The daemon sorts too, but the UI owns its own order: pinned is a
+            // local flag and a list that trusted the wire order would drift.
+            self.sort_chats();
+            if self.selected >= self.chats.len() {
+                self.selected = self.chats.len().saturating_sub(1);
+            }
+            if self.chats.is_empty() {
+                self.status = "no chats yet".into();
+            } else {
+                self.status.clear();
+            }
+            return;
+        }
+        if let Ok(page) = serde_json::from_value::<joney_protocol::MessagePage>(result.clone()) {
+            let Some(open) = &mut self.open else { return };
+            open.messages = page.messages;
+            open.messages.reverse(); // newest last
+            open.has_more = page.has_more;
+            open.loading = false;
+            self.status.clear();
+            return;
+        }
+        if let Ok(accounts) = serde_json::from_value::<Vec<Account>>(result.clone()) {
+            self.accounts = accounts;
+            return;
+        }
+        if let Ok(status) = serde_json::from_value::<joney_protocol::DaemonStatus>(result.clone()) {
+            self.daemon_version = status.version;
+            if status.bridge_reachable {
+                self.banner = None;
+            }
+            return;
+        }
+        if let Ok(chat) = serde_json::from_value::<Chat>(result.clone()) {
+            self.upsert_chat(chat);
+            return;
+        }
+        if let Ok(media) = serde_json::from_value::<joney_protocol::Media>(result.clone()) {
+            let _ = media;
+        }
+    }
+
+    // -- pushes ---------------------------------------------------------
+
+    pub fn on_event(&mut self, event: Event) {
+        match event {
+            Event::MessageNew { message } => self.on_message(message),
+            Event::MessageEdit {
+                id,
+                text,
+                edited_at,
+                ..
+            } => {
+                if let Some(open) = &mut self.open
+                    && let Some(m) = open.messages.iter_mut().find(|m| m.id == id)
+                {
+                    m.text = Some(text);
+                    m.edited_at = Some(edited_at);
+                }
+            }
+            Event::MessageRevoked { id, .. } => {
+                if let Some(open) = &mut self.open
+                    && let Some(m) = open.messages.iter_mut().find(|m| m.id == id)
+                {
+                    m.kind = MessageKind::Revoked;
+                    m.text = None;
+                }
+            }
+            Event::MessageDeleted { id, .. } => {
+                if let Some(open) = &mut self.open {
+                    open.messages.retain(|m| m.id != id);
+                }
+            }
+            Event::ReactionChanged {
+                message_id,
+                reactions,
+                ..
+            } => {
+                if let Some(open) = &mut self.open
+                    && let Some(m) = open.messages.iter_mut().find(|m| m.id == message_id)
+                {
+                    m.reactions = reactions;
+                }
+            }
+            Event::Receipt {
+                message_ids, kind, ..
+            } => {
+                if let Some(open) = &mut self.open {
+                    for m in open.messages.iter_mut() {
+                        if message_ids.contains(&m.id) {
+                            m.ack = kind;
+                        }
+                    }
+                }
+            }
+            Event::ChatUpsert { chat } => self.upsert_chat(chat),
+            Event::ChatRemoved { jid } => self.chats.retain(|c| c.jid != jid),
+            Event::ChatFlagChanged {
+                jid,
+                archived,
+                pinned,
+                muted_until,
+                unread,
+                unread_count,
+            } => {
+                if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == jid) {
+                    if let Some(v) = archived {
+                        chat.archived = v;
+                    }
+                    if let Some(v) = pinned {
+                        chat.pinned = v;
+                    }
+                    if let Some(v) = muted_until {
+                        chat.muted_until = v;
+                    }
+                    if let Some(v) = unread {
+                        chat.unread = v;
+                    }
+                    if let Some(v) = unread_count {
+                        chat.unread_count = v;
+                    }
+                }
+                self.sort_chats();
+            }
+            Event::ChatPresence { jid, state } => {
+                if self.open.as_ref().map(|o| o.jid.as_str()) == Some(jid.as_str()) {
+                    let label = match state {
+                        joney_protocol::ChatPresenceState::Typing => "typing…",
+                        joney_protocol::ChatPresenceState::Recording => "recording audio…",
+                        joney_protocol::ChatPresenceState::Paused => "",
+                    };
+                    self.status = label.to_string();
+                }
+            }
+            Event::SendQueued { .. } => {
+                self.status = "sending…".into();
+            }
+            Event::SendResult {
+                client_id,
+                ok,
+                error,
+                ..
+            } => {
+                self.pending.remove(&client_id);
+                if ok {
+                    self.status.clear();
+                } else {
+                    let why = error.unwrap_or_else(|| "not sent".into());
+                    self.status = format!("not sent · {why}");
+                }
+            }
+            Event::Backlog { chat_jid, count } => {
+                if self.open.as_ref().map(|o| o.jid.as_str()) == Some(chat_jid.as_str()) {
+                    self.status = format!("loaded {count} messages");
+                }
+            }
+            Event::MediaReady { message_id, media, .. } => {
+                if let Some(open) = &mut self.open
+                    && let Some(m) = open.messages.iter_mut().find(|m| m.id == message_id)
+                {
+                    m.media = Some(media);
+                }
+            }
+            Event::BridgeState { state, detail } => {
+                self.bridge = state;
+                self.bridge_detail = detail.clone();
+                self.banner = match state {
+                    BridgeConnState::Ok => None,
+                    BridgeConnState::Offline => {
+                        Some(detail.unwrap_or_else(|| "offline".into()))
+                    }
+                    BridgeConnState::Reconnecting => {
+                        Some(format!("reconnecting · {}", detail.unwrap_or_default()))
+                    }
+                    BridgeConnState::LoggedOut => Some(
+                        detail.unwrap_or_else(|| "this account was logged out".into()),
+                    ),
+                };
+            }
+            Event::AccountState { account } => {
+                match self.accounts.iter_mut().find(|a| a.device_id == account.device_id) {
+                    Some(slot) => *slot = account,
+                    None => self.accounts.push(account),
+                }
+            }
+            Event::Notice { level, text } => {
+                self.status = text.clone();
+                if matches!(level, joney_protocol::NoticeLevel::Error) {
+                    self.toast(&text);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn on_message(&mut self, message: Message) {
+        // The chat row learns about it first, so the list stays truthful even
+        // when a different chat is open.
+        if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == message.chat_jid) {
+            chat.last_message_at = chat.last_message_at.max(message.ts);
+            if message.text.is_some() || message.kind != MessageKind::Text {
+                chat.preview = message.text.clone().map(|t| joney_protocol::one_line(&t, 120));
+                chat.preview_kind = Some(preview_kind(message.kind));
+            }
+        }
+        self.sort_chats();
+
+        if self.open.as_ref().map(|o| o.jid.as_str()) == Some(message.chat_jid.as_str()) {
+            let open = self.open.as_mut().expect("checked");
+            if !open.messages.iter().any(|m| m.id == message.id) {
+                open.messages.push(message);
+                if open.messages.len() > WINDOW {
+                    open.messages.drain(..open.messages.len() - WINDOW);
+                }
+            }
+        }
+    }
+
+    fn upsert_chat(&mut self, chat: Chat) {
+        match self.chats.iter_mut().find(|c| c.jid == chat.jid) {
+            Some(existing) => {
+                let pinned = existing.pinned;
+                let muted = existing.muted_until;
+                let draft = existing.draft.clone();
+                *existing = chat;
+                existing.pinned = pinned;
+                existing.muted_until = muted;
+                existing.draft = draft;
+            }
+            None => self.chats.push(chat),
+        }
+        self.sort_chats();
+    }
+
+    fn sort_chats(&mut self) {
+        self.chats
+            .sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_message_at.cmp(&a.last_message_at)));
+    }
+
+    fn toast(&mut self, text: &str) {
+        // The shell has one status line; the toast stack arrives with the
+        // overlay work. Saying it here is better than losing it.
+        self.status = text.to_string();
+    }
+
+    pub fn selected_chat(&self) -> Option<&Chat> {
+        self.chats.get(self.selected)
+    }
+
+    // -- keys -----------------------------------------------------------
+
+    /// A printable character. Only the composer takes these.
+    pub fn on_char(&mut self, c: char) -> Outcome {
+        if self.focus == Focus::Composer {
+            self.composer.push(c);
+        }
+        Outcome::None
+    }
+
+    pub fn on_backspace(&mut self) -> Outcome {
+        if self.focus == Focus::Composer {
+            self.composer.pop();
+        }
+        Outcome::None
+    }
+
+    /// Enter, per pane.
+    pub fn on_enter(&mut self) -> Outcome {
+        match self.focus {
+            Focus::List => {
+                if let Some(chat) = self.selected_chat() {
+                    let jid = chat.jid.clone();
+                    let name = chat.name.clone();
+                    self.open = Some(OpenChat {
+                        jid: jid.clone(),
+                        name,
+                        loading: true,
+                        ..Default::default()
+                    });
+                    self.focus = Focus::Thread;
+                    self.status = "loading messages…".into();
+                    return Outcome::Send(Command::LoadMessages {
+                        chat_jid: jid.clone(),
+                        before: None,
+                        limit: 50,
+                    });
+                }
+                Outcome::None
+            }
+            Focus::Thread => {
+                self.focus = Focus::Composer;
+                Outcome::None
+            }
+            Focus::Composer => self.send_composer(),
+        }
+    }
+
+    fn send_composer(&mut self) -> Outcome {
+        let text = self.composer.trim_end().to_string();
+        if text.is_empty() {
+            return Outcome::None;
+        }
+        let Some(open) = &self.open else {
+            return Outcome::None;
+        };
+        self.next_client_id += 1;
+        let client_id = format!("local-{}", self.next_client_id);
+        let chat_jid = open.jid.clone();
+        self.pending.insert(client_id.clone(), text.clone());
+        self.composer.clear();
+        Outcome::Send(Command::SendText {
+            chat_jid,
+            text,
+            reply_to: None,
+            mentions: Vec::new(),
+            client_id,
+        })
+    }
+
+    /// Esc: back one level, never quit.
+    pub fn on_escape(&mut self) -> Outcome {
+        match self.focus {
+            Focus::Composer => {
+                self.focus = Focus::Thread;
+                Outcome::None
+            }
+            Focus::Thread => {
+                self.focus = Focus::List;
+                self.open = None;
+                Outcome::None
+            }
+            Focus::List => Outcome::None,
+        }
+    }
+
+    pub fn on_down(&mut self) -> Outcome {
+        match self.focus {
+            Focus::List => {
+                if self.selected + 1 < self.chats.len() {
+                    self.selected += 1;
+                }
+                Outcome::None
+            }
+            _ => Outcome::None,
+        }
+    }
+
+    pub fn on_up(&mut self) -> Outcome {
+        if self.focus == Focus::List {
+            self.selected = self.selected.saturating_sub(1);
+        }
+        Outcome::None
+    }
+
+    /// `r` on the open chat: mark it read and ask for anything newer.
+    pub fn on_mark_read(&mut self) -> Outcome {
+        match &self.open {
+            Some(open) => Outcome::Send(Command::MarkRead {
+                chat_jid: open.jid.clone(),
+                up_to_message_id: open.messages.last().map(|m| m.id.clone()),
+            }),
+            None => Outcome::None,
+        }
+    }
+
+    /// PageUp at the top of a thread: one more page, oldest-first cursor.
+    pub fn on_load_older(&mut self) -> Outcome {
+        match &self.open {
+            Some(open) if !open.messages.is_empty() => Outcome::Send(Command::LoadMessages {
+                chat_jid: open.jid.clone(),
+                before: Some(open.messages.first().expect("non-empty").id.clone()),
+                limit: 50,
+            }),
+            _ => Outcome::None,
+        }
+    }
+}
+
+pub fn preview_kind(kind: MessageKind) -> joney_protocol::PreviewKind {
+    use joney_protocol::PreviewKind as P;
+    match kind {
+        MessageKind::Text => P::Text,
+        MessageKind::Image => P::Image,
+        MessageKind::Video => P::Video,
+        MessageKind::Gif => P::Gif,
+        MessageKind::Audio => P::Audio,
+        MessageKind::Voice => P::Voice,
+        MessageKind::Document => P::Document,
+        MessageKind::Sticker => P::Sticker,
+        MessageKind::Location | MessageKind::LiveLocation => P::Location,
+        MessageKind::Contact | MessageKind::Contacts => P::Contact,
+        MessageKind::Poll => P::Poll,
+        MessageKind::System => P::System,
+        MessageKind::Call => P::Call,
+        MessageKind::Revoked => P::System,
+    }
+}
+
+/// A chat row's time, in the spec's 12-hour rules.
+pub fn chat_time(ts: Timestamp, now: Timestamp) -> String {
+    if ts == 0 {
+        return String::new();
+    }
+    let Some(t) = chrono::DateTime::from_timestamp_millis(ts) else {
+        return String::new();
+    };
+    let Some(n) = chrono::DateTime::from_timestamp_millis(now) else {
+        return String::new();
+    };
+    let local = t.with_timezone(&chrono::Local);
+    let today = n.with_timezone(&chrono::Local).date_naive();
+    let day = local.date_naive();
+    if day == today {
+        local.format("%-I:%M %p").to_string().to_lowercase()
+    } else if (today - day).num_days() == 1 {
+        "Yesterday".into()
+    } else if (today - day).num_days() < 7 {
+        local.format("%a").to_string()
+    } else if local.format("%Y").to_string() == chrono::Local::now().format("%Y").to_string() {
+        local.format("%d/%m").to_string()
+    } else {
+        local.format("%d/%m/%y").to_string()
+    }
+}
+
+/// A message's time inside a thread: always the clock, 12-hour.
+pub fn message_time(ts: Timestamp) -> String {
+    chrono::DateTime::from_timestamp_millis(ts)
+        .map(|t| {
+            t.with_timezone(&chrono::Local)
+                .format("%-I:%M %p")
+                .to_string()
+                .to_lowercase()
+        })
+        .unwrap_or_default()
+}
+
+/// The tick for an own message.
+pub fn ack_glyph(ack: Ack) -> &'static str {
+    match ack {
+        Ack::Pending => "◌",
+        Ack::Sent => "✓",
+        Ack::Delivered => "✓✓",
+        Ack::Read => "✓✓",
+        Ack::Played => "✓✓",
+    }
+}
+
+/// The glyph before a chat's name in the rail-facing list.
+pub fn chat_glyph(kind: ChatKind) -> &'static str {
+    match kind {
+        ChatKind::Dm => "●",
+        ChatKind::Group => "▸",
+        ChatKind::Channel => "#",
+        ChatKind::Status => "◐",
+        ChatKind::Broadcast => "•",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(jid: &str, ts: Timestamp) -> Chat {
+        Chat {
+            jid: jid.into(),
+            kind: ChatKind::of_jid(jid),
+            name: jid.into(),
+            last_message_at: ts,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn chats_sort_with_pins_first() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 20)],
+            },
+        ));
+        assert_eq!(app.chats[0].jid, "b@s.whatsapp.net");
+        app.on_event(Event::ChatFlagChanged {
+            jid: "a@s.whatsapp.net".into(),
+            archived: None,
+            pinned: Some(true),
+            muted_until: None,
+            unread: None,
+            unread_count: None,
+        });
+        assert_eq!(app.chats[0].jid, "a@s.whatsapp.net");
+    }
+
+    #[test]
+    fn the_open_chat_keeps_one_window() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        for i in 0..WINDOW + 20 {
+            let mut m = Message::new(format!("m{i}"), "c@s.whatsapp.net", i as i64);
+            m.text = Some("x".into());
+            app.on_event(Event::MessageNew { message: m });
+        }
+        assert_eq!(app.open.as_ref().unwrap().messages.len(), WINDOW);
+        assert_eq!(
+            app.open.as_ref().unwrap().messages.last().unwrap().id,
+            format!("m{}", WINDOW + 19)
+        );
+    }
+
+    #[test]
+    fn a_duplicate_message_is_not_drawn_twice() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        let m = Message::new("m1", "c@s.whatsapp.net", 1);
+        app.on_event(Event::MessageNew { message: m.clone() });
+        app.on_event(Event::MessageNew { message: m });
+        assert_eq!(app.open.as_ref().unwrap().messages.len(), 1);
+    }
+
+    #[test]
+    fn escape_never_quits() {
+        let mut app = App::default();
+        app.focus = Focus::List;
+        assert!(!matches!(app.on_escape(), Outcome::Quit));
+        app.focus = Focus::Composer;
+        app.on_escape();
+        assert_eq!(app.focus, Focus::Thread);
+    }
+
+    #[test]
+    fn sending_clears_the_composer_and_keeps_an_id() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        app.focus = Focus::Composer;
+        app.composer = "hello".into();
+        match app.on_enter() {
+            Outcome::Send(Command::SendText { text, client_id, .. }) => {
+                assert_eq!(text, "hello");
+                assert!(client_id.starts_with("local-"));
+            }
+            _ => panic!("expected a send"),
+        }
+        assert!(app.composer.is_empty());
+        assert_eq!(app.pending.len(), 1);
+    }
+
+    #[test]
+    fn empty_composer_sends_nothing() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        app.focus = Focus::Composer;
+        app.composer = "   ".into();
+        assert!(matches!(app.on_enter(), Outcome::None));
+    }
+
+    #[test]
+    fn times_follow_the_spec() {
+        let now = 1_700_000_000_000;
+        assert_eq!(chat_time(0, now), "");
+        assert!(chat_time(now, now).contains(':'));
+    }
+}

@@ -1,0 +1,21 @@
+[package]
+name = "joney"
+description = "a whatsapp client that lives in your terminal"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "joney"
+path = "src/main.rs"
+
+[dependencies]
+joney-daemon.workspace = true
+joney-protocol.workspace = true
+joney-tui.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

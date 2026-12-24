@@ -1,0 +1,449 @@
+//! Drawing. One frame, four regions, one accent.
+//!
+//! The palette and glyphs are the spec's (`docs/ui-spec.md` 4.2 and 4.3). This
+//! module is the honest first pass: the frame, the list, the thread and the
+//! composer. Overlays, pickers and the info pane are not here yet, and nothing
+//! in this file draws a placeholder for them.
+//!
+//! Wrapping is done per frame for the messages on screen. The spec's line index
+//! (section 9.1) arrives with the scrolling work; at 50 messages a window the
+//! difference is not measurable, and pretending to have the index would be a
+//! lie in the memory budget.
+
+use joney_protocol::{Ack, ChatKind, Message, MessageKind};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Direction, Layout, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, BorderType, Paragraph, Wrap};
+
+use crate::app::{App, Focus, ack_glyph, chat_glyph, chat_time, message_time};
+
+/// The palette: truecolor with the spec's values. Terminals that cannot do
+/// truecolor still get a readable frame because the fallbacks are all greys.
+pub mod palette {
+    use ratatui::style::Color;
+
+    pub const GROUND: Color = Color::Rgb(0x0b, 0x0b, 0x0c);
+    pub const PANEL: Color = Color::Rgb(0x12, 0x12, 0x14);
+    pub const RAISED: Color = Color::Rgb(0x1a, 0x1a, 0x1d);
+    pub const LINE: Color = Color::Rgb(0x2a, 0x2a, 0x2e);
+    pub const TEXT: Color = Color::Rgb(0xe6, 0xe6, 0xe6);
+    pub const DIM: Color = Color::Rgb(0x8a, 0x8a, 0x90);
+    pub const FAINT: Color = Color::Rgb(0x5a, 0x5a, 0x60);
+    pub const ACCENT: Color = Color::Rgb(0xff, 0x8a, 0x3d);
+    pub const ACCENT_DIM: Color = Color::Rgb(0xa3, 0x55, 0x2a);
+    pub const DANGER: Color = Color::Rgb(0xff, 0x5c, 0x5c);
+    pub const WARN: Color = Color::Rgb(0xf2, 0xc1, 0x4e);
+    pub const OK: Color = Color::Rgb(0x57, 0xc9, 0x8a);
+    pub const BUBBLE_SELF: Color = Color::Rgb(0x16, 0x16, 0x1a);
+}
+
+/// Draw one frame.
+pub fn draw(frame: &mut Frame<'_>, app: &App) {
+    let area = frame.area();
+    if area.width < 64 || area.height < 16 {
+        let msg = format!(
+            "Joney needs at least 64x16. Now {}x{}.",
+            area.width, area.height
+        );
+        frame.render_widget(
+            Paragraph::new(msg)
+                .style(Style::default().fg(palette::WARN).bg(palette::GROUND))
+                .alignment(ratatui::layout::Alignment::Center),
+            area,
+        );
+        return;
+    }
+
+    let banner_rows = u16::from(app.banner.is_some());
+    let rows = Layout::default()
+        .direction(Direction::Vertical)
+        .constraints([
+            Constraint::Min(3),
+            Constraint::Length(banner_rows),
+            Constraint::Length(1),
+        ])
+        .split(area);
+
+    if let Some(banner) = &app.banner {
+        frame.render_widget(
+            Paragraph::new(Line::from(vec![Span::raw(" "), Span::raw(banner.clone())]))
+                .style(Style::default().fg(palette::WARN).bg(palette::GROUND)),
+            rows[1],
+        );
+    }
+
+    let cols = Layout::default()
+        .direction(Direction::Horizontal)
+        .constraints([
+            Constraint::Length(5),
+            Constraint::Length(32),
+            Constraint::Min(34),
+        ])
+        .split(rows[0]);
+
+    draw_rail(frame, app, cols[0]);
+    draw_list(frame, app, cols[1]);
+    draw_thread(frame, app, cols[2]);
+    draw_status(frame, app, rows[2]);
+}
+
+fn draw_rail(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let block = Block::default().style(Style::default().bg(palette::GROUND));
+    frame.render_widget(block, area);
+    let items = ["●", "▸", "#", "☎", "⚙"];
+    let active = 0usize;
+    let mut lines: Vec<Line> = Vec::new();
+    for (i, glyph) in items.iter().enumerate() {
+        let style = if i == active {
+            Style::default().fg(palette::ACCENT)
+        } else {
+            Style::default().fg(palette::FAINT)
+        };
+        lines.push(Line::from(Span::styled(format!("  {glyph}"), style)));
+        lines.push(Line::from(""));
+    }
+    if let Some(account) = app.accounts.first() {
+        let initial = account
+            .display_name
+            .chars()
+            .next()
+            .or_else(|| account.phone.chars().next())
+            .unwrap_or('?');
+        lines.push(Line::from(Span::styled(
+            format!("  {initial}"),
+            Style::default().fg(palette::DIM),
+        )));
+    }
+    frame.render_widget(Paragraph::new(lines), area);
+}
+
+fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let focused = app.focus == Focus::List;
+    let mut lines: Vec<Line> = Vec::new();
+    let now = chrono::Utc::now().timestamp_millis();
+
+    if app.chats.is_empty() {
+        lines.push(Line::from(""));
+        lines.push(Line::from(Span::styled(
+            "  no chats yet",
+            Style::default().fg(palette::DIM),
+        )));
+        lines.push(Line::from(Span::styled(
+            "  Ctrl-N to start one",
+            Style::default().fg(palette::FAINT),
+        )));
+    }
+
+    for (i, chat) in app.chats.iter().enumerate() {
+        let selected = i == app.selected;
+        let base = if selected {
+            Style::default().bg(palette::RAISED).fg(palette::TEXT)
+        } else {
+            Style::default().bg(palette::PANEL).fg(palette::TEXT)
+        };
+        let name_style = if selected && focused {
+            base.fg(palette::ACCENT)
+        } else {
+            base
+        };
+        let mut top = vec![Span::styled(
+            format!(" {} ", chat_glyph(chat.kind)),
+            base.fg(if chat.unread { palette::ACCENT } else { palette::FAINT }),
+        )];
+        top.push(Span::styled(truncate(&chat.name, 20), name_style));
+        top.push(Span::raw(" "));
+        top.push(Span::styled(
+            format!("{:>8}", chat_time(chat.last_message_at, now)),
+            base.fg(palette::DIM),
+        ));
+        lines.push(Line::from(top));
+
+        let mut bottom = vec![Span::raw("   ")];
+        let preview = chat.preview.clone().unwrap_or_default();
+        bottom.push(Span::styled(
+            truncate(&preview, 24),
+            base.fg(palette::DIM),
+        ));
+        if chat.unread {
+            let badge = match chat.unread_count {
+                Some(n) if n > 0 => n.to_string(),
+                _ => "•".to_string(),
+            };
+            bottom.push(Span::raw(" "));
+            bottom.push(Span::styled(badge, base.fg(palette::ACCENT)));
+        }
+        lines.push(Line::from(bottom));
+    }
+
+    let block = Block::default().style(Style::default().bg(palette::PANEL));
+    frame.render_widget(block, area);
+    let inner = Rect {
+        x: area.x,
+        y: area.y,
+        width: area.width,
+        height: area.height,
+    };
+    frame.render_widget(Paragraph::new(lines), inner);
+}
+
+fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let block = Block::default().style(Style::default().bg(palette::GROUND));
+    frame.render_widget(block, area);
+
+    let Some(open) = &app.open else {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                "  pick a chat",
+                Style::default().fg(palette::FAINT),
+            )),
+            area,
+        );
+        return;
+    };
+
+    let header = Rect { height: 1, ..area };
+    let composer_rows = 2 + (app.composer.matches('\n').count() as u16).min(3);
+    let body = Rect {
+        y: area.y + 2,
+        height: area.height.saturating_sub(2 + composer_rows),
+        ..area
+    };
+    let composer = Rect {
+        y: area.y + area.height - composer_rows,
+        height: composer_rows,
+        ..area
+    };
+
+    let title = Line::from(vec![
+        Span::styled(
+            format!(" {}", open.name),
+            Style::default().fg(palette::TEXT).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(
+            if open.loading { "loading…" } else { "" },
+            Style::default().fg(palette::DIM),
+        ),
+    ]);
+    frame.render_widget(Paragraph::new(title), header);
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            "─".repeat(area.width as usize),
+            Style::default().fg(palette::LINE),
+        )),
+        Rect {
+            y: area.y + 1,
+            height: 1,
+            ..area
+        },
+    );
+
+    // Messages, newest at the bottom: draw only what fits.
+    let mut lines: Vec<Line> = Vec::new();
+    for message in &open.messages {
+        lines.extend(message_lines(message, area.width, open.name.clone()));
+    }
+    let skip = lines.len().saturating_sub(body.height as usize);
+    let visible: Vec<Line> = lines.into_iter().skip(skip).collect();
+    frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), body);
+
+    // Composer
+    let composer_style = if app.focus == Focus::Composer {
+        Style::default().fg(palette::TEXT)
+    } else {
+        Style::default().fg(palette::DIM)
+    };
+    let placeholder = format!("message {}", open.name);
+    let text = if app.composer.is_empty() {
+        Span::styled(placeholder, Style::default().fg(palette::FAINT))
+    } else {
+        Span::styled(app.composer.clone(), composer_style)
+    };
+    frame.render_widget(
+        Paragraph::new(Line::from(vec![Span::raw(" "), text])).wrap(Wrap { trim: false }),
+        composer,
+    );
+    frame.render_widget(
+        Paragraph::new(Span::styled(
+            " enter send · ctrl-j newline · esc back · ctrl-q quit",
+            Style::default().fg(palette::FAINT),
+        )),
+        Rect {
+            y: composer.y + composer.height - 1,
+            height: 1,
+            ..composer
+        },
+    );
+}
+
+fn message_lines(message: &Message, width: u16, chat_name: String) -> Vec<Line<'static>> {
+    let _ = chat_name;
+    let mut out = Vec::new();
+    let body_style = if message.from_me {
+        Style::default().fg(palette::TEXT).bg(palette::BUBBLE_SELF)
+    } else {
+        Style::default().fg(palette::TEXT)
+    };
+    let name_style = if message.from_me {
+        Style::default().fg(palette::ACCENT)
+    } else {
+        Style::default().fg(palette::TEXT).add_modifier(Modifier::BOLD)
+    };
+
+    out.push(Line::from(vec![
+        Span::styled(format!(" {}", message.sender_name), name_style),
+        Span::raw("  "),
+        Span::styled(message_time(message.ts), Style::default().fg(palette::DIM)),
+    ]));
+
+    if let Some(reply) = &message.reply_preview {
+        out.push(Line::from(vec![
+            Span::styled(" │ ", Style::default().fg(palette::ACCENT_DIM)),
+            Span::styled(truncate(reply, width.saturating_sub(6) as usize), Style::default().fg(palette::DIM)),
+        ]));
+    }
+
+    let text = match message.kind {
+        MessageKind::Text => message.text.clone().unwrap_or_default(),
+        MessageKind::Revoked => "this message was deleted".to_string(),
+        MessageKind::Image => format!("[photo] {}", message.text.clone().unwrap_or_default()),
+        MessageKind::Video => format!("[video] {}", message.text.clone().unwrap_or_default()),
+        MessageKind::Gif => "[gif]".to_string(),
+        MessageKind::Voice => {
+            let secs = message.media.as_ref().and_then(|m| m.seconds).unwrap_or(0);
+            format!("▁▂▅▃▂  voice note {}:{:02}", secs / 60, secs % 60)
+        }
+        MessageKind::Audio => "[audio]".to_string(),
+        MessageKind::Document => format!(
+            "[{}]",
+            message
+                .media
+                .as_ref()
+                .and_then(|m| m.filename.clone())
+                .unwrap_or_else(|| "document".into())
+        ),
+        MessageKind::Sticker => "[sticker]".to_string(),
+        MessageKind::Location | MessageKind::LiveLocation => "[location]".to_string(),
+        MessageKind::Contact | MessageKind::Contacts => "[contact]".to_string(),
+        MessageKind::Poll => format!(
+            "[poll] {}",
+            message
+                .poll
+                .as_ref()
+                .map(|p| p.question.clone())
+                .unwrap_or_default()
+        ),
+        MessageKind::System => message.text.clone().unwrap_or_default(),
+        MessageKind::Call => "[call]".to_string(),
+    };
+
+    for line in text.lines() {
+        out.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(line.to_string(), body_style),
+        ]));
+    }
+
+    if !message.reactions.is_empty() {
+        let summary = message
+            .reactions
+            .iter()
+            .map(|r| r.emoji.clone())
+            .collect::<Vec<_>>()
+            .join(" ");
+        out.push(Line::from(Span::styled(
+            format!("  {summary}"),
+            Style::default().fg(palette::DIM),
+        )));
+    }
+
+    if message.from_me {
+        let style = if message.ack == Ack::Read {
+            Style::default().fg(palette::ACCENT)
+        } else {
+            Style::default().fg(palette::DIM)
+        };
+        out.push(Line::from(Span::styled(
+            format!("  {}", ack_glyph(message.ack)),
+            style,
+        )));
+    }
+    out.push(Line::from(""));
+    out
+}
+
+fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let connection = match app.bridge {
+        joney_protocol::BridgeConnState::Ok => Span::styled("● connected", Style::default().fg(palette::OK)),
+        joney_protocol::BridgeConnState::Offline => {
+            Span::styled("○ offline", Style::default().fg(palette::DANGER))
+        }
+        joney_protocol::BridgeConnState::Reconnecting => {
+            Span::styled("◐ reconnecting", Style::default().fg(palette::WARN))
+        }
+        joney_protocol::BridgeConnState::LoggedOut => {
+            Span::styled("○ logged out", Style::default().fg(palette::DANGER))
+        }
+    };
+    let clock = chrono::Local::now().format("%-I:%M %p").to_string().to_lowercase();
+    let line = Line::from(vec![
+        Span::raw(" "),
+        connection,
+        Span::raw("  "),
+        Span::styled(app.status.clone(), Style::default().fg(palette::DIM)),
+        Span::raw(" "),
+        Span::styled(clock, Style::default().fg(palette::DIM)),
+    ]);
+    frame.render_widget(
+        Paragraph::new(line).style(Style::default().bg(palette::GROUND)),
+        area,
+    );
+}
+
+/// Truncate to `max` display columns, with an ellipsis.
+fn truncate(text: &str, max: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    let mut out = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let w = ch.width().unwrap_or(1);
+        if used + w > max.saturating_sub(1) {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+        used += w;
+    }
+    out
+}
+
+/// The border style overlays will use, kept here so there is one answer.
+pub fn overlay_block<'a>(title: &'a str) -> Block<'a> {
+    Block::default()
+        .title(title)
+        .borders(ratatui::widgets::Borders::ALL)
+        .border_type(BorderType::Plain)
+        .border_style(Style::default().fg(palette::LINE))
+        .style(Style::default().bg(palette::RAISED))
+}
+
+/// Unused today, kept so the rail's chat kinds have one mapping.
+pub fn kind_glyph(kind: ChatKind) -> &'static str {
+    chat_glyph(kind)
+}
+
+/// A colour for tests and for the keyboard help overlay later.
+pub const ACCENT: Color = palette::ACCENT;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn truncation_counts_display_columns() {
+        assert_eq!(truncate("hello", 10), "hello");
+        assert_eq!(truncate("hello world", 6), "hello…");
+    }
+}
