@@ -3,6 +3,12 @@
 //! The sidecar hands over the raw string a phone scans, so the terminal draws
 //! the QR itself. The bridge hands over a PNG, which this screen does not decode
 //! yet; it says so on the screen rather than drawing nothing.
+//!
+//! A real WhatsApp code is a 57-module grid, which is 33 cell rows with the quiet
+//! zone. On a short terminal that plus the instructions does not fit, and a QR
+//! with its bottom cut off is worse than no QR at all: it looks scannable and is
+//! not. So the screen spends its height on the code first, then the countdown,
+//! then the instructions, and says what it had to leave out.
 
 use std::time::Instant;
 
@@ -85,52 +91,60 @@ impl PairingScreen {
     /// Seconds left before the code is worthless. Counted from when the screen
     /// was handed the offer, not from a timer, so nothing has to tick.
     pub fn remaining(&self, now: Instant) -> u32 {
-        let gone = now.duration_since(self.shown_at).as_secs().min(u32::MAX as u64) as u32;
+        let gone = now
+            .duration_since(self.shown_at)
+            .as_secs()
+            .min(u32::MAX as u64) as u32;
         self.expires_in.saturating_sub(gone)
     }
 
-    /// The lines the screen shows, without the frame around them.
-    pub fn lines(&self, now: Instant) -> Vec<Line<'static>> {
-        let mut lines: Vec<Line<'static>> = Vec::new();
+    /// How wide the code is in cells, quiet zone included, when there is one.
+    pub fn code_width(&self) -> Option<u16> {
+        match &self.offer {
+            Offer::Qr { matrix, .. } => matrix.as_ref().map(|m| m.cell_cols() as u16),
+            Offer::Code { .. } => None,
+        }
+    }
+
+    /// The screen in three parts, so the frame can spend its height on the code
+    /// before it spends any on the instructions.
+    pub fn parts(&self, now: Instant) -> (Vec<Line<'static>>, Vec<Line<'static>>, Vec<Line<'static>>) {
+        let mut header: Vec<Line<'static>> = Vec::new();
+        let mut body: Vec<Line<'static>> = Vec::new();
+        let mut footer: Vec<Line<'static>> = Vec::new();
         match &self.offer {
             Offer::Qr { matrix, note } => {
-                lines.push(Line::from(Span::styled(
+                header.push(Line::from(Span::styled(
                     "On your phone: WhatsApp -> Settings -> Linked devices ->",
                     Style::default().fg(palette::TEXT),
                 )));
-                lines.push(Line::from(Span::styled(
+                header.push(Line::from(Span::styled(
                     "Link a device, then scan this code.",
                     Style::default().fg(palette::TEXT),
                 )));
-                lines.push(Line::from(""));
                 match matrix {
                     Some(m) => {
                         for row in m.rows() {
-                            lines.push(Line::from(Span::styled(
+                            body.push(Line::from(Span::styled(
                                 row,
                                 Style::default().fg(palette::TEXT),
                             )));
                         }
                     }
                     None => {
-                        lines.push(Line::from(Span::styled(
+                        body.push(Line::from(Span::styled(
                             "no code to draw",
                             Style::default().fg(palette::DANGER),
                         )));
                         if let Some(note) = note {
-                            lines.push(Line::from(Span::styled(
+                            body.push(Line::from(Span::styled(
                                 note.clone(),
                                 Style::default().fg(palette::FAINT),
                             )));
                         }
-                        lines.push(Line::from(Span::styled(
-                            "[ p ] pair with a phone number instead",
-                            Style::default().fg(palette::DIM),
-                        )));
                     }
                 }
-                lines.push(Line::from(""));
-                lines.push(Line::from(vec![
+                footer.push(Line::from(vec![
                     Span::styled(
                         format!("{}  ", self.status),
                         Style::default().fg(palette::DIM),
@@ -142,30 +156,39 @@ impl PairingScreen {
                 ]));
             }
             Offer::Code { code, phone } => {
-                lines.push(Line::from(Span::styled(
+                header.push(Line::from(Span::styled(
                     format!("on your phone, for {phone}"),
                     Style::default().fg(palette::TEXT),
                 )));
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(
+                body.push(Line::from(""));
+                body.push(Line::from(Span::styled(
                     code.clone(),
                     Style::default()
                         .fg(palette::ACCENT)
                         .add_modifier(Modifier::BOLD),
                 )));
-                lines.push(Line::from(""));
-                lines.push(Line::from(Span::styled(
+                body.push(Line::from(""));
+                footer.push(Line::from(Span::styled(
                     "enter this on your phone",
                     Style::default().fg(palette::DIM),
                 )));
             }
         }
-        lines.push(Line::from(""));
-        lines.push(Line::from(Span::styled(
+        footer.push(Line::from(Span::styled(
             "[ r ] a new code    [ p ] pair with a code    Esc cancel",
             Style::default().fg(palette::FAINT),
         )));
-        lines
+        (header, body, footer)
+    }
+
+    /// Every line, in order. What the tests read and what a frame tall enough to
+    /// hold all of it draws.
+    pub fn lines(&self, now: Instant) -> Vec<Line<'static>> {
+        let (header, body, footer) = self.parts(now);
+        let mut all = header;
+        all.extend(body);
+        all.extend(footer);
+        all
     }
 }
 
@@ -173,11 +196,58 @@ impl PairingScreen {
 /// behind it until a device is linked.
 pub fn draw(frame: &mut Frame<'_>, screen: &PairingScreen) {
     let area = frame.area();
-    let width = area.width.saturating_sub(8).min(72).max(40).min(area.width);
-    let height = area.height.saturating_sub(2).min(30).min(area.height);
+    let now = Instant::now();
+    let (header, body, footer) = screen.parts(now);
+
+    let inner_h = area.height.saturating_sub(2) as usize;
+    let inner_w = area.width.saturating_sub(4);
+    let code_w = screen.code_width().unwrap_or(0);
+
+    // A code that does not fit is not drawn at all: half a QR is a lie.
+    let too_narrow = code_w > 0 && code_w > inner_w;
+    let too_short = body.len() > inner_h;
+    let mut lines: Vec<Line<'static>> = Vec::new();
+    if too_short || too_narrow {
+        lines.push(Line::from(Span::styled(
+            "the code does not fit this terminal",
+            Style::default().fg(palette::WARN),
+        )));
+        lines.push(Line::from(Span::styled(
+            format!(
+                "it needs {} rows and {} columns, this is {}x{}",
+                body.len() + 2,
+                code_w + 4,
+                area.height,
+                area.width
+            ),
+            Style::default().fg(palette::DIM),
+        )));
+        lines.push(Line::from(Span::styled(
+            "[ r ] a new code    Esc cancel",
+            Style::default().fg(palette::FAINT),
+        )));
+    } else {
+        // The code first, then the countdown, then the instructions, so a short
+        // terminal loses prose and never the thing the phone has to read. The
+        // body is all or nothing: `too_short` above already refused to draw a
+        // code that would be cut.
+        let mut room = inner_h;
+        let body_keep = body.len();
+        room -= body_keep;
+        let footer_keep = footer.len().min(room);
+        room -= footer_keep;
+        let header_keep = header.len().min(room);
+        lines.extend(header.into_iter().take(header_keep));
+        lines.extend(body.into_iter().take(body_keep));
+        lines.extend(footer.into_iter().take(footer_keep));
+    }
+
+    let needed = (lines.len() + 2) as u16;
+    let height = needed.min(area.height);
+    let width = (code_w + 6).max(48).min(area.width);
     let box_area = Rect {
-        x: (area.width.saturating_sub(width)) / 2,
-        y: (area.height.saturating_sub(height)) / 2,
+        x: area.width.saturating_sub(width) / 2,
+        y: area.height.saturating_sub(height) / 2,
         width,
         height,
     };
@@ -194,13 +264,13 @@ pub fn draw(frame: &mut Frame<'_>, screen: &PairingScreen) {
         box_area,
     );
     let inner = Rect {
-        x: box_area.x + 2,
+        x: box_area.x + 1,
         y: box_area.y + 1,
-        width: box_area.width.saturating_sub(4),
+        width: box_area.width.saturating_sub(2),
         height: box_area.height.saturating_sub(2),
     };
     frame.render_widget(
-        Paragraph::new(screen.lines(Instant::now()))
+        Paragraph::new(lines)
             .style(Style::default().fg(palette::TEXT).bg(palette::GROUND))
             .alignment(Alignment::Center)
             .wrap(Wrap { trim: false }),
@@ -221,6 +291,37 @@ mod tests {
             },
             Instant::now(),
         )
+    }
+
+    /// A code the size WhatsApp actually sends: 57 modules a side.
+    fn big_screen() -> PairingScreen {
+        let mut code = String::from("2@");
+        while code.len() < 220 {
+            code.push_str("Ab3+/xYz09,");
+        }
+        PairingScreen::new(
+            &Pairing::QrCode {
+                code,
+                expires_in: 20,
+            },
+            Instant::now(),
+        )
+    }
+
+    fn render(screen: &PairingScreen, w: u16, h: u16) -> String {
+        use ratatui::Terminal;
+        use ratatui::backend::TestBackend;
+        let mut terminal = Terminal::new(TestBackend::new(w, h)).expect("terminal");
+        terminal.draw(|f| draw(f, screen)).expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        let mut flat = String::new();
+        for y in 0..buffer.area.height {
+            for x in 0..buffer.area.width {
+                flat.push_str(buffer[(x, y)].symbol());
+            }
+            flat.push('\n');
+        }
+        flat
     }
 
     #[test]
@@ -246,20 +347,6 @@ mod tests {
     }
 
     #[test]
-    fn the_lines_carry_the_instructions_and_the_quiet_zone() {
-        let s = screen();
-        let lines = s.lines(Instant::now());
-        let text: String = lines
-            .iter()
-            .map(|l| l.spans.iter().map(|sp| sp.content.to_string()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(text.contains("Linked devices"));
-        assert!(text.contains("code refreshes in 30s"));
-        assert!(text.contains('\u{2588}') || text.contains('\u{2580}') || text.contains('\u{2584}'));
-    }
-
-    #[test]
     fn a_png_offer_says_so_instead_of_drawing_nothing() {
         let s = PairingScreen::new(
             &Pairing::Qr {
@@ -269,14 +356,9 @@ mod tests {
             },
             Instant::now(),
         );
-        let text: String = s
-            .lines(Instant::now())
-            .iter()
-            .map(|l| l.spans.iter().map(|sp| sp.content.to_string()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = plain(&s.lines(Instant::now()));
         assert!(text.contains("PNG"));
-        assert!(text.contains("pair with a phone number"));
+        assert!(text.contains("no code to draw"));
     }
 
     #[test]
@@ -288,38 +370,50 @@ mod tests {
             },
             Instant::now(),
         );
-        let text: String = s
-            .lines(Instant::now())
-            .iter()
-            .map(|l| l.spans.iter().map(|sp| sp.content.to_string()).collect::<String>())
-            .collect::<Vec<_>>()
-            .join("\n");
+        let text = plain(&s.lines(Instant::now()));
         assert!(text.contains("ABCD-1234"));
         assert!(text.contains("+919999999999"));
     }
 
+    fn plain(lines: &[Line<'_>]) -> String {
+        lines
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|sp| sp.content.to_string())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
     #[test]
-    fn the_screen_renders_a_scannable_grid_inside_its_frame() {
-        use ratatui::Terminal;
-        use ratatui::backend::TestBackend;
-        let s = screen();
-        let mut terminal = Terminal::new(TestBackend::new(72, 30)).expect("terminal");
-        terminal.draw(|f| draw(f, &s)).expect("draw");
-        let buffer = terminal.backend().buffer().clone();
-        let mut flat = String::new();
-        for y in 0..buffer.area.height {
-            for x in 0..buffer.area.width {
-                flat.push_str(buffer[(x, y)].symbol());
-            }
-            flat.push('\n');
-        }
-        // The frame, the instructions and a block-character code all have to be
-        // on the screen at once, or the person cannot scan it.
+    fn a_tall_terminal_gets_the_code_the_countdown_and_the_instructions() {
+        let flat = render(&big_screen(), 100, 50);
         assert!(flat.contains("Pair this device"));
-        assert!(flat.contains("Linked devices"));
-        assert!(flat.contains('\u{2588}') || flat.contains('\u{2580}') || flat.contains('\u{2584}'));
+        assert!(flat.contains("Linked devices"), "instructions fit in 50 rows");
         assert!(flat.contains("code refreshes in"));
-        eprintln!("{flat}");
+        assert!(flat.contains('█') || flat.contains('▀') || flat.contains('▄'));
+    }
+
+    #[test]
+    fn a_short_terminal_keeps_the_code_and_drops_the_prose() {
+        // The code is 35 cell rows, so a 38-row terminal holds it and one more
+        // line, and that line is the countdown: the prose is what goes.
+        let flat = render(&big_screen(), 100, 38);
+        assert!(flat.contains('█') || flat.contains('▀') || flat.contains('▄'));
+        assert!(!flat.contains("Linked devices"), "the prose is what goes");
+        assert!(flat.contains("code refreshes in"), "the countdown stays");
+    }
+
+    #[test]
+    fn a_terminal_too_small_for_the_code_says_so_and_draws_no_half_code() {
+        let flat = render(&big_screen(), 60, 20);
+        assert!(flat.contains("does not fit"));
+        assert!(
+            !flat.contains('█') && !flat.contains('▀') && !flat.contains('▄'),
+            "a clipped code is worse than none"
+        );
     }
 }
-
