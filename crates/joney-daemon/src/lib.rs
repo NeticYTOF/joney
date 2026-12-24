@@ -118,12 +118,37 @@ pub async fn doctor(config_path: PathBuf) -> anyhow::Result<()> {
     println!("store       {}", config.db_path().display());
     println!("media       {}", config.media_dir().display());
     println!("bridge      {}", config.bridge.url);
+    let host_name = if config.session.host.trim().is_empty() {
+        "bridge"
+    } else {
+        config.session.host.trim()
+    };
+    println!("session     {host_name}");
 
     // The store first: it is the part that works with no bridge at all, and
     // "is my history still there" is the first question when something is wrong.
     let store = store::Store::open(config.db_path())?;
     let (messages, chats) = store.counts()?;
     println!("stored      {messages} messages · {chats} chats");
+
+    // A sidecar session has nothing to do with the bridge: asking the bridge
+    // whether it is up would answer a question nobody asked.
+    if host_name == "sidecar" {
+        let session = Daemon::session_host(&config)?;
+        match tokio::time::timeout(std::time::Duration::from_secs(20), session.state()).await {
+            Ok(Ok(state)) => {
+                println!(
+                    "sidecar     {} · {} · {}",
+                    if state.paired { "paired" } else { "unpaired" },
+                    if state.connected { "connected" } else { "offline" },
+                    if state.me.is_empty() { "-" } else { &state.me }
+                );
+            }
+            Ok(Err(e)) => println!("sidecar     could not answer: {e}"),
+            Err(_) => println!("sidecar     did not answer within 20s"),
+        }
+        return Ok(());
+    }
 
     let client = joney_bridge::Client::new(config.bridge_config())?;
     match client.app_info().await {
