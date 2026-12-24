@@ -191,6 +191,10 @@ pub trait SessionHost: Send + Sync {
     /// Unlink the device.
     fn logout(&self) -> SessionFuture<'_, ()>;
 
+    /// Fetch one message's media. The host writes it somewhere and answers with
+    /// the path; a host that cannot fetch answers `Unsupported` with the reason.
+    fn download_media(&self, chat: &str, id: &str) -> SessionFuture<'_, SessionMediaFile>;
+
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
     ///
@@ -262,6 +266,12 @@ mod tests {
             _timeout: std::time::Duration,
         ) -> SessionFuture<'_, Option<SessionEvent>> {
             Box::pin(async { Ok(None) })
+        }
+
+        fn download_media(&self, _chat: &str, _id: &str) -> SessionFuture<'_, SessionMediaFile> {
+            Box::pin(async {
+                Err(SessionError::unsupported("downloads", "the fixture holds no bytes"))
+            })
         }
     }
 

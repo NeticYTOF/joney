@@ -1410,6 +1410,33 @@ async fn download_media(
     message_id: &str,
     want: MediaWant,
 ) -> anyhow::Result<()> {
+    // A sidecar session fetches its own media: it holds the message proto and
+    // the keys, so the bytes never travel through the bridge.
+    if daemon.session.name() == "sidecar" {
+        let fetched = daemon
+            .session
+            .download_media(chat_jid, message_id)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let path = fetched.path;
+        let size = fetched.size;
+        let mut media = daemon
+            .store
+            .message(message_id)?
+            .and_then(|m| m.media)
+            .unwrap_or_default();
+        media.state = MediaState::Ready;
+        media.bytes = size.max(0) as u64;
+        media.local_path = Some(path);
+        daemon.store.set_media(message_id, &media)?;
+        daemon.emit(Event::MediaReady {
+            message_id: message_id.to_string(),
+            chat_jid: chat_jid.to_string(),
+            media,
+        });
+        return Ok(());
+    }
+
     let client = daemon.bridge_client();
     let target = joney_bridge::as_send_target(chat_jid);
     daemon.emit(Event::MediaProgress {

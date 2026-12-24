@@ -126,6 +126,21 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// The bridge's downloads are the daemon's own HTTP helper, which knows
+    /// where the media directory is. This host does not own them, and says so.
+    fn download_media(
+        &self,
+        _chat: &str,
+        _id: &str,
+    ) -> SessionFuture<'_, joney_session::SessionMediaFile> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "downloads",
+                "the bridge's downloads are the daemon's own helper, not this host's",
+            ))
+        })
+    }
+
     /// A plain text send, with no reply and no mentions. The bridge can do both,
     /// but the seam's shape is one text to one chat; the daemon keeps using the
     /// bridge client directly for the richer sends until the sidecar grows them.

@@ -268,6 +268,33 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
 }
 
 impl SessionHost for SidecarHost {
+    fn download_media(&self, chat: &str, id: &str) -> SessionFuture<'_, SessionMediaFile> {
+        let chat = chat.to_string();
+        let id = id.to_string();
+        Box::pin(async move {
+            self.with("download_media", move |sidecar| {
+                let (path, size) = sidecar
+                    .download_media(&chat, &id, CALL_TIMEOUT)
+                    .map_err(|e| match e {
+                        crate::SidecarError::Refused { what, why } => {
+                            SessionError::Refused { what, why }
+                        }
+                        crate::SidecarError::Failed { what, why } => {
+                            SessionError::Refused { what, why }
+                        }
+                        other => SessionError::Transport(other.to_string()),
+                    })?;
+                Ok(SessionMediaFile {
+                    chat,
+                    id,
+                    path,
+                    size,
+                })
+            })
+            .await
+        })
+    }
+
     fn next_event(
         &self,
         timeout: Duration,

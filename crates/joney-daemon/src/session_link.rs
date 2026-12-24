@@ -345,6 +345,12 @@ mod stream_tests {
         fn send_text(&self, _: &str, _: &str, _: &str) -> SessionFuture<'_, SentText> {
             Box::pin(async { Err(SessionError::unsupported("sending", "the script says no")) })
         }
+        fn download_media(&self, _chat: &str, _id: &str) -> SessionFuture<'_, SessionMediaFile> {
+            Box::pin(async {
+                Err(SessionError::unsupported("downloads", "the script holds no bytes"))
+            })
+        }
+
         fn next_event(&self, _timeout: Duration) -> SessionFuture<'_, Option<SessionEvent>> {
             Box::pin(async move {
                 // The guard must not live across an await: take the next event
