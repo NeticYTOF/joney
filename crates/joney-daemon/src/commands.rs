@@ -12,7 +12,7 @@
 use std::sync::Arc;
 
 use joney_protocol::{
-    AccountState, ChatList, Command, Contact, DaemonStatus, ErrorCode, Event, GroupInfo,
+    Account, AccountState, ChatList, Command, Contact, DaemonStatus, ErrorCode, Event, GroupInfo,
     GroupParticipant, MediaState, MediaWant, Message, MessagePage, Pairing, Reply, Timestamp,
 };
 
@@ -1216,6 +1216,34 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         // -- account ----------------------------------------------------
         Command::AccountList => {
+            // A sidecar holds exactly one session and has no device slots, so
+            // the bridge's account table is always empty there. Reporting that
+            // empty list would tell the UI "nothing is paired" on a working
+            // install and send it off to fetch a QR it cannot use, so the
+            // session's own state is what answers instead.
+            if daemon.session.name() == "sidecar" {
+                let accounts = match daemon.session.state().await {
+                    Ok(state) if state.paired => {
+                        let jid = state.me.clone();
+                        let phone = joney_bridge::phone_of(&jid).to_string();
+                        let display_name = if phone.is_empty() {
+                            jid.clone()
+                        } else {
+                            phone.clone()
+                        };
+                        vec![Account {
+                            device_id: String::from("sidecar"),
+                            jid,
+                            phone,
+                            display_name,
+                            state: AccountState::LoggedIn,
+                            is_business: false,
+                        }]
+                    }
+                    _ => Vec::new(),
+                };
+                return Reply::ok(id, accounts);
+            }
             let accounts = daemon.accounts();
             if accounts.is_empty() {
                 let d = daemon.clone();
@@ -1244,16 +1272,28 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::AccountLoginCode { device_id, phone } => {
-            let client = daemon.bridge_client();
-            match client.login_code(&device_id, &phone).await {
-                Ok(code) => Reply::ok(
+            if daemon.session.name() == "sidecar" {
+                // whatsmeow has no phone-code flow, and on this host the bridge
+                // client is not even the thing holding the session. Saying so is
+                // better than a connection error against a service that is not
+                // running.
+                Reply::err(
                     id,
-                    Pairing::Code {
-                        code: code.pair_code,
-                        phone,
-                    },
-                ),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                    ErrorCode::Unsupported,
+                    "this session pairs by QR only: whatsmeow has no phone-code flow, so scan the code on the screen",
+                )
+            } else {
+                let client = daemon.bridge_client();
+                match client.login_code(&device_id, &phone).await {
+                    Ok(code) => Reply::ok(
+                        id,
+                        Pairing::Code {
+                            code: code.pair_code,
+                            phone,
+                        },
+                    ),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                }
             }
         }
 

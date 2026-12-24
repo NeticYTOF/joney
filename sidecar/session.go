@@ -370,6 +370,12 @@ func (s *session) logout(ctx context.Context) {
 		s.out.send(Frame{T: "error", What: "logout", Why: err.Error()})
 		return
 	}
+	// A store that has been logged out can be paired again, and the QR flow that
+	// already ran is over, so let a new one start instead of refusing it for the
+	// life of the process.
+	s.mu.Lock()
+	s.started = false
+	s.mu.Unlock()
 	s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 }
 

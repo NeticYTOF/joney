@@ -505,7 +505,7 @@ impl SessionHost for SidecarHost {
 
     fn logout(&self) -> SessionFuture<'_, ()> {
         Box::pin(async move {
-            self.with("logout", |sidecar| {
+            let result = self.with("logout", |sidecar| {
                 sidecar
                     .send(&Request::Logout)
                     .map_err(|e| SessionError::Transport(e.to_string()))?;
@@ -543,7 +543,15 @@ impl SessionHost for SidecarHost {
                     }
                 }
             })
-            .await
+            .await;
+            // The pairing flow is over once the session is gone, so a later
+            // attempt to pair must be allowed to start a new one rather than
+            // wait on a channel that will never speak again.
+            if result.is_ok() {
+                self.pairing_started
+                    .store(false, std::sync::atomic::Ordering::SeqCst);
+            }
+            result
         })
     }
 }

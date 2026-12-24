@@ -1,0 +1,339 @@
+//! A decoded image as terminal cells, and the cache that holds a few of them.
+//!
+//! The rule from ui-spec 9.1 is that an image is decoded at the size it will be
+//! drawn, never at full resolution, and that what is held afterwards is the cell
+//! grid rather than the pixels. A 4,000 px photo must never exist in memory in
+//! this process, so nothing here takes a decoder: the daemon decodes to a small
+//! RGB grid and hands it over, and this module turns that grid into cells.
+//!
+//! Cells are two pixels tall because a terminal cell is about twice as tall as
+//! it is wide, which is the same trick the QR screen uses.
+
+use std::collections::HashSet;
+
+use ratatui::style::Color;
+
+/// One cell of a decoded image: the glyph, and the two colours it carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TileCell {
+    pub ch: char,
+    pub fg: Color,
+    pub bg: Color,
+}
+
+/// A decoded image, as the cells it will be drawn with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tile {
+    width: u16,
+    height: u16,
+    cells: Vec<TileCell>,
+}
+
+impl Tile {
+    /// Build a tile from its cells, or `None` when the count does not match the
+    /// size. A tile that disagrees with its own dimensions would draw garbage.
+    pub fn new(width: u16, height: u16, cells: Vec<TileCell>) -> Option<Tile> {
+        if cells.len() != width as usize * height as usize {
+            return None;
+        }
+        Some(Tile {
+            width,
+            height,
+            cells,
+        })
+    }
+
+    pub fn width(&self) -> u16 {
+        self.width
+    }
+
+    pub fn height(&self) -> u16 {
+        self.height
+    }
+
+    pub fn cell(&self, x: u16, y: u16) -> Option<&TileCell> {
+        if x >= self.width || y >= self.height {
+            return None;
+        }
+        self.cells
+            .get(y as usize * self.width as usize + x as usize)
+    }
+
+    /// What this tile costs the cache, in bytes.
+    pub fn bytes(&self) -> usize {
+        self.cells.len() * std::mem::size_of::<TileCell>()
+    }
+
+    /// Row by row, for drawing.
+    pub fn rows(&self) -> impl Iterator<Item = &[TileCell]> {
+        self.cells.chunks(self.width.max(1) as usize)
+    }
+}
+
+/// Turn an RGB pixel grid into cells: two pixels per cell, upper half and lower
+/// half, so a pixel of the image stays square on screen.
+///
+/// `pixels` is row major and must hold `width * height` entries. An odd height
+/// leaves the last row's lower half empty, drawn as a plain upper half block
+/// over the terminal's own background.
+pub fn half_blocks(pixels: &[[u8; 3]], width: usize, height: usize) -> Option<Tile> {
+    if width == 0 || height == 0 || pixels.len() != width * height {
+        return None;
+    }
+    let rows = height.div_ceil(2);
+    let mut cells = Vec::with_capacity(width * rows);
+    for row in 0..rows {
+        let top = row * 2;
+        let bottom = top + 1;
+        for x in 0..width {
+            let upper = pixels[top * width + x];
+            let fg = Color::Rgb(upper[0], upper[1], upper[2]);
+            if bottom < height {
+                let lower = pixels[bottom * width + x];
+                cells.push(TileCell {
+                    ch: '\u{2580}',
+                    fg,
+                    bg: Color::Rgb(lower[0], lower[1], lower[2]),
+                });
+            } else {
+                cells.push(TileCell {
+                    ch: '\u{2580}',
+                    fg,
+                    bg: Color::Reset,
+                });
+            }
+        }
+    }
+    Tile::new(width as u16, rows as u16, cells)
+}
+
+/// A small LRU of decoded tiles.
+///
+/// Both caps are the spec's: 24 MB and 64 entries. The clock is a counter rather
+/// than wall time, because the only thing that matters is which entry was used
+/// least recently, and a counter cannot be fooled by the system clock moving.
+pub struct TileCache {
+    entries: Vec<Entry>,
+    clock: u64,
+    max_bytes: usize,
+    max_entries: usize,
+    bytes: usize,
+}
+
+struct Entry {
+    key: String,
+    tile: Tile,
+    used: u64,
+}
+
+impl TileCache {
+    pub fn new(max_bytes: usize, max_entries: usize) -> TileCache {
+        TileCache {
+            entries: Vec::new(),
+            clock: 0,
+            max_bytes,
+            max_entries,
+            bytes: 0,
+        }
+    }
+
+    /// The screen's cache: the caps the spec asks for.
+    pub fn for_screen() -> TileCache {
+        TileCache::new(24 * 1024 * 1024, 64)
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn bytes(&self) -> usize {
+        self.bytes
+    }
+
+    pub fn insert(&mut self, key: impl Into<String>, tile: Tile) {
+        let key = key.into();
+        self.clock += 1;
+        let used = self.clock;
+        if let Some(existing) = self.entries.iter_mut().find(|entry| entry.key == key) {
+            self.bytes = self.bytes.saturating_sub(existing.tile.bytes());
+            self.bytes += tile.bytes();
+            existing.tile = tile;
+            existing.used = used;
+        } else {
+            self.bytes += tile.bytes();
+            self.entries.push(Entry { key, tile, used });
+        }
+        self.evict();
+    }
+
+    /// Look a tile up. A hit counts as a use, which is what keeps a tile that is
+    /// on screen from being evicted by one that was decoded later but is off it.
+    pub fn get(&mut self, key: &str) -> Option<&Tile> {
+        self.clock += 1;
+        let used = self.clock;
+        let entry = self.entries.iter_mut().find(|entry| entry.key == key)?;
+        entry.used = used;
+        Some(&entry.tile)
+    }
+
+    pub fn remove(&mut self, key: &str) {
+        if let Some(index) = self.entries.iter().position(|entry| entry.key == key) {
+            let entry = self.entries.remove(index);
+            self.bytes = self.bytes.saturating_sub(entry.tile.bytes());
+        }
+    }
+
+    /// Drop everything that is not in `keep`. Called when a tile has scrolled
+    /// more than a screen away: holding it costs memory for nothing, and
+    /// decoding it again on the way back is cheaper.
+    pub fn retain(&mut self, keep: &HashSet<String>) {
+        self.entries.retain(|entry| {
+            let keep_it = keep.contains(&entry.key);
+            if !keep_it {
+                self.bytes = self.bytes.saturating_sub(entry.tile.bytes());
+            }
+            keep_it
+        });
+    }
+
+    fn evict(&mut self) {
+        while self.entries.len() > self.max_entries || self.bytes > self.max_bytes {
+            let Some((index, _)) = self
+                .entries
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, entry)| entry.used)
+            else {
+                return;
+            };
+            let entry = self.entries.remove(index);
+            self.bytes = self.bytes.saturating_sub(entry.tile.bytes());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pixel(r: u8, g: u8, b: u8) -> [u8; 3] {
+        [r, g, b]
+    }
+
+    fn tile(width: u16, height: u16) -> Tile {
+        let cells = vec![
+            TileCell {
+                ch: 'x',
+                fg: Color::Reset,
+                bg: Color::Reset,
+            };
+            width as usize * height as usize
+        ];
+        Tile::new(width, height, cells).expect("a tile that matches its size")
+    }
+
+    #[test]
+    fn a_pixel_grid_becomes_half_blocks_with_the_right_colours() {
+        let pixels = vec![
+            pixel(255, 0, 0),
+            pixel(0, 255, 0),
+            pixel(0, 0, 255),
+            pixel(255, 255, 255),
+        ];
+        let t = half_blocks(&pixels, 2, 2).expect("2x2 pixels");
+        assert_eq!(t.width(), 2);
+        assert_eq!(t.height(), 1);
+        let first = t.cell(0, 0).expect("cell");
+        assert_eq!(first.ch, '\u{2580}');
+        assert_eq!(first.fg, Color::Rgb(255, 0, 0));
+        assert_eq!(first.bg, Color::Rgb(0, 0, 255));
+        let second = t.cell(1, 0).expect("cell");
+        assert_eq!(second.fg, Color::Rgb(0, 255, 0));
+        assert_eq!(second.bg, Color::Rgb(255, 255, 255));
+    }
+
+    #[test]
+    fn an_odd_height_leaves_the_last_lower_half_empty() {
+        let pixels = vec![pixel(1, 2, 3), pixel(4, 5, 6), pixel(7, 8, 9)];
+        let t = half_blocks(&pixels, 1, 3).expect("1x3 pixels");
+        assert_eq!(t.height(), 2);
+        assert_eq!(t.cell(0, 1).expect("cell").bg, Color::Reset);
+    }
+
+    #[test]
+    fn a_pixel_count_that_does_not_match_the_size_is_refused() {
+        let pixels = vec![pixel(0, 0, 0); 5];
+        assert!(half_blocks(&pixels, 2, 3).is_none());
+        assert!(half_blocks(&[], 0, 0).is_none());
+    }
+
+    #[test]
+    fn a_tile_that_disagrees_with_its_size_is_refused() {
+        assert!(Tile::new(2, 2, Vec::new()).is_none());
+        assert!(
+            Tile::new(0, 0, Vec::new()).is_some(),
+            "an empty tile is fine"
+        );
+    }
+
+    #[test]
+    fn the_cache_evicts_the_least_recently_used_entry_by_count() {
+        let mut cache = TileCache::new(usize::MAX, 2);
+        cache.insert("a", tile(1, 1));
+        cache.insert("b", tile(1, 1));
+        cache.get("a");
+        cache.insert("c", tile(1, 1));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get("b").is_none(), "b was the least recently used");
+        assert!(cache.get("a").is_some());
+        assert!(cache.get("c").is_some());
+    }
+
+    #[test]
+    fn the_cache_evicts_by_bytes_too() {
+        let one = tile(4, 4).bytes();
+        let mut cache = TileCache::new(one * 2, 64);
+        cache.insert("a", tile(4, 4));
+        cache.insert("b", tile(4, 4));
+        cache.insert("c", tile(4, 4));
+        assert_eq!(cache.len(), 2);
+        assert!(cache.bytes() <= one * 2);
+        assert!(cache.get("a").is_none());
+    }
+
+    #[test]
+    fn a_lookup_refreshes_an_entry_so_it_survives_eviction() {
+        let mut cache = TileCache::new(usize::MAX, 2);
+        cache.insert("a", tile(1, 1));
+        cache.insert("b", tile(1, 1));
+        assert!(cache.get("a").is_some());
+        cache.insert("c", tile(1, 1));
+        assert!(cache.get("a").is_some(), "a was touched, so it stays");
+        assert!(cache.get("b").is_none());
+    }
+
+    #[test]
+    fn retain_drops_everything_that_is_not_kept() {
+        let mut cache = TileCache::new(usize::MAX, 64);
+        cache.insert("a", tile(2, 2));
+        cache.insert("b", tile(2, 2));
+        cache.insert("c", tile(2, 2));
+        let keep: HashSet<String> = ["a".to_string(), "c".to_string()].into_iter().collect();
+        cache.retain(&keep);
+        assert_eq!(cache.len(), 2);
+        assert!(cache.get("b").is_none());
+        assert_eq!(cache.bytes(), tile(2, 2).bytes() * 2);
+    }
+
+    #[test]
+    fn the_screen_cache_has_the_specs_caps() {
+        let cache = TileCache::for_screen();
+        assert_eq!(cache.max_bytes, 24 * 1024 * 1024);
+        assert_eq!(cache.max_entries, 64);
+        assert!(cache.is_empty());
+    }
+}

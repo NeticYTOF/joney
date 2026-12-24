@@ -224,4 +224,5 @@ pub use joney_protocol::Event as DaemonEvent;
 
 pub mod index;
 pub mod pairing;
+pub mod tile;
 pub mod qr;
