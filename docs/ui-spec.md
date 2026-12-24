@@ -1,6 +1,6 @@
 # Joney - terminal WhatsApp client: UI specification
 
-Version 1.0, 24 December 2026. Written for the person (or model) building the interface. It is a build document, not a proposal: where it says a key does something, that is the binding; where it says a region is 32 columns, that is the default.
+Version 1.1, 24 December 2026. Version 1.1 moves the ceiling from what a REST wrapper exposed to what a linked device can do, and adds the screens that follow from that: group admin, polls, channels including creation, communities, profile and photo, writable privacy, status, and calls as a declared surface. Version 1.0 was written against a wrapper's endpoint list. Written for the person (or model) building the interface. It is a build document, not a proposal: where it says a key does something, that is the binding; where it says a region is 32 columns, that is the default.
 
 Read sections 1 to 9 before writing any code. Sections 10 onward are the screens. Section 11 is the build order.
 
@@ -8,56 +8,60 @@ Read sections 1 to 9 before writing any code. Sections 10 onward are the screens
 
 ## 1. What Joney is, and the two halves
 
-Joney is a WhatsApp client that runs in a terminal. Rust, ratatui for the UI, a separate local daemon for the WhatsApp work.
+Joney is a WhatsApp client that runs in a terminal. Rust, ratatui for the UI, a Rust backend that owns everything of ours, and one small Go sidecar that holds the WhatsApp session.
 
 There are three pieces:
 
-1. **The bridge.** `go-whatsapp-web-multidevice` (GOWA, whatsmeow under it). It holds the WhatsApp session, talks to WhatsApp's servers, and exposes a REST API plus a WebSocket. It is the only thing that touches WhatsApp.
-2. **The daemon.** Joney's own Rust backend. It wraps the bridge: authenticates to it, keeps a local store (messages, chats, local-only state), multiplexes the WebSocket, retries, downloads and decodes media, and serves a small local interface to the UI. The UI never speaks to GOWA directly.
-3. **The UI.** This document. It renders state, takes keys, and sends commands to the daemon. It owns no network code, no decoding beyond what is described in section 9, and no persistence beyond drafts and view state.
+1. **The sidecar.** Go, wrapping whatsmeow, holding the paired session. It speaks the WhatsApp protocol, keeps the noise and signal state, and emits session events. It is not a product and it has no UI; it exists so the session lives in one process that understands WhatsApp.
+2. **The backend.** Joney's own Rust backend. It owns the store (messages, chats, media cache, local view state), the event fan-out, retries, media download and decode, the search index, and the command surface. It talks to the sidecar over a local socket.
+3. **The UI.** This document. It renders state, takes keys, and sends commands to the backend. It owns no network code, no decoding beyond what section 9 describes, and no persistence beyond drafts and view state.
 
-Two people can build these in parallel because section 2 fixes the interface between daemon and UI. If the UI needs a field, it is in section 2. If it is not in section 2, the UI does not get it.
+Two people can build the UI and the backend in parallel because section 2 fixes the interface between them. If the UI needs a field, it is in section 2. If it is not in section 2, the UI does not get it.
+
+The important consequence of owning the sidecar: **the ceiling is what a linked WhatsApp device can do, not what a third-party REST wrapper chose to expose.** Section 3.3 lists the surfaces that are achievable and therefore must be built. Section 3.2 lists the few that are genuinely out of reach, with the reason, so nobody burns a week on them.
 
 ### The hard constraints, stated once
 
 - **Low memory.** Idle under 45 MB resident for the UI process. A chat with 5,000 messages loaded under 120 MB. These are budgets, not aspirations: section 9 defines what breaks them.
 - **Fast.** A keypress produces a frame in under 16 ms. Opening a chat from local store in under 150 ms, from the network in under 400 ms.
 - **Lazy.** Only what is on screen is rendered, decoded, or fetched. Nothing is preloaded "just in case". History loads when the user scrolls to it.
-- **Everything WhatsApp Web has**, except where the bridge physically cannot do it (section 3 lists those, screen by screen).
+- **Everything WhatsApp Web has**, except where a linked device physically cannot do it (section 3.2, and the gap line on each screen).
 
 ---
 
-## 2. The daemon interface
+## 2. The backend interface
 
-The UI talks to the daemon over a local socket (Unix domain socket; named pipe on Windows). Two channels: a request/response command channel, and a push event stream. Both carry JSON or a compact binary encoding of the same shapes. Field names below are the contract.
+The UI talks to the Rust backend over a local socket (Unix domain socket; named pipe on Windows). Two channels: a request/response command channel, and a push event stream. Field names below are the contract.
 
 ### 2.1 Entities
 
 ```
 Account
-  device_id      string     GOWA device slot id
+  device_id      string     sidecar session id
   jid            string     "9198...@s.whatsapp.net", empty until paired
   phone          string     digits, no plus
   display_name   string
   state          enum       disconnected | connecting | connected | logged_in
   is_business    bool
+  restricted     string?    reason, when WhatsApp has limited the account
 
 Chat
   jid              string    "…@s.whatsapp.net" | "…@g.us" | "…@newsletter" | "status@broadcast"
   kind             enum      dm | group | channel | status | broadcast
-  name             string    resolved display name
+  name             string
   last_message_at  timestamp
-  preview          string?   last message, one line, already truncated to 120 chars by the daemon
+  preview          string?   last message, one line, backend-truncated to 120 chars
   preview_kind     enum?     text | image | video | audio | voice | document | sticker | gif | location | contact | poll | system | call
   archived         bool
   ephemeral_secs   int       0 = off
-  labels           string[]  label ids
-  unread           bool      from WhatsApp's own unread list
-  unread_count     int?      null when unknown (see 3.2)
-  pinned           bool      local-only, daemon-owned
-  muted_until      timestamp? local-only, daemon-owned; null = not muted
+  labels           string[]
+  unread           bool      WhatsApp's own unread flag, from app state
+  unread_count     int       backend-computed count
+  pinned           bool      from app state
+  muted_until      timestamp? null = not muted
   draft            string?   local-only
   last_read_at     timestamp? local-only watermark
+  parent_jid       string?   community parent, for groups
 
 Message
   id            string
@@ -68,158 +72,192 @@ Message
   from_me       bool
   kind          enum      text | image | video | gif | audio | voice | document | sticker |
                           location | live_location | contact | contacts | poll | system | call | revoked
-  text          string?   body or caption; for system, the rendered line
-  reply_to      string?   message id
-  reply_preview string?   quoted body, one line, daemon-truncated
+  text          string?
+  reply_to      string?
+  reply_preview string?
   media         Media?
   reactions     Reaction[]
-  edited_at     timestamp?   set when the daemon has seen an edit for this message
+  edited_at     timestamp?
   starred       bool         local-only
-  forwarded     int          forwarding score, 0 when not forwarded
+  forwarded     int
   view_once     bool
-  expires_at    timestamp?   disappearing message expiry
-  ack           enum         pending | sent | delivered | read | played   (own messages only)
+  expires_at    timestamp?
+  ack           enum         pending | sent | delivered | read | played
   poll          Poll?
   location      Location?
   contacts      ContactCard[]?
 
 Media
-  kind          enum      image | video | gif | audio | voice | document | sticker
-  mime          string
-  filename      string?
-  bytes         int
-  width         int?      pixels, when known
-  height        int?
-  seconds       int?
+  kind, mime, filename?, bytes, width?, height?, seconds?
   state         enum      remote | downloading | ready | failed | expired
   local_path    string?   only when state = ready
-  thumb         bytes?    ≤ 32x32 RGB, only if already fetched; never a reason to fetch
+  thumb         bytes?    ≤ 32x32 RGB, only if already present
 
-Reaction
-  emoji         string
-  sender_jid    string
-  sender_name   string
-  ts            timestamp
+Reaction          emoji, sender_jid, sender_name, ts
+Poll              question, options: PollOption[], max_answers, my_votes: string[]
+PollOption        name, votes, voters: string[]?   (voters only on demand)
 
-Poll
-  question      string
-  options       PollOption[]
-  max_answers   int
-  my_votes      string[]   option names the account picked
-PollOption
-  name          string
-  votes         int
-  voters        string[]?  only loaded on demand for a poll the user opens
+GroupDetail
+  jid, name, topic, topic_set_at?, owner_jid, created_at
+  participant_count, admin_count
+  is_locked, is_announce, is_ephemeral, disappearing_secs
+  is_join_approval_required, member_add_mode, addressing_mode
+  is_parent, linked_parent_jid?, is_default_sub_group
+  invite_link?          only when the account may read it
+  pending_requests      int
+GroupMember       jid, phone?, lid?, display_name?, is_admin, is_super_admin
 
-Event (push, newest first is not guaranteed; use ts)
+ChannelInfo
+  id, name, description, subscriber_count, verification?, invite_code?
+  muted                bool
+  following            bool
+  owned                bool     created by this account
+  picture_url?         channel art, when WhatsApp returns one
+
+CommunityInfo
+  jid, name, description?, announcement_jid?, groups: {jid, name, member_count}[]
+
+StatusPost
+  id, kind: text|image|video, text?, media?, background?, font?
+  posted_at, expires_at
+PrivacySettings
+  last_seen, profile_photo, about, status, read_receipts, group_add
+  each: enum  everyone | contacts | contacts_except | nobody | undefined
+Profile
+  push_name, about, jid, phone, picture_id?, picture_url?
+
+Event (push)
   MessageNew{message}            MessageEdit{id, chat_jid, text, edited_at}
   MessageRevoked{id, chat_jid}   MessageDeleted{id, chat_jid}
   ReactionChanged{message_id, chat_jid, reactions[]}
   Receipt{message_ids[], chat_jid, kind: delivered|read|played, from_jid}
   ChatUpsert{chat}               ChatRemoved{jid}
-  ChatFlagChanged{jid, archived?, pinned?, muted_until?, unread?}
+  ChatFlagChanged{jid, archived?, pinned?, muted_until?, unread?, unread_count?}
   Presence{jid, state: available|unavailable, last_seen?}
   ChatPresence{jid, state: typing|recording|paused}
   GroupParticipantsChanged{group_jid, added[], removed[], promoted[], demoted[]}
-  GroupInfoChanged{group_jid, fields[]}
-  LabelChanged{labels[]}
-  NewsletterUpdate{jid, reactions?, views?, forwards?}
-  CallOffer{call_id, from_jid, group_jid?}  CallState{call_id, state}
+  GroupInfoChanged{group_jid, fields[]}   GroupRequestsChanged{group_jid, pending}
+  LabelChanged{labels[]}                  ProfileChanged{profile}
+  PrivacyChanged{settings}                StatusChanged{posts[]}
+  ChannelChanged{id, muted?, following?, subscriber_count?}
+  ChannelUpdate{jid, reactions?, views?, forwards?}
+  CallState{call_id, state, from_jid?, duration?}
   AccountState{account}
-  SendQueued{client_id, chat_jid}  SendResult{client_id, ok, message_id?, error?}
-  MediaProgress{message_id, chat_jid, percent}  MediaReady{message_id, chat_jid, media}
-  Backlog{chat_jid, count}        (older messages arrived from a history request)
+  SendQueued{client_id, chat_jid}         SendResult{client_id, ok, message_id?, error?}
+  MediaProgress{message_id, chat_jid, percent}   MediaReady{message_id, chat_jid, media}
+  Backlog{chat_jid, count}
 ```
 
 ### 2.2 Commands
 
-Every command is a request with an id and returns either an ok or an error with a code and a human string. Commands that change something the user can see are **optimistic**: the UI applies the change immediately, the daemon confirms or reverses it, and `client_id` ties the two together.
+Every command is a request with an id and returns ok or an error with a code and a human string. Commands that change something the user can see are **optimistic**: the UI applies the change immediately, the backend confirms or reverses it, and `client_id` ties the two together.
 
 ```
 send_text{chat_jid, text, reply_to?, mentions[], client_id}
 send_media{chat_jid, path, kind, caption?, reply_to?, voice_note?, view_once?, client_id}
-react{chat_jid, message_id, emoji}
-unreact{chat_jid, message_id}
-edit{chat_jid, message_id, text}
-revoke{chat_jid, message_id}
-delete_local{chat_jid, message_id}
-forward{chat_jid, message_id, to_jid[]}
+send_poll{chat_jid, question, options[], max_answers, client_id}
+send_status{kind, text?, path?, background?, font?, client_id}
+delete_status{post_id}
+react{chat_jid, message_id, emoji}      unreact{chat_jid, message_id}
+edit{chat_jid, message_id, text}        revoke{chat_jid, message_id}
+delete_local{chat_jid, message_id}      forward{chat_jid, message_id, to_jid[]}
 star{chat_jid, message_id, on}
-mark_read{chat_jid, up_to_message_id?}
-mark_unread{chat_jid}
-mark_played{chat_jid, message_id}
-typing{chat_jid, state: start|stop}
+mark_read{chat_jid, up_to_message_id?}  mark_unread{chat_jid}
+mark_played{chat_jid, message_id}       typing{chat_jid, state: start|stop}
 pin{chat_jid, on}        mute{chat_jid, until?}        archive{chat_jid, on}
 disappearing{chat_jid, secs}
 label_add{chat_jid, label_id}   label_remove{chat_jid, label_id}
+label_create{name, color}  label_rename{id, name, color}  label_delete{id}
 poll_vote{chat_jid, message_id, options[]}
-load_older{chat_jid, count}
-load_messages{chat_jid, before?, limit}
+load_older{chat_jid, count}      load_messages{chat_jid, before?, limit}
 download_media{chat_jid, message_id, want: thumb|full}
 presence_subscribe{jid}
 contact_list{}  contact_info{jid}  avatar{jid}
-group_info{jid}  group_participants{jid}
-group_add{jid, participants[]}  group_remove{jid, participants[]}
-group_promote{jid, participants[]}  group_demote{jid, participants[]}
-group_set{jid, field, value}     field: name|topic|photo|locked|announce|member_add_mode|join_approval
+group_info{jid}  group_participants{jid}  group_requests{jid}
+group_add{jid, participants[], send_invite?}   group_remove{jid, participants[]}
+group_promote{jid, participants[]}             group_demote{jid, participants[]}
+group_request{jid, participant, approve}
+group_set{jid, field, value}   field: name|topic|photo|locked|announce|member_add_mode|join_approval|disappearing
 group_invite{jid}  group_revoke_invite{jid}  group_join{link}  group_leave{jid}
-group_requests{jid}  group_request{jid, participant, approve}
-newsletter_follow{id}  newsletter_unfollow{id}  newsletter_mute{id, on}
-newsletter_directory{view?, query?, cursor?}
-newsletter_messages{id, before?, count?}
-call_start{jid}  call_answer{call_id}  call_reject{call_id}  call_hangup{call_id}
+community_info{jid}
+channel_info{id}  channel_create{name, description?}  channel_update{id, name?, description?}
+channel_follow{id, on}  channel_mute{id, on}
+channel_messages{id, before?, count?}   channel_directory{view?, query?, cursor?}
+profile_get{}  profile_set{field, value}   field: pushname|about|photo
+privacy_get{}  privacy_set{field, value}
+call_start{jid}  call_answer{call_id}  call_reject{call_id}  call_hangup{call_id}  call_state{}
 account_login_qr{device_id}  account_login_code{device_id, phone}
 account_logout{device_id}  account_reconnect{device_id}  account_list{}
-profile_set{field, value}   field: pushname|about|photo
 ```
 
-### 2.3 Rules the daemon owes the UI
+### 2.3 Rules the backend owes the UI
 
-- **One event stream, deduplicated.** GOWA can deliver the same event twice. The daemon drops duplicates by `(event, message id, timestamp)`.
-- **Never block the UI.** Every command returns within 50 ms with "accepted" or an error. Slow work (media download, history, directory search) reports through events.
+- **One event stream, deduplicated.** WhatsApp can deliver the same event twice. The backend drops duplicates by `(event, id, timestamp)`.
+- **Never block the UI.** Every command returns within 50 ms with "accepted" or an error. Slow work reports through events.
 - **Local store first.** `load_messages` serves from disk instantly and reports `Backlog` when it has fetched more. The UI never waits on the network to draw a chat it has seen before.
-- **Own sends are not echoed by the bridge.** GOWA does not emit an event for messages it sends through its API. The daemon inserts them locally and reconciles on `SendResult`.
+- **Own sends are not echoed.** A sent message is inserted locally at once and reconciled on `SendResult`.
+- **App state is real.** Pinned, muted, archived and unread come from the session's app-state sync, so they match the phone. If the sidecar cannot surface a given flag yet, the field falls back to local state and the UI labels it (3.4).
 - **Text is pre-truncated for single-line uses** (`preview`, `reply_preview`). The UI does not measure and slice strings for the list.
 
 ---
+## 3. What is achievable, what is not, and what is ours
 
-## 3. What the bridge can and cannot do
+Because Joney owns the sidecar, the limit is the protocol, not somebody's endpoint list. This section is the line between "build it" and "don't". Screens later in the document cite it.
 
-GOWA version 10.9.0. This section exists so nobody builds a screen on data that does not exist. "Not exposed" means the UI must show the surface honestly, not fake it.
+### 3.1 The real-time channel
 
-### 3.1 Real-time channel
+The sidecar emits session events; the backend normalises them into the `Event` union in 2.1 and fans them out to the UI. Nothing is polled except the connection state.
 
-Use the bridge's WebSocket, `/ws?device_id=<id>&events=*`. Each frame is `{"code":"WEBHOOK_EVENT","message":"<event>","result":{...}}` where `result` is the webhook body. Event names: `message`, `message.reaction`, `message.revoked`, `message.edited`, `message.ack`, `message.deleted`, `chat_presence`, `presence`, `group.participants`, `group.info`, `group.joined`, `label.edit`, `label.association`, `newsletter.joined`, `newsletter.left`, `newsletter.message`, `newsletter.mute`, `call.offer`, `call.accept`, `call.reject`, `call.terminate`, `device.paired`, `device.connected`, `device.disconnected`, `device.logged_out`, `device.temporary_ban`, `device.reachout_timelock`.
+Two rules the UI must respect:
 
-Two things this means for the UI:
+- **Events are not replayed.** A socket that drops loses whatever happened while it was down, and WhatsApp itself does not resend history. On reconnect the backend refetches the chat list and the open chat's last page, and the UI re-renders from that. The banner says `reconnecting`, and when it clears, the content may have changed underneath: do not preserve scroll position across a reconnect for the open chat, jump to the newest message instead.
+- **A socket that falls behind is dropped, not throttled.** Treat it as a reconnect, not an error.
 
-- Events missed while the socket is down are **not replayed**. On reconnect the daemon refetches the chat list and the open chat. The UI must survive a gap: it shows `reconnecting` in the status bar and re-renders from the refetched state when it lands.
-- A socket that falls behind is **disconnected by the server**. Treat that as a reconnect, not an error.
+### 3.2 Genuinely unavailable, and why
 
-### 3.2 Gaps, and what Joney does instead
+Short list. Everything not on it is buildable and belongs in 3.3.
 
-| WhatsApp Web shows | Bridge reality | Joney's behaviour |
+| Surface | Why it cannot work | What Joney does |
 |---|---|---|
-| Last-message preview in the list | `GET /chats` returns `jid`, `name`, `last_message_time`, `archived`, `ephemeral_expiration`, `labels`. No preview, no unread count, no pinned, no muted | One `GET /chat/{jid}/messages?limit=1` per **visible** row, cached forever after. Until it lands the row shows the time and nothing else. Never fetch for off-screen rows. |
-| Unread count badge | No count field anywhere | Unread **membership** comes from WhatsApp's built-in Unread list (`GET /labels`, `type: UNREAD`, then `GET /chats?label_id=`). The **count** is the daemon's own: incoming messages newer than the local read watermark. Badge shows the count when the daemon has one, a dot when it does not. |
-| Pinned chats | Pin is settable (`POST /chat/{jid}/pin`) and its state is not returned in any list | Pinned state is local. The daemon persists it, re-applies it on start, and the UI marks the group header "pinned (local)". It can drift from the phone. |
-| Muted chats | Same shape: settable, not listed | Local, same caveat. Muted chats still show unread; they do not raise a toast or a badge colour. |
-| Ticks on your own messages | Not in the REST message payload | `message.ack` events only. Before any ack: `sent`. Then `delivered`, then `read`. A late `delivered` after a `read` never downgrades. |
-| "Edited" marker | No field on the stored message | Daemon keeps an edit map from `message.edited` events. Edits made before Joney was first run are invisible. |
-| Starred messages list | Star is settable, never listed | Local set. The starred view is "starred on this device". |
-| Profile photos everywhere | `GET /user/avatar?phone=` per contact. Groups and channels have no read endpoint (group photo is settable only) | Contacts: avatar fetched lazily for visible rows only, cached on disk. Groups and channels: initials tile. Never a spinner for an avatar. |
-| Status / stories viewing | Nothing. Posting works (`POST /send/message` to `status@broadcast` with colours; media with the reshare flag), deleting works | Posting and deleting are supported. **Viewing others' statuses is not exposed**; the Status screen says so in one line and offers posting only. |
-| Privacy settings | `GET /user/my/privacy` is read-only | Read-only screen, fields shown with a "read-only through the bridge" note. |
-| Linked devices | WhatsApp's own linked-device list is not exposed | The screen lists GOWA device slots (`GET /devices`), labelled "bridge accounts", not "linked devices". |
-| Notification and appearance settings | Not exposed | Client-local settings. |
-| Global message search | Only per-chat: `GET /chat/{jid}/messages?search=` | Fan-out: query the N most recent chats (default 40, cap 200), 6 at a time, cancellable, results stream in newest-first. The overlay says "searching 40 chats" so the user knows the scope. |
-| Communities | `GET /group/info` carries `is_parent`, `linked_parent_jid`, `is_default_sub_group`. No community create or admin endpoints | Community view is read-only: the parent group, its sub-groups, its announcement group. |
-| Calls | 1:1 voice only, beta: start, answer, hangup, status, media, recording, reject. Group calls no. Video experimental | Call UI is behind a setting, off by default, labelled beta. Incoming call is an overlay; group call offers reject only. |
-| View-once media | The bridge hands over the file like any other | Honour-system gate: a full-cover "view once, Enter to open" tile; opening is once per session, then the tile is spent. |
-| Sending a GIF | No GIF endpoint; `gif_playback` exists on receive only | GIF picker sends an mp4 through `/send/video`. It arrives as a looping video, not a GIF. Stated in the picker footer. |
-| Typing indicators and presence | Receive works, but WhatsApp only sends presence while the device is marked available, and an available device **suppresses push notifications on the phone** | Presence is a setting, default **off**, with that consequence written next to it. When off: no presence dots, no typing lines. When on: dots and typing work. |
+| **Viewing other people's statuses** | WhatsApp delivers contacts' status updates to the primary phone; a linked device is not handed the status list, and there is no query for it. Posting and deleting your own status do work. | The Status screen posts, lists your own posts and deletes them. One `dim` line says viewing others' statuses is not possible from a linked device. No fake viewer, no empty ring row. |
+| **Reacting to channel posts** | Channel messages live outside normal chat storage, and the reaction path is keyed by a chat message id. Reaction **counts** on channel posts are readable and are shown. Sending a reaction is not. | Channel posts show their reaction counts. `e` on a channel post says `reactions on channels can't be sent from a linked device` in the status bar and does nothing else. |
+| **Creating or administering a community** | No community creation, no community member list, no community-level admin actions are exposed to a linked device. | Communities are read-only: parent, announcement group, sub-groups, each openable as a chat. The screen says `read-only` in its header rather than offering greyed buttons. |
+| **WhatsApp's own linked-devices list** | The list of devices linked to the phone is a phone-side view; there is no query for it. | Settings shows Joney's own accounts instead, titled "Accounts", with a line saying they are not the phone's linked devices. |
+| **Edit history beyond what we saw** | WhatsApp sends the new text only, never the previous versions. | Message info shows edits Joney observed while running. Earlier ones are simply absent, with no placeholder. |
+| **Who viewed your status, view counts** | Not delivered to linked devices. | Nothing. Own posts show no view count at all rather than `0 views`. |
+| **Group voice and video calls, community calls** | Only 1:1 calls have a protocol path worth having. | Calls are declared and visibly unsupported (10.21). |
 
-Anything not in this table is fully supported by the bridge and should be built without apology.
+### 3.3 Available, and therefore required
+
+Every one of these is achievable and is expected to be built. A screen that omits one of them is incomplete, not scoped.
+
+| Surface | Notes for the backend |
+|---|---|
+| **Group admin, in full** | Create, add (with `send_invite` fallback), remove, promote, demote, join requests approve and reject, invite link get and revoke, name, topic, photo set, locked, announce, member add mode, join approval, disappearing timer, leave, export participants. |
+| **Channels** | Directory with views and categories and cursor paging, follow, unfollow, mute, unmute, read posts, media download, counters (views, forwards, reactions). **Create a channel** and edit its name and description. |
+| **Polls** | Create with question, options and max answers; vote and withdraw; results with counts. |
+| **Profile** | Push name, about, profile photo upload and removal. |
+| **Privacy** | Read **and write** last seen, profile photo, about, status, read receipts, group add. |
+| **Presence and typing** | Subscribe per contact; receive and send typing. The notification caveat in 10.24 still applies and is still shown. |
+| **Calls** | 1:1 voice, beta: start, answer, reject, hang up, state, call log. Specced as declared-unsupported in 10.21, so the surface exists before the feature does. |
+| **Labels** | Create, rename, recolour, delete, apply and remove on chats. |
+| **Blocklist** | List, block, unblock. |
+| **Chat state** | Pin, mute, archive, mark read and unread, disappearing timer, all through app-state sync so they match the phone. |
+| **Message actions** | React, edit within the window, revoke, delete for me, forward, star, mark played, download media, view-once. |
+| **Contacts and avatars** | Contact list, per-contact profile info, avatars for people, groups and channels. |
+| **Search** | A **local index over the stored history**, not a fan-out of requests. See 10.6. |
+| **Status** | Post text and media with background and font, delete a post. |
+
+### 3.4 What stays local by design
+
+These are not gaps and they are not "not built yet". They are Joney's own state, and the UI says so where a user could otherwise be confused:
+
+- **Drafts**, per chat.
+- **View state**: pane widths, active filter, last opened chat, scroll position.
+- **Starred on this device**, if the session does not expose a readable star flag. The starred view is then titled that way.
+- **Media cache and the decoded-image LRU** (section 9).
+- **Notification settings and chat appearance.** WhatsApp has no notion of these for a linked client.
+- **Presence opt-in.** Off by default, with its consequence printed next to the toggle.
 
 ---
 ## 4. The terminal as a design surface
@@ -363,7 +401,7 @@ This is a hard rule, because it is the thing naive implementations get wrong: **
 | **Empty** (loaded, genuinely nothing) | Inside the pane, centred | `no chats yet` plus one hint line naming the key that fixes it | Nothing else |
 | **No results** | Inside the pane, centred | `no chats match "rahul"` plus `esc to clear` | The query is echoed so the user sees why it is empty |
 | **Error** (a request failed) | Toast, plus the status bar's left slot in `danger` for 8 s | `couldn't load messages · Ctrl-R to retry` | The pane keeps whatever it had; it never blanks on error |
-| **Offline** (bridge unreachable) | Banner, persistent | `offline · retrying in 4s · Ctrl-R now` | Cached content stays readable; the composer accepts text and queues it |
+| **Offline** (backend unreachable) | Banner, persistent | `offline · retrying in 4s · Ctrl-R now` | Cached content stays readable; the composer accepts text and queues it |
 | **Reconnecting** | Same banner, different text | `reconnecting · attempt 3 · next in 8s` | Same as offline |
 | **Logged out** | Banner, `danger` | `this account was logged out on the phone · Ctrl-L to pair again` | Everything cached stays visible, greyed |
 | **Permission denied** | Inside the dialog that asked, plus a toast | `only admins can add members here` | The dialog stays open with the control disabled and the reason under it |
@@ -449,8 +487,8 @@ Two consequences worth writing down:
 | `Ctrl-N` | New chat by number | Prompt |
 | `Ctrl-R` | Retry the last failed thing, or reconnect if offline | The one key that always recovers |
 | `Ctrl-J` | Jump to date or message | Prompt |
-| `Ctrl-L` | Diagnostics panel | Section 10.23 |
-| `Ctrl-,` | Settings | Section 10.20 |
+| `Ctrl-L` | Diagnostics panel | Section 10.27 |
+| `Ctrl-,` | Settings | Section 10.22 |
 | `Ctrl-1`..`Ctrl-4` | Rail: chats, channels, calls, settings | Works even when the rail is hidden |
 | `Ctrl-Left` / `Ctrl-Right` | Narrow / widen the focused pane | List and info only |
 | `?` | Keyboard help overlay, generated from the same table the app uses | Never a stale document |
@@ -476,7 +514,7 @@ Two consequences worth writing down:
 | `Delete` | Delete chat (confirm) |
 | `Ctrl-O` | Open the chat in a new... nothing. Reserved, unbound. |
 
-Filters are visible as a single row of chips at the top of the list, `accent` on the active one, with counts where the daemon has them.
+Filters are visible as a single row of chips at the top of the list, `accent` on the active one, with counts where the backend has them.
 
 ### 8.4 Thread
 
@@ -556,20 +594,20 @@ The UI is the only thing that decodes and draws. The budgets are:
 
 - Images render as half-blocks: each cell is two vertical pixels, so a 40x12 cell image is decoded at 80x24 pixels. **Decode at the target size, never decode full resolution and scale.** A 4,000 px photo must never exist in memory.
 - A decoded image is stored as the cell grid (a `Vec<(char, fg, bg)>` per row) plus its size, in an LRU capped at 24 MB and 64 entries. Scrolling it off screen by more than one screen height releases it. Scrolling back re-decodes; that is cheaper than holding it.
-- Thumbnails: only when the daemon already has one. Never fetch a thumbnail to draw a list row.
+- Thumbnails: only when the backend already has one. Never fetch a thumbnail to draw a list row.
 - Video: never decoded. Show a poster frame if one exists, else a placeholder tile with duration and a `▶`. `o` opens the OS player.
 - Stickers: first frame only. Animated stickers animate only while the cursor is on them, at 8 fps, one at a time.
-- Voice and audio: playback is the daemon's job, not the UI's. The UI draws the waveform from the cached amplitude array (32 bars, computed once by the daemon) and a progress line.
+- Voice and audio: playback is the backend's job, not the UI's. The UI draws the waveform from the cached amplitude array (32 bars, computed once by the backend) and a progress line.
 
 **History.** Nothing is loaded until it is asked for.
 
 - Opening a chat loads the newest 50 messages. `PageUp` at the top requests 50 more. There is no "load all", no prefetch of the next page, and no background sync of chats the user has not opened.
 - Jump to date loads one page around the target and reports `loaded 50 messages around 12 Dec` in the status bar.
-- The daemon may hold more in its store than the UI has; the UI asks for a window and holds a window (cap: 5,000 messages, oldest dropped first).
+- The backend may hold more in its store than the UI has; the UI asks for a window and holds a window (cap: 5,000 messages, oldest dropped first).
 
 **Chat list previews.** Fetched per visible row only, one request each, cached permanently, at most 4 in flight. A row that has never been visible has no preview and shows only its time. This is deliberate: it is 30 requests on a screen, not 300.
 
-**Avatars.** Fetched per visible contact row only, cached on disk as a 32x32 RGB blob (3 KB), never as a full image. Groups and channels never fetch.
+**Avatars.** Fetched per visible row only, cached on disk as a 32x32 RGB blob (3 KB), never as a full image. Group and channel art follows the same rule, and falls back to initials when it is missing or refused.
 
 **Events.** Applied to the in-memory store and the line index incrementally. A new message at the bottom does not reindex the chat; a deletion marks the line range dirty and reindexes from that point.
 
@@ -578,18 +616,18 @@ The UI is the only thing that decodes and draws. The budgets are:
 ---
 ## 10. The screens
 
-Each screen below gives its purpose, its regions with sizes, every state it can be in, the keys inside it, and the data it needs. Keys listed here are in addition to the global table in 8.2.
+Each screen below gives its purpose, its regions with sizes, every state it can be in, the keys inside it, and the data it needs. Keys listed here are in addition to the global table in 8.2. Where a screen cannot do something, the reason is one of the rows in 3.2, and the screen says so in one line rather than faking it.
 
 ### 10.1 Boot and connect
 
-**Purpose.** Get from "process started" to "logged in and reading". Most of the time this screen is invisible because the daemon is already connected.
+**Purpose.** Get from "process started" to "logged in and reading". Most of the time this screen is invisible because the backend is already connected.
 
 **Regions.** Full frame, centred block 40 columns wide, 6 rows:
 
 ```
         JONEY
-        connecting to the bridge…
-        ● bridge ok · ● session ok · ○ account
+        connecting…
+        ● backend ok · ● session ok · ○ account
         Ctrl-L diagnostics · Ctrl-Q quit
 ```
 
@@ -597,19 +635,19 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 
 | State | Shows |
 |---|---|
-| Starting daemon | `starting joney…` and the version |
-| Bridge unreachable | `can't reach the bridge at 127.0.0.1:3000`, the exact address, and `Ctrl-R retry · Ctrl-, change address` |
+| Starting backend | `starting joney…` and the version |
+| Bridge unreachable | `can't reach the joney backend`, the exact address, and `Ctrl-R retry` |
 | Bridge ok, no account | Moves straight to 10.2 |
 | Bridge ok, account logged out | `account logged out · Ctrl-L to pair again`, cached data readable behind it |
 | Bridge ok, account connected | Skips this screen entirely, opens the chat list |
-| Bridge ok, account restricted | `this account is restricted by WhatsApp · sending disabled until <time>` from `device.reachout_timelock` |
-| Bridge ok, account banned | `this account was banned by WhatsApp` from `device.temporary_ban`, with the reason and nothing else actionable |
+| Bridge ok, account restricted | `this account is restricted by WhatsApp · sending disabled until <time>` from the account's restricted state |
+| Bridge ok, account banned | `this account was banned by WhatsApp` from the account's restricted state, with the reason and nothing else actionable |
 
-**Keys.** `Ctrl-R` retry, `Ctrl-,` change bridge address, `Ctrl-L` diagnostics, `Ctrl-Q` quit.
+**Keys.** `Ctrl-R` retry, `Ctrl-,` settings, `Ctrl-L` diagnostics, `Ctrl-Q` quit.
 
-**Data.** `GET /app/info` (version, `statics_require_auth`, media size limits, `ws_events`), `GET /devices`, `GET /devices/{id}/status` (`is_connected`, `is_logged_in`, `jid`, `is_business`).
+**Data.** `app_info` (version, media size limits, feature flags), `account_list`, `account_list` (`is_connected`, `is_logged_in`, `jid`, `is_business`).
 
-**Gaps.** None. This screen is the honest face of everything the bridge cannot tell us.
+**Gaps.** None. This screen is the honest face of everything the session cannot tell us.
 
 ### 10.2 Pairing and login
 
@@ -630,7 +668,7 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 └─────────────────────────────────────────────────────────────┘
 ```
 
-The QR is drawn with half blocks from the bridge's QR PNG (`qr_link`), decoded once at 33x33 modules and rendered at 2 cells per module, so it is scannable. It is re-fetched when `qr_duration` expires (default 30 s) and the countdown is shown.
+The QR is drawn with half blocks from the backend's QR image, decoded once at 33x33 modules and rendered at 2 cells per module, so it is scannable. It is re-fetched when `qr_duration` expires (default 30 s) and the countdown is shown.
 
 **States.**
 
@@ -643,19 +681,19 @@ The QR is drawn with half blocks from the bridge's QR PNG (`qr_link`), decoded o
 | Pairing code ready | `ABCD-1234`, the phone number it is for, and `enter this on your phone` |
 | Pairing accepted | `paired as +91 …` and a 1 s hold before moving on |
 | Rejected / expired code | `that code expired · p for a new one` |
-| Bridge cannot draw a QR | `the bridge didn't return a QR image` plus the URL it tried, and `p` for code pairing |
+| No QR image | `the backend didn't return a QR image` plus the path it tried, and `p` for code pairing |
 
 **Keys.** `p` pair with a phone number (prompt, digits with country code), `r` refresh, `Esc` cancel and return to the account list, `Ctrl-Q` quit.
 
-**Data.** `GET /devices/{id}/login` (`qr_link`, `qr_duration`), `POST /devices/{id}/login/code` (`pair_code`), `device.paired` event, `GET /devices/{id}/status`.
+**Data.** `account_login_qr` (image, lifetime), `account_login_code` (the code to type), `AccountState` event, `account_list`.
 
-**Gaps.** Passkey pairing exists in the bridge (`/devices/{id}/passkey*`); it needs a WebAuthn assertion the terminal cannot produce. The screen says `passkey pairing needs a browser` and offers QR instead.
+**Gaps.** Passkey pairing needs a WebAuthn assertion the terminal cannot produce. The screen says `passkey pairing needs a browser` and offers QR instead.
 
 ### 10.3 Accounts
 
-**Purpose.** Joney can hold several WhatsApp accounts because the bridge holds several device slots. This is where you switch or add.
+**Purpose.** Joney can hold several WhatsApp accounts because the backend can hold several sessions. This is where you switch or add.
 
-**Regions.** A list in the middle 60 columns: one row per account, 2 lines each. Line 1: display name and phone. Line 2: state, bridge slot id, unread total.
+**Regions.** A list in the middle 60 columns: one row per account, 2 lines each. Line 1: display name and phone. Line 2: state, account id, unread total.
 
 **States.**
 
@@ -669,9 +707,9 @@ The QR is drawn with half blocks from the bridge's QR PNG (`qr_link`), decoded o
 
 **Keys.** `j/k`, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account (creates a slot, goes to 10.2), `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
 
-**Data.** `GET /devices`, `GET /devices/{id}/status`, `POST /devices`, `DELETE /devices/{id}`, `POST /devices/{id}/logout`, `POST /devices/{id}/reconnect`.
+**Data.** `account_list`, `account_list`, `account_add`, `account_remove`, `account_logout`, `account_reconnect`.
 
-**Gaps.** These are bridge slots, not WhatsApp's linked-devices list. The screen is titled "Accounts" and says `these are the accounts joney holds, not the devices linked to your phone` in one `dim` line at the bottom.
+**Gaps.** These are accounts held by joney, not WhatsApp's linked-devices list. The screen is titled "Accounts" and says `these are the accounts joney holds, not the devices linked to your phone` in one `dim` line at the bottom.
 
 ### 10.4 Chat list
 
@@ -715,9 +753,9 @@ Row plan, 2 lines, fixed:
 
 **Keys.** Section 8.3. Plus `Space` opens the action menu for the selected chat.
 
-**Data.** `GET /chats` (`jid`, `name`, `last_message_time`, `archived`, `ephemeral_expiration`, `labels`), `GET /labels` for filters and the built-in Unread/Groups/Favourites lists, `GET /chat/{jid}/messages?limit=1` for previews, `GET /user/avatar?phone=` for DM avatars when the avatar column is on.
+**Data.** `load_chats` (`jid`, `name`, `last_message_time`, `archived`, `ephemeral_expiration`, `labels`), `labels` for filters and the built-in Unread/Groups/Favourites lists, the backend's own preview field for previews, `avatar` for DM avatars when the avatar column is on.
 
-**Gaps.** Preview, unread count, pinned and muted state are all local or fetched per row, as 3.2 says. Sorting is client-side: pinned first, then `last_message_at` descending. The bridge returns chats already ordered by `last_message_time` desc, which the UI must not trust for the pinned group.
+**Gaps.** Preview, unread count, pinned and muted state are all local or fetched per row, as 3.2 says. Sorting is client-side: pinned first, then `last_message_at` descending. The backend returns chats in `last_message_at` order; the UI re-sorts for pinning and must not trust the incoming order.
 
 ### 10.5 Conversation
 
@@ -771,17 +809,17 @@ Row plan, 2 lines, fixed:
 
 **Keys.** Section 8.4.
 
-**Data.** `GET /chat/{jid}/messages?limit=50&offset=0` (returns newest-first; the UI reverses for display), `POST /chat/{jid}/history` for older, `POST /chat/{jid}/read`, `POST /message/{id}/read`, `POST /message/{id}/played`, `GET /message/{id}/download`, `POST /send/chat-presence` for typing.
+**Data.** `load_messages{chat_jid, limit: 50}` (returns newest-first; the UI reverses for display), `load_older` for older, `mark_read`, `mark_read`, `mark_played`, `download_media`, `typing` for typing.
 
-**Gaps.** Ticks before any `message.ack` event are `sent` only. Edits made before Joney's first run are unmarked. `message.deleted` (deleted for me) removes the row entirely rather than leaving a tombstone, because that is what it means.
+**Gaps.** Ticks before any receipt event are `sent` only. Edits made before Joney's first run are unmarked (3.2). A delete-for-me removes the row entirely rather than leaving a tombstone, because that is what it means.
 
 ### 10.6 Search
 
-**Two modes, one visual language, different scope.**
+**Two modes, one visual language.** Both read the backend's local index, so both are instant and both work offline.
 
-**In-conversation (`Ctrl-F` in the thread).** A search line appears under the header, the thread filters to matching messages with the term highlighted in `accent`, and `n`/`N` move between matches, scrolling to each. Count in the line: `3 of 12`. Esc clears and restores the unfiltered thread. Data: `GET /chat/{jid}/messages?search=<term>` (server-side, so it reaches beyond the loaded window), plus local filtering of the loaded window for instant feedback while the request is in flight.
+**In-conversation (`Ctrl-F` in the thread).** A search line appears under the header and the thread filters to matching messages, term highlighted in `accent`, with `3 of 12` and `n`/`N` moving between matches and scrolling to each. `Esc` clears and restores the unfiltered thread. The query is scoped to the open chat, but not to the loaded window: the index covers everything the backend has stored for that chat, so a match 8,000 messages back is found and loads its page around itself.
 
-**Global (`Ctrl-Shift-F`).** A full-pane overlay: query line, then results grouped by chat.
+**Global (`Ctrl-Shift-F`).** A full-pane overlay: query line, then results grouped by chat, newest first within each chat.
 
 ```
 ┌ Search all chats ────────────────────────────────────────────┐
@@ -793,7 +831,7 @@ Row plan, 2 lines, fixed:
 │ Accounts                                               1 hit  │
 │   priya  9 Dec   invoice paid, thanks                        │
 │ ──────────────────────────────────────────────────────────── │
-│ searching 40 chats · 12 done · esc to close                  │
+│ 3 results in 12,480 messages on this device · esc to close    │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -802,18 +840,19 @@ Row plan, 2 lines, fixed:
 | State | Shows |
 |---|---|
 | Idle | `type to search` and the scope line |
-| Searching | Results stream in as chats are queried; the footer counts progress |
-| No results | `nothing matches "invoice"` / `searched 40 chats · Ctrl-Shift-F to widen to 200` |
-| Partial (some chats failed) | `searched 38 of 40 · 2 chats unreachable`, results shown anyway |
-| Offline | `global search needs a connection` and in-conversation search still works on the loaded window |
+| Searching | Results stream in; the footer shows the count so far |
+| No results | `nothing matches "invoice"` and the exact scope: `searched 12,480 messages on this device` |
+| Index still building | `indexing 34% · older messages may be missing` in the footer, results shown anyway |
+| Index unavailable | `search needs the local index, which isn't ready` and `Ctrl-R to rebuild` |
+| Offline | Works normally. The index is local, and the footer says nothing about the network |
+| Query too short | One character searches; no minimum is imposed |
 
-**Keys.** `Enter` jump to the message in its chat, `j/k` move, `Tab` switch between hit groups, `Esc` close.
+**Keys.** `Enter` jumps to the message in its chat and selects it, `j/k` move, `Tab` switches between hit groups, `Ctrl-G` next group, `Esc` closes.
 
-**Data.** `GET /chats?search=` for names, `GET /chat/{jid}/messages?search=` per chat, fan-out 6 at a time, cancellable on keystroke (debounced 250 ms).
+**Data.** `search{query, chat_jid?, limit}`, `index_status{}`, `Backlog` when a jump needs a page the UI does not hold.
 
-**Gaps.** There is no global message search endpoint, so this is bounded fan-out and says so. Results are newest-first within each chat, and chats are queried most-recently-active first.
+**Gaps.** None, but the scope is honest: the index covers what has been synced to this device, not WhatsApp's entire history on the phone. The footer states the number of messages searched, which is the only honest way to present it.
 
----
 ### 10.7 Composer
 
 **Purpose.** Everything about writing and sending.
@@ -841,15 +880,15 @@ Row plan, 2 lines, fixed:
 | Queued (offline or pacing) | `queued · sends when connected` in the status bar, count on the right |
 | Send failed | The row turns `danger`, the input is refilled only if the user asks with `Enter` on the failed row |
 | Too long | `WhatsApp's limit is 65,536 characters` and the counter appears at 60,000 |
-| Attachment too big | `that file is 68 MB, the bridge's limit is 50 MB` from `/app/info` |
+| Attachment too big | `that file is 68 MB, the limit is 50 MB` from `app_info` |
 | Not allowed | Announcement group and not admin: input replaced by `only admins can post here` |
 | Rate limited | `pacing · next in 6s` right-aligned, input stays usable, messages queue |
 
 **Keys.** Section 8.5.
 
-**Data.** `POST /send/message` (`message`, `reply_message_id`, `mentions[]`, `duration`), `POST /send/chat-presence` for typing, `/app/info` for limits, 429 `ErrorSendLimited` for pacing.
+**Data.** `send_text` (`message`, `reply_message_id`, `mentions[]`, `duration`), `typing` for typing, `app_info` for limits, a rate-limited error code for pacing.
 
-**Gaps.** There is no delivery guarantee beyond what `message.ack` reports; a queued message that fails after a reconnect is reported once, not retried silently.
+**Gaps.** There is no delivery guarantee beyond what receipts report; a queued message that fails after a reconnect is reported once, not retried silently.
 
 ### 10.8 Emoji, sticker and GIF pickers
 
@@ -857,13 +896,13 @@ Row plan, 2 lines, fixed:
 
 **Emoji (`Ctrl-E` or `:` shortcode).** 8 columns of emoji at 2 cells each, 6 rows visible, a search line, and a recent row of 8 on top. `j/k` move by row, `h/l` by cell, `Enter` insert at the cursor, `Tab` cycles category, `Esc` close. Search accepts `:fire` and plain words (`fire`, `laugh`) against a bundled name table. The table ships in the binary, roughly 1,800 emoji, no network.
 
-**Sticker (`Ctrl-S`).** A grid of stickers seen in this chat and in recent chats, 4 per row, each 8x4 cells. First frame only. `Enter` sends immediately (stickers are not captioned). A `+` tile opens the file browser filtered to `.webp`, `.png`, `.jpg`, `.gif`; the bridge converts on send.
+**Sticker (`Ctrl-S`).** A grid of stickers seen in this chat and in recent chats, 4 per row, each 8x4 cells. First frame only. `Enter` sends immediately (stickers are not captioned). A `+` tile opens the file browser filtered to `.webp`, `.png`, `.jpg`, `.gif`; the backend converts on send.
 
-**GIF (`Ctrl-G`).** The bridge has no GIF search. The picker is therefore a **library**, not a search: GIFs previously sent or received in this chat and in recent chats, plus files from disk. A footer line states this plainly: `gifs come from your own history and files · whatsapp's gif search isn't in the bridge`. Selecting one sends the file through `/send/video`; the footer also says it will arrive as a looping video.
+**GIF (`Ctrl-G`).** WhatsApp's GIF search is a client-side provider, not a session feature (3.2), so the picker is a **library**, not a search: GIFs previously sent or received in this chat and in recent chats, plus files from disk. A footer line states this plainly: `gifs come from your own history and files · whatsapp's gif search isn't available here`. Selecting one sends the file through `send_media{kind: video}`; the footer also says it will arrive as a looping video.
 
 **States.** Loading (sticker grid first paint): empty grid, status bar `loading stickers…`. Empty: `no stickers in this chat yet` / `+ to send one`. Error: toast, grid keeps what it had.
 
-**Data.** `POST /send/sticker`, `POST /send/video`, `/app/info` limits.
+**Data.** `send_media{kind: sticker}`, `send_media{kind: video}`, `app_info` limits.
 
 ### 10.9 Attach and file browser
 
@@ -881,21 +920,21 @@ Row plan, 2 lines, fixed:
 
 **Keys.** `j/k`, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close.
 
-**Data.** `POST /send/file`, `/send/image`, `/send/video`, each multipart with `caption`, `reply_message_id`, `view_once` where the bridge supports it.
+**Data.** `send_media{kind: document}`, `send_media{kind: image}`, `send_media{kind: video}`, each with `caption`, `reply_to` and `view_once` where the session supports it.
 
 ### 10.10 Voice notes
 
 **Record.** `Ctrl-R` in the composer starts recording: the composer's hint line becomes a recording strip with a live level meter (8 cells, 8 fps, only while recording), the elapsed time, and `enter send · esc cancel · ctrl-r stop`.
 
 - Minimum duration 1 s; under that, `too short` and nothing is sent.
-- Maximum from `/app/info`'s `max_file_size`; the strip warns at 80% of it.
-- On send: the daemon posts the file with `ptt=true`, which needs ffmpeg on the bridge host. If the bridge reports the transcode is unavailable, the strip says `the bridge can't transcode voice notes · send as audio file?` and `Enter` sends it as a normal audio file.
+- Maximum from `app_info`'s `max_file_size`; the strip warns at 80% of it.
+- On send: the backend posts the file with `ptt=true`, which needs an ogg/opus encoder in the backend. If the backend reports the encoder is unavailable, the strip says `joney can't encode voice notes · send as audio file?` and `Enter` sends it as a normal audio file.
 
-**Playback.** `Enter` on a voice note starts it: the waveform fills left to right in `accent`, the duration counts down, `Space` pauses, `Esc` stops. Playing sends `POST /message/{id}/played` once, which is what turns the blue mic into a played receipt for the sender. Only one audio plays at a time; starting another stops the first.
+**Playback.** `Enter` on a voice note starts it: the waveform fills left to right in `accent`, the duration counts down, `Space` pauses, `Esc` stops. Playing sends `mark_played` once, which is what turns the blue mic into a played receipt for the sender. Only one audio plays at a time; starting another stops the first.
 
 **States.** Recording, too short, transcoding, uploading (`uploading 40%`), playing, paused, played, unavailable (expired media: `this voice note expired`).
 
-**Data.** `POST /send/audio` with `ptt=true`, `POST /message/{id}/download`, `POST /message/{id}/played`.
+**Data.** `send_media{kind: voice}` with `voice_note: true`, `download_media`, `mark_played`.
 
 ### 10.11 Media viewer
 
@@ -905,15 +944,15 @@ Row plan, 2 lines, fixed:
 
 **Video.** No playback. Poster frame if present, duration, size, `o` opens the OS player, `y` copies the path.
 
-**Document.** Metadata block (name, type, size, sender, time) and, when the daemon has text extraction for text-ish types, the first 200 lines in a scrollable pane. `o` opens it, `y` copies the path, `s` saves it to a chosen directory.
+**Document.** Metadata block (name, type, size, sender, time) and, when the backend has text extraction for text-ish types, the first 200 lines in a scrollable pane. `o` opens it, `y` copies the path, `s` saves it to a chosen directory.
 
 **Location.** No map tiles. Name, address, coordinates, and `o` opens the coordinates in the OS map handler.
 
-**Contact.** Name, phone, and `Enter` opens a chat with them (`GET /user/check` first; if not on WhatsApp, say so).
+**Contact.** Name, phone, and `Enter` opens a chat with them (`contact_check` first; if not on WhatsApp, say so).
 
 **States.** Downloading (`downloading 62%` in the status bar, the pane shows the placeholder tile), failed (`couldn't download · r to retry`), expired (`this media is no longer available`), unsupported (`can't preview this type · o to open it`).
 
-**Data.** `GET /message/{id}/download` returns `file_url` under `/statics`; the daemon fetches and caches it, the UI reads the local path.
+**Data.** `download_media` returns `file_url` under the media cache; the backend fetches and caches it, the UI reads the local path.
 
 ### 10.12 Message actions and message info
 
@@ -932,23 +971,77 @@ Row plan, 2 lines, fixed:
 
 Unavailable actions are present but `faint` with the reason in the status bar on selection (`edit window closed`). Destructive actions route through a confirm (7.3).
 
-**Info.** An overlay, 50 columns: sender name and JID, time in full, message id (copyable with `y`), delivery state for own messages with the time of each receipt, edit history when the daemon has it (old text in `dim`, newest first), and whether it is starred locally.
+**Info.** An overlay, 50 columns: sender name and JID, time in full, message id (copyable with `y`), delivery state for own messages with the time of each receipt, edit history when the backend has it (old text in `dim`, newest first), and whether it is starred locally.
 
-**Data.** `POST /message/{id}/reaction`, `/star`, `/unstar`, `/forward`, `/update`, `/revoke`, `/delete`.
+**Data.** `react`, `star`, `forward`, `edit`, `revoke`, `delete_local`.
 
 ### 10.13 Polls
 
-**Create.** `Ctrl-P` in the composer (when the input is empty) opens a poll dialog: question line, 2 to 12 option lines (`Enter` adds an option, `Backspace` on an empty option removes it), `max answers` stepper, `Ctrl-Enter` sends. Minimum two non-empty options.
+**Purpose.** Creating a poll, voting in one, and reading results. One surface, three modes.
 
-**Vote.** `Enter` on a poll opens it: question, options as rows with a bar (`▇` fill in `accent`), count and percentage, `x` toggles a vote, `Enter` submits (or withdraws if all are deselected), `Esc` closes. `max_answers` is enforced in the UI before the request, with `you can pick 2` in the hint line.
+**Compose.** `Ctrl-P` in the composer when the input is empty opens the poll dialog, 56 columns:
 
-**Results.** Always visible on the message itself as bars, not a separate screen. Voter names load only when the poll is opened, and only if the bridge returns them.
+```
+┌ New poll ───────────────────────────────────────────┐
+│ question                                            │
+│   lunch on friday?                                  │
+│                                                     │
+│ options                            (2 to 12)        │
+│   1  pizza                                          │
+│   2  biryani                                        │
+│   3  ▏                                              │
+│                                                     │
+│ answers per person   1  ‹ ›      only one answer    │
+│                                                     │
+│ ctrl-enter send · enter next option · esc cancel     │
+└─────────────────────────────────────────────────────┘
+```
 
-**States.** No votes yet (`no votes yet`), closed poll (`poll closed`), vote failed (`couldn't record that vote` toast, selection reverted), own poll with no permission to see counts (bars show counts only, which is what the bridge gives).
+- `Enter` on a non-empty last option adds a new one. `Backspace` on an empty option removes it, never below two.
+- `max answers` steps 1 to 12 with `‹ ›` or `+`/`-`; the hint under it changes with the value (`only one answer`, `up to 3 answers`).
+- `Ctrl-Enter` sends. It is disabled, with the reason in the hint line, until the question and two options are non-empty.
+- The poll is sent as a message in the chat, so it appears optimistically like any other send.
 
-**Data.** `POST /send/poll` (`question`, `options[]`, `max_answer`), `POST /message/{id}/poll-vote` (`options[]`, empty to withdraw), poll objects on `message` events.
+**Vote.** `Enter` on a poll message opens it full width, 60 columns:
 
----
+```
+┌ lunch on friday? ───────────────────────────────────┐
+│ rahul · 2 answers allowed                           │
+│                                                     │
+│ ▇▇▇▇▇▇▇▇▇▇▇▇  pizza                        6  55%  │
+│ ▇▇▇▇▇▇▇▇      biryani                      4  36%  │
+│ ▇             momos                         1   9%  │
+│                                                     │
+│ x select · enter submit · esc close                 │
+└─────────────────────────────────────────────────────┘
+```
+
+- Options the account voted for carry a `✓` and `accent` on their bar.
+- `x` toggles the option under the cursor. Selecting more than `max_answers` moves the oldest selection off rather than refusing the key, and says `that's 2, your limit` once in the hint line.
+- `Enter` submits the current selection, or withdraws the vote if nothing is selected. The bars update optimistically and revert on failure.
+- Voter names: `v` expands the voter list under an option, loaded on demand. If the backend has no voter list for a poll, `v` is absent rather than empty.
+
+**Results on the message itself.** In the thread, a poll renders as the question, then up to 3 option rows with a compact bar (12 cells), count and percentage, and `and 2 more · enter to open`. A closed poll says `poll closed`. A poll the account created says `your poll` in `dim`.
+
+**States.**
+
+| State | Shows |
+|---|---|
+| Composing, invalid | Send disabled, reason in the hint line |
+| Sending | The message in the thread with `◌` |
+| Send failed | Row turns `danger`, `not sent · enter to retry`, the dialog is gone but the draft is kept in the composer |
+| Voting | Bars update immediately, `saving vote…` in the status bar for the round trip |
+| Vote failed | Bars revert, toast `couldn't record that vote` |
+| No votes yet | `no votes yet` under the question, bars at zero |
+| Closed | `poll closed`, bars frozen, `x` does nothing and says so |
+| Loading voters | `loading voters…` in the status bar, the list keeps its previous content |
+
+**Keys.** Compose: `Enter`, `Backspace`, `Tab` between fields, `Ctrl-Enter` send, `Esc` cancel. Vote: `j/k`, `x`, `Enter`, `v`, `Esc`.
+
+**Data.** `send_poll{chat_jid, question, options[], max_answers}`, `poll_vote{chat_jid, message_id, options[]}` (empty array withdraws), `poll` on `Message`, `ReactionChanged`-style updates arrive as `MessageEdit` carrying new poll counts.
+
+**Gaps.** None for polls. They are fully available.
+
 ### 10.14 Contact info
 
 **Purpose.** Who am I talking to.
@@ -959,8 +1052,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 ┌────────────────────────────────┐
 │           ▛▀▀▀▜                │  avatar tile 8x4, or initials
 │           ▙▄▄▄▟                │
-│          Rachael               │  name, centred
-│         +91 98765 43210        │  phone, dim, centred
+│          Rachael               │
+│         +91 98765 43210        │
 │ ────────────────────────────── │
 │ about                          │
 │   building things              │
@@ -976,24 +1069,24 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 └────────────────────────────────┘
 ```
 
-**States.** Loading (`loading…` in the status bar, pane shows the name from the chat row immediately). No about (`no about`). No avatar (`initials`). Blocked (`blocked · b to unblock` in `danger`). Not on WhatsApp (`not on whatsapp` where the presence line is). Business (`business account` and a `view profile` action when `GET /user/business-profile` returns data).
+**States.** Loading (`loading…` in the status bar, the name from the chat row shown at once). No about (`no about`). No avatar (`initials`). Blocked (`blocked · b to unblock` in `danger`). Not on WhatsApp (`not on whatsapp` where the presence line is). Business (`business account` plus `view profile` when the backend returns business data).
 
 **Keys.** `m` message, `c` call, `b` block/unblock (confirm), `l` labels, `x` clear chat (confirm), `y` copy number, `Esc` close.
 
-**Data.** `GET /user/info?phone=`, `GET /user/avatar?phone=`, `GET /user/check`, `GET /user/business-profile`, `POST /user/block`, `POST /user/unblock`.
+**Data.** `contact_info{jid}` (name, about, presence, business), `avatar{jid}`, `contact_check{jid}`, `business_profile{jid}`, `block{jid}` / `unblock{jid}`.
 
-**Gaps.** No "common groups" endpoint, so that section of WhatsApp Web is absent rather than empty. Say nothing about it rather than showing a broken box.
+**Gaps.** No common-groups list: a linked device is not given the intersection cheaply, so that section is absent rather than empty.
 
-### 10.15 Group info and management
+### 10.15 Group info
 
-**Purpose.** Everything about a group.
+**Purpose.** What this group is, before touching it.
 
-**Regions.** The info pane, 34 columns, or a full screen when the pane is narrow.
+**Regions.** The info pane, or a full screen when the pane is narrow.
 
 ```
 ┌────────────────────────────────┐
 │           ▛▀▀▜                 │
-│           ▙▄▄▟                 │  group tile: initials, no photo available
+│           ▙▄▄▟                 │  group art, or initials
 │        Design crew             │
 │     12 members · 2 admins      │
 │ ────────────────────────────── │
@@ -1012,8 +1105,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 │   dev                          │
 │   … 8 more                     │
 │ ────────────────────────────── │
-│ a add · r remove · p promote   │
-│ d demote · e edit · L leave    │
+│ a admin panel · i invite       │
+│ e edit · L leave               │
 └────────────────────────────────┘
 ```
 
@@ -1021,43 +1114,129 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 | State | Shows |
 |---|---|
-| Loading | Names and counts from the chat row, `loading members…` in the status bar |
-| Empty topic | `no topic` / `e to add one` |
-| No invite link (admin only) | `only admins can get the link` |
-| Pending join requests | A `3 waiting` row in `warn`, `Enter` to review |
-| Not a member any more | `you're no longer in this group` and the pane becomes read-only |
-| Action denied | The action's own line reports it: `only admins can remove members` |
-| Action failed | Toast with the bridge's message |
+| Loading | Name and counts from the chat row, `loading members…` in the status bar |
+| Empty topic | `no topic` and `e to add one` |
+| Pending requests | `3 waiting` row in `warn`, `Enter` opens 10.16's request list |
+| Not a member any more | `you're no longer in this group`, pane read-only |
+| Restricted info | `only admins can see the member list` where the list would be |
+| Member without a name | Phone digits when known, else `member ··1234` from the JID's tail, never a raw `@lid` |
 
-**Keys.** `a` add members (contact picker, multi-select), `r` remove (confirm), `p` promote, `d` demote, `e` edit menu (name, topic, photo), `L` leave (confirm, warns that history stays on the phone), `i` invite link (shows and copies), `j` join requests, `s` settings menu (locked, announce, member add mode, join approval, disappearing timer), `Esc` close.
+**Keys.** `a` opens the admin panel (10.16), `i` invite link (show and copy), `e` edit menu (name, topic, photo), `L` leave (confirm), `j/k` scroll, `Enter` on a member opens their contact info, `Esc` close.
 
-**Data.** `GET /group/info` (`name`, `topic`, `participant_count`, `admin_count`, `is_locked`, `is_announce`, `is_ephemeral`, `disappearing_timer`, `is_join_approval_required`, `member_add_mode`, `is_parent`, `linked_parent_jid`), `GET /group/participants`, `POST /group/participants` (`send_invite`), `/group/participants/remove`, `/promote`, `/demote`, `/group/info-from-link`, `/group/invite-link`, `/group/leave`, `/group/name`, `/group/topic`, `/group/photo`, `/group/locked`, `/group/announce`, `/group/member-add-mode`, `/group/join-approval`, `/group/participant-requests*`, `/group/participants/export`.
+**Data.** `group_info{jid}`, `group_participants{jid}`, `group_invite{jid}`, `group_set{jid, field, value}`, `group_leave{jid}`.
 
-**Gaps.** Group photo cannot be read, so the tile is initials. Participant display names can be missing for LID-only members; show the phone digits when known, else `member` plus the last 4 of the JID, never a raw `@lid`.
+### 10.16 Group admin
 
-### 10.16 Communities
+**Purpose.** Every administrative action, each with the confirmation it deserves. This is a full screen, not a pane: 72 columns, sections stacked, one line per action with its current value on the right.
+
+```
+┌ Admin · Design crew ────────────────────────────────────────┐
+│ members                                                     │
+│   a  add members                              3 selected   │
+│   r  remove members                                         │
+│   p  promote to admin                                       │
+│   d  demote to member                                       │
+│   j  join requests                                  3 waiting│
+│ ─────────────────────────────────────────────────────────── │
+│ settings                                                    │
+│   n  name                              Design crew          │
+│   t  topic                        weekly planning, thurs…   │
+│   h  photo                            set  ·  clear         │
+│   l  locked                    off  ·  admins edit info     │
+│   s  announce                  off  ·  admins post only     │
+│   m  member add mode           all members can add          │
+│   q  join approval             off                          │
+│   x  disappearing messages     24 hours                     │
+│ ─────────────────────────────────────────────────────────── │
+│ invite                                                      │
+│   i  invite link                       chat.whatsapp.com/…  │
+│   v  revoke link                                            │
+│   c  copy link                                              │
+│ ─────────────────────────────────────────────────────────── │
+│ e export participants as csv · L leave group                │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**Action and confirmation table.** Every action below names its confirmation, because "did I just remove a member or add one" is the kind of mistake that cannot be undone quietly.
+
+| Key | Action | Confirmation |
+|---|---|---|
+| `a` | Add members | Contact picker, multi-select, then `add 3 people to Design crew?` with a `send invites instead` option when the phone refuses a direct add |
+| `r` | Remove members | `Remove rahul from Design crew? They keep their history.` Danger button |
+| `p` | Promote | `Make priya an admin? Admins can remove members and edit the group.` |
+| `d` | Demote | `Make priya a member? They lose admin rights immediately.` |
+| `j` | Join requests | A list, `Enter` approves one, `r` rejects, each action confirmed once per person |
+| `n` | Name | Prompt, 1 to 25 characters, `rename to "…"?` |
+| `t` | Topic | Prompt, up to 512 characters, counter in the corner |
+| `h` | Photo | File browser filtered to images, square crop preview in the confirm |
+| `l` | Locked | Toggle, no confirm, the row's value changes and a toast confirms |
+| `s` | Announce | Toggle. Turning it on confirms: `Only admins will be able to post.` |
+| `m` | Member add mode | Menu: all members, admins only |
+| `q` | Join approval | Toggle. Turning it on confirms: `New people will need approval to join.` |
+| `x` | Disappearing | Menu: off, 24 hours, 7 days, 90 days. Confirms: `New messages will disappear after 24 hours.` |
+| `i` / `c` | Invite link | Shows the link, `c` copies. No confirm |
+| `v` | Revoke link | `Revoke the invite link? Anyone with the old link can no longer join.` Danger |
+| `e` | Export participants | Writes a CSV, shows the path, no confirm |
+| `L` | Leave | `Leave Design crew? You'll stop receiving messages from this group.` Danger |
+
+**States.**
+
+| State | Shows |
+|---|---|
+| Not an admin | The screen opens read-only: settings rows `faint`, admin keys explain `only admins can do this` in the status bar, `L` and `c` still work |
+| Action in flight | The row shows `…` in `dim` on the right; the rest of the screen stays usable |
+| Action succeeded | Row updates in place, toast with the result |
+| Action refused by WhatsApp | Toast with the reason, the row reverts |
+| Invite link not readable | `only admins can read the link` where the link would be |
+| Photo upload too big | `that image is 4.1 MB, the limit is 2 MB` in the confirm, before upload |
+| Requests list empty | `no one is waiting to join` |
+
+**Keys.** As the table, plus `j/k` to move, `Enter` to activate, `Esc` back to group info.
+
+**Data.** `group_set{jid, field, value}` for every setting, `group_add` (with `send_invite`), `group_remove`, `group_promote`, `group_demote`, `group_requests`, `group_request`, `group_invite`, `group_revoke_invite`, `group_leave`, `group_export`.
+
+**Gaps.** None. Every action here is achievable.
+
+### 10.17 Communities
 
 **Purpose.** Read a community: its announcement group and its sub-groups.
 
-**Regions.** The info pane or a full screen. Parent group at the top with its name, description and member count; then `announcement` (if `is_default_sub_group` marks one), then the list of sub-groups, each openable as a chat.
+**Regions.** A full screen at 60 columns. Parent group header with name, description and member count; then the announcement group; then sub-groups, each a row that opens as a chat.
 
-**States.** Loading, empty (`this community has no groups`), not a community (`this is a normal group` and a link to 10.15), restricted (`only admins can see the member list`).
+**States.**
 
-**Keys.** `j/k`, `Enter` open the group as a chat, `Esc` back.
+| State | Shows |
+|---|---|
+| Loading | `loading community…` |
+| Not a community | `this is a normal group` and a link to 10.15 |
+| No sub-groups | `this community has no groups yet` |
+| Restricted | `only admins can see the member list` where the list would be |
+| Read-only notice | Always present, one `dim` line at the bottom |
 
-**Data.** `GET /group/info` with `is_parent` and `linked_parent_jid`; `GET /user/my/groups` to find children.
+**Keys.** `j/k`, `Enter` open a group as a chat, `Esc` back.
 
-**Gaps.** There is no community creation, no community-level admin action and no "community members" listing in the bridge. The screen is read-only and says so in one `dim` line.
+**Data.** `community_info{jid}`, `group_info` for the parent and each child.
 
-### 10.17 Channels (newsletters)
+**Gaps.** Creating a community, adding or removing its groups, and community-level admin are not available to a linked device (3.2). The screen says `read-only` in its header instead of offering controls it cannot honour.
 
-**Purpose.** Following and reading channels, and finding new ones.
+### 10.18 Channels
 
-**Regions.** Rail section 2. The list is channels: name, subscriber count, last post time, `⌦` when muted. The thread is the channel: posts as messages, with `views_count` and `forwards_count` under each post when the account is an admin, and reaction counts as the reactions line.
+**Purpose.** Following and reading channels.
 
-**Channel info pane.** Name, description, subscriber count, verification state, invite code, mute toggle, follow/unfollow. Tile is initials.
+**Regions.** Rail section 2. The list is channels: name, subscriber count, last post time, `⌦` when muted. The thread is the channel: posts as messages, with reaction counts under each post, and `views`/`forwards` only when the account owns the channel.
 
-**Find channels.** `Ctrl-F` in the channel section opens the directory: a search line, a `view` row of chips (Recommended, Trending, Popular, New, Featured), and results with name, description, subscriber count, `Enter` to open, `f` to follow. Paging uses the bridge's opaque `next_cursor`.
+```
+│ Design Weekly · 48.2k subscribers            ⌦        i    │
+│ ──────────────────────────────────────────────────────────── │
+│                    12 December                               │
+│  new drop: the winter set                                    │
+│  four pieces, all in the store now                           │
+│  👍 214   ❤️ 88                           2.1k views        │
+```
+
+**Channel info pane.** Name, description, subscriber count, verification, invite code, mute toggle, follow/unfollow, and `owned` with an `edit` action when this account created it.
+
+**Find channels.** `Ctrl-F` in the channel section opens the directory: search line, a `view` row of chips (Recommended, Trending, Popular, New, Featured), category filters, and results with name, description and subscriber count. `Enter` opens, `f` follows. Paging follows the backend's cursor.
 
 **States.**
 
@@ -1066,23 +1245,47 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 | Loading | `loading channels…` |
 | No channels | `you don't follow any channels` / `ctrl-f to find some` |
 | Channel with no posts | `no posts yet` |
-| Directory: needs a country | `pick at least one country` with a country multi-select |
-| Directory: no results | `no channels match "football"` |
-| Directory: paging | `loading more…` at the bottom of the list, not a toast |
-| Followed/unfollowed | The row updates in place; no navigation |
-| Muted | `⌦` and no badge |
+| Directory needs a filter | `pick a country or search by name` |
+| Directory empty | `no channels match "football"` |
+| Paging | `loading more…` at the bottom of the list, never a toast |
+| Followed or muted | Row updates in place, toast confirms |
+| Post reaction attempted | `reactions on channels can't be sent from a linked device` in the status bar, nothing else happens |
 
-**Keys.** `f` follow/unfollow, `m` mute, `i` info, `Enter` open, `Ctrl-F` directory, `Ctrl-R` retry.
+**Keys.** `f` follow/unfollow, `m` mute, `i` info, `Enter` open, `Ctrl-F` directory, `j/k`, `Esc`.
 
-**Data.** `GET /user/my/newsletters`, `GET /newsletter/info`, `GET /newsletter/messages` (`count`, `before`, `next_before`), `POST /newsletter/follow`, `/unfollow`, `/mute`, `/unmute`, `GET /newsletter/directory`, `GET /newsletter/message-updates`, `/newsletter/messages/{server_id}/download`.
+**Data.** `channel_info`, `channel_messages`, `channel_follow`, `channel_mute`, `channel_directory`, `channel_update`.
 
-**Gaps.** Channel posts are not in the normal chat storage, so a channel has no unread count and no previews in the list until its thread is opened. `views_count` is 0 for non-admins; show nothing rather than "0 views".
+**Gaps.** Reacting to posts is unavailable (3.2); counts are shown instead. Views are only reported for channels the account owns, so non-owned channels show no view count at all rather than a zero.
 
-### 10.18 Status
+### 10.19 Creating and owning a channel
+
+**Purpose.** The surfaces a channel owner needs, since creating one is achievable.
+
+**Create.** `n` in the channel section opens a 52-column dialog: name (required, 1 to 25 characters) and description (optional, up to 512). `Ctrl-Enter` creates. On success the channel is opened and its info pane says `you own this channel`.
+
+**Owner panel.** `e` on an owned channel opens a panel: rename, change description, change the picture, copy the invite link, and a `views` summary for recent posts. Each edit is a prompt or a file browser, saved on `Enter`, confirmed by a toast and the value changing in place.
+
+**States.**
+
+| State | Shows |
+|---|---|
+| Create: name empty | `Ctrl-Enter` disabled, `a name is required` in the hint |
+| Create: terms not accepted | `WhatsApp needs you to accept channel terms in the app first`, with the app's exact wording, and the dialog stays open |
+| Create: failed | Toast with the reason, dialog stays open with the text intact |
+| Owner edit in flight | The row shows `…`, the rest stays usable |
+| Not the owner | `only the owner can edit this channel` |
+
+**Keys.** `n` new, `e` owner panel, `Enter` save, `Esc` cancel.
+
+**Data.** `channel_create{name, description}`, `channel_update{id, name?, description?}`, `channel_info`.
+
+**Gaps.** None for creating and editing. Deleting a channel is not exposed and is not offered.
+
+### 10.20 Status
 
 **Purpose.** Post a status, and manage what you posted.
 
-**Regions.** Rail section 2's sibling, reached with `Ctrl-2` then `s`, or from the rail's status item.
+**Regions.** Rail section 2, status item.
 
 ```
 ┌ Status ─────────────────────────────────────────────────────┐
@@ -1090,211 +1293,284 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 │ ┌─────────────────────────────────────────────────────────┐ │
 │ │ type your status…                                       │ │
 │ └─────────────────────────────────────────────────────────┘ │
-│ background  ▮ ▮ ▮ ▮ ▮ ▮    font  ▾    a attach image       │
+│ background  ▮ ▮ ▮ ▮ ▮ ▮    font  ▾    a attach image        │
 │                                                             │
-│ recent                                                      │
+│ your posts                                                  │
 │   24 Dec 9:41 pm   text    "shipping day"        d delete   │
+│   23 Dec 8:12 pm   image   winter-set.jpg        d delete   │
 │ ─────────────────────────────────────────────────────────── │
-│ viewing other people's statuses isn't available through the │
-│ bridge. posting and deleting are.                           │
+│ viewing other people's statuses isn't possible from a       │
+│ linked device. posting and deleting yours are.              │
 └─────────────────────────────────────────────────────────────┘
 ```
 
-**States.** Empty (no recent posts), sending (`posting…`), posted (row appears), failed (`couldn't post · Ctrl-R`), too long (700 characters for a text status, the WhatsApp limit, enforced with a counter), media too large.
+**States.**
 
-**Keys.** `Enter` post (from the text box), `a` attach an image or video, `d` delete a post (confirm), `j/k` move through recent posts, `Esc` close.
+| State | Shows |
+|---|---|
+| Empty text | Post disabled, `write something or attach a picture` in the hint |
+| Too long | Counter appears at 600 characters, limit 700, post disabled past it |
+| Posting | `posting…` in the status bar, the button text becomes `posting` |
+| Posted | Row appears at the top of your posts with the right time |
+| Failed | Toast with the reason, text kept |
+| Media too large | Size checked before upload, message names both numbers |
+| Deleting | Confirm: `delete this status? it disappears for everyone who hasn't seen it.` |
+| Expired | Posts older than 24 hours drop off the list on their own; no tombstone |
 
-**Data.** `POST /send/message` with `phone: "status@broadcast"`, `background_color`, `text_color`, `font`; media with the reshare flag; delete via the message delete route with `status@broadcast` as the phone.
+**Keys.** `Enter` post, `a` attach, `Tab` move between background, font and attach, `d` delete the selected post (confirm), `j/k`, `Esc`.
 
-**Gaps.** Viewing others' statuses is not possible. The screen says it once, in one line, and does not pretend otherwise. No view counts for own posts, since nothing reads them.
+**Data.** `send_status{kind, text?, path?, background?, font?}`, `delete_status{post_id}`, `StatusChanged` events.
 
-### 10.19 Calls
+**Gaps.** Viewing others' statuses and view counts are unavailable (3.2). The screen states it once, at the bottom, in `dim`.
 
-**Purpose.** Incoming call handling, a call screen, and the call log. Beta, off by default.
+### 10.21 Calls
 
-**Incoming call.** A band across the top of the frame, not modal, `warn` background:
+**Purpose.** A declared surface, visibly unsupported in this build.
+
+Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large piece of work on its own, and it is not part of this build. The surface exists anyway, because a WhatsApp client that silently has no calls is more confusing than one that says what it is.
+
+**Incoming call.** A band across the top of the frame, `warn`:
 
 ```
-│ ☎  rahul · incoming voice call · ctrl-a answer · ctrl-d decline │
+│ ☎  rahul · incoming voice call · calls aren't supported yet · ctrl-d decline │
 ```
 
-It persists for the ringing duration. `Ctrl-A` answers (`POST /call/answer`), `Ctrl-D` declines (`POST /call/reject`). A group call shows `group call from <group>` and offers decline only.
+`Ctrl-D` declines. Nothing else is offered. There is no ringing screen, no answer button that would fail after the user pressed it, and no audio that pretends to connect.
 
-**Call screen.** Replaces the thread while a call is up: name, elapsed time (12-hour form is irrelevant here; use `0:42`, `12:07`), state (`ringing`, `connecting`, `in call`, `ended`), and `Ctrl-D` to hang up. Audio itself is not the UI's job; the daemon handles the media path if the beta media endpoints are used, and the screen states `audio through the bridge` when it is, `no audio path` when it is not.
+**Call log.** Rail section 3 lists recorded calls: name, time, `missed` in `danger`, duration when known. `Enter` on a row says `calls aren't supported yet` in the status bar.
 
-**Call log.** Rail section 3: one row per call, `missed` in `danger`, `answered` in `text`, with time and duration. `Enter` calls back.
+**States.** Missed while away (a row appears in the log, no toast), declined (row appears), unsupported action attempted (one status bar line), calls disabled by the backend (`calls are disabled in this build` in the log's footer).
 
-**States.** Ringing, connecting, in call, ended (`call ended · 2:14`), failed (`couldn't place the call`), unavailable (`calls need the beta call endpoints enabled`), missed while away (a toast plus a row in the log).
+**Keys.** `Ctrl-D` decline, `j/k`, `Enter` (explains), `Esc`.
 
-**Keys.** `Ctrl-A` answer, `Ctrl-D` decline or hang up, `Esc` dismiss the band, `j/k` and `Enter` in the log.
+**Data.** `CallState` events, `call_log`, `call_reject`. The start, answer and hangup commands exist in the contract and return `unsupported` until the media path lands.
 
-**Data.** `call.offer` / `call.accept` / `call.reject` / `call.terminate` events, `POST /call/start`, `/call/answer`, `/call/hangup`, `/call/reject`, `GET /call/status`, `GET /call/logs`.
-
-**Gaps.** Outgoing calls are not in the log (only incoming are recorded), durations are not tracked, video is experimental, group calls cannot be started. All of that is written in the call log's footer in one line.
-
-### 10.20 Settings
-
-**Purpose.** Everything configurable, and the honest line between what is a Joney setting and what is a WhatsApp setting the bridge cannot change.
-
-Rail section 4. Left column: sections. Right: the section's fields. Every field shows where it lives: `joney`, `whatsapp`, or `read-only`.
-
-**Profile** (`whatsapp`): name (`POST /user/pushname`), about (`POST /user/about`), photo (`POST /user/avatar`, `DELETE /user/avatar`), phone and JID (read-only).
-
-**Privacy** (`read-only`): last seen, profile photo, about, status, read receipts, group add, each shown with its current value and a `read-only through the bridge` note. No toggles that do nothing.
-
-**Notifications** (`joney`): desktop notifications on/off, notify on: all messages / mentions only / direct only, sound, and a per-chat override that lives in the chat's action menu. Nothing here talks to WhatsApp; these are the client's own.
-
-**Chat appearance** (`joney`): timestamp format (12-hour fixed, with an option to show seconds), date divider style, message density (compact: no blank line between runs; normal), show sender colour on names, wrap width override, glyph set (unicode / ascii for terminals with bad fonts).
-
-**Storage** (`joney`): media cache location and size, current usage, `clear cache` (confirm, says exactly what is deleted: decoded images, downloaded media, nothing else), avatar cache size, message store size as reported by the daemon.
-
-**Accounts** (`bridge`): the list from 10.3, plus the bridge address and the API credentials, both editable, with a `test connection` action.
-
-**Presence** (`whatsapp`, off by default): the toggle, and under it, in `warn`: `turning this on marks this device as online, which stops your phone from getting push notifications while joney runs`.
-
-**Calls** (`bridge`, beta): enable the call endpoints, which changes nothing server-side and only unhides 10.19.
-
-**Keys.** `j/k` move, `Enter` edit or toggle, `Esc` back, `Ctrl-S` save a text field, `r` reset to default.
-
-**States.** Loading (`loading settings…`), unsaved changes (`unsaved · ctrl-s` in the status bar), save failed (`couldn't save: <bridge message>`), read-only field focused (`this is read-only through the bridge` in the status bar).
-
-### 10.21 Labels
-
-**Purpose.** WhatsApp labels, which the bridge supports fully (create, rename, recolour, delete, apply).
-
-**Regions.** A full screen: the label list on the left, 24 columns, with colour swatch and chat count; the chats carrying the selected label on the right.
-
-**States.** No labels (`no labels yet` / `n to create one`, and a note that WhatsApp may reject labels on non-business accounts), empty label (`no chats with this label`), create failed (`whatsapp rejected the label`), rename failed, delete confirm (`deleting a label doesn't delete the chats`).
-
-**Keys.** `n` new, `r` rename, `c` colour (palette of 20), `Delete` delete, `Enter` open the label as a filtered chat list, `j/k`, `Esc`.
-
-**Data.** `GET /labels`, `POST /labels`, `PATCH /labels/{id}`, `DELETE /labels/{id}`, `POST /chat/{jid}/label`.
-
-### 10.22 Starred and archived
-
-**Starred.** A view, not a screen: `Ctrl-K` then `starred`, or the `+` chip in the chat list. It lists messages starred on this device, newest first, grouped by chat, each row opening its chat at that message. Empty state: `nothing starred on this device`. The subtitle says `local to joney, whatsapp's starred list isn't in the bridge`.
-
-**Archived.** A filter in the chat list (`+` chip, or `a` to archive the selected chat). Archived chats are hidden from All, shown under Archived, and unarchiving returns them. The bridge supports `GET /chats?archived=true`, so this one is real and shared with the phone.
-
-### 10.23 Diagnostics
-
-`Ctrl-L`. One screen, read-only, for when something is wrong. Sections: bridge (address, version from `/app/info`, reachable or not, latency of the last 10 requests), socket (connected, last frame time, frames per minute, reconnects since start), account (slot id, state, JID, business or not), store (messages cached, chats cached, disk used), UI (frame time p50/p99, memory resident, decoded images held, entries in the LRU), queue (unsent, pending media, in-flight requests). `Ctrl-R` reconnects the socket, `Ctrl-Shift-R` restarts the daemon, `y` copies the whole thing as text for a bug report.
-
-Data: `GET /app/info`, `GET /app/metrics` (process memory, CPU, storage sizes), the UI's own counters.
-
-### 10.24 Keyboard help
-
-`?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, with the current pane's group first. `Esc` closes.
+**Gaps.** Everything except declining and reading the log. Written on screen, once, in the band and in the log footer.
 
 ---
+### 10.22 Settings
+
+**Purpose.** Everything configurable, with the line between what WhatsApp owns and what Joney owns drawn on every row.
+
+Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearance, Storage, Accounts, Presence, Calls, About). Right: the section's fields. Every row shows its owner: `whatsapp` for things the session writes, `joney` for local settings, `read-only` where nothing can write.
+
+**States.**
+
+| State | Shows |
+|---|---|
+| Loading | `loading settings…` |
+| Unsaved changes | `unsaved · ctrl-s` in the status bar |
+| Save failed | `couldn't save: <reason>` in the row and the status bar, value reverted |
+| Read-only row focused | `this is read-only` in the status bar, no toggle responds |
+| No account | Sections that need one are `faint` with `not connected` on the right |
+
+**Keys.** `j/k`, `Enter` edit or toggle, `Ctrl-S` save a text field, `r` reset a row to default, `Esc` back.
+
+**Data.** `profile_get`, `privacy_get`, `account_list`, plus Joney's own settings file.
+
+### 10.23 Profile and photo
+
+**Purpose.** Your own identity as other people see it.
+
+**Regions.** The Profile section, 60 columns.
+
+```
+┌ Profile ────────────────────────────────────────────────────┐
+│      ▛▀▀▀▀▜                                                │
+│      ▙▄▄▄▄▟         +91 98765 43210                         │
+│                     rahul@ s.whatsapp.net                   │
+│                                                             │
+│   name          rahul                              edit     │
+│   about         building things                    edit     │
+│   photo         set                                change   │
+│                                                     remove  │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**States.**
+
+| State | Shows |
+|---|---|
+| No photo | Initials tile, `photo  not set`, `change` becomes `set` |
+| Editing a field | Inline input on the row, `Enter` save, `Esc` cancel |
+| Name empty | `a name can't be empty`, save disabled |
+| About too long | Counter at 130 characters, limit 139 |
+| Photo upload | `uploading…` on the row, progress in the status bar |
+| Photo too large | `that image is 4.1 MB, the limit is 2 MB`, nothing uploaded |
+| Upload failed | Toast, previous photo restored |
+| Remove photo | Confirm: `remove your profile photo? contacts will see initials.` |
+
+**Keys.** `e` edit the selected field, `c` change photo (file browser, images only, square crop preview), `Delete` remove photo (confirm), `Enter` save, `Esc` cancel.
+
+**Data.** `profile_get`, `profile_set{field: pushname|about|photo}`, `ProfileChanged`.
+
+### 10.24 Privacy
+
+**Purpose.** Read and write the account's privacy settings. Writable in this build; the session supports it.
+
+**Regions.** The Privacy section, one row per setting with its current value on the right.
+
+```
+┌ Privacy ────────────────────────────────────────────────────┐
+│   last seen            everyone                    change   │
+│   profile photo        contacts                    change   │
+│   about                everyone                    change   │
+│   status               contacts                    change   │
+│   read receipts        on                          toggle   │
+│   group add            contacts                    change   │
+│                                                             │
+│ read receipts off also stops you seeing other people's.     │
+└─────────────────────────────────────────────────────────────┘
+```
+
+**States.**
+
+| State | Shows |
+|---|---|
+| Loading | `loading privacy…` |
+| Unsupported value | The value prints as the raw enum, never blank |
+| Changing | Menu of allowed values for that setting, `Enter` applies |
+| Applied | Row updates in place, toast `last seen: contacts` |
+| Refused | Toast with the reason, value reverts |
+| Read receipts off | The consequence line appears under the rows, in `dim` |
+
+**Keys.** `Enter` open the value menu, `j/k`, `Space` toggles read receipts, `Esc` back.
+
+**Data.** `privacy_get`, `privacy_set{field, value}`, `PrivacyChanged`.
+
+**Gaps.** None, if the sidecar exposes the writes. If a specific field turns out not to be settable, that row becomes `read-only` and says so; the screen does not lie about which ones.
+
+### 10.25 Labels
+
+**Purpose.** WhatsApp labels: create, rename, recolour, delete, apply.
+
+**Regions.** Full screen: label list left, 24 columns, colour swatch and chat count per row; the chats carrying the selected label on the right.
+
+**States.** No labels (`no labels yet` / `n to create one`, plus a note that WhatsApp may refuse labels on a non-business account), empty label (`no chats with this label`), create failed (`whatsapp refused the label`), rename failed, delete confirm (`deleting a label doesn't delete the chats`), apply failed (toast, the chat's row reverts).
+
+**Keys.** `n` new, `r` rename, `c` colour (palette of 20), `Delete` delete (confirm), `Enter` open the label as a filtered chat list, `j/k`, `Esc`.
+
+**Data.** `label_create`, `label_rename`, `label_delete`, `label_add`, `label_remove`, `labels`.
+
+### 10.26 Starred and archived
+
+**Starred.** A view, not a screen: `Ctrl-K` then `starred`, or the `+` chip in the chat list. Messages starred on this device, newest first, grouped by chat, each row opening its chat at that message. Empty: `nothing starred yet`. Subtitle states the scope: `starred on this device` when the session does not expose a readable star flag, nothing when it does.
+
+**Archived.** A filter in the chat list (`+` chip, or `a` to archive the selected chat). Archived chats are hidden from All, shown under Archived, and unarchiving returns them. This is real app state, shared with the phone.
+
+### 10.27 Diagnostics
+
+`Ctrl-L`. One screen, read-only, for when something is wrong. Sections: session (sidecar state, paired JID, last event time, reconnects since start), backend (version, socket path, store size, media cache size, queue depth), UI (frame time p50 and p99, resident memory, decoded images held, LRU entries), and the last 20 errors with their times. `Ctrl-R` reconnects the session, `Ctrl-Shift-R` restarts the backend, `y` copies everything as text for a bug report.
+
+**Data.** `metrics`, the backend's own counters, the UI's counters.
+
+### 10.28 Keyboard help
+
+`?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, current pane's group first. `Esc` closes.
+
+---
+
 ## 11. Build order
 
-Four tiers. Tier 0 is the shortest path to a client that can be used for real messages, not a demo. Do not start a tier before the one below it is finished and render-verified, because every later screen borrows the frame, the state vocabulary and the keymap from it.
+Four tiers. Tier 0 is the shortest path to a client that can be used for real messages, not a demo. Do not start a tier before the one below is finished and render-verified, because every later screen borrows the frame, the state vocabulary and the keymap from it.
 
 ### Tier 0: a client he can actually use
 
 1. Frame and panes (section 5), palette (4.2), glyphs (4.3), status bar and banner (6).
 2. Connect and pair: 10.1, 10.2 with QR and pairing code.
-3. Chat list: 10.4 with All only, times, previews fetched per visible row, sorting.
-4. Conversation: 10.5 with text messages, date dividers, grouping, own-message ticks, scroll and `PageUp` older.
+3. Chat list: 10.4 with All only, times, previews, sorting.
+4. Conversation: 10.5 with text, date dividers, grouping, own-message ticks, scroll and `PageUp` older.
 5. Composer: 10.7 with plain text, `Enter` send, `Ctrl-J` newline, optimistic send and reconcile.
-6. Live updates: the daemon's event stream wired to `MessageNew`, `Receipt`, `AccountState`, plus the offline and reconnecting banner.
+6. Live updates: `MessageNew`, `Receipt`, `AccountState`, plus the offline and reconnecting banner.
 7. Media, read-only: images as half-block tiles, documents as metadata rows, download on `Enter`.
 
-Done when: pair a real account, read a real conversation, send a real message, watch a reply arrive without touching anything, and the memory and frame-time budgets in section 9 hold at 140x40.
+Done when: pair a real account, read a real conversation, send a real message, watch a reply arrive without touching anything, and the budgets in section 9 hold at 140x40.
 
 ### Tier 1: it stops feeling like a viewer
 
-1. Unread: the built-in Unread list, the local count, badges, mark read and unread on open and on `u`.
-2. Archive, pin, mute, with the local-state caveats from 3.2 visible in the UI.
-3. Message actions: reply, react, edit, revoke, delete, copy, star (10.12).
-4. Attachments out: image, document, video, with captions (10.9).
-5. Search: in-conversation (10.6 first half) and jump to date.
-6. Message info, and the toast and confirm systems completed.
-7. Contact info (10.14) read-only.
+1. Unread, archive, pin, mute, all from app state, with mark read and unread.
+2. Message actions: reply, react, edit, revoke, delete, copy, star (10.12).
+3. Attachments out: image, document, video, with captions (10.9).
+4. Search: the local index (10.6) and jump to date.
+5. Message info, toasts and confirmations completed.
+6. Contact info (10.14) with avatars.
 
 Done when: a whole day of real use needs no other client for text, images and documents.
 
 ### Tier 2: the rest of the composer and the social surfaces
 
-1. Emoji picker, sticker picker, GIF library (10.8).
-2. Voice notes: record, send as `ptt`, play, played receipt (10.10).
-3. Polls: create, vote, results (10.13).
-4. Forwarding, multi-select, labels (10.21).
-5. Group info and management (10.15), communities read-only (10.16).
-6. Channels: list, thread, info, directory (10.17).
-7. Settings: profile, privacy (read-only), notifications, appearance, storage, accounts (10.20).
-8. Global search (10.6 second half).
-9. Starred view (10.22).
+1. Emoji, sticker and GIF pickers (10.8).
+2. Voice notes: record, send, play, played receipt (10.10).
+3. Polls: compose, vote, results (10.13).
+4. Forwarding, multi-select, labels (10.25).
+5. Group info and the admin panel (10.15, 10.16), communities read-only (10.17).
+6. Channels: list, thread, info, directory (10.18) and channel creation (10.19).
+7. Settings: profile and photo (10.23), privacy (10.24), notifications, appearance, storage, accounts (10.22).
+8. Global search over the index (10.6).
+9. Starred view (10.26).
 
 Done when: nothing in the tier-2 list is missing from a week of real use.
 
 ### Tier 3: the long tail
 
-1. Status posting and deleting (10.18).
-2. Calls, beta and off by default (10.19).
-3. Diagnostics (10.23), keyboard help generated from the dispatcher (10.24).
-4. Multi-account switching (10.3).
-5. Scheduled sends and blasts, which the bridge already supports, if they turn out to be wanted.
-6. Accessibility pass: an ascii glyph set, a light palette, and a check that every colour pair meets contrast at 4.5:1.
+1. Status posting and deleting (10.20).
+2. Diagnostics (10.27) and keyboard help generated from the dispatcher (10.28).
+3. Multi-account switching (10.3).
+4. Calls, as the declared surface in 10.21, wired to the real media path only if it is ever built.
+5. Scheduled sends, if they turn out to be wanted.
+6. Accessibility pass: an ascii glyph set, a light palette, and a contrast check at 4.5:1 for every colour pair.
 
 ### How each screen is verified
 
-Every screen, state and overlay is **guilty until proven innocent**. A screen counts as done only when it has been rendered and looked at, at 140x40, 100x30 and 180x50, in each of its states, including the ones that are hard to trigger (offline, empty, no results, error). A state that has never been drawn is not implemented, and a commit that adds one says which states were rendered.
+Every screen, state and overlay is **guilty until proven innocent**. A screen counts as done only when it has been rendered and looked at, at 140x40, 100x30 and 180x50, in each of its states, including the hard ones (offline, empty, no results, error, permission denied). A state that has never been drawn is not implemented, and a commit that adds one says which states were rendered.
 
 ---
 
 ## 12. Appendix
 
-### 12.1 Bridge field to entity field
+### 12.1 Where each entity field comes from
 
 | Entity field | Source |
 |---|---|
-| `Chat.jid`, `name`, `last_message_at`, `archived`, `ephemeral_secs`, `labels` | `GET /chats` |
-| `Chat.preview`, `preview_kind` | `GET /chat/{jid}/messages?limit=1`, first row's `content` and `media_type` |
-| `Chat.unread` | `GET /labels` (type `UNREAD`) then `GET /chats?label_id=` |
-| `Chat.unread_count` | daemon watermark; no bridge field |
-| `Chat.pinned`, `muted_until`, `draft`, `last_read_at` | daemon-local |
-| `Message.id`, `chat_jid`, `sender_jid`, `sender_name`, `text`, `ts`, `from_me`, `media_type`, `reactions`, `filename`, `file_length` | `GET /chat/{jid}/messages` |
-| `Message.reply_to`, `reply_preview` | `context_metadata.replied_to_id` plus a local lookup; live events carry `replied_to_id` and `quoted_body` |
-| `Message.ack` | `message.ack` events (`receipt_type`: delivered, read, played) |
-| `Message.edited_at` | `message.edited` events |
-| `Message.forwarded` | `forwarding_score` on events; not stored per message |
-| `Message.view_once` | `view_once` on events |
-| `Message.expires_at` | `expiration` on events, `ephemeral_expiration` on the chat |
-| `Message.poll` | `poll` object on events |
-| `Message.location` | `location` / `live_location` on events |
-| `Message.contacts` | `contact` / `contacts_array` on events |
-| `Media.*` | `media_info` on events (`mime_type`, `file_length`, `width`, `height`, `seconds`, `ptt`, `gif_playback`); `GET /message/{id}/download` for the bytes |
-| `Presence` | `presence` events, after `POST /user/presence/subscribe` |
-| `ChatPresence` | `chat_presence` events (`typing`, `recording`, `paused`) |
-| `GroupParticipantsChanged` | `group.participants` events |
-| `GroupInfoChanged` | `group.info` events |
-| `LabelChanged` | `label.edit`, `label.association` |
-| `NewsletterUpdate` | `newsletter.message` events |
-| `AccountState` | `device.connected`, `device.disconnected`, `device.logged_out`, `device.temporary_ban`, `device.reachout_timelock`, plus `GET /devices/{id}/status` |
+| `Chat.jid`, `name`, `last_message_at`, `archived`, `ephemeral_secs`, `labels`, `unread`, `pinned`, `muted_until` | session app-state sync, normalised by the backend |
+| `Chat.preview`, `preview_kind` | the backend's own message store, last message per chat |
+| `Chat.unread_count` | backend count of incoming messages past the read watermark |
+| `Chat.draft`, `last_read_at` | local |
+| `Message.*` | session events and history sync, stored by the backend |
+| `Message.ack` | receipt events (`delivered`, `read`, `played`) |
+| `Message.edited_at` | edit events |
+| `Message.forwarded`, `view_once`, `expires_at`, `poll`, `location`, `contacts` | session message metadata |
+| `Media.*` | session metadata plus the backend's download cache |
+| `GroupDetail.*` | group info query plus participant query |
+| `ChannelInfo.*` | channel info query, `muted` and `following` from app state |
+| `CommunityInfo.*` | parent group info plus child group list |
+| `PrivacySettings.*` | privacy query, written back through `privacy_set` |
+| `Profile.*` | own profile query |
+| `StatusPost.*` | status send and delete results, kept locally |
 
-### 12.2 Open questions for whoever builds the daemon
+### 12.2 Open questions for whoever builds the backend
 
 These do not block the UI, but the UI assumes an answer:
 
-1. Does `GET /chats?label_id=<built-in UNREAD list id>` filter correctly, or does it reject a built-in list id? If it rejects, the daemon derives unread from its own store and the badge is count-only.
-2. Does the bridge's local store keep enough per-chat state for the daemon to know pinned and muted without asking the phone? If it does, the daemon should adopt it and the "local" caveats in 3.2 shrink to nothing.
-3. On reconnect, how much does the daemon refetch: the whole chat list, or a delta? The UI assumes the whole list plus the open chat's last page.
-4. Are `message.ack` events reliable enough on a flaky connection to drive ticks, or should the daemon also poll `GET /chat/{jid}/messages` for own-message state after a reconnect?
+1. Does app-state sync give us pinned, muted and unread per chat reliably on a fresh pairing, or only after the phone pushes it? The UI shows a dot instead of a count when the count is not yet known, and the sort falls back to `last_message_at` alone when pinned state is empty.
+2. Does the sidecar surface a readable star flag, or do we keep stars local? The starred view's subtitle changes with the answer, and nothing else does.
+3. On reconnect, how much is refetched: the whole chat list, or a delta? The UI assumes the whole list plus the open chat's last page.
+4. Are receipt events reliable enough on a flaky link to drive ticks, or should the backend also reconcile own-message state after a reconnect?
+5. Does the local search index cover history the user has never opened? If it does not, the search overlay must state its scope in messages indexed, not in chats searched.
 
 ### 12.3 Deliberately out of scope for v1
 
 - Video playback inside the terminal.
 - Map tiles for locations.
-- WhatsApp's own GIF search (not in the bridge).
-- Viewing other people's statuses (not in the bridge).
-- Group voice and video calls (not in the bridge).
+- WhatsApp's GIF search (a client-side provider, not part of the protocol) and the sticker pack directory. Both are replaced by libraries built from what the account already has, and both say so on screen.
+- Viewing other people's statuses (3.2).
+- Reacting to channel posts (3.2).
+- Creating or administering communities (3.2).
+- Group voice and video calls, and community calls.
 - Message translation, AI features, or anything that reads messages with a model.
 - Themes beyond one dark palette and one light palette.
-- Mouse support beyond scroll wheel, if that turns out to be free.
+- Mouse support beyond the scroll wheel, if that turns out to be free.
 
 ### 12.4 One page summary, for the impatient
 
-Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Where the bridge cannot do something, the screen says so in one line instead of faking it.
-
+Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
