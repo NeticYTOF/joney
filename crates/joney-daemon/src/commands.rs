@@ -21,6 +21,10 @@ use joney_bridge::models::GroupAction;
 use crate::link;
 use crate::state::{Daemon, now_ms};
 
+/// What calls would actually cost. Kept as one string so every place that
+/// declares them says the same thing, and so the claim is reviewable in one spot.
+const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call needs WhatsApp's call signalling and an SRTP/DTLS media path, neither of which any library in this stack implements; whatsmeow parses incoming call events and can reject, and that is all. Weeks to months for 1:1 audio, with real risk to the account.";
+
 /// Answer one command.
 pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply {
     match command {
@@ -735,7 +739,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::GroupAdd { jid, participants } => {
+        Command::GroupAdd { jid, participants, send_invite: _ } => {
             group_change(&daemon, id, &jid, &participants, GroupAction::Add).await
         }
         Command::GroupRemove { jid, participants } => {
@@ -764,6 +768,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 }
                 joney_protocol::GroupField::JoinApproval => {
                     client.set_group_join_approval(&jid, truthy(&value)).await
+                }
+                joney_protocol::GroupField::Disappearing => {
+                    let secs = value.trim().parse::<i64>().unwrap_or(0);
+                    client.chat_disappearing(&jid, secs).await
                 }
                 joney_protocol::GroupField::Photo => {
                     return Reply::err(
@@ -866,15 +874,236 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         // -- channels ---------------------------------------------------
-        Command::NewsletterFollow { .. }
-        | Command::NewsletterUnfollow { .. }
-        | Command::NewsletterMute { .. }
-        | Command::NewsletterDirectory { .. }
-        | Command::NewsletterMessages { .. } => Reply::err(
+        Command::ChannelInfo { .. }
+        | Command::ChannelCreate { .. }
+        | Command::ChannelUpdate { .. }
+        | Command::ChannelFollow { .. }
+        | Command::ChannelMute { .. }
+        | Command::ChannelMessages { .. }
+        | Command::ChannelDirectory { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "channel actions are declared in the protocol and not built yet (roadmap tier 2)",
+            "channels are declared and not built: the sidecar will serve them, and until it does this answers unsupported rather than pretending",
         ),
+
+        Command::SendStatus { .. } | Command::DeleteStatus { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "posting a status is declared and not built; the sidecar will send to status@broadcast",
+        ),
+        Command::StatusList | Command::StatusPrivacy => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "a linked device is not given other people's statuses, so this can never be built (spec 3.2)",
+        ),
+        Command::LabelCreate { .. } | Command::LabelRename { .. } | Command::LabelDelete { .. } => {
+            Reply::err(
+                id,
+                ErrorCode::Unsupported,
+                "label editing is declared and not built; listing and applying work today",
+            )
+        }
+        Command::GroupCreate { .. }
+        | Command::GroupExportParticipants { .. }
+        | Command::GroupPhoto { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "group creation, participant export and group photos are declared and not built",
+        ),
+        Command::BusinessProfile { jid } => {
+            let client = daemon.bridge_client();
+            let phone = joney_bridge::phone_of(&jid);
+            let phone = if phone.is_empty() { &jid } else { phone };
+            match client.user_info(phone).await {
+                Ok(info) => Reply::ok(
+                    id,
+                    serde_json::json!({
+                        "jid": jid,
+                        "name": info.name,
+                        "is_business": info.is_business,
+                        "about": info.status,
+                    }),
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ProfileGet => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "reading the account profile is declared and not built",
+        ),
+        Command::PrivacyGet | Command::PrivacySet { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "privacy is declared and not built: the bridge can only read it, the sidecar will write it",
+        ),
+        Command::BlocklistList => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "the blocklist is declared and not built",
+        ),
+        Command::CommunityInfo { .. }
+        | Command::CommunityLink { .. }
+        | Command::CommunityUnlink { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "communities are declared and read-only by nature (spec 3.2); reading them is not built",
+        ),
+        Command::CallState => Reply::err(id, ErrorCode::Unsupported, CALLS_NOT_BUILT),
+        Command::SearchAll { .. } | Command::LoadAround { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "search over the local index and jump-to-date are declared and not built",
+        ),
+        Command::StorageInfo | Command::ClearCache { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "storage reporting and cache clearing are declared and not built",
+        ),
+
+        // -- built now -----------------------------------------------------
+        Command::ChatDelete { chat_jid } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let _ = client.chat_delete(&target).await;
+            match daemon.store.remove_chat(&chat_jid) {
+                Ok(()) => {
+                    daemon.emit(Event::ChatRemoved { jid: chat_jid });
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            }
+        }
+
+        Command::ChatClear { chat_jid } => match daemon.store.clear_chat(&chat_jid) {
+            Ok(n) => {
+                daemon.emit(Event::ChatFlagChanged {
+                    jid: chat_jid.clone(),
+                    archived: None,
+                    pinned: None,
+                    muted_until: None,
+                    unread: Some(false),
+                    unread_count: Some(Some(0)),
+                });
+                Reply::ok(id, serde_json::json!({ "cleared": n }))
+            }
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
+        Command::DraftSet { chat_jid, text } => {
+            let draft = if text.trim().is_empty() { None } else { Some(text) };
+            match daemon.store.set_draft(&chat_jid, draft) {
+                Ok(()) => {
+                    if let Some(chat) = daemon.store.chat(&chat_jid).ok().flatten() {
+                        daemon.emit(Event::ChatUpsert { chat });
+                    }
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            }
+        }
+
+        Command::Block { jid, on } => {
+            let client = daemon.bridge_client();
+            let phone = joney_bridge::phone_of(&jid);
+            let phone = if phone.is_empty() { &jid } else { phone };
+            let result = if on {
+                client.block(phone).await
+            } else {
+                client.unblock(phone).await
+            };
+            match result {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ContactCheck { phone } => {
+            let client = daemon.bridge_client();
+            match client.user_check(&phone).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::MessageInfo { chat_jid, message_id } => {
+            match daemon.store.message(&message_id) {
+                Ok(Some(message)) => {
+                    let edits = daemon
+                        .store
+                        .edit_history(&message_id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(old_text, at)| joney_protocol::EditEntry { old_text, at })
+                        .collect();
+                    let _ = chat_jid;
+                    Reply::ok(
+                        id,
+                        joney_protocol::MessageInfo {
+                            ack: message.ack,
+                            starred: message.starred,
+                            edited_at: message.edited_at,
+                            message,
+                            edits,
+                        },
+                    )
+                }
+                Ok(None) => Reply::err(id, ErrorCode::NotFound, "no such message"),
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            }
+        }
+
+        Command::StarredList { limit } => match daemon.store.starred(limit) {
+            Ok(rows) => {
+                let hits: Vec<joney_protocol::SearchHit> = rows
+                    .into_iter()
+                    .map(|(chat, message)| joney_protocol::SearchHit {
+                        chat_jid: chat.jid.clone(),
+                        chat_name: chat.name.clone(),
+                        message,
+                    })
+                    .collect();
+                Reply::ok(id, hits)
+            }
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
+        Command::SearchInChat { chat_jid, query, limit } => {
+            let client = daemon.bridge_client();
+            match client
+                .messages(&chat_jid, limit.clamp(1, 200), 0, Some(&query))
+                .await
+            {
+                Ok(page) => {
+                    let messages: Vec<joney_protocol::Message> =
+                        page.data.iter().map(wire_to_message).collect();
+                    Reply::ok(id, messages)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::StorageInfo => {
+            let (messages, chats) = daemon.store.counts().unwrap_or((0, 0));
+            let db_path = daemon
+                .config
+                .read()
+                .map(|c| c.db_path())
+                .unwrap_or_default();
+            let db = std::fs::metadata(db_path).map(|m| m.len()).unwrap_or(0);
+            let (media_bytes, media_files) = dir_size(&daemon_media_dir(&daemon));
+            Reply::ok(
+                id,
+                joney_protocol::StorageInfo {
+                    db_bytes: db,
+                    media_bytes,
+                    media_files,
+                    messages,
+                    chats,
+                },
+            )
+        }
 
         // -- calls ------------------------------------------------------
         Command::CallStart { .. }
@@ -1213,6 +1442,27 @@ async fn group_change(
         Ok(()) => Reply::ok_empty(id),
         Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
     }
+}
+
+/// Bytes and file count under a directory.
+fn dir_size(dir: &std::path::Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let (b, f) = dir_size(&path);
+            bytes += b;
+            files += f;
+        } else if let Ok(meta) = entry.metadata() {
+            bytes += meta.len();
+            files += 1;
+        }
+    }
+    (bytes, files)
 }
 
 fn media_endpoint(kind: joney_protocol::MediaKind) -> (&'static str, &'static str) {

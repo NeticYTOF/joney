@@ -580,7 +580,13 @@ pub enum Command {
     Avatar { jid: String },
     GroupInfo { jid: String },
     GroupParticipants { jid: String },
-    GroupAdd { jid: String, participants: Vec<String> },
+    GroupAdd {
+        jid: String,
+        participants: Vec<String>,
+        /// Ask WhatsApp to send the invite message instead of adding silently.
+        #[serde(default)]
+        send_invite: bool,
+    },
     GroupRemove { jid: String, participants: Vec<String> },
     GroupPromote { jid: String, participants: Vec<String> },
     GroupDemote { jid: String, participants: Vec<String> },
@@ -592,13 +598,6 @@ pub enum Command {
     GroupRequests { jid: String },
     GroupRequest { jid: String, participant: String, approve: bool },
     LabelsList,
-
-    // --- channels ---------------------------------------------------------
-    NewsletterFollow { id: String },
-    NewsletterUnfollow { id: String },
-    NewsletterMute { id: String, on: bool },
-    NewsletterDirectory { view: Option<String>, query: Option<String>, cursor: Option<String> },
-    NewsletterMessages { id: String, before: Option<String>, count: Option<u32> },
 
     // --- calls ------------------------------------------------------------
     CallStart { jid: String },
@@ -613,6 +612,86 @@ pub enum Command {
     AccountLogout { device_id: String },
     AccountReconnect { device_id: String },
     ProfileSet { field: ProfileField, value: String },
+
+    // --- sending the rest ------------------------------------------------
+    /// Post a status. One medium or text, never both.
+    SendStatus {
+        kind: StatusKind,
+        text: Option<String>,
+        path: Option<String>,
+        background: Option<String>,
+        font: Option<String>,
+        client_id: String,
+    },
+    DeleteStatus { post_id: String },
+
+    // --- labels -----------------------------------------------------------
+    LabelCreate { name: String, color: Option<String> },
+    LabelRename { id: String, name: String, color: Option<String> },
+    LabelDelete { id: String },
+
+    // --- groups, the rest of what a linked device can do -------------------
+    GroupCreate { name: String, participants: Vec<String> },
+    GroupExportParticipants { jid: String },
+
+    // --- channels ---------------------------------------------------------
+    ChannelInfo { id: String },
+    ChannelCreate { name: String, description: Option<String> },
+    ChannelUpdate { id: String, name: Option<String>, description: Option<String> },
+    ChannelFollow { id: String, on: bool },
+    ChannelMute { id: String, on: bool },
+    ChannelMessages { id: String, before: Option<String>, count: Option<u32> },
+    ChannelDirectory { view: Option<String>, query: Option<String>, cursor: Option<String> },
+
+    // --- profile, privacy, blocklist ---------------------------------------
+    ProfileGet,
+    /// Read the account's privacy settings.
+    PrivacyGet,
+    /// Write one of them. The bridge cannot; the sidecar can.
+    PrivacySet { field: String, value: String },
+    BlocklistList,
+    Block { jid: String, on: bool },
+
+    // --- communities -------------------------------------------------------
+    /// Read a community: parent, announcement group, sub-groups. There is no
+    /// creation and no community-level admin on a linked device (spec 3.2).
+    CommunityInfo { jid: String },
+    CommunityLink { parent: String, child: String },
+    CommunityUnlink { parent: String, child: String },
+
+    // --- calls: declared, not working --------------------------------------
+    /// The current call's state, for the call screen.
+    CallState,
+
+    // --- beyond the spec's 2.2, needed by its own screens -------------------
+    /// Delete a chat and its history on this device (screen 8.3, Delete).
+    ChatDelete { chat_jid: String },
+    /// Empty a chat's history, keeping the chat.
+    ChatClear { chat_jid: String },
+    /// Save a draft. Local by design (spec 3.4).
+    DraftSet { chat_jid: String, text: String },
+    /// Is this number on WhatsApp? Screen 10.11 asks before offering a chat.
+    ContactCheck { phone: String },
+    BusinessProfile { jid: String },
+    /// Everything the message-info overlay shows (screen 10.12).
+    MessageInfo { chat_jid: String, message_id: String },
+    /// Starred on this device (screen 10.22).
+    StarredList { limit: u32 },
+    /// Search inside one chat, over the local index.
+    SearchInChat { chat_jid: String, query: String, limit: u32 },
+    /// Search the local index across chats. Not a fan-out (spec 3.3, 10.6).
+    SearchAll { query: String, chats: u32 },
+    /// One page around a timestamp, for jump-to-date (Ctrl-J).
+    LoadAround { chat_jid: String, ts: Timestamp, limit: u32 },
+    /// What the store and the media cache use (screen 10.20, storage).
+    StorageInfo,
+    ClearCache { what: CacheKind },
+    /// A group's photo, from a file path.
+    GroupPhoto { jid: String, path: String },
+    /// Other people's statuses: declared because WhatsApp Web has them, and
+    /// answered as unsupported because a linked device is not given them.
+    StatusList,
+    StatusPrivacy,
 
     // --- daemon -----------------------------------------------------------
     /// The first thing a client says. Answers with the daemon's
@@ -673,11 +752,13 @@ impl Command {
             Command::GroupRequests { .. } => "group_requests",
             Command::GroupRequest { .. } => "group_request",
             Command::LabelsList => "labels_list",
-            Command::NewsletterFollow { .. } => "newsletter_follow",
-            Command::NewsletterUnfollow { .. } => "newsletter_unfollow",
-            Command::NewsletterMute { .. } => "newsletter_mute",
-            Command::NewsletterDirectory { .. } => "newsletter_directory",
-            Command::NewsletterMessages { .. } => "newsletter_messages",
+            Command::ChannelInfo { .. } => "channel_info",
+            Command::ChannelCreate { .. } => "channel_create",
+            Command::ChannelUpdate { .. } => "channel_update",
+            Command::ChannelFollow { .. } => "channel_follow",
+            Command::ChannelMute { .. } => "channel_mute",
+            Command::ChannelMessages { .. } => "channel_messages",
+            Command::ChannelDirectory { .. } => "channel_directory",
             Command::CallStart { .. } => "call_start",
             Command::CallAnswer { .. } => "call_answer",
             Command::CallReject { .. } => "call_reject",
@@ -688,11 +769,131 @@ impl Command {
             Command::AccountLogout { .. } => "account_logout",
             Command::AccountReconnect { .. } => "account_reconnect",
             Command::ProfileSet { .. } => "profile_set",
+            Command::SendStatus { .. } => "send_status",
+            Command::DeleteStatus { .. } => "delete_status",
+            Command::LabelCreate { .. } => "label_create",
+            Command::LabelRename { .. } => "label_rename",
+            Command::LabelDelete { .. } => "label_delete",
+            Command::GroupCreate { .. } => "group_create",
+            Command::GroupExportParticipants { .. } => "group_export_participants",
+            Command::ProfileGet => "profile_get",
+            Command::PrivacyGet => "privacy_get",
+            Command::PrivacySet { .. } => "privacy_set",
+            Command::BlocklistList => "blocklist_list",
+            Command::Block { .. } => "block",
+            Command::CommunityInfo { .. } => "community_info",
+            Command::CommunityLink { .. } => "community_link",
+            Command::CommunityUnlink { .. } => "community_unlink",
+            Command::CallState => "call_state",
+            Command::ChatDelete { .. } => "chat_delete",
+            Command::ChatClear { .. } => "chat_clear",
+            Command::DraftSet { .. } => "draft_set",
+            Command::ContactCheck { .. } => "contact_check",
+            Command::BusinessProfile { .. } => "business_profile",
+            Command::MessageInfo { .. } => "message_info",
+            Command::StarredList { .. } => "starred_list",
+            Command::SearchInChat { .. } => "search_in_chat",
+            Command::SearchAll { .. } => "search_all",
+            Command::LoadAround { .. } => "load_around",
+            Command::StorageInfo => "storage_info",
+            Command::ClearCache { .. } => "clear_cache",
+            Command::GroupPhoto { .. } => "group_photo",
+            Command::StatusList => "status_list",
+            Command::StatusPrivacy => "status_privacy",
             Command::Hello { .. } => "hello",
             Command::DaemonStatus => "daemon_status",
             Command::Subscribe => "subscribe",
         }
     }
+}
+
+/// What a cache clear should remove. Only ever decoded or downloaded files;
+/// never the message store.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheKind {
+    Media,
+    Avatars,
+    Decoded,
+    All,
+}
+
+/// One message's history, for the message-info overlay.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MessageInfo {
+    pub message: Message,
+    pub ack: Ack,
+    pub starred: bool,
+    pub edited_at: Option<Timestamp>,
+    /// Newest first: what the message used to say, and when it changed.
+    pub edits: Vec<EditEntry>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EditEntry {
+    pub old_text: String,
+    pub at: Timestamp,
+}
+
+/// One search hit, with enough context to draw a result row.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SearchHit {
+    pub chat_jid: String,
+    pub chat_name: String,
+    pub message: Message,
+}
+
+/// What the store and the caches are using.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StorageInfo {
+    pub db_bytes: u64,
+    pub media_bytes: u64,
+    pub media_files: u64,
+    pub messages: u64,
+    pub chats: u64,
+}
+
+/// Privacy settings, in the transport's own words ("contacts", "everyone",
+/// "nobody") rather than an enum of ours, because a wrong mapping silently
+/// sets the wrong thing.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PrivacySettings {
+    pub last_seen: String,
+    pub profile_photo: String,
+    pub about: String,
+    pub status: String,
+    pub read_receipts: String,
+    pub group_add: String,
+    /// False when the transport can only read these.
+    pub writable: bool,
+}
+
+/// A community, read-only.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CommunityInfo {
+    pub jid: String,
+    pub name: String,
+    pub is_parent: bool,
+    pub parent_jid: Option<String>,
+    pub announcement_jid: Option<String>,
+    pub subgroups: Vec<GroupLink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupLink {
+    pub jid: String,
+    pub name: String,
+}
+
+/// A channel's metadata.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChannelInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub subscribers: u64,
+    pub verified: bool,
+    pub invite: Option<String>,
 }
 
 /// Which size of media to fetch.
@@ -720,6 +921,16 @@ pub enum GroupField {
     Announce,
     MemberAddMode,
     JoinApproval,
+    Disappearing,
+}
+
+/// What a status post carries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StatusKind {
+    Text,
+    Image,
+    Video,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -900,6 +1111,11 @@ pub enum Event {
         state: BridgeConnState,
         /// Human line for the banner, e.g. "retrying in 4s".
         detail: Option<String>,
+    },
+    /// How many sends are waiting on the transport. The status bar's right
+    /// slot shows it when it is not zero.
+    QueueDepth {
+        depth: u32,
     },
     /// A one-line announcement for the status bar or a toast.
     Notice {

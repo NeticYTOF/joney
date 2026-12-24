@@ -754,6 +754,59 @@ impl Store {
         })
     }
 
+
+    /// Empty a chat's history, keeping the chat row itself.
+    pub fn clear_chat(&self, jid: &str) -> Result<usize> {
+        self.with(|c| {
+            let account = self.account();
+            let n = c.execute(
+                "DELETE FROM messages WHERE account = ?1 AND chat_jid = ?2",
+                params![account, jid],
+            )?;
+            c.execute(
+                "UPDATE chats SET preview = NULL, preview_kind = NULL, unread = 0,
+                    unread_count = 0 WHERE account = ?1 AND jid = ?2",
+                params![account, jid],
+            )?;
+            Ok(n)
+        })
+    }
+
+    /// Store or clear a draft. Drafts are joney's own (spec 3.4).
+    pub fn set_draft(&self, jid: &str, draft: Option<String>) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE chats SET draft = ?3 WHERE account = ?1 AND jid = ?2",
+                params![self.account(), jid, draft],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Messages starred on this device, newest first, with their chats.
+    pub fn starred(&self, limit: u32) -> Result<Vec<(Chat, Message)>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT m.id, m.chat_jid, m.sender_jid, m.sender_name, m.ts, m.from_me, m.kind,
+                        m.text, m.reply_to, m.reply_preview, m.media, m.edited_at, m.starred,
+                        m.forwarded, m.view_once, m.expires_at, m.ack, m.poll, m.location,
+                        m.contacts
+                 FROM messages m
+                 WHERE m.account = ?1 AND m.starred = 1 AND m.deleted = 0
+                 ORDER BY m.ts DESC LIMIT ?2",
+            )?;
+            let mut rows = st.query(params![self.account(), limit.clamp(1, 500)])?;
+            let mut out = Vec::new();
+            while let Some(r) = rows.next()? {
+                let message = row_to_message(r)?;
+                if let Some(chat) = self.chat(&message.chat_jid)? {
+                    out.push((chat, message));
+                }
+            }
+            Ok(out)
+        })
+    }
+
     // -- counters -------------------------------------------------------
 
     pub fn counts(&self) -> Result<(u64, u64)> {

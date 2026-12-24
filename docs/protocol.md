@@ -62,41 +62,58 @@ its time and nothing else, which is honest and is what the spec wants.
 
 ## Command status
 
-Built and tested:
+Two rules, both visible in the code:
 
-| command | notes |
-|---|---|
-| `chats_list` | from sqlite; kicks one background refresh when the list has never been filled |
-| `load_messages` | sqlite first, then one background bridge fetch that reports `Backlog` |
-| `load_older` | asks the phone through `POST /chat/{jid}/history` |
-| `chat_get` | one row |
-| `send_text` | optimistic row, `SendQueued`, then `SendResult` + the real `MessageNew` |
-| `send_media` | image, video, audio, voice note (`ptt`), document, sticker |
-| `react` / `unreact` | reflected locally at once, confirmed by the bridge's own event |
-| `edit` / `revoke` / `delete_local` | store and bridge kept in step |
-| `star` | local only, because the bridge never lists stars |
-| `forward` | text or a downloaded file, one target at a time |
-| `mark_read` / `mark_unread` / `mark_played` | |
-| `typing` | failures are silent; it is the least important thing on screen |
-| `pin` / `mute` / `archive` | bridge call plus the daemon's own flag |
-| `disappearing` | |
-| `label_add` / `label_remove` / `labels_list` | |
-| `download_media` | spawned; `MediaProgress`, then `MediaReady` with a path |
-| `presence_subscribe` | |
-| `contact_list` / `contact_info` / `avatar` | avatar bytes are written to disk and the path returned |
-| `group_info` / `group_participants` / `group_invite` / `group_leave` | |
-| `account_list` / `account_login_qr` / `account_login_code` / `account_logout` / `account_reconnect` | QR comes back as PNG bytes plus the URL it came from |
-| `profile_set` | pushname and about; photo needs an upload and is not built |
-| `daemon_status` | the diagnostics screen's data |
-| `subscribe` | |
+- **Declared is not working.** A command that exists in the enum and has no
+  implementation answers `{"ok":false,"error":{"code":"unsupported","message":"…"}}`
+  with a sentence naming what is missing. Never an empty success, never a
+  plausible fake.
+- **The surface is complete before the implementations are.** The UI is built
+  against the full list below, so every screen has a shape to call.
 
-Declared and answered with `unsupported` (see `docs/roadmap.md` for the order):
+Built and tested (answer with real data):
 
-`group_add`, `group_remove`, `group_promote`, `group_demote`, `group_set`,
-`group_revoke_invite`, `group_join`, `group_requests`, `group_request`,
-`newsletter_follow`, `newsletter_unfollow`, `newsletter_mute`,
-`newsletter_directory`, `newsletter_messages`, `call_start`, `call_answer`,
-`call_reject`, `call_hangup`, `poll_vote`, `profile_set{photo}`.
+`hello`, `subscribe`, `chats_list`, `chat_get`, `load_messages`, `load_older`,
+`send_text`, `send_media`, `send_poll`, `react`, `unreact`, `edit`, `revoke`,
+`delete_local`, `forward`, `star`, `mark_read`, `mark_unread`, `mark_played`,
+`typing`, `pin`, `mute`, `archive`, `disappearing`, `label_add`, `label_remove`,
+`labels_list`, `poll_vote`, `download_media`, `presence_subscribe`,
+`contact_list`, `contact_info`, `avatar`, `group_info`, `group_participants`,
+`group_add`, `group_remove`, `group_promote`, `group_demote`, `group_set`
+(name, topic, locked, announce, member add mode, join approval, disappearing),
+`group_invite`, `group_revoke_invite`, `group_join`, `group_leave`,
+`group_requests`, `group_request`, `account_list`, `account_login_qr`,
+`account_login_code`, `account_logout`, `account_reconnect`, `profile_set`
+(pushname, about, photo), `daemon_status`, `chat_delete`, `chat_clear`,
+`draft_set`, `block`, `contact_check`, `business_profile`, `message_info`,
+`starred_list`, `search_in_chat`, `storage_info`.
+
+Declared, answering `unsupported` with a sentence:
+
+`channel_info`, `channel_create`, `channel_update`, `channel_follow`,
+`channel_mute`, `channel_messages`, `channel_directory`, `send_status`,
+`delete_status`, `label_create`, `label_rename`, `label_delete`, `group_create`,
+`group_export_participants`, `group_photo`, `profile_get`, `privacy_get`,
+`privacy_set`, `blocklist_list`, `community_info`, `community_link`,
+`community_unlink`, `search_all`, `load_around`, `clear_cache`, `call_start`,
+`call_answer`, `call_reject`, `call_hangup`, `call_state`.
+
+Two of those can never be built on a linked device and say so in their sentence:
+`status_list` and `status_privacy` (other people's statuses are delivered to the
+phone, not to a linked device).
+
+**Calls** carry one shared sentence, `CALLS_NOT_BUILT` in
+`crates/joney-daemon/src/commands.rs`, because a real call needs WhatsApp's call
+signalling plus an SRTP/DTLS media path that no library in this stack implements.
+
+## Events the daemon pushes
+
+`MessageNew`, `MessageEdit`, `MessageRevoked`, `MessageDeleted`,
+`ReactionChanged`, `Receipt`, `ChatUpsert`, `ChatRemoved`, `ChatFlagChanged`,
+`Presence`, `ChatPresence`, `GroupParticipantsChanged`, `GroupInfoChanged`,
+`LabelChanged`, `NewsletterUpdate`, `CallOffer`, `CallState`, `AccountState`,
+`SendQueued`, `SendResult`, `MediaProgress`, `MediaReady`, `Backlog`,
+`BridgeState`, `QueueDepth`, `Notice`.
 
 ## Socket lifecycle
 
