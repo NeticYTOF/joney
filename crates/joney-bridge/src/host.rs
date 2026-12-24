@@ -14,7 +14,7 @@
 //!   is `Pairing::Png`.
 
 use joney_session::{
-    Pairing, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+    Pairing, SentText, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
 };
 
 use crate::models::WireChat;
@@ -107,6 +107,28 @@ impl SessionHost for BridgeHost {
                 .device_logout(&device_id)
                 .await
                 .map_err(|e| SessionError::Transport(e.to_string()))
+        })
+    }
+
+    /// A plain text send, with no reply and no mentions. The bridge can do both,
+    /// but the seam's shape is one text to one chat; the daemon keeps using the
+    /// bridge client directly for the richer sends until the sidecar grows them.
+    fn send_text(&self, to: &str, text: &str, _client_id: &str) -> SessionFuture<'_, SentText> {
+        let client = self.client.clone();
+        let target = crate::as_send_target(to);
+        let to = to.to_string();
+        let text = text.to_string();
+        Box::pin(async move {
+            let sent = client
+                .send_text(&target, &text, None, Vec::new(), None)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))?;
+            Ok(SentText {
+                id: sent.message_id,
+                jid: to,
+                // The bridge does not say when; the daemon stamps its own row.
+                ts: None,
+            })
         })
     }
 }

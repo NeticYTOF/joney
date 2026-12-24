@@ -111,8 +111,13 @@ carries `unread: Option<u32>` and `last_ts: Option<i64>` for exactly this
 reason: the bridge has no unread count at all, so `None` means "this host does
 not know", which is not the same thing as `Some(0)`.
 
-This covers pairing, session state, the chat list and logout, which is the
-whole of what the sidecar can do today. Sending, history, media and the rest
-still go through the bridge client directly and move behind the trait as the
-sidecar grows them. The daemon is not switched over to the trait yet: that is
-the next change, and until it happens the seam is tested but unused.
+The daemon holds the handle and uses it for pairing, logout, session state, the
+chat list and a plain text send. History, media, group admin and the rest still
+go through the bridge client directly and move behind the trait as the sidecar
+grows them.
+
+Where the trait is used, it is used for real: with `[session] host = "sidecar"`,
+a plain send leaves through whatsmeow rather than the bridge. A send with a reply
+or with mentions stays on the bridge client, because the seam's shape is one
+text to one chat; the code says so at the arm instead of pretending the two
+paths are the same.

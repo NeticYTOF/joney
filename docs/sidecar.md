@@ -80,9 +80,11 @@ Sending:
   backend's `client_id` back on both `sent` and on a failure, so an optimistic
   row is never left ambiguous. Tested against the fake sidecar in both states: a
   paired store returns the message id, an unpaired one refuses with its reason.
-- the daemon does not route its send through this yet. `SendText` still goes to
-  the bridge client. That is the next change, and it is a wiring job rather than
-  new code.
+- the daemon routes a plain `send_text` through the session host, so with
+  `[session] host = "sidecar"` the message really does leave through whatsmeow.
+  A send with a reply or with mentions still goes to the bridge client, because
+  the seam's shape is one text to one chat and the sidecar has not grown those
+  yet. That is stated in the arm rather than hidden.
 
 The transport:
 

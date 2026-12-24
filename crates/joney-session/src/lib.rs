@@ -45,6 +45,17 @@ pub struct SessionState {
     pub me: String,
 }
 
+/// What WhatsApp said about a message that was accepted.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SentText {
+    /// WhatsApp's own message id, which the store keys the row on.
+    pub id: String,
+    /// The conversation it landed in.
+    pub jid: String,
+    /// When WhatsApp says it was sent, when the host knows.
+    pub ts: Option<i64>,
+}
+
 /// One conversation, as the session sees it.
 ///
 /// Deliberately thin. `unread` and `last_ts` are options because the bridge
@@ -108,6 +119,16 @@ pub trait SessionHost: Send + Sync {
 
     /// Unlink the device.
     fn logout(&self) -> SessionFuture<'_, ()>;
+
+    /// Send one text message. `client_id` is the backend's handle on the
+    /// optimistic row; a host that cannot send answers `Unsupported` with its
+    /// reason rather than dropping the message.
+    fn send_text(
+        &self,
+        to: &str,
+        text: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText>;
 }
 
 #[cfg(test)]
@@ -147,6 +168,15 @@ mod tests {
 
         fn logout(&self) -> SessionFuture<'_, ()> {
             Box::pin(async { Err(SessionError::refused("logout", "the fixture stays put")) })
+        }
+
+        fn send_text(
+            &self,
+            _to: &str,
+            _text: &str,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async { Err(SessionError::unsupported("sending", "the fixture is read-only")) })
         }
     }
 

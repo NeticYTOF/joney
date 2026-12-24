@@ -143,14 +143,28 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 chat_jid: chat_jid.clone(),
             });
 
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            let result = client
-                .send_text(&target, &text, reply_to.as_deref(), mentions, None)
-                .await;
+            // A plain text goes through whichever host holds the session. A
+            // reply or mentions need the bridge's richer call, so those keep
+            // using the client directly until the sidecar grows them.
+            let result = if reply_to.is_none() && mentions.is_empty() {
+                daemon
+                    .session
+                    .send_text(&chat_jid, &text, &client_id)
+                    .await
+                    .map(|sent| SentId { id: sent.id })
+                    .map_err(|e| e.to_string())
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                from_bridge(
+                    client
+                        .send_text(&target, &text, reply_to.as_deref(), mentions, None)
+                        .await,
+                )
+            };
 
             finish_send(&daemon, &client_id, &chat_jid, result, |sent, ts| {
-                let mut m = Message::new(sent.message_id.clone(), chat_jid.clone(), ts);
+                let mut m = Message::new(sent.id.clone(), chat_jid.clone(), ts);
                 m.from_me = true;
                 m.text = Some(text.clone());
                 m.reply_to = reply_to.clone();
@@ -217,8 +231,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let cap = caption.clone();
             let fname = filename.clone();
             let row_jid = chat_jid.clone();
-            finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
-                let mut m = Message::new(sent.message_id.clone(), row_jid.clone(), ts);
+            finish_send(&daemon, &client_id, &chat_jid, from_bridge(result), move |sent, ts| {
+                let mut m = Message::new(sent.id.clone(), row_jid.clone(), ts);
                 m.from_me = true;
                 m.text = cap.clone();
                 m.reply_to = reply_to.clone();
@@ -833,8 +847,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 .send_poll(&target, &question, options.clone(), max_answers)
                 .await;
             let row_jid = chat_jid.clone();
-            finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
-                let mut m = Message::new(sent.message_id.clone(), row_jid.clone(), ts);
+            finish_send(&daemon, &client_id, &chat_jid, from_bridge(result), move |sent, ts| {
+                let mut m = Message::new(sent.id.clone(), row_jid.clone(), ts);
                 m.from_me = true;
                 m.kind = joney_protocol::MessageKind::Poll;
                 m.poll = Some(joney_protocol::Poll {
@@ -1253,14 +1267,30 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
 /// Finish a send: the optimistic row is replaced by the bridge's real one, or
 /// removed and reported. Either way the UI is told exactly once.
+/// One send that landed: the id the host gave it.
+struct SentId {
+    id: String,
+}
+
+/// The bridge's own answer, in the one shape `finish_send` takes.
+fn from_bridge(
+    result: Result<joney_bridge::models::SendResult, joney_bridge::BridgeError>,
+) -> Result<SentId, String> {
+    result
+        .map(|sent| SentId {
+            id: sent.message_id,
+        })
+        .map_err(|e| e.to_string())
+}
+
 fn finish_send<F>(
     daemon: &Arc<Daemon>,
     client_id: &str,
     chat_jid: &str,
-    result: Result<joney_bridge::models::SendResult, joney_bridge::BridgeError>,
+    result: Result<SentId, String>,
     build: F,
 ) where
-    F: FnOnce(&joney_bridge::models::SendResult, Timestamp) -> Message,
+    F: FnOnce(&SentId, Timestamp) -> Message,
 {
     match result {
         Ok(sent) => {
@@ -1286,7 +1316,7 @@ fn finish_send<F>(
                 client_id: client_id.to_string(),
                 ok: false,
                 message_id: None,
-                error: Some(err.to_string()),
+                error: Some(err),
             });
         }
     }

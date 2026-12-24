@@ -14,7 +14,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use joney_session::{
-    Pairing, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+    Pairing, SentText, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -151,6 +151,20 @@ impl SidecarHost {
 }
 
 impl SessionHost for SidecarHost {
+    fn send_text(&self, to: &str, text: &str, client_id: &str) -> SessionFuture<'_, SentText> {
+        let to = to.to_string();
+        let text = text.to_string();
+        let client_id = client_id.to_string();
+        Box::pin(async move {
+            let sent = SidecarHost::send_text(self, &to, &text, &client_id).await?;
+            Ok(SentText {
+                id: sent.id,
+                jid: sent.jid,
+                ts: if sent.ts > 0 { Some(sent.ts) } else { None },
+            })
+        })
+    }
+
     fn name(&self) -> &'static str {
         "sidecar"
     }
