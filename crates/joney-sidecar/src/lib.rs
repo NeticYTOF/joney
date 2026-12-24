@@ -202,6 +202,15 @@ pub enum Request {
         #[serde(default)]
         client_id: String,
     },
+    SendMedia {
+        to: String,
+        path: String,
+        kind: String,
+        #[serde(default)]
+        caption: String,
+        #[serde(default)]
+        client_id: String,
+    },
     Logout,
     Shutdown,
 }
@@ -440,11 +449,42 @@ impl Sidecar {
             text: text.to_string(),
             client_id: client_id.to_string(),
         })?;
+        self.wait_sent("send_text", client_id, timeout)
+    }
+
+    /// Send one file. The sidecar uploads it and sends the message that points
+    /// at it, so nothing but the path crosses the pipe.
+    pub fn send_media(
+        &mut self,
+        to: &str,
+        path: &str,
+        kind: &str,
+        caption: &str,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
+        self.send(&Request::SendMedia {
+            to: to.to_string(),
+            path: path.to_string(),
+            kind: kind.to_string(),
+            caption: caption.to_string(),
+            client_id: client_id.to_string(),
+        })?;
+        self.wait_sent("send_media", client_id, timeout)
+    }
+
+    /// Wait for the `sent` frame that answers this send.
+    fn wait_sent(
+        &self,
+        what: &'static str,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
-                return Err(SidecarError::Timeout("sent".into(), timeout));
+                return Err(SidecarError::Timeout(what.into(), timeout));
             }
             match self.next_frame(left)? {
                 Frame::Sent {
@@ -453,8 +493,6 @@ impl Sidecar {
                     jid,
                     ts,
                 } => {
-                    // A `sent` for someone else's send is not our answer; a
-                    // mismatched id would tie the wrong row to the wrong message.
                     if !client_id.is_empty() && id != client_id {
                         continue;
                     }
@@ -544,6 +582,17 @@ mod tests {
         assert_eq!(Request::ListChats.to_line(), "{\"t\":\"list_chats\"}\n");
         assert_eq!(Request::Logout.to_line(), "{\"t\":\"logout\"}\n");
         assert_eq!(Request::Shutdown.to_line(), "{\"t\":\"shutdown\"}\n");
+        assert_eq!(
+            Request::SendMedia {
+                to: "9199@s.whatsapp.net".into(),
+                path: "a.jpg".into(),
+                kind: "image".into(),
+                caption: "hi".into(),
+                client_id: "c1".into(),
+            }
+            .to_line(),
+            "{\"t\":\"send_media\",\"to\":\"9199@s.whatsapp.net\",\"path\":\"a.jpg\",\"kind\":\"image\",\"caption\":\"hi\",\"client_id\":\"c1\"}\n"
+        );
         assert_eq!(
             Request::SendText {
                 to: "9199@s.whatsapp.net".into(),

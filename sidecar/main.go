@@ -132,6 +132,19 @@ func main() {
 				continue
 			}
 			go sess.sendText(ctx, body.To, body.Text, body.ClientID)
+		case "send_media":
+			var body struct {
+				To       string `json:"to"`
+				Path     string `json:"path"`
+				Kind     string `json:"kind"`
+				Caption  string `json:"caption"`
+				ClientID string `json:"client_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "send_media", Why: err.Error()})
+				continue
+			}
+			go sess.sendMedia(ctx, body.To, body.Path, body.Kind, body.Caption, body.ClientID)
 		case "logout":
 			sess.logout(ctx)
 		case "shutdown":

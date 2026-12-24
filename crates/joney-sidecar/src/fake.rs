@@ -105,6 +105,33 @@ fn main() {
                     );
                 }
             }
+            "send_media" => {
+                let to = frame.get("to").and_then(|v| v.as_str()).unwrap_or("");
+                let client_id = frame.get("client_id").and_then(|v| v.as_str()).unwrap_or("");
+                let kind = frame.get("kind").and_then(|v| v.as_str()).unwrap_or("");
+                if !paired {
+                    send(
+                        &mut out,
+                        format!(
+                            r#"{{"t":"error","what":"send_media","why":"this store is not paired, so there is nothing to send from","client_id":"{client_id}"}}"#
+                        ),
+                    );
+                } else if kind == "unknown" {
+                    send(
+                        &mut out,
+                        format!(
+                            r#"{{"t":"error","what":"send_media","why":"that kind of file is not sent by this sidecar: {kind}","client_id":"{client_id}"}}"#
+                        ),
+                    );
+                } else {
+                    send(
+                        &mut out,
+                        format!(
+                            r#"{{"t":"sent","client_id":"{client_id}","id":"FAKE-MEDIA","jid":"{to}","ts":1700000000001}}"#
+                        ),
+                    );
+                }
+            }
             "logout" => {
                 if paired {
                     paired = false;

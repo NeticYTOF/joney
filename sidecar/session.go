@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -148,6 +150,19 @@ func (s *session) pair(ctx context.Context) {
 // row the UI already drew can be reconciled without guessing which send this
 // answers. Nothing is invented on failure: the error frame carries WhatsApp's
 // own words.
+// normaliseJID accepts a bare phone number as well as a full JID, because a
+// chat list row and a typed number are both reasonable things to pass.
+func normaliseJID(to string) string {
+	to = strings.TrimSpace(to)
+	if to == "" {
+		return to
+	}
+	if strings.Contains(to, "@") {
+		return to
+	}
+	return to + "@s.whatsapp.net"
+}
+
 func (s *session) sendText(ctx context.Context, to, text, clientID string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "send_text", Why: why, ClientID: clientID})
@@ -160,7 +175,7 @@ func (s *session) sendText(ctx context.Context, to, text, clientID string) {
 		fail("the text is empty")
 		return
 	}
-	jid, err := types.ParseJID(to)
+	jid, err := types.ParseJID(normaliseJID(to))
 	if err != nil {
 		fail("that is not a JID: " + err.Error())
 		return
@@ -177,6 +192,109 @@ func (s *session) sendText(ctx context.Context, to, text, clientID string) {
 		JID:      jid.String(),
 		TS:       resp.Timestamp.UnixMilli(),
 	})
+}
+
+// sendMedia sends one file: upload it, then send the message that points at it.
+//
+// The kind decides which message WhatsApp gets. An unknown kind is refused
+// rather than guessed at, because a video sent as a document arrives as a file
+// nobody can play.
+func (s *session) sendMedia(ctx context.Context, to, path, kind, caption, clientID string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "send_media", Why: why, ClientID: clientID})
+	}
+	if !s.paired() {
+		fail("this store is not paired, so there is nothing to send from")
+		return
+	}
+	jid, err := types.ParseJID(normaliseJID(to))
+	if err != nil {
+		fail("that is not a JID: " + err.Error())
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		fail("could not read the file: " + err.Error())
+		return
+	}
+	if len(data) == 0 {
+		fail("the file is empty")
+		return
+	}
+	var mediaType whatsmeow.MediaType
+	switch kind {
+	case "image":
+		mediaType = whatsmeow.MediaImage
+	case "video", "gif":
+		mediaType = whatsmeow.MediaVideo
+	case "audio", "voice":
+		mediaType = whatsmeow.MediaAudio
+	case "document":
+		mediaType = whatsmeow.MediaDocument
+	default:
+		fail("that kind of file is not sent by this sidecar: " + kind)
+		return
+	}
+	up, err := s.client.Upload(ctx, data, mediaType)
+	if err != nil {
+		fail("upload failed: " + err.Error())
+		return
+	}
+	mime := http.DetectContentType(data)
+	message := &waE2E.Message{}
+	switch kind {
+	case "image":
+		message.ImageMessage = &waE2E.ImageMessage{
+			Caption:       proto.String(caption),
+			Mimetype:      proto.String(mime),
+			URL:           proto.String(up.URL),
+			DirectPath:    proto.String(up.DirectPath),
+			MediaKey:      up.MediaKey,
+			FileSHA256:    up.FileSHA256,
+			FileEncSHA256: up.FileEncSHA256,
+			FileLength:    proto.Uint64(up.FileLength),
+		}
+	case "video", "gif":
+		message.VideoMessage = &waE2E.VideoMessage{
+			Caption:       proto.String(caption),
+			Mimetype:      proto.String(mime),
+			URL:           proto.String(up.URL),
+			DirectPath:    proto.String(up.DirectPath),
+			MediaKey:      up.MediaKey,
+			FileSHA256:    up.FileSHA256,
+			FileEncSHA256: up.FileEncSHA256,
+			FileLength:    proto.Uint64(up.FileLength),
+		}
+	case "audio", "voice":
+		message.AudioMessage = &waE2E.AudioMessage{
+			Mimetype:      proto.String(mime),
+			URL:           proto.String(up.URL),
+			DirectPath:    proto.String(up.DirectPath),
+			MediaKey:      up.MediaKey,
+			FileSHA256:    up.FileSHA256,
+			FileEncSHA256: up.FileEncSHA256,
+			FileLength:    proto.Uint64(up.FileLength),
+			PTT:           proto.Bool(kind == "voice"),
+		}
+	case "document":
+		message.DocumentMessage = &waE2E.DocumentMessage{
+			FileName:      proto.String(filepath.Base(path)),
+			Caption:       proto.String(caption),
+			Mimetype:      proto.String(mime),
+			URL:           proto.String(up.URL),
+			DirectPath:    proto.String(up.DirectPath),
+			MediaKey:      up.MediaKey,
+			FileSHA256:    up.FileSHA256,
+			FileEncSHA256: up.FileEncSHA256,
+			FileLength:    proto.Uint64(up.FileLength),
+		}
+	}
+	resp, err := s.client.SendMessage(ctx, jid, message)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "sent", ClientID: clientID, ID: resp.ID, JID: jid.String(), TS: resp.Timestamp.UnixMilli()})
 }
 
 func (s *session) logout(ctx context.Context) {
