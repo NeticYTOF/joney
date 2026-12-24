@@ -67,7 +67,12 @@ item below.
 2. ~~**The line index** (9.1)~~ done: measured once per width, cached by id,
    drawn only for the viewport, and anchored so a scrolled view stays put.
 3. **Media tiles**: half-block images decoded at display size, an LRU capped at
-   24 MB / 64 entries, and culling when a tile scrolls away.
+   24 MB / 64 entries, and culling when a tile scrolls away. Shape decided, not
+   yet built: the daemon decodes and the UI only draws, because the TUI crate
+   deliberately links no image stack (`docs/memory.md`). The protocol gains a
+   grid payload of cells, the daemon decodes a tile to at most 40x12 cells
+   (80x24 pixels, ui-spec 9.1 media), the UI holds grids in an LRU keyed by
+   message id and width and drops one once it is more than a screen away.
 4. **Overlays**: the overlay host, confirm dialogs, toasts, and the message
    action menu (10.12).
 5. **Unread properly**: the built-in Unread label list as membership, the
