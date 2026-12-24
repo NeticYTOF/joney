@@ -155,6 +155,25 @@ func main() {
 				continue
 			}
 			go sess.downloadMedia(ctx, body.Chat, body.ID)
+		case "media_tile":
+			var body struct {
+				Path string `json:"path"`
+				Cols int    `json:"cols"`
+				Rows int    `json:"rows"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "media_tile", Why: err.Error()})
+				continue
+			}
+			// Decoding is done here rather than in the client: Go has the image
+			// decoders in its standard library, and the Rust side stays free of an
+			// image stack it would have to pay for in every frame it draws.
+			rgb, w, h, err := decodeTile(body.Path, body.Cols, body.Rows)
+			if err != nil {
+				outw.send(Frame{T: "error", What: "media_tile", Why: err.Error(), Path: body.Path})
+				continue
+			}
+			outw.send(Frame{T: "tile", Path: body.Path, Width: w, Height: h, RGB: rgb})
 		case "logout":
 			sess.logout(ctx)
 		case "shutdown":

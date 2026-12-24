@@ -47,6 +47,10 @@ type Frame struct {
 	Caption   string   `json:"caption,omitempty"`
 	Size      int64    `json:"size,omitempty"`
 	Path      string   `json:"path,omitempty"`
+	// A tile: the small RGB grid a chat row draws instead of the image itself.
+	Width  int     `json:"width,omitempty"`
+	Height int     `json:"height,omitempty"`
+	RGB    []uint8 `json:"rgb,omitempty"`
 	ID        string `json:"id,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
 }
