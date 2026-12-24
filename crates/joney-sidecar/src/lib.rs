@@ -128,9 +128,20 @@ pub struct Sidecar {
 impl Sidecar {
     /// Spawn the sidecar at `exe`, storing its session under `data`.
     pub fn spawn(exe: &Path, data: &Path) -> Result<Sidecar, SidecarError> {
-        let mut child = Command::new(exe)
-            .arg("-data")
-            .arg(data)
+        Sidecar::spawn_with(exe, data, &[])
+    }
+
+    /// The same, with extra arguments. The tests use this to point the fake
+    /// sidecar at a different mode; nothing in the product passes anything
+    /// beyond the data directory today.
+    pub fn spawn_with(
+        exe: &Path,
+        data: &Path,
+        extra: &[&str],
+    ) -> Result<Sidecar, SidecarError> {
+        let mut command = Command::new(exe);
+        command.arg("-data").arg(data).args(extra);
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit())

@@ -1,0 +1,85 @@
+//! A fake sidecar: the same frames, none of WhatsApp.
+//!
+//! It exists so the Rust half of the link can be tested without a phone, an
+//! account or a network. It speaks exactly what `docs/sidecar.md` documents, so
+//! if the real sidecar ever drifts from that document, these tests are what
+//! notices.
+//!
+//! `-mode unpaired` (the default) refuses a chat list, the way a real unpaired
+//! store does. `-mode paired` answers with two conversations. `-mode noise`
+//! emits a frame the Rust side has never seen, to prove it says so.
+
+use std::io::{self, BufRead, Write};
+
+fn main() {
+    let args: Vec<String> = std::env::args().collect();
+    let mode = args
+        .iter()
+        .position(|a| a == "-mode")
+        .and_then(|i| args.get(i + 1).cloned())
+        .unwrap_or_else(|| "unpaired".into());
+    let mut paired = mode == "paired";
+
+    let out = io::stdout();
+    let mut out = out.lock();
+    let send = |out: &mut io::StdoutLock, line: String| {
+        let _ = writeln!(out, "{line}");
+        let _ = out.flush();
+    };
+
+    send(
+        &mut out,
+        format!(r#"{{"t":"ready","store":"fake","paired":{paired}}}"#),
+    );
+    if mode == "noise" {
+        send(&mut out, r#"{"t":"something_new","value":1}"#.into());
+    }
+
+    let stdin = io::stdin();
+    for line in stdin.lock().lines() {
+        let Ok(line) = line else { break };
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let frame: serde_json::Value = match serde_json::from_str(line) {
+            Ok(v) => v,
+            Err(e) => {
+                send(&mut out, format!(r#"{{"t":"error","what":"bad_frame","why":"{e}"}}"#));
+                continue;
+            }
+        };
+        match frame.get("t").and_then(|t| t.as_str()).unwrap_or("") {
+            "pair_start" => {
+                send(&mut out, r#"{"t":"qr","code":"2@FAKE-CODE-1234","timeout":60}"#.into());
+            }
+            "list_chats" => {
+                if paired {
+                    send(
+                        &mut out,
+                        r#"{"t":"chats","chats":[{"jid":"919999999999@s.whatsapp.net","name":"Aarav","unread":1,"last_ts":5},{"jid":"120363000000000000@g.us","name":"A group","unread":0,"last_ts":9}]}"#.into(),
+                    );
+                } else {
+                    send(
+                        &mut out,
+                        r#"{"t":"unsupported","what":"list_chats","why":"this store is not paired, so there is no chat list to give"}"#.into(),
+                    );
+                }
+            }
+            "logout" => {
+                paired = false;
+                send(&mut out, r#"{"t":"state","connected":false,"logged_in":false}"#.into());
+            }
+            "shutdown" => {
+                send(&mut out, r#"{"t":"bye"}"#.into());
+                return;
+            }
+            other => {
+                send(
+                    &mut out,
+                    format!(r#"{{"t":"unsupported","what":"{other}","why":"the fake does not know that frame"}}"#),
+                );
+            }
+        }
+    }
+}

@@ -16,3 +16,9 @@ thiserror = { workspace = true }
 [[bin]]
 name = "joney-sidecar-probe"
 path = "src/probe.rs"
+
+# The fake sidecar is a test fixture, not a product binary: it exists so the
+# link can be tested without a phone or an account.
+[[bin]]
+name = "joney-sidecar-fake"
+path = "src/fake.rs"
