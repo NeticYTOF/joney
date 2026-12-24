@@ -11,6 +11,8 @@
 
 use std::collections::HashSet;
 
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::style::Color;
 
 /// One cell of a decoded image: the glyph, and the two colours it carries.
@@ -139,6 +141,45 @@ pub fn half_blocks(pixels: &[[u8; 3]], width: usize, height: usize) -> Option<Ti
         }
     }
     Tile::new(width as u16, rows as u16, cells)
+}
+
+/// Draw a tile into a buffer at the top left of `area`, clipped to it.
+///
+/// The tile is written cell by cell rather than through a `Widget` because the
+/// thread draws its messages as text lines, and a tile that has to line up with
+/// a bubble has to land on exact coordinates. Clipping here is what keeps a
+/// tile that arrives for a narrow pane from panicking: a decode sized for the
+/// wide layout still draws, it just loses its right edge.
+pub fn draw(buf: &mut Buffer, area: Rect, tile: &Tile) {
+    let width = tile.width().min(area.width);
+    let height = tile.height().min(area.height);
+    for y in 0..height {
+        for x in 0..width {
+            let Some(source) = tile.cell(x, y) else {
+                continue;
+            };
+            let Some(cell) = buf.cell_mut((area.x + x, area.y + y)) else {
+                continue;
+            };
+            let mut glyph = [0u8; 4];
+            cell.set_symbol(source.ch.encode_utf8(&mut glyph));
+            cell.set_fg(source.fg);
+            cell.set_bg(source.bg);
+        }
+    }
+}
+
+/// The rect a tile of this size needs, centred in `area`, and shrunk to fit when
+/// the area is too small for it.
+pub fn centred(area: Rect, width: u16, height: u16) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect {
+        x: area.x + (area.width - width) / 2,
+        y: area.y + (area.height - height) / 2,
+        width,
+        height,
+    }
 }
 
 /// A small LRU of decoded tiles.
@@ -329,6 +370,41 @@ mod tests {
             Tile::new(0, 0, Vec::new()).is_some(),
             "an empty tile is fine"
         );
+    }
+
+    #[test]
+    fn drawing_a_tile_lands_its_colours_in_the_right_cells() {
+        let pixels = vec![pixel(10, 20, 30), pixel(40, 50, 60), pixel(70, 80, 90), pixel(1, 2, 3)];
+        let t = half_blocks(&pixels, 2, 2).expect("2x2 pixels");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 6, 4));
+        draw(&mut buf, Rect::new(2, 1, 4, 2), &t);
+        let first = &buf[(2, 1)];
+        assert_eq!(first.symbol(), "\u{2580}");
+        assert_eq!(first.fg, Color::Rgb(10, 20, 30));
+        assert_eq!(first.bg, Color::Rgb(70, 80, 90));
+        let second = &buf[(3, 1)];
+        assert_eq!(second.fg, Color::Rgb(40, 50, 60));
+        assert_eq!(second.bg, Color::Rgb(1, 2, 3));
+        assert_eq!(buf[(0, 0)].symbol(), " ", "nothing outside the tile is touched");
+        assert_eq!(buf[(5, 3)].symbol(), " ");
+    }
+
+    #[test]
+    fn a_tile_wider_than_its_area_is_clipped_not_fatal() {
+        let t = tile(4, 2);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 5, 3));
+        draw(&mut buf, Rect::new(4, 0, 1, 1), &t);
+        assert_eq!(buf[(4, 0)].symbol(), "x", "the one visible cell is drawn");
+        draw(&mut buf, Rect::new(0, 0, 0, 0), &t);
+    }
+
+    #[test]
+    fn a_centred_rect_shrinks_to_fit_a_small_area() {
+        let area = Rect::new(0, 0, 10, 4);
+        let fits = centred(area, 4, 2);
+        assert_eq!(fits, Rect::new(3, 1, 4, 2));
+        let clipped = centred(area, 40, 20);
+        assert_eq!(clipped, Rect::new(0, 0, 10, 4));
     }
 
     #[test]
