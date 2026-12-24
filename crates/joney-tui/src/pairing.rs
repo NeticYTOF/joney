@@ -45,9 +45,12 @@ pub struct PairingScreen {
 }
 
 impl PairingScreen {
-    pub fn new(offer: &Pairing, now: Instant) -> PairingScreen {
+    /// A screen for an offer, or `None` when the offer is a session that is
+    /// already paired: there is nothing to show, the flow is over.
+    pub fn new(offer: &Pairing, now: Instant) -> Option<PairingScreen> {
         match offer {
-            Pairing::QrCode { code, expires_in } => PairingScreen {
+            Pairing::Paired { .. } => None,
+            Pairing::QrCode { code, expires_in } => Some(PairingScreen {
                 offer: Offer::Qr {
                     matrix: Matrix::encode(code),
                     note: None,
@@ -56,12 +59,12 @@ impl PairingScreen {
                 shown_at: now,
                 status: String::from("waiting for scan..."),
                 refresh_asked: false,
-            },
+            }),
             Pairing::Qr {
                 png,
                 expires_in,
                 source,
-            } => PairingScreen {
+            } => Some(PairingScreen {
                 offer: Offer::Qr {
                     matrix: None,
                     note: Some(format!(
@@ -74,8 +77,8 @@ impl PairingScreen {
                 shown_at: now,
                 status: String::from("waiting for scan..."),
                 refresh_asked: false,
-            },
-            Pairing::Code { code, phone } => PairingScreen {
+            }),
+            Pairing::Code { code, phone } => Some(PairingScreen {
                 offer: Offer::Code {
                     code: code.clone(),
                     phone: phone.clone(),
@@ -84,7 +87,7 @@ impl PairingScreen {
                 shown_at: now,
                 status: String::from("enter this on your phone"),
                 refresh_asked: false,
-            },
+            }),
         }
     }
 
@@ -291,6 +294,7 @@ mod tests {
             },
             Instant::now(),
         )
+        .expect("a code offer always draws a screen")
     }
 
     /// A code the size WhatsApp actually sends: 57 modules a side.
@@ -306,6 +310,7 @@ mod tests {
             },
             Instant::now(),
         )
+        .expect("a code offer always draws a screen")
     }
 
     fn render(screen: &PairingScreen, w: u16, h: u16) -> String {
@@ -355,7 +360,8 @@ mod tests {
                 source: "http://127.0.0.1:3000/statics/qr.png".into(),
             },
             Instant::now(),
-        );
+        )
+        .expect("a code offer always draws a screen");
         let text = plain(&s.lines(Instant::now()));
         assert!(text.contains("PNG"));
         assert!(text.contains("no code to draw"));
@@ -369,7 +375,8 @@ mod tests {
                 phone: "+919999999999".into(),
             },
             Instant::now(),
-        );
+        )
+        .expect("a code offer always draws a screen");
         let text = plain(&s.lines(Instant::now()));
         assert!(text.contains("ABCD-1234"));
         assert!(text.contains("+919999999999"));

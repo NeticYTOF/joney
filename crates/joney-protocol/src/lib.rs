@@ -414,6 +414,9 @@ pub enum Pairing {
         code: String,
         expires_in: u32,
     },
+    /// The phone scanned while the screen was still waiting. There is no code to
+    /// draw any more, and `me` is the account that just paired.
+    Paired { me: String },
 }
 
 /// A label, as `GET /labels` gives it.

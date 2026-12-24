@@ -25,6 +25,9 @@ pub enum Pairing {
     /// The raw string a phone scans, from the sidecar. Whoever draws it decides
     /// how: the TUI already has a QR encoder.
     Code { code: String, expires_in: u32 },
+    /// The phone scanned and the session is paired, so there is no code left to
+    /// draw. `me` is the jid it paired as.
+    Paired { me: String },
     /// A PNG the bridge rendered and served. Kept because that is genuinely
     /// what GOWA hands back, and re-encoding it would be pointless work.
     Png {

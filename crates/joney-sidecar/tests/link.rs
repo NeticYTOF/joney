@@ -65,7 +65,15 @@ fn pairing_hands_back_the_code_verbatim() {
     let mut sidecar = Sidecar::spawn(&fake(), &scratch("pair")).expect("spawn");
     sidecar.ready(Duration::from_secs(10)).expect("ready");
     sidecar.send(&Request::PairStart).expect("pair_start");
-    let (code, timeout) = sidecar.first_qr(Duration::from_secs(10)).expect("qr");
+    let joney_sidecar::QrStep::Code {
+        code,
+        expires_in: timeout,
+    } = sidecar
+        .next_pairing(Duration::from_secs(10))
+        .expect("qr")
+    else {
+        panic!("the fake sidecar answers with a code, not a paired session")
+    };
     assert_eq!(code, "2@FAKE-CODE-1234");
     assert_eq!(timeout, 60);
     sidecar.shutdown().expect("shutdown");

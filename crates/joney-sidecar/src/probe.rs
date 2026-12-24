@@ -108,12 +108,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     sidecar.send(&Request::PairStart)?;
     say!("asked to pair; waiting for a QR from WhatsApp");
 
-    match sidecar.first_qr(Duration::from_secs(60)) {
-        Ok((code, timeout)) => {
+    match sidecar.next_pairing(Duration::from_secs(60)) {
+        Ok(joney_sidecar::QrStep::Code {
+            code,
+            expires_in: timeout,
+        }) => {
             say!("QR received ({} chars, {timeout}s lifetime):", code.len());
             draw(&code);
             say!("PAIRED_WITH_PHONE=no  This is where a phone is needed: scan the code above");
             say!("PROVEN: sidecar process, whatsmeow store, WhatsApp websocket, QR frame, Rust parse");
+        }
+        Ok(joney_sidecar::QrStep::Paired { jid }) => {
+            say!("paired as {jid} without a scan");
         }
         Err(e) => {
             say!("no QR: {e}");

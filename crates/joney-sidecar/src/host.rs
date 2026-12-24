@@ -399,15 +399,20 @@ impl SessionHost for SidecarHost {
                         .send(&Request::PairStart)
                         .map_err(|e| SessionError::Transport(e.to_string()))?;
                 }
-                let (code, expires_in) = sidecar
-                    .first_qr(QR_TIMEOUT)
+                let step = sidecar
+                    .next_pairing(QR_TIMEOUT)
                     .map_err(|e| match e {
                         crate::SidecarError::Refused { what, why } => {
                             SessionError::Refused { what, why }
                         }
                         other => SessionError::Transport(other.to_string()),
                     })?;
-                Ok(Pairing::Code { code, expires_in })
+                // A scan during the wait is an answer, not a timeout: the phone
+                // paired while the screen was still showing a code.
+                Ok(match step {
+                    crate::QrStep::Code { code, expires_in } => Pairing::Code { code, expires_in },
+                    crate::QrStep::Paired { jid } => Pairing::Paired { me: jid },
+                })
             })
             .await
         })

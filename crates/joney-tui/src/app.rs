@@ -152,9 +152,22 @@ impl App {
         };
         // A pairing offer is its own shape, and it takes the screen.
         if let Ok(offer) = serde_json::from_value::<Pairing>(result.clone()) {
-            let screen = crate::pairing::PairingScreen::new(&offer, std::time::Instant::now());
-            self.status = screen.status.clone();
-            self.pairing = Some(screen);
+            // A scan that lands while the screen is still waiting ends the flow:
+            // there is no code left to draw, and everything behind the pairing
+            // screen is new, so the list is asked for again.
+            if let Pairing::Paired { me } = &offer {
+                self.pairing = None;
+                self.status = format!("paired as {me}");
+                self.outbox.push(Command::AccountList);
+                self.outbox.push(Command::ChatsList { archived: false });
+                return;
+            }
+            if let Some(screen) =
+                crate::pairing::PairingScreen::new(&offer, std::time::Instant::now())
+            {
+                self.status = screen.status.clone();
+                self.pairing = Some(screen);
+            }
             return;
         }
         // Each reply is matched on its shape, because the protocol is a tagged
@@ -691,6 +704,38 @@ mod tests {
     }
 
     #[test]
+    fn a_scan_ends_the_pairing_screen_and_asks_for_the_list_again() {
+        let mut app = App::default();
+        app.pairing = Some(
+            crate::pairing::PairingScreen::new(
+                &Pairing::QrCode {
+                    code: "2@abcdefghij".into(),
+                    expires_in: 30,
+                },
+                std::time::Instant::now(),
+            )
+            .expect("a code offer always draws a screen"),
+        );
+        app.on_reply(Reply::ok(
+            "1",
+            Pairing::Paired {
+                me: "919999999999@s.whatsapp.net".into(),
+            },
+        ));
+        assert!(app.pairing.is_none(), "the code is gone once a scan lands");
+        assert!(
+            app.status.contains("paired as"),
+            "status says who: {}",
+            app.status
+        );
+        assert_eq!(
+            app.outbox.len(),
+            2,
+            "the account list and the chats are refetched"
+        );
+    }
+
+    #[test]
     fn an_expired_code_asks_for_the_next_one_once() {
         let mut app = App::default();
         app.pairing = Some(crate::pairing::PairingScreen::new(
@@ -699,7 +744,8 @@ mod tests {
                 expires_in: 0,
             },
             std::time::Instant::now(),
-        ));
+        )
+        .expect("a code offer always draws a screen"));
         app.tick();
         assert_eq!(app.outbox.len(), 1, "an expired code asks once");
         app.tick();
@@ -715,7 +761,8 @@ mod tests {
                 expires_in: 30,
             },
             std::time::Instant::now(),
-        ));
+        )
+        .expect("a code offer always draws a screen"));
         app.tick();
         assert!(app.outbox.is_empty());
     }

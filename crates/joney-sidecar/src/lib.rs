@@ -276,6 +276,15 @@ pub enum SidecarError {
 }
 
 /// A running sidecar process and the frames coming out of it.
+/// One step of a pairing flow, as the sidecar reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QrStep {
+    /// A code the phone can scan, and how long it is good for.
+    Code { code: String, expires_in: u32 },
+    /// The phone scanned and the session is paired. `jid` is who it paired as.
+    Paired { jid: String },
+}
+
 pub struct Sidecar {
     child: Child,
     writer: Box<dyn Write + Send>,
@@ -429,20 +438,39 @@ impl Sidecar {
 
     /// Wait for the first QR code, which is the point at which the session is
     /// talking to WhatsApp and needs a phone.
-    pub fn first_qr(&self, timeout: Duration) -> Result<(String, u32), SidecarError> {
+    /// What one frame means for a pairing flow: a code to draw, or a session
+    /// that is now paired and needs no code at all. Anything else is `None` and
+    /// the caller keeps reading.
+    pub fn qr_step(frame: Frame) -> Option<QrStep> {
+        match frame {
+            Frame::Qr { code, timeout } => Some(QrStep::Code {
+                code,
+                expires_in: timeout,
+            }),
+            Frame::Pair { jid, .. } => Some(QrStep::Paired { jid }),
+            _ => None,
+        }
+    }
+
+    pub fn next_pairing(&self, timeout: Duration) -> Result<QrStep, SidecarError> {
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(SidecarError::Timeout("qr".into(), timeout));
             }
-            match self.next_frame(left)? {
-                Frame::Qr { code, timeout } => return Ok((code, timeout)),
+            let frame = self.next_frame(left)?;
+            if let Some(step) = Self::qr_step(frame.clone()) {
+                return Ok(step);
+            }
+            match frame {
                 Frame::Error { what, why, .. } | Frame::Unsupported { what, why } => {
                     return Err(SidecarError::Failed { what, why });
                 }
                 Frame::Bye => return Err(SidecarError::Closed),
-                // State and ready frames are expected on the way; keep going.
+                // State and ready frames are expected on the way; the loop
+                // keeps reading rather than treating them as an answer to a
+                // question they do not answer.
                 _ => continue,
             }
         }
@@ -649,6 +677,18 @@ fn open_pipe(name: &str) -> Result<std::fs::File, SidecarError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pair_frame_is_the_end_of_the_flow_not_another_code() {
+        let frame: Frame = serde_json::from_str(r#"{"t":"pair","jid":"9199@s.whatsapp.net"}"#)
+            .expect("a pair frame");
+        assert_eq!(
+            Sidecar::qr_step(frame),
+            Some(QrStep::Paired {
+                jid: "9199@s.whatsapp.net".to_string()
+            })
+        );
+    }
 
     #[test]
     fn requests_serialize_to_the_frames_the_sidecar_reads() {

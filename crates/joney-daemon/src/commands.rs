@@ -1267,6 +1267,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     expires_in,
                     source,
                 }) => Reply::ok(id, Pairing::Qr { png, expires_in, source }),
+                Ok(joney_session::Pairing::Paired { me }) => {
+                    Reply::ok(id, Pairing::Paired { me })
+                }
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
