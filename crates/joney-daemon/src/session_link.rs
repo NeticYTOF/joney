@@ -8,8 +8,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use joney_protocol::{Ack, Event, Message, MessageKind, NoticeLevel};
-use joney_session::{SessionEvent, SessionMessage, SessionReceipt};
+use joney_protocol::{Ack, Chat, ChatKind, Event, Message, MessageKind, NoticeLevel};
+use joney_session::{SessionChat, SessionEvent, SessionMessage, SessionReceipt};
 
 use crate::state::{Daemon, now_ms};
 
@@ -66,6 +66,31 @@ pub fn apply_receipt(daemon: &Arc<Daemon>, receipt: &SessionReceipt) {
     });
 }
 
+/// Turn a reported conversation into the protocol's shape.
+///
+/// The kind comes from the jid and nothing else, so a chat we have never seen
+/// named still lands in the right list. Unread is the session's count; `None`
+/// stays `None` so the UI can say "unknown" rather than draw a zero.
+pub fn chat_from_session(reported: &SessionChat) -> Chat {
+    Chat {
+        jid: reported.jid.clone(),
+        kind: ChatKind::of_jid(&reported.jid),
+        name: reported.name.clone(),
+        last_message_at: reported.last_ts.unwrap_or(0),
+        preview: None,
+        preview_kind: None,
+        archived: false,
+        ephemeral_secs: 0,
+        labels: Vec::new(),
+        unread: reported.unread.map(|count| count > 0).unwrap_or(false),
+        unread_count: reported.unread,
+        pinned: false,
+        muted_until: None,
+        draft: None,
+        last_read_at: None,
+    }
+}
+
 /// Read the session's stream for as long as the daemon lives.
 pub async fn run(daemon: Arc<Daemon>) {
     let mut reported_error = false;
@@ -82,6 +107,16 @@ pub async fn run(daemon: Arc<Daemon>) {
                 }
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
+            Ok(Some(SessionEvent::Conversation(reported))) => {
+                let chat = chat_from_session(&reported);
+                match daemon.store.upsert_chat(&chat) {
+                    Ok(()) => daemon.emit(Event::ChatUpsert { chat }),
+                    Err(e) => daemon.emit(Event::Notice {
+                        level: NoticeLevel::Warn,
+                        text: format!("a conversation could not be stored: {e}"),
+                    }),
+                }
+            }
             // A state change with no account row to attach it to is not worth a
             // toast; the pairing screen reads state directly.
             Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
@@ -138,6 +173,32 @@ mod tests {
     fn an_empty_body_is_no_text_rather_than_an_empty_string() {
         let message = message_from_session(&reported("", 1));
         assert_eq!(message.text, None);
+    }
+
+    #[test]
+    fn a_reported_conversation_keeps_its_kind_name_and_count() {
+        let group = chat_from_session(&SessionChat {
+            jid: "120363000000000000@g.us".into(),
+            name: "A group".into(),
+            unread: Some(3),
+            last_ts: Some(99),
+        });
+        assert_eq!(group.kind, ChatKind::Group);
+        assert_eq!(group.name, "A group");
+        assert_eq!(group.unread_count, Some(3));
+        assert!(group.unread);
+        assert_eq!(group.last_message_at, 99);
+
+        let unknown_count = chat_from_session(&SessionChat {
+            jid: "919999999999@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            unread: None,
+            last_ts: None,
+        });
+        assert_eq!(unknown_count.kind, ChatKind::Dm);
+        // Unknown stays unknown: the UI draws a dot, not a zero.
+        assert_eq!(unknown_count.unread_count, None);
+        assert!(!unknown_count.unread);
     }
 
     #[test]
@@ -274,6 +335,71 @@ mod stream_tests {
             .expect("the message was not stored");
         assert_eq!(stored.text.as_deref(), Some("hello"));
         assert_eq!(stored.chat_jid, "919999999999@s.whatsapp.net");
+        task.abort();
+    }
+
+    fn history_message(chat: &str, id: &str, text: &str, ts: i64) -> SessionMessage {
+        SessionMessage {
+            chat: chat.into(),
+            id: id.into(),
+            from: chat.into(),
+            from_me: false,
+            text: text.into(),
+            ts,
+            push_name: String::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_history_sync_lands_as_a_conversation_and_its_messages_in_order() {
+        let dir = scratch("history");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let group = "120363000000000000@g.us";
+
+        // The order the sidecar streams a sync in: the conversation, then its
+        // messages oldest first.
+        let host = Scripted::new(vec![
+            SessionEvent::Conversation(SessionChat {
+                jid: group.into(),
+                name: "A group".into(),
+                unread: Some(2),
+                last_ts: Some(300),
+            }),
+            SessionEvent::Message(history_message(group, "m1", "first", 100)),
+            SessionEvent::Message(history_message(group, "m2", "second", 200)),
+            SessionEvent::Message(history_message(group, "m3", "third", 300)),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut seen = 0;
+        while seen < 4 {
+            tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            seen += 1;
+        }
+
+        let stored = daemon
+            .store
+            .chat(group)
+            .expect("store read")
+            .expect("the conversation was not stored");
+        assert_eq!(stored.name, "A group");
+        assert_eq!(stored.unread_count, Some(2));
+        assert_eq!(stored.last_message_at, 300);
+
+        // The store hands a window back newest first, whatever order it was fed.
+        let (rows, has_more) = daemon.store.messages(group, None, 10).expect("messages");
+        assert!(!has_more);
+        let ids: Vec<&str> = rows.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, vec!["m3", "m2", "m1"]);
+        assert_eq!(rows[0].text.as_deref(), Some("third"));
+        assert_eq!(rows[2].text.as_deref(), Some("first"));
         task.abort();
     }
 }

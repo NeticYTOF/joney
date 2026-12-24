@@ -38,6 +38,8 @@ type Frame struct {
 	FromMe    bool   `json:"from_me,omitempty"`
 	Text      string `json:"text,omitempty"`
 	Ids       []string `json:"ids,omitempty"`
+	Unread    int      `json:"unread,omitempty"`
+	Name      string   `json:"name,omitempty"`
 	Kind      string   `json:"kind,omitempty"`
 	ID        string `json:"id,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
@@ -253,6 +255,69 @@ func (s *session) emitReceipt(v *events.Receipt) {
 	})
 }
 
+// streamHistory reports a history sync conversation by conversation, and each
+// conversation's messages oldest first, which is the order a sync arrives in
+// backwards. It never holds the whole sync: one conversation's slice is all that
+// is in memory at a time, and each message leaves as soon as it is read.
+func (s *session) streamHistory(v *events.HistorySync) {
+	if v.Data == nil {
+		return
+	}
+	for _, c := range v.Data.GetConversations() {
+		jid := c.GetID()
+		if jid == "" {
+			continue
+		}
+		s.mu.Lock()
+		s.chats[jid] = Chat{
+			JID:    jid,
+			Name:   c.GetName(),
+			Unread: int(c.GetUnreadCount()),
+			LastTS: int64(c.GetLastMsgTimestamp()),
+		}
+		s.mu.Unlock()
+
+		s.out.send(Frame{
+			T:      "conversation",
+			Chat:   jid,
+			Name:   c.GetName(),
+			Unread: int(c.GetUnreadCount()),
+			TS:     int64(c.GetLastMsgTimestamp()),
+		})
+
+		messages := c.GetMessages()
+		for i := len(messages) - 1; i >= 0; i-- {
+			info := messages[i].GetMessage()
+			if info == nil {
+				continue
+			}
+			key := info.GetKey()
+			body := info.GetMessage()
+			text := body.GetConversation()
+			if text == "" {
+				text = body.GetExtendedTextMessage().GetText()
+			}
+			from := key.GetParticipant()
+			if from == "" {
+				from = key.GetRemoteJID()
+			}
+			s.out.send(Frame{
+				T:      "history_message",
+				Chat:   jid,
+				ID:     key.GetID(),
+				From:   from,
+				FromMe: key.GetFromMe(),
+				Text:   text,
+				TS:     int64(info.GetMessageTimestamp()),
+			})
+		}
+	}
+	s.mu.Lock()
+	known := len(s.chats)
+	s.mu.Unlock()
+	fmt.Fprintf(os.Stderr, "joney-sidecar: history sync streamed, %d conversations known\n", known)
+}
+
 func (s *session) handle(evt any) {
 	switch v := evt.(type) {
 	case *events.Connected:
@@ -266,25 +331,7 @@ func (s *session) handle(evt any) {
 	case *events.Receipt:
 		s.emitReceipt(v)
 	case *events.HistorySync:
-		data := v.Data
-		if data == nil {
-			return
-		}
-		s.mu.Lock()
-		for _, c := range data.GetConversations() {
-			id := c.GetID()
-			if id == "" {
-				continue
-			}
-			s.chats[id] = Chat{
-				JID:    id,
-				Name:   c.GetName(),
-				Unread: int(c.GetUnreadCount()),
-				LastTS: int64(c.GetLastMsgTimestamp()),
-			}
-		}
-		n := len(s.chats)
-		s.mu.Unlock()
-		fmt.Fprintf(os.Stderr, "joney-sidecar: history sync, %d chats known\n", n)
+		s.streamHistory(v)
 	}
 }
+

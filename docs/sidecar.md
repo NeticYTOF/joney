@@ -41,6 +41,8 @@ Sidecar to backend:
 {"t":"sent","client_id":"...","id":"3EB0...","jid":"...","ts":1700000000000}
 {"t":"message","chat":"...","id":"3EB1...","from":"...","from_me":false,"text":"hello","ts":1700000000123,"push_name":"Aarav"}
 {"t":"receipt","chat":"...","from":"...","ids":["3EB1..."],"kind":"read","ts":1700000000456}
+{"t":"conversation","chat":"...","name":"A group","unread":2,"ts":1700000000000}
+{"t":"history_message","chat":"...","id":"3EB2...","from":"...","from_me":false,"text":"old","ts":1699999999000}
 {"t":"unsupported","what":"list_chats","why":"this store is not paired"}
 {"t":"error","what":"connect","why":"..."}
 {"t":"bye"}
@@ -75,6 +77,16 @@ Not proven, because it needs a phone:
 - the chat list, which comes from the history sync WhatsApp pushes only after
   pairing. The code path is written and untested; `list_chats` refuses with a
   sentence rather than returning an empty list.
+
+History sync:
+
+- when WhatsApp pushes a history sync after pairing, the sidecar streams it: one
+  `conversation` frame per conversation, then that conversation's messages as
+  `history_message` frames, oldest first. It never holds the whole sync in
+  memory: one conversation's slice is the most that is resident, and each
+  message leaves as soon as it is read.
+- the backend stores the conversations and the messages, so a sidecar session
+  has a real chat list with something behind it.
 
 Incoming messages:
 

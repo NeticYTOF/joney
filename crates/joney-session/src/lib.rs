@@ -76,6 +76,9 @@ pub struct SessionReceipt {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
     Message(SessionMessage),
+    /// A conversation the session knows about, from a history sync or a chat
+    /// list. Carries a name and a sort key, nothing more.
+    Conversation(SessionChat),
     Receipt(SessionReceipt),
     State(SessionState),
     Paired { jid: String },

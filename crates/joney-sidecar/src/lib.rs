@@ -109,6 +109,35 @@ pub enum Frame {
         #[serde(default)]
         push_name: String,
     },
+    /// A conversation the history sync mentioned. The backend stores it; the
+    /// sidecar keeps only the name it needs to sort by.
+    #[serde(rename = "conversation")]
+    Conversation {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        unread: u32,
+        #[serde(default)]
+        ts: i64,
+    },
+    /// One message out of a history sync, in the order the sync was read.
+    #[serde(rename = "history_message")]
+    HistoryMessage {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        from_me: bool,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        ts: i64,
+    },
     /// WhatsApp told us a message was delivered, read or played.
     #[serde(rename = "receipt")]
     Receipt {
@@ -527,6 +556,8 @@ mod tests {
             (r#"{"t":"chats","chats":[{"jid":"9199@s.whatsapp.net","name":"A","unread":2,"last_ts":17}]}"#, "chats"),
             (r#"{"t":"state","connected":true,"logged_in":true}"#, "state"),
             (r#"{"t":"sent","client_id":"c1","id":"3EB0","jid":"9199@s.whatsapp.net","ts":17}"#, "sent"),
+            (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
+            (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
             (r#"{"t":"message","chat":"9199@s.whatsapp.net","id":"3EB1","from":"9199@s.whatsapp.net","from_me":false,"text":"hello","ts":18,"push_name":"Aarav"}"#, "message"),
             (r#"{"t":"unsupported","what":"list_chats","why":"not paired"}"#, "unsupported"),
@@ -544,6 +575,8 @@ mod tests {
                 | (Frame::Sent { .. }, "sent")
                 | (Frame::Message { .. }, "message")
                 | (Frame::Receipt { .. }, "receipt")
+                | (Frame::Conversation { .. }, "conversation")
+                | (Frame::HistoryMessage { .. }, "history_message")
                 | (Frame::Unsupported { .. }, "unsupported")
                 | (Frame::Error { .. }, "error")
                 | (Frame::Bye, "bye") => true,

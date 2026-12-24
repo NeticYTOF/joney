@@ -194,6 +194,35 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             kind,
             ts,
         })),
+        Frame::Conversation {
+            chat,
+            name,
+            unread,
+            ts,
+        } => Some(SessionEvent::Conversation(SessionChat {
+            jid: chat,
+            name,
+            unread: Some(unread),
+            last_ts: Some(ts),
+        })),
+        Frame::HistoryMessage {
+            chat,
+            id,
+            from,
+            from_me,
+            text,
+            ts,
+        } => Some(SessionEvent::Message(SessionMessage {
+            chat,
+            id,
+            from,
+            from_me,
+            text,
+            ts,
+            // A history sync carries no push name; the contacts it does carry
+            // are the backend's to store, not something to invent here.
+            push_name: String::new(),
+        })),
         Frame::Pair { jid, .. } => Some(SessionEvent::Paired { jid }),
         Frame::Qr { code, timeout } => Some(SessionEvent::Qr {
             code,
