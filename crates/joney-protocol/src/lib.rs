@@ -1,0 +1,1072 @@
+//! The contract between joney's daemon and joney's UI.
+//!
+//! The UI owns nothing but rendering and keys. It never speaks to the bridge,
+//! never touches the network, and never holds a message body it did not ask
+//! for. Everything it draws arrives on a local socket as one of the shapes in
+//! this crate: a [`Reply`] to a [`Request`], or a [`Push`] carrying an [`Event`].
+//!
+//! This crate is deliberately dependency-free apart from serde. Both the daemon
+//! and the UI link it, so anything heavy here would be paid for twice, and the
+//! UI has a 45 MB idle budget to keep (`docs/memory.md`).
+//!
+//! # Wire format
+//!
+//! One JSON object per line, both directions, over a local socket (a Unix
+//! domain socket, a named pipe on Windows). A request carries its own `id` and
+//! the daemon answers with the same `id`:
+//!
+//! ```text
+//! {"id":"7","cmd":"load_messages","chat_jid":"9198…@s.whatsapp.net","limit":50}
+//! {"id":"7","ok":true,"result":{"messages":[],"has_more":false}}
+//! {"event":"MessageNew","message":{…}}
+//! ```
+//!
+//! # Timestamps
+//!
+//! Every timestamp on this wire is an integer of **Unix milliseconds, UTC**
+//! ([`Timestamp`]). The UI formats them; the daemon never sends a string it has
+//! already formatted, because the UI's clock rules (12-hour, always) live in
+//! the UI.
+
+use serde::{Deserialize, Serialize};
+
+/// Unix milliseconds, UTC. See the module docs.
+pub type Timestamp = i64;
+
+// ---------------------------------------------------------------------------
+// Entities
+// ---------------------------------------------------------------------------
+
+/// What kind of conversation a chat is.
+///
+/// Derived from the JID suffix and nothing else, so it is always available even
+/// for a chat the bridge has never given us a name for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatKind {
+    /// `…@s.whatsapp.net` or `…@lid`: a one-to-one conversation.
+    #[default]
+    Dm,
+    /// `…@g.us`: a group.
+    Group,
+    /// `…@newsletter`: a channel.
+    Channel,
+    /// `status@broadcast`: status posts.
+    Status,
+    /// Anything else the bridge hands us, kept rather than dropped.
+    Broadcast,
+}
+
+impl ChatKind {
+    /// Classify a JID by its suffix.
+    pub fn of_jid(jid: &str) -> ChatKind {
+        if jid.ends_with("@g.us") {
+            ChatKind::Group
+        } else if jid.ends_with("@newsletter") {
+            ChatKind::Channel
+        } else if jid == "status@broadcast" {
+            ChatKind::Status
+        } else if jid.ends_with("@s.whatsapp.net") || jid.ends_with("@lid") || jid.ends_with("@c.us") {
+            ChatKind::Dm
+        } else {
+            ChatKind::Broadcast
+        }
+    }
+
+    /// The digits of a phone JID, or the empty string for anything else.
+    pub fn phone_of(jid: &str) -> &str {
+        match jid.split_once('@') {
+            Some((user, host)) if host.starts_with("s.whatsapp.net") || host == "c.us" => user,
+            _ => "",
+        }
+    }
+}
+
+/// The one-line summary a chat row shows under its name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewKind {
+    Text,
+    Image,
+    Video,
+    Audio,
+    Voice,
+    Document,
+    Sticker,
+    Gif,
+    Location,
+    Contact,
+    Poll,
+    System,
+    Call,
+}
+
+/// A conversation as the list shows it.
+///
+/// `preview`, `preview_kind`, `unread_count`, `pinned`, `muted_until`, `draft`
+/// and `last_read_at` are the daemon's own knowledge: the bridge does not return
+/// them (`docs/bridge.md`, "what the bridge does not give us"). They are filled
+/// in as the daemon learns them and stay `None`/`false` until then, which is
+/// what lets the UI show "no preview yet" honestly instead of a blank that
+/// looks like an empty chat.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Chat {
+    pub jid: String,
+    pub kind: ChatKind,
+    pub name: String,
+    pub last_message_at: Timestamp,
+    /// Already truncated to 120 chars by the daemon. The UI never measures.
+    pub preview: Option<String>,
+    pub preview_kind: Option<PreviewKind>,
+    pub archived: bool,
+    /// Disappearing-message timer in seconds; 0 is off.
+    pub ephemeral_secs: i64,
+    pub labels: Vec<String>,
+    /// From WhatsApp's own Unread list. Membership, not a count.
+    pub unread: bool,
+    /// The daemon's own count of incoming messages newer than `last_read_at`.
+    /// `None` means "unknown", which the UI draws as a dot.
+    pub unread_count: Option<u32>,
+    /// Local-only: the bridge will accept a pin but never reports one.
+    pub pinned: bool,
+    /// Local-only, same reason.
+    pub muted_until: Option<Timestamp>,
+    pub draft: Option<String>,
+    pub last_read_at: Option<Timestamp>,
+}
+
+/// The kind of a message. One variant per thing a bubble can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MessageKind {
+    Text,
+    Image,
+    Video,
+    Gif,
+    Audio,
+    Voice,
+    Document,
+    Sticker,
+    Location,
+    LiveLocation,
+    Contact,
+    Contacts,
+    Poll,
+    System,
+    Call,
+    Revoked,
+}
+
+impl MessageKind {
+    /// Whether this kind carries a [`Media`] payload.
+    pub fn has_media(self) -> bool {
+        matches!(
+            self,
+            MessageKind::Image
+                | MessageKind::Video
+                | MessageKind::Gif
+                | MessageKind::Audio
+                | MessageKind::Voice
+                | MessageKind::Document
+                | MessageKind::Sticker
+        )
+    }
+}
+
+/// Where a media blob is in its life. The UI draws this; it never triggers a
+/// fetch on its own (`docs/memory.md`, "media").
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaState {
+    /// Known to exist, bytes not fetched. The normal state of history.
+    Remote,
+    Downloading,
+    Ready,
+    Failed,
+    /// WhatsApp has dropped it; it will never be downloadable.
+    Expired,
+}
+
+/// A media payload's metadata, and a path once the bytes are on disk.
+///
+/// `local_path` is the only way the UI ever gets bytes, and it is set only when
+/// `state` is [`MediaState::Ready`]. There is no "fetch this for me" in the
+/// entity: a download is a command the UI sends deliberately.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Media {
+    pub kind: MediaKind,
+    pub mime: String,
+    pub filename: Option<String>,
+    pub bytes: u64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub seconds: Option<u32>,
+    pub state: MediaState,
+    pub local_path: Option<String>,
+    /// At most 32x32 RGB, and only when the daemon already had one. Never a
+    /// reason to fetch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<Vec<u8>>,
+}
+
+impl Default for MediaState {
+    fn default() -> Self {
+        MediaState::Remote
+    }
+}
+
+/// The media flavour, narrower than [`MessageKind`] because a document is not a
+/// sticker even though both are files.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaKind {
+    #[default]
+    Image,
+    Video,
+    Gif,
+    Audio,
+    Voice,
+    Document,
+    Sticker,
+}
+
+/// One emoji on one message, by one person.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Reaction {
+    pub emoji: String,
+    pub sender_jid: String,
+    pub sender_name: String,
+    pub ts: Timestamp,
+}
+
+/// A poll attached to a message.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Poll {
+    pub question: String,
+    pub options: Vec<PollOption>,
+    pub max_answers: u32,
+    /// Option names this account picked.
+    pub my_votes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PollOption {
+    pub name: String,
+    pub votes: u32,
+    /// Only loaded on demand, for a poll the user opened.
+    pub voters: Option<Vec<String>>,
+}
+
+/// A location or live location, as much as the bridge tells us.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Location {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub name: Option<String>,
+    pub address: Option<String>,
+    /// True while a live location is still being shared.
+    pub live: bool,
+}
+
+/// A shared contact card.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ContactCard {
+    pub name: String,
+    pub phone: Option<String>,
+}
+
+/// Delivery state of a message **this account sent**. Incoming messages are
+/// always `Sent`, because nobody reports a receipt for them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Ack {
+    /// Accepted by the daemon, not yet by the bridge. The optimistic row.
+    Pending,
+    Sent,
+    Delivered,
+    Read,
+    Played,
+}
+
+impl Default for Ack {
+    fn default() -> Self {
+        Ack::Sent
+    }
+}
+
+/// One message.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Message {
+    pub id: String,
+    pub chat_jid: String,
+    pub sender_jid: String,
+    pub sender_name: String,
+    pub ts: Timestamp,
+    pub from_me: bool,
+    pub kind: MessageKind,
+    pub text: Option<String>,
+    pub reply_to: Option<String>,
+    /// Quoted body, one line, daemon-truncated.
+    pub reply_preview: Option<String>,
+    pub media: Option<Media>,
+    pub reactions: Vec<Reaction>,
+    pub edited_at: Option<Timestamp>,
+    /// Local-only.
+    pub starred: bool,
+    /// WhatsApp's forwarding score; 0 when the message was not forwarded.
+    pub forwarded: i32,
+    pub view_once: bool,
+    pub expires_at: Option<Timestamp>,
+    /// Own messages only.
+    pub ack: Ack,
+    pub poll: Option<Poll>,
+    pub location: Option<Location>,
+    pub contacts: Option<Vec<ContactCard>>,
+}
+
+impl Message {
+    /// A minimal message, for the fields every kind shares.
+    pub fn new(id: impl Into<String>, chat_jid: impl Into<String>, ts: Timestamp) -> Message {
+        Message {
+            id: id.into(),
+            chat_jid: chat_jid.into(),
+            sender_jid: String::new(),
+            sender_name: String::new(),
+            ts,
+            from_me: false,
+            kind: MessageKind::Text,
+            text: None,
+            reply_to: None,
+            reply_preview: None,
+            media: None,
+            reactions: Vec::new(),
+            edited_at: None,
+            starred: false,
+            forwarded: 0,
+            view_once: false,
+            expires_at: None,
+            ack: Ack::Sent,
+            poll: None,
+            location: None,
+            contacts: None,
+        }
+    }
+}
+
+/// A bridge device slot: the account list, in the spec's words.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Account {
+    pub device_id: String,
+    pub jid: String,
+    pub phone: String,
+    pub display_name: String,
+    pub state: AccountState,
+    pub is_business: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountState {
+    Disconnected,
+    Connecting,
+    Connected,
+    LoggedIn,
+}
+
+impl AccountState {
+    /// Parse the bridge's own vocabulary, defaulting to `disconnected`.
+    pub fn parse(s: &str) -> AccountState {
+        match s {
+            "connecting" => AccountState::Connecting,
+            "connected" => AccountState::Connected,
+            "logged_in" => AccountState::LoggedIn,
+            _ => AccountState::Disconnected,
+        }
+    }
+}
+
+/// A pairing offer: either a QR to draw or a code to type on the phone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Pairing {
+    /// `png` is the bridge's QR image, decoded once by the daemon. `expires_in`
+    /// is seconds until it is worthless.
+    Qr {
+        png: Vec<u8>,
+        expires_in: u32,
+        /// The URL it came from, so a failure can name what it tried.
+        source: String,
+    },
+    Code {
+        code: String,
+        phone: String,
+    },
+}
+
+/// A label, as `GET /labels` gives it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Label {
+    pub id: String,
+    pub name: String,
+    pub color: Option<String>,
+}
+
+/// A group's members and settings, as far as the bridge exposes them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GroupInfo {
+    pub jid: String,
+    pub name: String,
+    pub topic: Option<String>,
+    pub participant_count: u32,
+    pub admin_count: u32,
+    pub is_locked: bool,
+    pub is_announce: bool,
+    pub is_ephemeral: bool,
+    pub disappearing_secs: i64,
+    pub is_join_approval_required: bool,
+    pub member_add_mode: Option<String>,
+    pub is_parent: bool,
+    pub linked_parent_jid: Option<String>,
+    pub participants: Vec<GroupParticipant>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GroupParticipant {
+    pub jid: String,
+    pub name: String,
+    pub is_admin: bool,
+    pub is_super_admin: bool,
+}
+
+/// A contact row from `GET /user/my/contacts`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Contact {
+    pub jid: String,
+    pub name: String,
+    pub phone: String,
+}
+
+/// What `/app/info` says the bridge can do. The daemon caches this and the UI
+/// uses it to hide features the running bridge does not have, instead of
+/// offering buttons that fail.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BridgeCaps {
+    pub version: String,
+    pub statics_require_auth: bool,
+    pub max_file_size: u64,
+    pub max_video_size: u64,
+    pub max_image_size: u64,
+    pub newsletter_management: bool,
+    pub profile_about: bool,
+    pub group_membership_settings: bool,
+    pub poll_vote: bool,
+    pub chat_mute: bool,
+    pub delete_chat: bool,
+    pub status_styling: bool,
+}
+
+// ---------------------------------------------------------------------------
+// Commands: UI -> daemon
+// ---------------------------------------------------------------------------
+
+/// Everything the UI can ask for.
+///
+/// Names match `docs/ui-spec.md` section 2.2 exactly, so a UI written against
+/// that document compiles against this enum without translation.
+///
+/// **Implemented** and **declared** are different things: `docs/roadmap.md`
+/// tracks which of these the daemon actually serves today. An unimplemented
+/// command is answered with [`ErrorCode::Unsupported`], never silently ignored.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+pub enum Command {
+    // --- reading ---------------------------------------------------------
+    /// The chat list, from the store, never from the network.
+    ChatsList {
+        /// Include archived chats. Default false.
+        #[serde(default)]
+        archived: bool,
+    },
+    /// A window of one chat's messages, newest first in the reply.
+    LoadMessages {
+        chat_jid: String,
+        /// Message id to page from, exclusive. Omit for the newest page.
+        before: Option<String>,
+        limit: u32,
+    },
+    /// Ask the phone for older history. Answers immediately; messages arrive as
+    /// a `Backlog` event.
+    LoadOlder { chat_jid: String, count: u32 },
+    /// One chat's row, refreshed.
+    ChatGet { chat_jid: String },
+
+    // --- sending ---------------------------------------------------------
+    SendText {
+        chat_jid: String,
+        text: String,
+        reply_to: Option<String>,
+        #[serde(default)]
+        mentions: Vec<String>,
+        /// Echoed back in `SendQueued`/`SendResult` so the UI can reconcile its
+        /// optimistic row.
+        client_id: String,
+    },
+    SendMedia {
+        chat_jid: String,
+        path: String,
+        kind: MediaKind,
+        caption: Option<String>,
+        reply_to: Option<String>,
+        #[serde(default)]
+        voice_note: bool,
+        #[serde(default)]
+        view_once: bool,
+        client_id: String,
+    },
+    React { chat_jid: String, message_id: String, emoji: String },
+    Unreact { chat_jid: String, message_id: String },
+    Edit { chat_jid: String, message_id: String, text: String },
+    /// Delete for everyone.
+    Revoke { chat_jid: String, message_id: String },
+    /// Delete for this device only.
+    DeleteLocal { chat_jid: String, message_id: String },
+    Forward { chat_jid: String, message_id: String, to_jid: Vec<String> },
+    Star { chat_jid: String, message_id: String, on: bool },
+
+    // --- receipts and presence -------------------------------------------
+    MarkRead { chat_jid: String, up_to_message_id: Option<String> },
+    MarkUnread { chat_jid: String },
+    MarkPlayed { chat_jid: String, message_id: String },
+    Typing { chat_jid: String, state: TypingState },
+
+    // --- chat flags -------------------------------------------------------
+    Pin { chat_jid: String, on: bool },
+    /// `until` is a timestamp; `None` means "always".
+    Mute { chat_jid: String, until: Option<Timestamp> },
+    Archive { chat_jid: String, on: bool },
+    Disappearing { chat_jid: String, secs: i64 },
+    LabelAdd { chat_jid: String, label_id: String },
+    LabelRemove { chat_jid: String, label_id: String },
+
+    // --- media ------------------------------------------------------------
+    DownloadMedia { chat_jid: String, message_id: String, want: MediaWant },
+
+    // --- contacts, groups, labels ----------------------------------------
+    PresenceSubscribe { jid: String },
+    ContactList,
+    ContactInfo { jid: String },
+    Avatar { jid: String },
+    GroupInfo { jid: String },
+    GroupParticipants { jid: String },
+    GroupAdd { jid: String, participants: Vec<String> },
+    GroupRemove { jid: String, participants: Vec<String> },
+    GroupPromote { jid: String, participants: Vec<String> },
+    GroupDemote { jid: String, participants: Vec<String> },
+    GroupSet { jid: String, field: GroupField, value: String },
+    GroupInvite { jid: String },
+    GroupRevokeInvite { jid: String },
+    GroupJoin { link: String },
+    GroupLeave { jid: String },
+    GroupRequests { jid: String },
+    GroupRequest { jid: String, participant: String, approve: bool },
+    LabelsList,
+
+    // --- channels ---------------------------------------------------------
+    NewsletterFollow { id: String },
+    NewsletterUnfollow { id: String },
+    NewsletterMute { id: String, on: bool },
+    NewsletterDirectory { view: Option<String>, query: Option<String>, cursor: Option<String> },
+    NewsletterMessages { id: String, before: Option<String>, count: Option<u32> },
+
+    // --- calls ------------------------------------------------------------
+    CallStart { jid: String },
+    CallAnswer { call_id: String },
+    CallReject { call_id: String },
+    CallHangup { call_id: String },
+
+    // --- account ----------------------------------------------------------
+    AccountList,
+    AccountLoginQr { device_id: String },
+    AccountLoginCode { device_id: String, phone: String },
+    AccountLogout { device_id: String },
+    AccountReconnect { device_id: String },
+    ProfileSet { field: ProfileField, value: String },
+
+    // --- daemon -----------------------------------------------------------
+    /// Health of the daemon itself: the diagnostics screen's data.
+    DaemonStatus,
+    /// Subscribe to the push stream. The socket sends events only after this,
+    /// so a client can choose to read replies only.
+    Subscribe,
+}
+
+/// Which size of media to fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaWant {
+    Thumb,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TypingState {
+    Start,
+    Stop,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupField {
+    Name,
+    Topic,
+    Photo,
+    Locked,
+    Announce,
+    MemberAddMode,
+    JoinApproval,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProfileField {
+    Pushname,
+    About,
+    Photo,
+}
+
+// ---------------------------------------------------------------------------
+// Results: daemon -> UI, in reply to one command
+// ---------------------------------------------------------------------------
+
+/// What `load_messages` answers with. The messages are newest-first, because
+/// that is the order the bridge returns and the order a chat opens in; the UI
+/// reverses for display.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct MessagePage {
+    pub messages: Vec<Message>,
+    /// True when the daemon has more older messages in its store.
+    pub has_more: bool,
+    /// True when the answer came from disk without touching the network.
+    pub from_store: bool,
+}
+
+/// The chat list reply.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChatList {
+    pub chats: Vec<Chat>,
+}
+
+/// The daemon's own view of itself, for the diagnostics screen.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DaemonStatus {
+    pub version: String,
+    pub bridge_url: String,
+    pub bridge_reachable: bool,
+    pub bridge_version: String,
+    pub socket: String,
+    pub accounts: Vec<Account>,
+    pub messages_stored: u64,
+    pub chats_stored: u64,
+    pub ws_connected: bool,
+    pub ws_reconnects: u64,
+    pub last_frame_at: Option<Timestamp>,
+    pub events_since_start: u64,
+}
+
+// ---------------------------------------------------------------------------
+// Events: daemon -> UI, unsolicited
+// ---------------------------------------------------------------------------
+
+/// Everything the daemon pushes.
+///
+/// The names are the spec's, and the UI switches on them. An event the daemon
+/// cannot produce yet is simply never sent; nothing in this enum is sent as a
+/// placeholder.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "event", rename_all = "PascalCase")]
+pub enum Event {
+    MessageNew {
+        message: Message,
+    },
+    MessageEdit {
+        id: String,
+        chat_jid: String,
+        text: String,
+        edited_at: Timestamp,
+    },
+    MessageRevoked {
+        id: String,
+        chat_jid: String,
+    },
+    MessageDeleted {
+        id: String,
+        chat_jid: String,
+    },
+    ReactionChanged {
+        message_id: String,
+        chat_jid: String,
+        reactions: Vec<Reaction>,
+    },
+    Receipt {
+        message_ids: Vec<String>,
+        chat_jid: String,
+        kind: Ack,
+        from_jid: String,
+    },
+    ChatUpsert {
+        chat: Chat,
+    },
+    ChatRemoved {
+        jid: String,
+    },
+    ChatFlagChanged {
+        jid: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        archived: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pinned: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        muted_until: Option<Option<Timestamp>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unread: Option<bool>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        unread_count: Option<Option<u32>>,
+    },
+    Presence {
+        jid: String,
+        state: PresenceState,
+        last_seen: Option<Timestamp>,
+    },
+    ChatPresence {
+        jid: String,
+        state: ChatPresenceState,
+    },
+    GroupParticipantsChanged {
+        group_jid: String,
+        added: Vec<String>,
+        removed: Vec<String>,
+        promoted: Vec<String>,
+        demoted: Vec<String>,
+    },
+    GroupInfoChanged {
+        group_jid: String,
+        fields: Vec<String>,
+    },
+    LabelChanged {
+        labels: Vec<Label>,
+    },
+    NewsletterUpdate {
+        jid: String,
+        reactions: Option<u32>,
+        views: Option<u32>,
+        forwards: Option<u32>,
+    },
+    CallOffer {
+        call_id: String,
+        from_jid: String,
+        group_jid: Option<String>,
+    },
+    CallState {
+        call_id: String,
+        state: String,
+    },
+    AccountState {
+        account: Account,
+    },
+    SendQueued {
+        client_id: String,
+        chat_jid: String,
+    },
+    SendResult {
+        client_id: String,
+        ok: bool,
+        message_id: Option<String>,
+        error: Option<String>,
+    },
+    MediaProgress {
+        message_id: String,
+        chat_jid: String,
+        percent: u8,
+    },
+    MediaReady {
+        message_id: String,
+        chat_jid: String,
+        media: Media,
+    },
+    /// Older messages arrived for a chat the UI has open.
+    Backlog {
+        chat_jid: String,
+        count: u32,
+    },
+    /// The bridge connection came up, went down, or is retrying. The UI's
+    /// banner reads this and nothing else.
+    BridgeState {
+        state: BridgeConnState,
+        /// Human line for the banner, e.g. "retrying in 4s".
+        detail: Option<String>,
+    },
+    /// A one-line announcement for the status bar or a toast.
+    Notice {
+        level: NoticeLevel,
+        text: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PresenceState {
+    Available,
+    Unavailable,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatPresenceState {
+    Typing,
+    Recording,
+    Paused,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BridgeConnState {
+    Ok,
+    Offline,
+    Reconnecting,
+    LoggedOut,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NoticeLevel {
+    Info,
+    Warn,
+    Error,
+}
+
+// ---------------------------------------------------------------------------
+// Envelopes
+// ---------------------------------------------------------------------------
+
+/// One request from the UI. `id` is the client's own, echoed in the reply.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Request {
+    pub id: String,
+    #[serde(flatten)]
+    pub command: Command,
+}
+
+/// The daemon's answer to one request.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Reply {
+    pub id: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<CommandError>,
+}
+
+impl Reply {
+    /// A successful reply carrying a serialisable payload.
+    pub fn ok(id: impl Into<String>, value: impl Serialize) -> Reply {
+        Reply {
+            id: id.into(),
+            ok: true,
+            result: serde_json::to_value(value).ok(),
+            error: None,
+        }
+    }
+
+    /// A successful reply with nothing to say.
+    pub fn ok_empty(id: impl Into<String>) -> Reply {
+        Reply {
+            id: id.into(),
+            ok: true,
+            result: None,
+            error: None,
+        }
+    }
+
+    /// A failed reply.
+    pub fn err(id: impl Into<String>, code: ErrorCode, message: impl Into<String>) -> Reply {
+        Reply {
+            id: id.into(),
+            ok: false,
+            result: None,
+            error: Some(CommandError {
+                code,
+                message: message.into(),
+            }),
+        }
+    }
+}
+
+/// A command that failed, with a code the UI can act on and a sentence a person
+/// can read. Both are required: a code alone cannot be shown, a message alone
+/// cannot be switched on.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandError {
+    pub code: ErrorCode,
+    pub message: String,
+}
+
+/// Why a command failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorCode {
+    BadRequest,
+    /// The daemon knows the command and has not built it yet.
+    Unsupported,
+    NotFound,
+    /// The bridge could not be reached.
+    BridgeUnavailable,
+    /// The bridge answered, with an error.
+    BridgeError,
+    /// The account needs pairing or has been logged out.
+    NotPaired,
+    /// WhatsApp's own send pacing.
+    RateLimited,
+    /// The local store failed.
+    Store,
+    Io,
+    Timeout,
+    /// Not implemented for this kind of chat.
+    WrongChatKind,
+}
+
+/// One push. Everything unsolicited goes through here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Push {
+    pub event: Event,
+}
+
+impl Push {
+    pub fn new(event: Event) -> Push {
+        Push { event }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers shared by both halves
+// ---------------------------------------------------------------------------
+
+/// Truncate a body to one line of at most `max` characters, for previews and
+/// quoted replies.
+///
+/// This lives here rather than in the UI because the daemon owes the UI
+/// pre-truncated strings (spec section 2.3): the list must never measure and
+/// slice on every frame.
+pub fn one_line(text: &str, max: usize) -> String {
+    let mut out = String::with_capacity(max.min(text.len()));
+    let mut count = 0;
+    for ch in text.chars() {
+        if ch == '\n' || ch == '\r' {
+            if !out.ends_with(' ') {
+                out.push(' ');
+            }
+            continue;
+        }
+        if count == max {
+            out.push('…');
+            break;
+        }
+        out.push(ch);
+        count += 1;
+    }
+    out.trim_end().to_string()
+}
+
+/// A message kind from the bridge's `media_type` string, for the REST message
+/// rows which carry no richer type information.
+pub fn kind_from_media_type(media_type: Option<&str>) -> MessageKind {
+    match media_type.map(str::to_ascii_lowercase).as_deref() {
+        Some("image") => MessageKind::Image,
+        Some("video") => MessageKind::Video,
+        Some("audio") => MessageKind::Audio,
+        Some("ptt") | Some("voice") => MessageKind::Voice,
+        Some("document") => MessageKind::Document,
+        Some("sticker") => MessageKind::Sticker,
+        Some("location") => MessageKind::Location,
+        Some("live_location") => MessageKind::LiveLocation,
+        Some("contact") => MessageKind::Contact,
+        Some("poll") => MessageKind::Poll,
+        Some("call") => MessageKind::Call,
+        Some("revoked") => MessageKind::Revoked,
+        _ => MessageKind::Text,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jid_kinds() {
+        assert_eq!(ChatKind::of_jid("919812345678@s.whatsapp.net"), ChatKind::Dm);
+        assert_eq!(ChatKind::of_jid("120363012345678901@g.us"), ChatKind::Group);
+        assert_eq!(ChatKind::of_jid("120363012345678901@newsletter"), ChatKind::Channel);
+        assert_eq!(ChatKind::of_jid("status@broadcast"), ChatKind::Status);
+        assert_eq!(ChatKind::of_jid("251556368777322@lid"), ChatKind::Dm);
+        assert_eq!(ChatKind::of_jid("weird@something"), ChatKind::Broadcast);
+    }
+
+    #[test]
+    fn phone_only_for_phone_jids() {
+        assert_eq!(ChatKind::phone_of("919812345678@s.whatsapp.net"), "919812345678");
+        assert_eq!(ChatKind::phone_of("251556368777322@lid"), "");
+    }
+
+    #[test]
+    fn request_flattens_its_command() {
+        let raw = r#"{"id":"7","cmd":"load_messages","chat_jid":"a@s.whatsapp.net","limit":50}"#;
+        let req: Request = serde_json::from_str(raw).unwrap();
+        assert_eq!(req.id, "7");
+        match req.command {
+            Command::LoadMessages { chat_jid, before, limit } => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net");
+                assert!(before.is_none());
+                assert_eq!(limit, 50);
+            }
+            other => panic!("wrong command: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn send_text_round_trips_with_defaults() {
+        let raw = r#"{"id":"1","cmd":"send_text","chat_jid":"a@s.whatsapp.net","text":"hi","reply_to":null,"client_id":"c1"}"#;
+        let req: Request = serde_json::from_str(raw).unwrap();
+        let back = serde_json::to_string(&req).unwrap();
+        let again: Request = serde_json::from_str(&back).unwrap();
+        assert!(matches!(again.command, Command::SendText { .. }));
+    }
+
+    #[test]
+    fn events_use_the_spec_names() {
+        let p = Push::new(Event::ChatRemoved { jid: "x".into() });
+        let s = serde_json::to_string(&p).unwrap();
+        assert!(s.contains(r#""event":"ChatRemoved""#), "{s}");
+        let m = Push::new(Event::MessageRevoked { id: "1".into(), chat_jid: "c".into() });
+        let s = serde_json::to_string(&m).unwrap();
+        assert!(s.contains(r#""event":"MessageRevoked""#), "{s}");
+    }
+
+    #[test]
+    fn one_line_collapses_and_truncates() {
+        assert_eq!(one_line("a\nb", 10), "a b");
+        assert_eq!(one_line("abcdef", 3), "abc…");
+        assert_eq!(one_line("  x  ", 10), "  x");
+    }
+
+    #[test]
+    fn reply_shapes() {
+        let ok = Reply::ok("1", MessagePage::default());
+        let s = serde_json::to_string(&ok).unwrap();
+        assert!(s.contains(r#""ok":true"#), "{s}");
+        assert!(!s.contains("error"), "{s}");
+        let bad = Reply::err("2", ErrorCode::Unsupported, "not yet");
+        let s = serde_json::to_string(&bad).unwrap();
+        assert!(s.contains(r#""code":"unsupported""#), "{s}");
+    }
+}

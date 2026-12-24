@@ -1,0 +1,17 @@
+# build output
+/target
+**/target
+
+# the daemon's store and the client's own state live outside the repo, but a
+# developer may point JONEY_HOME at the checkout while testing
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+/.joney
+
+# editor and OS noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
