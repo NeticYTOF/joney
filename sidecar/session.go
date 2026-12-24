@@ -37,6 +37,8 @@ type Frame struct {
 	From      string `json:"from,omitempty"`
 	FromMe    bool   `json:"from_me,omitempty"`
 	Text      string `json:"text,omitempty"`
+	Ids       []string `json:"ids,omitempty"`
+	Kind      string   `json:"kind,omitempty"`
 	ID        string `json:"id,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
 }
@@ -231,6 +233,26 @@ func (s *session) emitMessage(v *events.Message) {
 	})
 }
 
+// emitReceipt reports that WhatsApp told us a message was delivered, read or
+// played. It names the messages; the backend decides what a tick looks like.
+func (s *session) emitReceipt(v *events.Receipt) {
+	kind := "delivered"
+	switch v.Type {
+	case types.ReceiptTypeRead, types.ReceiptTypeReadSelf:
+		kind = "read"
+	case types.ReceiptTypePlayed:
+		kind = "played"
+	}
+	s.out.send(Frame{
+		T:    "receipt",
+		Chat: v.Chat.String(),
+		From: v.Sender.String(),
+		Ids:  v.MessageIDs,
+		Kind: kind,
+		TS:   v.Timestamp.UnixMilli(),
+	})
+}
+
 func (s *session) handle(evt any) {
 	switch v := evt.(type) {
 	case *events.Connected:
@@ -241,6 +263,8 @@ func (s *session) handle(evt any) {
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 	case *events.Message:
 		s.emitMessage(v)
+	case *events.Receipt:
+		s.emitReceipt(v)
 	case *events.HistorySync:
 		data := v.Data
 		if data == nil {

@@ -40,6 +40,7 @@ Sidecar to backend:
 {"t":"state","connected":true,"logged_in":true,"me":"919...@s.whatsapp.net"}
 {"t":"sent","client_id":"...","id":"3EB0...","jid":"...","ts":1700000000000}
 {"t":"message","chat":"...","id":"3EB1...","from":"...","from_me":false,"text":"hello","ts":1700000000123,"push_name":"Aarav"}
+{"t":"receipt","chat":"...","from":"...","ids":["3EB1..."],"kind":"read","ts":1700000000456}
 {"t":"unsupported","what":"list_chats","why":"this store is not paired"}
 {"t":"error","what":"connect","why":"..."}
 {"t":"bye"}

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use joney_protocol::{Ack, Event, Message, MessageKind, NoticeLevel};
-use joney_session::{SessionEvent, SessionMessage};
+use joney_session::{SessionEvent, SessionMessage, SessionReceipt};
 
 use crate::state::{Daemon, now_ms};
 
@@ -36,6 +36,36 @@ pub fn message_from_session(reported: &SessionMessage) -> Message {
     message
 }
 
+/// What a receipt kind means for a tick. A kind this build does not know is
+/// `None`: the store is not told something it would have to guess.
+pub fn ack_from_receipt(kind: &str) -> Option<Ack> {
+    match kind {
+        "delivered" => Some(Ack::Delivered),
+        "read" => Some(Ack::Read),
+        "played" => Some(Ack::Played),
+        _ => None,
+    }
+}
+
+/// Apply one receipt: set the ack on every message it names, then tell the UI.
+pub fn apply_receipt(daemon: &Arc<Daemon>, receipt: &SessionReceipt) {
+    let Some(ack) = ack_from_receipt(&receipt.kind) else {
+        return;
+    };
+    if receipt.ids.is_empty() {
+        return;
+    }
+    if daemon.store.set_ack(&receipt.ids, ack).is_err() {
+        return;
+    }
+    daemon.emit(Event::Receipt {
+        message_ids: receipt.ids.clone(),
+        chat_jid: receipt.chat.clone(),
+        kind: ack,
+        from_jid: receipt.from.clone(),
+    });
+}
+
 /// Read the session's stream for as long as the daemon lives.
 pub async fn run(daemon: Arc<Daemon>) {
     let mut reported_error = false;
@@ -51,6 +81,7 @@ pub async fn run(daemon: Arc<Daemon>) {
                     }),
                 }
             }
+            Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
             // A state change with no account row to attach it to is not worth a
             // toast; the pairing screen reads state directly.
             Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
@@ -107,6 +138,15 @@ mod tests {
     fn an_empty_body_is_no_text_rather_than_an_empty_string() {
         let message = message_from_session(&reported("", 1));
         assert_eq!(message.text, None);
+    }
+
+    #[test]
+    fn a_receipt_kind_maps_to_the_tick_it_means() {
+        assert_eq!(ack_from_receipt("delivered"), Some(Ack::Delivered));
+        assert_eq!(ack_from_receipt("read"), Some(Ack::Read));
+        assert_eq!(ack_from_receipt("played"), Some(Ack::Played));
+        // A kind we do not know is not guessed at.
+        assert_eq!(ack_from_receipt("teleported"), None);
     }
 
     #[test]

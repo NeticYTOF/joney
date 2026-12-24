@@ -72,6 +72,12 @@ fn main() {
                     r#"{"t":"message","chat":"919999999999@s.whatsapp.net","id":"FAKE-3EB1","from":"919999999999@s.whatsapp.net","from_me":false,"text":"hello","ts":1700000000123,"push_name":"Aarav"}"#.into(),
                 );
             }
+            "inject_receipt" => {
+                send(
+                    &mut out,
+                    r#"{"t":"receipt","chat":"919999999999@s.whatsapp.net","from":"919999999999@s.whatsapp.net","ids":["FAKE-3EB1"],"kind":"read","ts":1700000000456}"#.into(),
+                );
+            }
             "state" => {
                 send(
                     &mut out,

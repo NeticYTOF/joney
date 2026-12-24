@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use joney_session::{
     Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
-    SessionMessage, SessionState,
+    SessionMessage, SessionReceipt, SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -180,6 +180,19 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             paired: logged_in,
             connected,
             me,
+        })),
+        Frame::Receipt {
+            chat,
+            from,
+            ids,
+            kind,
+            ts,
+        } => Some(SessionEvent::Receipt(SessionReceipt {
+            chat,
+            from,
+            ids,
+            kind,
+            ts,
         })),
         Frame::Pair { jid, .. } => Some(SessionEvent::Paired { jid }),
         Frame::Qr { code, timeout } => Some(SessionEvent::Qr {

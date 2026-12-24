@@ -60,10 +60,23 @@ pub struct SessionMessage {
     pub push_name: String,
 }
 
+/// A delivery, read or played receipt for one or more messages.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionReceipt {
+    pub chat: String,
+    pub from: String,
+    pub ids: Vec<String>,
+    /// `delivered`, `read` or `played`. A kind this build does not know is
+    /// passed through rather than dropped, so the caller can say so.
+    pub kind: String,
+    pub ts: i64,
+}
+
 /// Something the session says without being asked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
     Message(SessionMessage),
+    Receipt(SessionReceipt),
     State(SessionState),
     Paired { jid: String },
     Qr { code: String, expires_in: u32 },

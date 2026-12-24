@@ -109,6 +109,20 @@ pub enum Frame {
         #[serde(default)]
         push_name: String,
     },
+    /// WhatsApp told us a message was delivered, read or played.
+    #[serde(rename = "receipt")]
+    Receipt {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        ids: Vec<String>,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        ts: i64,
+    },
     /// A request the sidecar cannot answer, with the reason. Never an empty
     /// success.
     #[serde(rename = "unsupported")]
@@ -513,6 +527,7 @@ mod tests {
             (r#"{"t":"chats","chats":[{"jid":"9199@s.whatsapp.net","name":"A","unread":2,"last_ts":17}]}"#, "chats"),
             (r#"{"t":"state","connected":true,"logged_in":true}"#, "state"),
             (r#"{"t":"sent","client_id":"c1","id":"3EB0","jid":"9199@s.whatsapp.net","ts":17}"#, "sent"),
+            (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
             (r#"{"t":"message","chat":"9199@s.whatsapp.net","id":"3EB1","from":"9199@s.whatsapp.net","from_me":false,"text":"hello","ts":18,"push_name":"Aarav"}"#, "message"),
             (r#"{"t":"unsupported","what":"list_chats","why":"not paired"}"#, "unsupported"),
             (r#"{"t":"error","what":"send_text","why":"no route","client_id":"c1"}"#, "error"),
@@ -528,6 +543,7 @@ mod tests {
                 | (Frame::State { .. }, "state")
                 | (Frame::Sent { .. }, "sent")
                 | (Frame::Message { .. }, "message")
+                | (Frame::Receipt { .. }, "receipt")
                 | (Frame::Unsupported { .. }, "unsupported")
                 | (Frame::Error { .. }, "error")
                 | (Frame::Bye, "bye") => true,
