@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/joney-protocol",
     "crates/joney-bridge",
+    "crates/joney-sidecar",
     "crates/joney-daemon",
     "crates/joney-tui",
     "crates/joney",

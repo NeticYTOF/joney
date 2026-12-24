@@ -1,3 +1,4 @@
+
 # build output
 /target
 **/target
@@ -15,3 +16,10 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# the sidecar's built binary, and a session store pointed at the checkout
+sidecar/joney-sidecar
+sidecar/joney-sidecar.exe
+*.db
+*.db-wal
+*.db-shm

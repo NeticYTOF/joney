@@ -1,0 +1,20 @@
+sidecar: a Go session host over whatsmeow, proven to a real QR
+
+The sidecar holds the whatsmeow client and the device and key store that client
+needs, and nothing else: no message store, no chats beyond an id and a name, no
+formatting, no opinions. It speaks newline-delimited JSON on stdin and stdout,
+and Rust owns every other thing.
+
+Proven on this machine rather than described: it builds with no C toolchain
+(modernc.org/sqlite, not cgo), opens and upgrades the whatsmeow store, connects
+to WhatsApp, receives a real QR code, and joney-sidecar-probe parses it and
+draws it. That is where it stops: pairing needs a phone to scan the code.
+
+list_chats answers from the history sync WhatsApp pushes after pairing, and
+when there is nothing to give it refuses with a sentence rather than returning
+an empty list.
+
+The transport is stdio because the backend spawns the sidecar as a child. The
+local socket the spec asks for is a swap behind joney_sidecar::Sidecar, and it
+is the first thing the next session should pick up. Nothing is sent through the
+sidecar yet; sending still goes through the bridge client.

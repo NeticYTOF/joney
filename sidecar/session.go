@@ -1,0 +1,195 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"sort"
+	"sync"
+	"time"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/types/events"
+)
+
+// Frame is one line of the sidecar protocol, in either direction. One struct
+// for both directions keeps the wire honest: a field that is empty is absent.
+type Frame struct {
+	T         string `json:"t"`
+	Code      string `json:"code,omitempty"`
+	Timeout   int    `json:"timeout,omitempty"`
+	JID       string `json:"jid,omitempty"`
+	PushName  string `json:"pushname,omitempty"`
+	Paired    bool   `json:"paired,omitempty"`
+	Me        string `json:"me,omitempty"`
+	Store     string `json:"store,omitempty"`
+	Chats     []Chat `json:"chats,omitempty"`
+	Connected bool   `json:"connected"`
+	LoggedIn  bool   `json:"logged_in"`
+	What      string `json:"what,omitempty"`
+	Why       string `json:"why,omitempty"`
+}
+
+// Chat is the little the sidecar knows about a conversation: an id, a name and
+// a sort key. The backend owns everything else.
+type Chat struct {
+	JID    string `json:"jid"`
+	Name   string `json:"name,omitempty"`
+	Unread int    `json:"unread,omitempty"`
+	LastTS int64  `json:"last_ts,omitempty"`
+}
+
+type writer struct {
+	mu  sync.Mutex
+	enc *json.Encoder
+}
+
+func (w *writer) send(f Frame) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.enc.Encode(f)
+}
+
+type session struct {
+	client  *whatsmeow.Client
+	out     *writer
+	mu      sync.Mutex
+	chats   map[string]Chat
+	started bool
+}
+
+func newSession(client *whatsmeow.Client, out *writer) *session {
+	s := &session{client: client, out: out, chats: map[string]Chat{}}
+	client.AddEventHandler(s.handle)
+	return s
+}
+
+func (s *session) paired() bool { return s.client.Store.ID != nil }
+
+func (s *session) me() string {
+	if s.client.Store.ID == nil {
+		return ""
+	}
+	return s.client.Store.ID.String()
+}
+
+func (s *session) close() { s.client.Disconnect() }
+
+// run keeps the session connected for as long as the process lives. A paired
+// device reconnects on its own; an unpaired one waits for pair_start.
+func (s *session) run(ctx context.Context) {
+	if !s.paired() {
+		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+		return
+	}
+	if err := s.client.Connect(); err != nil {
+		s.out.send(Frame{T: "error", What: "connect", Why: err.Error()})
+		return
+	}
+	<-ctx.Done()
+	s.client.Disconnect()
+}
+
+// pair starts the QR flow. Every code is a fresh one; the phone scans the one
+// on screen. Nothing here needs the phone until it is scanned.
+func (s *session) pair(ctx context.Context) {
+	s.mu.Lock()
+	if s.started {
+		s.mu.Unlock()
+		s.out.send(Frame{T: "error", What: "pair_start", Why: "pairing is already running"})
+		return
+	}
+	s.started = true
+	s.mu.Unlock()
+
+	if s.paired() {
+		s.out.send(Frame{T: "error", What: "pair_start", Why: "this store is already paired; log out first"})
+		return
+	}
+	qr, err := s.client.GetQRChannel(ctx)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "qr_channel", Why: err.Error()})
+		return
+	}
+	if err := s.client.Connect(); err != nil {
+		s.out.send(Frame{T: "error", What: "connect", Why: err.Error()})
+		return
+	}
+	for item := range qr {
+		switch item.Event {
+		case "code":
+			s.out.send(Frame{T: "qr", Code: item.Code, Timeout: int(item.Timeout / time.Second)})
+		case "success":
+			s.out.send(Frame{T: "pair", JID: s.me()})
+		default:
+			s.out.send(Frame{T: "error", What: "pairing", Why: item.Event})
+		}
+	}
+}
+
+func (s *session) logout(ctx context.Context) {
+	if !s.paired() {
+		s.out.send(Frame{T: "error", What: "logout", Why: "this store is not paired"})
+		return
+	}
+	if err := s.client.Logout(ctx); err != nil {
+		s.out.send(Frame{T: "error", What: "logout", Why: err.Error()})
+		return
+	}
+	s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+}
+
+// listChats answers from what the session has actually been told: the history
+// sync WhatsApp pushes after pairing. An empty answer is the truth, not a
+// placeholder, so it says why instead of returning a bare empty list.
+func (s *session) listChats() {
+	s.mu.Lock()
+	chats := make([]Chat, 0, len(s.chats))
+	for _, c := range s.chats {
+		chats = append(chats, c)
+	}
+	s.mu.Unlock()
+	if len(chats) == 0 {
+		why := "no history sync has arrived yet"
+		if !s.paired() {
+			why = "this store is not paired, so there is no chat list to give"
+		}
+		s.out.send(Frame{T: "unsupported", What: "list_chats", Why: why})
+		return
+	}
+	sort.Slice(chats, func(i, j int) bool { return chats[i].LastTS > chats[j].LastTS })
+	s.out.send(Frame{T: "chats", Chats: chats})
+}
+
+func (s *session) handle(evt any) {
+	switch v := evt.(type) {
+	case *events.Connected:
+		s.out.send(Frame{T: "state", Connected: true, LoggedIn: s.paired()})
+	case *events.Disconnected:
+		s.out.send(Frame{T: "state", Connected: false, LoggedIn: s.paired()})
+	case *events.LoggedOut:
+		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+	case *events.HistorySync:
+		data := v.Data
+		if data == nil {
+			return
+		}
+		s.mu.Lock()
+		for _, c := range data.GetConversations() {
+			id := c.GetID()
+			if id == "" {
+				continue
+			}
+			s.chats[id] = Chat{
+				JID:    id,
+				Name:   c.GetName(),
+				Unread: int(c.GetUnreadCount()),
+				LastTS: int64(c.GetLastMsgTimestamp()),
+			}
+		}
+		n := len(s.chats)
+		s.mu.Unlock()
+		fmt.Fprintf(os.Stderr, "joney-sidecar: history sync, %d chats known\n", n)
+	}
+}
