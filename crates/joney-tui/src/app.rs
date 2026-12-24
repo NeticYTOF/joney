@@ -195,6 +195,22 @@ impl App {
         }
     }
 
+    /// Called on every frame tick while a pairing screen is up. A code that has
+    /// expired is replaced by the next one the sidecar is already producing,
+    /// asked for once so a stale screen does not spam the daemon.
+    pub fn tick(&mut self) {
+        let Some(pairing) = &mut self.pairing else {
+            return;
+        };
+        if pairing.refresh_asked || pairing.remaining(std::time::Instant::now()) > 0 {
+            return;
+        }
+        pairing.refresh_asked = true;
+        self.outbox.push(Command::AccountLoginQr {
+            device_id: String::new(),
+        });
+    }
+
     /// Hand over the commands this state wants sent, and forget them.
     pub fn drain_pending(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.outbox)
@@ -629,6 +645,36 @@ mod tests {
             last_message_at: ts,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn an_expired_code_asks_for_the_next_one_once() {
+        let mut app = App::default();
+        app.pairing = Some(crate::pairing::PairingScreen::new(
+            &Pairing::QrCode {
+                code: "2@abcdefghij".into(),
+                expires_in: 0,
+            },
+            std::time::Instant::now(),
+        ));
+        app.tick();
+        assert_eq!(app.outbox.len(), 1, "an expired code asks once");
+        app.tick();
+        assert_eq!(app.outbox.len(), 1, "and does not ask again for the same code");
+    }
+
+    #[test]
+    fn a_live_code_asks_for_nothing() {
+        let mut app = App::default();
+        app.pairing = Some(crate::pairing::PairingScreen::new(
+            &Pairing::QrCode {
+                code: "2@abcdefghij".into(),
+                expires_in: 30,
+            },
+            std::time::Instant::now(),
+        ));
+        app.tick();
+        assert!(app.outbox.is_empty());
     }
 
     #[test]

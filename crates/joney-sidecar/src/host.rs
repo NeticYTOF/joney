@@ -37,6 +37,9 @@ pub struct SidecarHost {
     /// Spawned on first use, kept for the life of the host. `None` means the
     /// process has not been started yet or has exited.
     inner: Arc<Mutex<Option<Sidecar>>>,
+    /// Whether the QR flow has been started. The sidecar refuses a second
+    /// start, and every later call wants the next code, not a new flow.
+    pairing_started: std::sync::atomic::AtomicBool,
 }
 
 impl SidecarHost {
@@ -55,6 +58,7 @@ impl SidecarHost {
             extra,
             transport: Transport::Stdio,
             inner: Arc::new(Mutex::new(None)),
+            pairing_started: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -71,6 +75,7 @@ impl SidecarHost {
             extra: Vec::new(),
             transport: Transport::Pipe(pipe.into()),
             inner: Arc::new(Mutex::new(None)),
+            pairing_started: std::sync::atomic::AtomicBool::new(false),
         }
     }
 
@@ -380,11 +385,20 @@ impl SessionHost for SidecarHost {
     }
 
     fn pair_start(&self) -> SessionFuture<'_, Pairing> {
+        // Only the first call starts the flow. whatsmeow emits a fresh code
+        // every timeout on the channel that first call opened, so asking again
+        // means "give me the next one", and asking the sidecar to start a
+        // second flow is an error it would refuse.
+        let first = !self
+            .pairing_started
+            .swap(true, std::sync::atomic::Ordering::SeqCst);
         Box::pin(async move {
-            self.with("pair_start", |sidecar| {
-                sidecar
-                    .send(&Request::PairStart)
-                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+            self.with("pair_start", move |sidecar| {
+                if first {
+                    sidecar
+                        .send(&Request::PairStart)
+                        .map_err(|e| SessionError::Transport(e.to_string()))?;
+                }
                 let (code, expires_in) = sidecar
                     .first_qr(QR_TIMEOUT)
                     .map_err(|e| match e {

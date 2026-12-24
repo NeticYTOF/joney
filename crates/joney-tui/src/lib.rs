@@ -79,13 +79,19 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
                 }
             }
             // A pairing screen carries a countdown, so it has to redraw itself
-            // to count. The rest of the time a frame only changes when
-            // something arrives, and the sleep is long enough to be nothing.
+            // to count, and an expired code has to be replaced. The rest of the
+            // time a frame only changes when something arrives, and the sleep
+            // is long enough to be nothing.
             _ = tokio::time::sleep(std::time::Duration::from_millis(if app.pairing.is_some() {
                 250
             } else {
                 3_600_000
-            })) => {}
+            })) => {
+                app.tick();
+                for command in app.drain_pending() {
+                    client.send(command).await;
+                }
+            }
         }
 
         if app.quit {

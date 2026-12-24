@@ -33,6 +33,9 @@ pub struct PairingScreen {
     pub expires_in: u32,
     pub shown_at: Instant,
     pub status: String,
+    /// Whether a fresh code has already been asked for after this one expired,
+    /// so a screen that sits on an old code asks once and not every tick.
+    pub refresh_asked: bool,
 }
 
 impl PairingScreen {
@@ -46,6 +49,7 @@ impl PairingScreen {
                 expires_in: *expires_in,
                 shown_at: now,
                 status: String::from("waiting for scan..."),
+                refresh_asked: false,
             },
             Pairing::Qr {
                 png,
@@ -63,6 +67,7 @@ impl PairingScreen {
                 expires_in: *expires_in,
                 shown_at: now,
                 status: String::from("waiting for scan..."),
+                refresh_asked: false,
             },
             Pairing::Code { code, phone } => PairingScreen {
                 offer: Offer::Code {
@@ -72,6 +77,7 @@ impl PairingScreen {
                 expires_in: 0,
                 shown_at: now,
                 status: String::from("enter this on your phone"),
+                refresh_asked: false,
             },
         }
     }
