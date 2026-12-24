@@ -1132,24 +1132,19 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             Reply::ok(id, accounts)
         }
 
-        Command::AccountLoginQr { device_id } => {
-            let client = daemon.bridge_client();
-            match client.login_qr(&device_id).await {
-                Ok(qr) => match client.fetch_bytes(&qr.qr_link).await {
-                    Ok(png) => Reply::ok(
-                        id,
-                        Pairing::Qr {
-                            png,
-                            expires_in: qr.qr_duration.max(1),
-                            source: qr.qr_link,
-                        },
-                    ),
-                    Err(e) => Reply::err(
-                        id,
-                        ErrorCode::BridgeError,
-                        format!("the bridge returned a QR url that would not load: {e}"),
-                    ),
-                },
+        Command::AccountLoginQr { device_id: _ } => {
+            // Pairing goes through whichever host holds the session. A device
+            // slot is the bridge's idea; a sidecar has exactly one session, so
+            // the slot is not passed on.
+            match daemon.session.pair_start().await {
+                Ok(joney_session::Pairing::Code { code, expires_in }) => {
+                    Reply::ok(id, Pairing::QrCode { code, expires_in })
+                }
+                Ok(joney_session::Pairing::Png {
+                    png,
+                    expires_in,
+                    source,
+                }) => Reply::ok(id, Pairing::Qr { png, expires_in, source }),
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
@@ -1169,8 +1164,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::AccountLogout { device_id } => {
-            let client = daemon.bridge_client();
-            match client.device_logout(&device_id).await {
+            // Unlink through the host that holds the session, then mark the
+            // account row: the store is ours either way.
+            match daemon.session.logout().await {
                 Ok(()) => {
                     if let Some(account) = daemon
                         .accounts()

@@ -1207,6 +1207,8 @@ dependencies = [
  "dirs",
  "joney-bridge",
  "joney-protocol",
+ "joney-session",
+ "joney-sidecar",
  "rusqlite",
  "serde",
  "serde_json",

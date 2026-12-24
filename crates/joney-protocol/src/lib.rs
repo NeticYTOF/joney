@@ -408,6 +408,12 @@ pub enum Pairing {
         code: String,
         phone: String,
     },
+    /// The raw string a phone scans, from a host that does not render images.
+    /// The UI draws it itself, which is the whole point of keeping it a string.
+    QrCode {
+        code: String,
+        expires_in: u32,
+    },
 }
 
 /// A label, as `GET /labels` gives it.

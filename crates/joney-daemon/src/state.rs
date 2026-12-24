@@ -33,6 +33,10 @@ pub struct Daemon {
     pub store: Store,
     /// The bridge client, rebuilt when the device slot changes.
     pub client: RwLock<Client>,
+    /// Whoever holds the session: the bridge or the sidecar. Everything
+    /// session-level goes through this handle, and the daemon does not know
+    /// which implementation is behind it.
+    pub session: std::sync::Arc<dyn joney_session::SessionHost>,
     /// Every push to the UI goes through here. A broadcast channel means one
     /// slow or dead UI connection cannot hold up another, and a daemon with no
     /// UI attached is not an error.
@@ -51,12 +55,14 @@ impl Daemon {
     pub fn new(config: Config) -> anyhow::Result<Arc<Daemon>> {
         let store = Store::open(config.db_path())?;
         let client = Client::new(config.bridge_config())?;
+        let session = Daemon::session_host(&config)?;
         let (events, _) = tokio::sync::broadcast::channel(512);
         let accounts = store.accounts().unwrap_or_default();
         Ok(Arc::new(Daemon {
             config: RwLock::new(config),
             store,
             client: RwLock::new(client),
+            session,
             events,
             bridge: RwLock::new(BridgeStatus::default()),
             accounts: RwLock::new(accounts),
@@ -76,6 +82,44 @@ impl Daemon {
                 .last_frame_at = Some(now_ms());
         }
         let _ = self.events.send(event);
+    }
+
+    /// Build the session host the config asks for. Called once, at start.
+    ///
+    /// An unknown host name is an error: falling back to the bridge would leave
+    /// someone pairing into the wrong place with no way to tell.
+    pub fn session_host(
+        config: &Config,
+    ) -> anyhow::Result<std::sync::Arc<dyn joney_session::SessionHost>> {
+        let section = &config.session;
+        match section.host.trim() {
+            "bridge" | "" => Ok(std::sync::Arc::new(joney_bridge::host::BridgeHost::new(
+                Client::new(config.bridge_config())?,
+                config.bridge.device_id.clone(),
+            ))),
+            "sidecar" => {
+                let exe = if section.sidecar_exe.trim().is_empty() {
+                    std::path::PathBuf::from("joney-sidecar")
+                } else {
+                    std::path::PathBuf::from(section.sidecar_exe.trim())
+                };
+                let data = if section.sidecar_data.trim().is_empty() {
+                    config
+                        .db_path()
+                        .parent()
+                        .map(|dir| dir.join("session"))
+                        .unwrap_or_else(|| std::path::PathBuf::from("session"))
+                } else {
+                    std::path::PathBuf::from(section.sidecar_data.trim())
+                };
+                Ok(std::sync::Arc::new(joney_sidecar::host::SidecarHost::new(
+                    exe, data,
+                )))
+            }
+            other => anyhow::bail!(
+                "unknown session host {other:?}: the config's [session] host must be \"bridge\" or \"sidecar\""
+            ),
+        }
     }
 
     pub fn bridge_client(&self) -> Client {
@@ -205,6 +249,34 @@ pub fn now_ms() -> Timestamp {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_default_session_host_is_the_bridge() {
+        let host = Daemon::session_host(&Config::default()).expect("the default builds");
+        assert_eq!(host.name(), "bridge");
+    }
+
+    #[test]
+    fn a_sidecar_config_builds_a_sidecar_host_without_starting_it() {
+        let mut config = Config::default();
+        config.session.host = "sidecar".into();
+        config.session.sidecar_exe = "C:\\nowhere\\joney-sidecar.exe".into();
+        let host = Daemon::session_host(&config).expect("the sidecar host builds");
+        assert_eq!(host.name(), "sidecar");
+        // Nothing is spawned here: a host that started a WhatsApp session just
+        // to answer a config question would be a surprise at startup.
+    }
+
+    #[test]
+    fn an_unknown_session_host_is_an_error_not_a_silent_bridge() {
+        let mut config = Config::default();
+        config.session.host = "nonsense".into();
+        let err = match Daemon::session_host(&config) {
+            Ok(_) => panic!("an unknown host must not fall back to the bridge"),
+            Err(e) => e,
+        };
+        assert!(err.to_string().contains("nonsense"), "{err}");
+    }
 
     #[test]
     fn dedup_keeps_recent_keys_and_forgets_old_ones() {
