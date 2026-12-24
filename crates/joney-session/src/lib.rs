@@ -191,6 +191,17 @@ pub trait SessionHost: Send + Sync {
     /// Unlink the device.
     fn logout(&self) -> SessionFuture<'_, ()>;
 
+    /// Send one file from a path on this machine. The host reads it; only the
+    /// path travels through the seam.
+    fn send_media(
+        &self,
+        to: &str,
+        path: &str,
+        kind: &str,
+        caption: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText>;
+
     /// Fetch one message's media. The host writes it somewhere and answers with
     /// the path; a host that cannot fetch answers `Unsupported` with the reason.
     fn download_media(&self, chat: &str, id: &str) -> SessionFuture<'_, SessionMediaFile>;
@@ -271,6 +282,19 @@ mod tests {
         fn download_media(&self, _chat: &str, _id: &str) -> SessionFuture<'_, SessionMediaFile> {
             Box::pin(async {
                 Err(SessionError::unsupported("downloads", "the fixture holds no bytes"))
+            })
+        }
+
+        fn send_media(
+            &self,
+            _to: &str,
+            _path: &str,
+            _kind: &str,
+            _caption: &str,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(SessionError::unsupported("sending files", "the fixture is read-only"))
             })
         }
     }

@@ -345,6 +345,19 @@ mod stream_tests {
         fn send_text(&self, _: &str, _: &str, _: &str) -> SessionFuture<'_, SentText> {
             Box::pin(async { Err(SessionError::unsupported("sending", "the script says no")) })
         }
+        fn send_media(
+            &self,
+            _to: &str,
+            _path: &str,
+            _kind: &str,
+            _caption: &str,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(SessionError::unsupported("sending files", "the script says no"))
+            })
+        }
+
         fn download_media(&self, _chat: &str, _id: &str) -> SessionFuture<'_, SessionMediaFile> {
             Box::pin(async {
                 Err(SessionError::unsupported("downloads", "the script holds no bytes"))

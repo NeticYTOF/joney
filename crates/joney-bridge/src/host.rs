@@ -126,6 +126,68 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// A file send: the bridge takes the bytes as a multipart upload, so this
+    /// host reads the file and hands them over.
+    fn send_media(
+        &self,
+        to: &str,
+        path: &str,
+        kind: &str,
+        caption: &str,
+        _client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        let client = self.client.clone();
+        let (endpoint, field) = match kind {
+            "image" => ("/send/image", "image"),
+            "video" | "gif" => ("/send/video", "video"),
+            "audio" | "voice" => ("/send/audio", "audio"),
+            "sticker" => ("/send/sticker", "sticker"),
+            "document" => ("/send/file", "file"),
+            other => {
+                let other = other.to_string();
+                return Box::pin(async move {
+                    Err(SessionError::unsupported(
+                        "that kind of file",
+                        &format!("the bridge has no endpoint for {other}"),
+                    ))
+                });
+            }
+        };
+        let target = crate::as_send_target(to);
+        let to = to.to_string();
+        let path = path.to_string();
+        let caption = caption.to_string();
+        let voice = kind == "voice";
+        Box::pin(async move {
+            let bytes = tokio::fs::read(&path)
+                .await
+                .map_err(|e| SessionError::Transport(format!("couldn't read {path}: {e}")))?;
+            let filename = std::path::Path::new(&path)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".into());
+            let sent = client
+                .send_media(
+                    endpoint,
+                    field,
+                    &target,
+                    bytes,
+                    &filename,
+                    if caption.is_empty() { None } else { Some(caption.as_str()) },
+                    None,
+                    false,
+                    voice,
+                )
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))?;
+            Ok(SentText {
+                id: sent.message_id,
+                jid: to,
+                ts: None,
+            })
+        })
+    }
+
     /// The bridge's downloads are the daemon's own HTTP helper, which knows
     /// where the media directory is. This host does not own them, and says so.
     fn download_media(

@@ -184,6 +184,51 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             view_once,
             client_id,
         } => {
+            // A sidecar session sends the file itself. A reply or a view-once
+            // message still needs the bridge's richer call, so those fall through
+            // to the path below.
+            if daemon.session.name() == "sidecar" && reply_to.is_none() && !view_once {
+                let kind_str = serde_json::to_value(kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "document".into());
+                daemon.emit(Event::SendQueued {
+                    client_id: client_id.clone(),
+                    chat_jid: chat_jid.clone(),
+                });
+                let result = daemon
+                    .session
+                    .send_media(
+                        &chat_jid,
+                        &path,
+                        &kind_str,
+                        caption.as_deref().unwrap_or(""),
+                        &client_id,
+                    )
+                    .await
+                    .map(|sent| SentId { id: sent.id })
+                    .map_err(|e| e.to_string());
+                let filename = std::path::Path::new(&path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "file".into());
+                let cap = caption.clone();
+                let row_jid = chat_jid.clone();
+                finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
+                    sent_media_row(
+                        &sent.id,
+                        ts,
+                        kind,
+                        &row_jid,
+                        cap.as_deref(),
+                        &filename,
+                        &path,
+                        reply_to.as_deref(),
+                    )
+                });
+                return Reply::ok_empty(id);
+            }
+
             let bytes = match tokio::fs::read(&path).await {
                 Ok(b) => b,
                 Err(e) => {
@@ -1281,6 +1326,41 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
 /// Finish a send: the optimistic row is replaced by the bridge's real one, or
 /// removed and reported. Either way the UI is told exactly once.
+/// The row a sent file becomes, whichever host sent it.
+#[allow(clippy::too_many_arguments)]
+fn sent_media_row(
+    id: &str,
+    ts: Timestamp,
+    kind: joney_protocol::MediaKind,
+    row_jid: &str,
+    caption: Option<&str>,
+    filename: &str,
+    path: &str,
+    reply_to: Option<&str>,
+) -> Message {
+    let mut m = Message::new(id.to_string(), row_jid.to_string(), ts);
+    m.from_me = true;
+    m.text = caption.map(str::to_string);
+    m.reply_to = reply_to.map(str::to_string);
+    m.kind = match kind {
+        joney_protocol::MediaKind::Image => joney_protocol::MessageKind::Image,
+        joney_protocol::MediaKind::Video => joney_protocol::MessageKind::Video,
+        joney_protocol::MediaKind::Gif => joney_protocol::MessageKind::Gif,
+        joney_protocol::MediaKind::Audio => joney_protocol::MessageKind::Audio,
+        joney_protocol::MediaKind::Voice => joney_protocol::MessageKind::Voice,
+        joney_protocol::MediaKind::Sticker => joney_protocol::MessageKind::Sticker,
+        joney_protocol::MediaKind::Document => joney_protocol::MessageKind::Document,
+    };
+    m.media = Some(joney_protocol::Media {
+        kind,
+        filename: Some(filename.to_string()),
+        state: MediaState::Ready,
+        local_path: Some(path.to_string()),
+        ..Default::default()
+    });
+    m
+}
+
 /// One send that landed: the id the host gave it.
 struct SentId {
     id: String,
