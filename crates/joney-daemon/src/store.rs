@@ -185,9 +185,49 @@ impl Store {
                 name  TEXT NOT NULL,
                 color TEXT
             );
+
+            -- Names from the phone's address book. A contact's own push name is
+            -- what they call themselves; this is what the owner calls them, and
+            -- for a chat list the second one is right.
+            CREATE TABLE IF NOT EXISTS contacts (
+                account TEXT NOT NULL,
+                jid     TEXT NOT NULL,
+                name    TEXT NOT NULL,
+                PRIMARY KEY (account, jid)
+            );
             "#,
         )?;
         Ok(())
+    }
+
+    /// Remember what the address book calls someone.
+    ///
+    /// An empty name is ignored rather than stored: a blank row would look like
+    /// "this person has no name" and hide the push name behind it.
+    pub fn upsert_contact(&self, jid: &str, name: &str) -> Result<()> {
+        if jid.trim().is_empty() || name.trim().is_empty() {
+            return Ok(());
+        }
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO contacts (account, jid, name) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(account, jid) DO UPDATE SET name = excluded.name",
+                params![self.account(), jid, name],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// What the address book calls someone, if it knows them.
+    pub fn contact_name(&self, jid: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT name FROM contacts WHERE account = ?1 AND jid = ?2")?;
+            let mut rows = st.query(params![self.account(), jid])?;
+            match rows.next()? {
+                Some(row) => Ok(Some(row.get(0)?)),
+                None => Ok(None),
+            }
+        })
     }
 
     fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {

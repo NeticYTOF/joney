@@ -138,6 +138,14 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// A name for a person, from the address book.
+    #[serde(rename = "contact")]
+    Contact {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        name: String,
+    },
     /// WhatsApp told us a message was delivered, read or played.
     #[serde(rename = "receipt")]
     Receipt {
@@ -556,6 +564,7 @@ mod tests {
             (r#"{"t":"chats","chats":[{"jid":"9199@s.whatsapp.net","name":"A","unread":2,"last_ts":17}]}"#, "chats"),
             (r#"{"t":"state","connected":true,"logged_in":true}"#, "state"),
             (r#"{"t":"sent","client_id":"c1","id":"3EB0","jid":"9199@s.whatsapp.net","ts":17}"#, "sent"),
+            (r#"{"t":"contact","jid":"9199@s.whatsapp.net","name":"Aarav"}"#, "contact"),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -576,6 +585,7 @@ mod tests {
                 | (Frame::Message { .. }, "message")
                 | (Frame::Receipt { .. }, "receipt")
                 | (Frame::Conversation { .. }, "conversation")
+                | (Frame::Contact { .. }, "contact")
                 | (Frame::HistoryMessage { .. }, "history_message")
                 | (Frame::Unsupported { .. }, "unsupported")
                 | (Frame::Error { .. }, "error")

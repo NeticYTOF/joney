@@ -72,6 +72,13 @@ pub struct SessionReceipt {
     pub ts: i64,
 }
 
+/// A name for a person, as the address book has it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionContact {
+    pub jid: String,
+    pub name: String,
+}
+
 /// Something the session says without being asked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
@@ -79,6 +86,7 @@ pub enum SessionEvent {
     /// A conversation the session knows about, from a history sync or a chat
     /// list. Carries a name and a sort key, nothing more.
     Conversation(SessionChat),
+    Contact(SessionContact),
     Receipt(SessionReceipt),
     State(SessionState),
     Paired { jid: String },

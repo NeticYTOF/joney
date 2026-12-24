@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use joney_session::{
     Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
-    SessionMessage, SessionReceipt, SessionState,
+    SessionContact, SessionMessage, SessionReceipt, SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -223,6 +223,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             // are the backend's to store, not something to invent here.
             push_name: String::new(),
         })),
+        Frame::Contact { jid, name } => Some(SessionEvent::Contact(SessionContact { jid, name })),
         Frame::Pair { jid, .. } => Some(SessionEvent::Paired { jid }),
         Frame::Qr { code, timeout } => Some(SessionEvent::Qr {
             code,

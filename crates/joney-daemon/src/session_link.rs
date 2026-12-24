@@ -97,7 +97,14 @@ pub async fn run(daemon: Arc<Daemon>) {
     loop {
         match daemon.session.next_event(Duration::from_secs(30)).await {
             Ok(Some(SessionEvent::Message(reported))) => {
-                let message = message_from_session(&reported);
+                let mut message = message_from_session(&reported);
+                // A history sync carries no push name; the address book is the
+                // better name anyway, so it fills in when the session was silent.
+                if message.sender_name.is_empty() {
+                    if let Ok(Some(name)) = daemon.store.contact_name(&message.sender_jid) {
+                        message.sender_name = name;
+                    }
+                }
                 match daemon.store.upsert_message(&message) {
                     Ok(()) => daemon.emit(Event::MessageNew { message }),
                     Err(e) => daemon.emit(Event::Notice {
@@ -107,6 +114,9 @@ pub async fn run(daemon: Arc<Daemon>) {
                 }
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
+            Ok(Some(SessionEvent::Contact(contact))) => {
+                let _ = daemon.store.upsert_contact(&contact.jid, &contact.name);
+            }
             Ok(Some(SessionEvent::Conversation(reported))) => {
                 let chat = chat_from_session(&reported);
                 match daemon.store.upsert_chat(&chat) {
@@ -229,7 +239,8 @@ mod tests {
 mod stream_tests {
     use super::*;
     use joney_session::{
-        Pairing, SentText, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+        Pairing, SentText, SessionChat, SessionContact, SessionError, SessionFuture, SessionHost,
+        SessionState,
     };
     use std::sync::Mutex;
 
@@ -348,6 +359,44 @@ mod stream_tests {
             ts,
             push_name: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_contact_name_fills_in_for_a_message_that_carried_none() {
+        let dir = scratch("contacts");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::new(vec![
+            SessionEvent::Contact(SessionContact {
+                jid: jid.into(),
+                name: "Aarav Singh".into(),
+            }),
+            SessionEvent::Message(history_message(jid, "m1", "hello", 100)),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut stored = None;
+        while stored.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::MessageNew { message } = event {
+                stored = Some(message);
+            }
+        }
+        let message = stored.expect("a message");
+        assert_eq!(message.sender_name, "Aarav Singh");
+        assert_eq!(
+            daemon.store.contact_name(jid).expect("store read").as_deref(),
+            Some("Aarav Singh")
+        );
+        task.abort();
     }
 
     #[tokio::test]

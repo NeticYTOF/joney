@@ -312,10 +312,47 @@ func (s *session) streamHistory(v *events.HistorySync) {
 			})
 		}
 	}
+	// The sync's own push names are what people call themselves. The address
+	// book is what the owner calls them, and that is what a chat list should
+	// show, so it is asked for separately and sent after the conversations.
+	s.emitContacts()
+
 	s.mu.Lock()
 	known := len(s.chats)
 	s.mu.Unlock()
 	fmt.Fprintf(os.Stderr, "joney-sidecar: history sync streamed, %d conversations known\n", known)
+}
+
+// emitContacts reports the names in the phone's address book, falling back to
+// the push name for people who are not in it.
+//
+// whatsmeow keeps these in its own store, filled from the contacts app state, so
+// this reads them rather than inventing a name from a jid.
+func (s *session) emitContacts() {
+	contacts, err := s.client.Store.Contacts.GetAllContacts(context.Background())
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "contacts", Why: err.Error()})
+		return
+	}
+	sent := 0
+	for jid, info := range contacts {
+		name := info.FullName
+		if name == "" {
+			name = info.FirstName
+		}
+		if name == "" {
+			name = info.BusinessName
+		}
+		if name == "" {
+			name = info.PushName
+		}
+		if name == "" {
+			continue
+		}
+		s.out.send(Frame{T: "contact", JID: jid.String(), Name: name})
+		sent++
+	}
+	fmt.Fprintf(os.Stderr, "joney-sidecar: %d contacts sent\n", sent)
 }
 
 func (s *session) handle(evt any) {
