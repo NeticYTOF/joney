@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use joney_session::{
     Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
-    SessionContact, SessionMessage, SessionReceipt, SessionState,
+    SessionContact, SessionMedia, SessionMediaFile, SessionMessage, SessionReceipt, SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -224,6 +224,34 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             push_name: String::new(),
         })),
         Frame::Contact { jid, name } => Some(SessionEvent::Contact(SessionContact { jid, name })),
+        Frame::Media {
+            chat,
+            id,
+            kind,
+            mime,
+            caption,
+            size,
+            ts,
+        } => Some(SessionEvent::Media(SessionMedia {
+            chat,
+            id,
+            kind,
+            mime,
+            caption,
+            size,
+            ts,
+        })),
+        Frame::MediaFile {
+            chat,
+            id,
+            path,
+            size,
+        } => Some(SessionEvent::MediaFile(SessionMediaFile {
+            chat,
+            id,
+            path,
+            size,
+        })),
         Frame::Pair { jid, .. } => Some(SessionEvent::Paired { jid }),
         Frame::Qr { code, timeout } => Some(SessionEvent::Qr {
             code,

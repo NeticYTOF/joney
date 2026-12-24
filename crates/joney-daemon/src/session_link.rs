@@ -8,8 +8,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use joney_protocol::{Ack, Chat, ChatKind, Event, Message, MessageKind, NoticeLevel};
-use joney_session::{SessionChat, SessionEvent, SessionMessage, SessionReceipt};
+use joney_protocol::{
+    Ack, Chat, ChatKind, Event, Media, MediaKind, MediaState, Message, MessageKind, NoticeLevel,
+};
+use joney_session::{
+    SessionChat, SessionEvent, SessionMedia, SessionMediaFile, SessionMessage, SessionReceipt,
+};
 
 use crate::state::{Daemon, now_ms};
 
@@ -91,6 +95,62 @@ pub fn chat_from_session(reported: &SessionChat) -> Chat {
     }
 }
 
+/// The kind of payload a message carries, from the name the session used.
+pub fn media_kind(kind: &str) -> Option<MediaKind> {
+    match kind {
+        "image" => Some(MediaKind::Image),
+        "video" => Some(MediaKind::Video),
+        "gif" => Some(MediaKind::Gif),
+        "audio" => Some(MediaKind::Audio),
+        "voice" => Some(MediaKind::Voice),
+        "sticker" => Some(MediaKind::Sticker),
+        "document" => Some(MediaKind::Document),
+        _ => None,
+    }
+}
+
+/// Record that a message carries media. The bytes are not fetched: the row says
+/// `Remote`, which is what the UI draws as "tap to download".
+pub fn apply_media(daemon: &Arc<Daemon>, reported: &SessionMedia) {
+    let Some(kind) = media_kind(&reported.kind) else {
+        // A kind this build cannot draw is not stored as a lie.
+        return;
+    };
+    let media = Media {
+        kind,
+        mime: reported.mime.clone(),
+        filename: None,
+        bytes: reported.size.max(0) as u64,
+        width: None,
+        height: None,
+        seconds: None,
+        state: MediaState::Remote,
+        local_path: None,
+        thumb: None,
+    };
+    let _ = daemon.store.set_media(&reported.id, &media);
+}
+
+/// Record that the bytes are on disk, and tell the UI where.
+pub fn apply_media_file(daemon: &Arc<Daemon>, file: &SessionMediaFile) {
+    let Ok(Some(message)) = daemon.store.message(&file.id) else {
+        return;
+    };
+    let Some(mut media) = message.media.clone() else {
+        return;
+    };
+    media.state = MediaState::Ready;
+    media.local_path = Some(file.path.clone());
+    media.bytes = file.size.max(0) as u64;
+    if daemon.store.set_media(&file.id, &media).is_ok() {
+        daemon.emit(Event::MediaReady {
+            message_id: file.id.clone(),
+            chat_jid: file.chat.clone(),
+            media,
+        });
+    }
+}
+
 /// Read the session's stream for as long as the daemon lives.
 pub async fn run(daemon: Arc<Daemon>) {
     let mut reported_error = false;
@@ -114,6 +174,8 @@ pub async fn run(daemon: Arc<Daemon>) {
                 }
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
+            Ok(Some(SessionEvent::Media(reported))) => apply_media(&daemon, &reported),
+            Ok(Some(SessionEvent::MediaFile(file))) => apply_media_file(&daemon, &file),
             Ok(Some(SessionEvent::Contact(contact))) => {
                 let _ = daemon.store.upsert_contact(&contact.jid, &contact.name);
             }
@@ -209,6 +271,13 @@ mod tests {
         // Unknown stays unknown: the UI draws a dot, not a zero.
         assert_eq!(unknown_count.unread_count, None);
         assert!(!unknown_count.unread);
+    }
+
+    #[test]
+    fn a_media_kind_this_build_cannot_draw_is_not_stored() {
+        assert_eq!(media_kind("image"), Some(MediaKind::Image));
+        assert_eq!(media_kind("voice"), Some(MediaKind::Voice));
+        assert_eq!(media_kind("hologram"), None);
     }
 
     #[test]

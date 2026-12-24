@@ -43,6 +43,10 @@ type Frame struct {
 	Unread    int      `json:"unread,omitempty"`
 	Name      string   `json:"name,omitempty"`
 	Kind      string   `json:"kind,omitempty"`
+	Mime      string   `json:"mime,omitempty"`
+	Caption   string   `json:"caption,omitempty"`
+	Size      int64    `json:"size,omitempty"`
+	Path      string   `json:"path,omitempty"`
 	ID        string `json:"id,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
 }
@@ -61,11 +65,21 @@ type session struct {
 	out     *writer
 	mu      sync.Mutex
 	chats   map[string]Chat
-	started bool
+	// The protos of recent messages that carried media, so a download can
+	// happen when someone asks for one. Bounded: the sidecar is not a store, and
+	// these are dropped oldest-first once the cap is reached.
+	media      map[string]*waE2E.Message
+	mediaOrder []string
+	started    bool
 }
 
 func newSession(client *whatsmeow.Client, out *writer) *session {
-	s := &session{client: client, out: out, chats: map[string]Chat{}}
+	s := &session{
+		client: client,
+		out:    out,
+		chats:  map[string]Chat{},
+		media:  map[string]*waE2E.Message{},
+	}
 	client.AddEventHandler(s.handle)
 	return s
 }
@@ -297,6 +311,56 @@ func (s *session) sendMedia(ctx context.Context, to, path, kind, caption, client
 	s.out.send(Frame{T: "sent", ClientID: clientID, ID: resp.ID, JID: jid.String(), TS: resp.Timestamp.UnixMilli()})
 }
 
+// downloadable picks the part of a message that carries the media. whatsmeow
+// wants the specific sub-message, not the wrapper, and each kind has its own.
+func downloadable(msg *waE2E.Message) whatsmeow.DownloadableMessage {
+	switch {
+	case msg.GetImageMessage() != nil:
+		return msg.GetImageMessage()
+	case msg.GetVideoMessage() != nil:
+		return msg.GetVideoMessage()
+	case msg.GetAudioMessage() != nil:
+		return msg.GetAudioMessage()
+	case msg.GetDocumentMessage() != nil:
+		return msg.GetDocumentMessage()
+	case msg.GetStickerMessage() != nil:
+		return msg.GetStickerMessage()
+	}
+	return nil
+}
+
+// downloadMedia fetches one message's bytes, when someone asks for them, and
+// writes them to a file. The bytes never travel down the pipe.
+func (s *session) downloadMedia(ctx context.Context, chat, id string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "download_media", Why: why, Chat: chat, ID: id})
+	}
+	s.mu.Lock()
+	msg, ok := s.media[id]
+	s.mu.Unlock()
+	if !ok {
+		fail("that message's media is not held any more; only the last " + fmt.Sprint(mediaCap) + " are")
+		return
+	}
+	dl := downloadable(msg)
+	if dl == nil {
+		fail("that message has no media to download")
+		return
+	}
+	data, err := s.client.Download(ctx, dl)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	dir := os.TempDir()
+	path := filepath.Join(dir, "joney-"+strings.ReplaceAll(id, "/", "_"))
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		fail("could not write the file: " + err.Error())
+		return
+	}
+	s.out.send(Frame{T: "media_file", Chat: chat, ID: id, Path: path, Size: int64(len(data))})
+}
+
 func (s *session) logout(ctx context.Context) {
 	if !s.paired() {
 		s.out.send(Frame{T: "unsupported", What: "logout", Why: "this store is not paired"})
@@ -334,6 +398,52 @@ func (s *session) listChats() {
 // emitMessage reports one incoming message. The sidecar does not store it and
 // does not format it: it says what arrived, and the backend decides what that
 // means.
+// mediaCap is how many recent media messages are kept for download. Small on
+// purpose: it exists so a tap can fetch, not so the sidecar can serve history.
+const mediaCap = 64
+
+// rememberMedia keeps a media message's proto so it can be downloaded later,
+// dropping the oldest once the cap is reached.
+func (s *session) rememberMedia(id string, msg *waE2E.Message) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.media[id]; !ok {
+		s.mediaOrder = append(s.mediaOrder, id)
+	}
+	s.media[id] = msg
+	for len(s.mediaOrder) > mediaCap {
+		oldest := s.mediaOrder[0]
+		s.mediaOrder = s.mediaOrder[1:]
+		delete(s.media, oldest)
+	}
+}
+
+// describeMedia says what a message's media is, without fetching a byte of it.
+func describeMedia(msg *waE2E.Message) (kind, mime, caption string, size uint64, ok bool) {
+	switch {
+	case msg.GetImageMessage() != nil:
+		m := msg.GetImageMessage()
+		return "image", m.GetMimetype(), m.GetCaption(), m.GetFileLength(), true
+	case msg.GetVideoMessage() != nil:
+		m := msg.GetVideoMessage()
+		return "video", m.GetMimetype(), m.GetCaption(), m.GetFileLength(), true
+	case msg.GetAudioMessage() != nil:
+		m := msg.GetAudioMessage()
+		kind := "audio"
+		if m.GetPTT() {
+			kind = "voice"
+		}
+		return kind, m.GetMimetype(), "", m.GetFileLength(), true
+	case msg.GetDocumentMessage() != nil:
+		m := msg.GetDocumentMessage()
+		return "document", m.GetMimetype(), m.GetCaption(), m.GetFileLength(), true
+	case msg.GetStickerMessage() != nil:
+		m := msg.GetStickerMessage()
+		return "sticker", m.GetMimetype(), "", m.GetFileLength(), true
+	}
+	return "", "", "", 0, false
+}
+
 func (s *session) emitMessage(v *events.Message) {
 	text := v.Message.GetConversation()
 	if text == "" {
@@ -351,6 +461,21 @@ func (s *session) emitMessage(v *events.Message) {
 		TS:       v.Info.Timestamp.UnixMilli(),
 		PushName: v.Info.PushName,
 	})
+	// The descriptor comes after the message, because the backend writes the
+	// media onto a row that has to exist already.
+	if kind, mime, caption, size, ok := describeMedia(v.Message); ok {
+		s.rememberMedia(v.Info.ID, v.Message)
+		s.out.send(Frame{
+			T:       "media",
+			Chat:    v.Info.Chat.String(),
+			ID:      v.Info.ID,
+			Kind:    kind,
+			Mime:    mime,
+			Caption: caption,
+			Size:    int64(size),
+			TS:      v.Info.Timestamp.UnixMilli(),
+		})
+	}
 }
 
 // emitReceipt reports that WhatsApp told us a message was delivered, read or

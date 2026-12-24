@@ -78,6 +78,25 @@ fn main() {
                     r#"{"t":"receipt","chat":"919999999999@s.whatsapp.net","from":"919999999999@s.whatsapp.net","ids":["FAKE-3EB1"],"kind":"read","ts":1700000000456}"#.into(),
                 );
             }
+            "inject_media" => {
+                send(
+                    &mut out,
+                    r#"{"t":"message","chat":"919999999999@s.whatsapp.net","id":"FAKE-3EB3","from":"919999999999@s.whatsapp.net","from_me":false,"text":"","ts":1700000000222}"#.into(),
+                );
+                send(
+                    &mut out,
+                    r#"{"t":"media","chat":"919999999999@s.whatsapp.net","id":"FAKE-3EB3","kind":"image","mime":"image/jpeg","caption":"look","size":1234,"ts":1700000000222}"#.into(),
+                );
+            }
+            "download_media" => {
+                let wanted = frame.get("id").and_then(|v| v.as_str()).unwrap_or("");
+                send(
+                    &mut out,
+                    format!(
+                        r#"{{"t":"media_file","chat":"919999999999@s.whatsapp.net","id":"{wanted}","path":"fake.jpg","size":1234}}"#
+                    ),
+                );
+            }
             "state" => {
                 send(
                     &mut out,

@@ -78,6 +78,19 @@ Not proven, because it needs a phone:
   pairing. The code path is written and untested; `list_chats` refuses with a
   sentence rather than returning an empty list.
 
+Media in:
+
+- a message that carries media is reported twice: the message itself, then a
+  `media` frame describing the payload - kind, mime, caption, size. No bytes are
+  fetched. The backend stores it `Remote`, which the UI draws as "tap to
+  download".
+- `download_media` asks for one message's bytes when someone asks. The sidecar
+  downloads them, writes them to a file and answers with `media_file` and the
+  path. **The bytes never cross the pipe.**
+- the sidecar keeps the protos of the last 64 media messages so a download can
+  happen later; past that it says so rather than failing silently. That bounded
+  map is the only thing it holds besides the session, and it is dropped on exit.
+
 History sync:
 
 - when WhatsApp pushes a history sync after pairing, the sidecar streams it: one

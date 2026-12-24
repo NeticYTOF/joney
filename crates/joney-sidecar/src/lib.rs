@@ -138,6 +138,36 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// A message carries media. Metadata only; the bytes are fetched on request.
+    #[serde(rename = "media")]
+    Media {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        kind: String,
+        #[serde(default)]
+        mime: String,
+        #[serde(default)]
+        caption: String,
+        #[serde(default)]
+        size: i64,
+        #[serde(default)]
+        ts: i64,
+    },
+    /// A download finished: the bytes are at `path`.
+    #[serde(rename = "media_file")]
+    MediaFile {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        size: i64,
+    },
     /// A name for a person, from the address book.
     #[serde(rename = "contact")]
     Contact {
@@ -201,6 +231,10 @@ pub enum Request {
         text: String,
         #[serde(default)]
         client_id: String,
+    },
+    DownloadMedia {
+        chat: String,
+        id: String,
     },
     SendMedia {
         to: String,
@@ -519,6 +553,47 @@ impl Sidecar {
         }
     }
 
+    /// Ask for one message's media bytes. The sidecar writes them to a file and
+    /// answers with the path; the bytes never cross the pipe.
+    pub fn download_media(
+        &mut self,
+        chat: &str,
+        id: &str,
+        timeout: Duration,
+    ) -> Result<(String, i64), SidecarError> {
+        self.send(&Request::DownloadMedia {
+            chat: chat.to_string(),
+            id: id.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("media_file".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::MediaFile {
+                    id: file_id,
+                    path,
+                    size,
+                    ..
+                } => {
+                    if file_id != id {
+                        continue;
+                    }
+                    return Ok((path, size));
+                }
+                // A download failure names the message on the wire; the frame
+                // type keeps that field optional, and the answer to one download
+                // is the next failure, so it is taken as ours.
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Ask the sidecar to exit, then make sure it has.
     pub fn shutdown(mut self) -> std::io::Result<Option<std::process::ExitStatus>> {
         let _ = self.send(&Request::Shutdown);
@@ -613,6 +688,8 @@ mod tests {
             (r#"{"t":"chats","chats":[{"jid":"9199@s.whatsapp.net","name":"A","unread":2,"last_ts":17}]}"#, "chats"),
             (r#"{"t":"state","connected":true,"logged_in":true}"#, "state"),
             (r#"{"t":"sent","client_id":"c1","id":"3EB0","jid":"9199@s.whatsapp.net","ts":17}"#, "sent"),
+            (r#"{"t":"media","chat":"9199@s.whatsapp.net","id":"3EB3","kind":"image","mime":"image/jpeg","caption":"look","size":1234,"ts":22}"#, "media"),
+            (r#"{"t":"media_file","chat":"9199@s.whatsapp.net","id":"3EB3","path":"a.jpg","size":1234}"#, "media_file"),
             (r#"{"t":"contact","jid":"9199@s.whatsapp.net","name":"Aarav"}"#, "contact"),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
@@ -635,6 +712,8 @@ mod tests {
                 | (Frame::Receipt { .. }, "receipt")
                 | (Frame::Conversation { .. }, "conversation")
                 | (Frame::Contact { .. }, "contact")
+                | (Frame::Media { .. }, "media")
+                | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
                 | (Frame::Unsupported { .. }, "unsupported")
                 | (Frame::Error { .. }, "error")

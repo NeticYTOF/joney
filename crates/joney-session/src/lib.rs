@@ -72,6 +72,27 @@ pub struct SessionReceipt {
     pub ts: i64,
 }
 
+/// A message carries media, described without fetching a byte of it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionMedia {
+    pub chat: String,
+    pub id: String,
+    pub kind: String,
+    pub mime: String,
+    pub caption: String,
+    pub size: i64,
+    pub ts: i64,
+}
+
+/// Bytes that were fetched: where they landed, and how many.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionMediaFile {
+    pub chat: String,
+    pub id: String,
+    pub path: String,
+    pub size: i64,
+}
+
 /// A name for a person, as the address book has it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionContact {
@@ -87,6 +108,8 @@ pub enum SessionEvent {
     /// list. Carries a name and a sort key, nothing more.
     Conversation(SessionChat),
     Contact(SessionContact),
+    Media(SessionMedia),
+    MediaFile(SessionMediaFile),
     Receipt(SessionReceipt),
     State(SessionState),
     Paired { jid: String },

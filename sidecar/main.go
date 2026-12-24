@@ -145,6 +145,16 @@ func main() {
 				continue
 			}
 			go sess.sendMedia(ctx, body.To, body.Path, body.Kind, body.Caption, body.ClientID)
+		case "download_media":
+			var body struct {
+				Chat string `json:"chat"`
+				ID   string `json:"id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "download_media", Why: err.Error()})
+				continue
+			}
+			go sess.downloadMedia(ctx, body.Chat, body.ID)
 		case "logout":
 			sess.logout(ctx)
 		case "shutdown":
