@@ -56,6 +56,13 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         return;
     }
 
+    // Pairing owns the frame until a device is linked: there is nothing
+    // behind it that a person can use.
+    if let Some(pairing) = &app.pairing {
+        crate::pairing::draw(frame, pairing);
+        return;
+    }
+
     let banner_rows = u16::from(app.banner.is_some());
     let rows = Layout::default()
         .direction(Direction::Vertical)

@@ -144,6 +144,37 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     }
     let ctrl = modifiers.contains(KeyModifiers::CONTROL);
 
+    // Pairing owns the keyboard while it is on screen: nothing behind it is
+    // usable until a device is linked (ui-spec 10.2).
+    if app.pairing.is_some() {
+        let outcome = match code {
+            KeyCode::Esc => {
+                app.pairing = None;
+                app.status = String::from("pairing cancelled");
+                Outcome::None
+            }
+            KeyCode::Char('r') if !ctrl => {
+                app.status = String::from("getting a code...");
+                Outcome::Send(Command::AccountLoginQr {
+                    device_id: String::new(),
+                })
+            }
+            KeyCode::Char('p') if !ctrl => {
+                app.status = String::from("pairing by phone code needs the bridge");
+                Outcome::None
+            }
+            _ => Outcome::None,
+        };
+        return Some(outcome);
+    }
+    // Ctrl-N is how a device gets paired: there is no other way into 10.2 yet.
+    if ctrl && code == KeyCode::Char('n') {
+        app.status = String::from("getting a code...");
+        return Some(Outcome::Send(Command::AccountLoginQr {
+            device_id: String::new(),
+        }));
+    }
+
     let outcome = match code {
         KeyCode::Char('q') if ctrl => Outcome::Quit,
         KeyCode::Char('c') if ctrl && app.focus != Focus::Composer => Outcome::Quit,
@@ -171,3 +202,6 @@ pub fn subscribe() -> Command {
 
 /// Re-export so the binary can name the event type without another import.
 pub use joney_protocol::Event as DaemonEvent;
+
+pub mod pairing;
+pub mod qr;

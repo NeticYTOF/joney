@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 
 use joney_protocol::{
-    Account, Ack, BridgeConnState, Chat, ChatKind, Command, Event, Message, MessageKind, Reply,
-    Timestamp,
+    Account, Ack, BridgeConnState, Chat, ChatKind, Command, Event, Message, MessageKind, Pairing,
+    Reply, Timestamp,
 };
 
 /// How many messages the open chat keeps. The spec's cap is 5,000 for a UI that
@@ -60,6 +60,8 @@ pub struct App {
     pub daemon_version: String,
     /// Set when the terminal is too small to draw anything useful.
     pub too_small: Option<(u16, u16)>,
+    /// A pairing offer on screen. While this is set, it owns the frame.
+    pub pairing: Option<crate::pairing::PairingScreen>,
 }
 
 impl Default for App {
@@ -80,6 +82,7 @@ impl Default for App {
             next_client_id: 1,
             daemon_version: String::new(),
             too_small: None,
+            pairing: None,
         }
     }
 }
@@ -121,6 +124,13 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // A pairing offer is its own shape, and it takes the screen.
+        if let Ok(offer) = serde_json::from_value::<Pairing>(result.clone()) {
+            let screen = crate::pairing::PairingScreen::new(&offer, std::time::Instant::now());
+            self.status = screen.status.clone();
+            self.pairing = Some(screen);
+            return;
+        }
         // Each reply is matched on its shape, because the protocol is a tagged
         // union on the way out and plain JSON on the way back.
         if let Ok(list) = serde_json::from_value::<joney_protocol::ChatList>(result.clone()) {

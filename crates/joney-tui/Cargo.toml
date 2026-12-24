@@ -16,6 +16,9 @@ anyhow.workspace = true
 chrono.workspace = true
 crossterm.workspace = true
 futures-util.workspace = true
+# The QR encoder, without the image features: this crate only turns a string
+# into modules, and a decoder would drag in an image stack the UI never needs.
+qrcode = { version = "0.14", default-features = false }
 ratatui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
