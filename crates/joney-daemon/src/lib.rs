@@ -23,6 +23,7 @@
 pub mod commands;
 pub mod config;
 pub mod link;
+pub mod session_link;
 pub mod socket;
 pub mod state;
 pub mod store;
@@ -45,6 +46,13 @@ pub async fn run(config_path: PathBuf) -> anyhow::Result<()> {
     // nobody is looking are exactly what the store is for.
     let link_daemon = daemon.clone();
     tokio::spawn(async move { link::run(link_daemon).await });
+
+    // A sidecar pushes its own events; the bridge pushes through the websocket
+    // the link already owns, so only a pushing host gets this task.
+    if daemon.session.name() == "sidecar" {
+        let session_daemon = daemon.clone();
+        tokio::spawn(async move { session_link::run(session_daemon).await });
+    }
 
     socket::serve(daemon, &socket_path).await?;
     Ok(())

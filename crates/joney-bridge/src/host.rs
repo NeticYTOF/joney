@@ -14,7 +14,8 @@
 //!   is `Pairing::Png`.
 
 use joney_session::{
-    Pairing, SentText, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+    Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
+    SessionState,
 };
 
 use crate::models::WireChat;
@@ -107,6 +108,21 @@ impl SessionHost for BridgeHost {
                 .device_logout(&device_id)
                 .await
                 .map_err(|e| SessionError::Transport(e.to_string()))
+        })
+    }
+
+    /// The bridge pushes through its websocket, which the daemon already runs in
+    /// `link`. It has no second stream, so it says so instead of returning an
+    /// empty one that would look like a quiet session.
+    fn next_event(
+        &self,
+        _timeout: std::time::Duration,
+    ) -> SessionFuture<'_, Option<SessionEvent>> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "the event stream",
+                "the bridge pushes through its websocket, which the daemon already runs in link",
+            ))
         })
     }
 

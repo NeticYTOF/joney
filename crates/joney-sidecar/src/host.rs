@@ -14,7 +14,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use joney_session::{
-    Pairing, SentText, SessionChat, SessionError, SessionFuture, SessionHost, SessionState,
+    Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
+    SessionMessage, SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -150,7 +151,81 @@ impl SidecarHost {
     }
 }
 
+/// One frame, as an event the backend can act on. Frames that answer a request
+/// rather than announce something are `None`.
+fn as_event(frame: Frame) -> Option<SessionEvent> {
+    match frame {
+        Frame::Message {
+            chat,
+            id,
+            from,
+            from_me,
+            text,
+            ts,
+            push_name,
+        } => Some(SessionEvent::Message(SessionMessage {
+            chat,
+            id,
+            from,
+            from_me,
+            text,
+            ts,
+            push_name,
+        })),
+        Frame::State {
+            connected,
+            logged_in,
+            me,
+        } => Some(SessionEvent::State(SessionState {
+            paired: logged_in,
+            connected,
+            me,
+        })),
+        Frame::Pair { jid, .. } => Some(SessionEvent::Paired { jid }),
+        Frame::Qr { code, timeout } => Some(SessionEvent::Qr {
+            code,
+            expires_in: timeout,
+        }),
+        // These answer a request somebody else is waiting on.
+        Frame::Ready { .. }
+        | Frame::Chats { .. }
+        | Frame::Sent { .. }
+        | Frame::Unsupported { .. }
+        | Frame::Error { .. }
+        | Frame::Bye => None,
+    }
+}
+
 impl SessionHost for SidecarHost {
+    fn next_event(
+        &self,
+        timeout: Duration,
+    ) -> SessionFuture<'_, Option<SessionEvent>> {
+        Box::pin(async move {
+            self.with("next_event", move |sidecar| {
+                let deadline = std::time::Instant::now() + timeout;
+                loop {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        return Ok(None);
+                    }
+                    match sidecar.next_frame(left) {
+                        Ok(frame) => {
+                            if let Some(event) = as_event(frame) {
+                                return Ok(Some(event));
+                            }
+                            // Not an announcement; keep waiting for one.
+                            continue;
+                        }
+                        Err(crate::SidecarError::Timeout(..)) => return Ok(None),
+                        Err(e) => return Err(SessionError::Transport(e.to_string())),
+                    }
+                }
+            })
+            .await
+        })
+    }
+
     fn send_text(&self, to: &str, text: &str, client_id: &str) -> SessionFuture<'_, SentText> {
         let to = to.to_string();
         let text = text.to_string();

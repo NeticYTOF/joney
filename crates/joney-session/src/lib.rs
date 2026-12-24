@@ -45,6 +45,30 @@ pub struct SessionState {
     pub me: String,
 }
 
+/// One message, as the session reported it.
+///
+/// No formatting, no truncation, no decoding: what arrived, exactly as the
+/// session saw it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionMessage {
+    pub chat: String,
+    pub id: String,
+    pub from: String,
+    pub from_me: bool,
+    pub text: String,
+    pub ts: i64,
+    pub push_name: String,
+}
+
+/// Something the session says without being asked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SessionEvent {
+    Message(SessionMessage),
+    State(SessionState),
+    Paired { jid: String },
+    Qr { code: String, expires_in: u32 },
+}
+
 /// What WhatsApp said about a message that was accepted.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SentText {
@@ -120,6 +144,13 @@ pub trait SessionHost: Send + Sync {
     /// Unlink the device.
     fn logout(&self) -> SessionFuture<'_, ()>;
 
+    /// The next thing the session says without being asked, waiting at most
+    /// `timeout`. `None` means nothing arrived in time, which is not an error.
+    ///
+    /// A host that does not push (the bridge pushes through its websocket, which
+    /// the daemon already runs) answers `Unsupported` with that reason.
+    fn next_event(&self, timeout: std::time::Duration) -> SessionFuture<'_, Option<SessionEvent>>;
+
     /// Send one text message. `client_id` is the backend's handle on the
     /// optimistic row; a host that cannot send answers `Unsupported` with its
     /// reason rather than dropping the message.
@@ -177,6 +208,13 @@ mod tests {
             _client_id: &str,
         ) -> SessionFuture<'_, SentText> {
             Box::pin(async { Err(SessionError::unsupported("sending", "the fixture is read-only")) })
+        }
+
+        fn next_event(
+            &self,
+            _timeout: std::time::Duration,
+        ) -> SessionFuture<'_, Option<SessionEvent>> {
+            Box::pin(async { Ok(None) })
         }
     }
 
