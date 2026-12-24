@@ -70,6 +70,12 @@ pub async fn doctor(config_path: PathBuf) -> anyhow::Result<()> {
     println!("media       {}", config.media_dir().display());
     println!("bridge      {}", config.bridge.url);
 
+    // The store first: it is the part that works with no bridge at all, and
+    // "is my history still there" is the first question when something is wrong.
+    let store = store::Store::open(config.db_path())?;
+    let (messages, chats) = store.counts()?;
+    println!("stored      {messages} messages · {chats} chats");
+
     let client = joney_bridge::Client::new(config.bridge_config())?;
     match client.app_info().await {
         Ok(info) => {
@@ -104,9 +110,6 @@ pub async fn doctor(config_path: PathBuf) -> anyhow::Result<()> {
         }
     }
 
-    let store = store::Store::open(config.db_path())?;
-    let (messages, chats) = store.counts()?;
-    println!("stored      {messages} messages · {chats} chats");
     Ok(())
 }
 

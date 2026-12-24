@@ -171,9 +171,9 @@ impl Config {
 /// data dir for joney.
 pub fn home() -> PathBuf {
     if let Ok(dir) = std::env::var("JONEY_HOME")
-        && !dir.is_empty()
+        && !dir.trim().is_empty()
     {
-        return PathBuf::from(dir);
+        return PathBuf::from(dir.trim());
     }
     data_dir().join("joney")
 }
@@ -187,9 +187,9 @@ fn data_dir() -> PathBuf {
 /// Where the config file lives.
 pub fn config_path() -> PathBuf {
     if let Ok(dir) = std::env::var("JONEY_HOME")
-        && !dir.is_empty()
+        && !dir.trim().is_empty()
     {
-        return PathBuf::from(dir).join("config.toml");
+        return PathBuf::from(dir.trim()).join("config.toml");
     }
     dirs::config_dir()
         .unwrap_or_else(|| PathBuf::from("."))
