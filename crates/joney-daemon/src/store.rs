@@ -1,0 +1,905 @@
+//! The local store: what joney remembers so the UI never waits on the network.
+//!
+//! SQLite, one file, WAL on. The rules that make it worth having:
+//!
+//! - **A chat is never loaded whole.** [`Store::messages`] takes a window and
+//!   returns at most `limit + 1` rows, and the extra row is only used to answer
+//!   "is there more". There is deliberately no `all_messages`.
+//! - **Message bodies are stored once.** The UI gets copies of the rows it asked
+//!   for and nothing else; nothing here hands out a chat's whole history.
+//! - **Local-only state is local.** Pinned, muted, starred, drafts and the read
+//!   watermark are joney's, because the bridge does not return them
+//!   (`docs/bridge.md`).
+//!
+//! The connection is behind a mutex and every call is short. The daemon is not a
+//! database server; if a query ever needs to be slow it belongs in a task of its
+//! own, not in a lock.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use joney_protocol::{
+    Account, AccountState, Ack, Chat, ChatKind, Label, Media, Message, MessageKind, Poll, Reaction,
+    Timestamp,
+};
+use rusqlite::{Connection, OptionalExtension, params};
+
+/// Errors from the store, kept separate from bridge errors so a failure can say
+/// which half broke.
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("sqlite: {0}")]
+    Sqlite(#[from] rusqlite::Error),
+    #[error("json: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+type Result<T> = std::result::Result<T, StoreError>;
+
+/// A handle to the store. Cheap to clone; all clones share one connection.
+#[derive(Clone)]
+pub struct Store {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl Store {
+    /// Open (or create) the store at `path`. `:memory:` works for tests.
+    pub fn open(path: impl AsRef<Path>) -> Result<Store> {
+        let path = path.as_ref();
+        if let Some(dir) = path.parent()
+            && !dir.as_os_str().is_empty()
+        {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let conn = Connection::open(path)?;
+        Self::init(&conn)?;
+        Ok(Store {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    /// An in-memory store, for tests and for `joney doctor`.
+    pub fn in_memory() -> Result<Store> {
+        let conn = Connection::open_in_memory()?;
+        Self::init(&conn)?;
+        Ok(Store {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    fn init(conn: &Connection) -> Result<()> {
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "synchronous", "NORMAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS meta (
+                key   TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS accounts (
+                device_id    TEXT PRIMARY KEY,
+                jid          TEXT NOT NULL DEFAULT '',
+                phone        TEXT NOT NULL DEFAULT '',
+                display_name TEXT NOT NULL DEFAULT '',
+                state        TEXT NOT NULL DEFAULT 'disconnected',
+                is_business  INTEGER NOT NULL DEFAULT 0
+            );
+
+            CREATE TABLE IF NOT EXISTS chats (
+                jid              TEXT PRIMARY KEY,
+                kind             TEXT NOT NULL,
+                name             TEXT NOT NULL DEFAULT '',
+                last_message_at  INTEGER NOT NULL DEFAULT 0,
+                preview          TEXT,
+                preview_kind     TEXT,
+                archived         INTEGER NOT NULL DEFAULT 0,
+                ephemeral_secs   INTEGER NOT NULL DEFAULT 0,
+                labels           TEXT NOT NULL DEFAULT '[]',
+                unread           INTEGER NOT NULL DEFAULT 0,
+                unread_count     INTEGER,
+                pinned           INTEGER NOT NULL DEFAULT 0,
+                muted_until      INTEGER,
+                draft            TEXT,
+                last_read_at     INTEGER
+            );
+
+            CREATE TABLE IF NOT EXISTS messages (
+                id           TEXT PRIMARY KEY,
+                chat_jid     TEXT NOT NULL,
+                sender_jid   TEXT NOT NULL DEFAULT '',
+                sender_name  TEXT NOT NULL DEFAULT '',
+                ts           INTEGER NOT NULL,
+                from_me      INTEGER NOT NULL DEFAULT 0,
+                kind         TEXT NOT NULL DEFAULT 'text',
+                text         TEXT,
+                reply_to     TEXT,
+                reply_preview TEXT,
+                media        TEXT,
+                edited_at    INTEGER,
+                starred      INTEGER NOT NULL DEFAULT 0,
+                forwarded    INTEGER NOT NULL DEFAULT 0,
+                view_once    INTEGER NOT NULL DEFAULT 0,
+                expires_at   INTEGER,
+                ack          TEXT NOT NULL DEFAULT 'sent',
+                poll         TEXT,
+                location     TEXT,
+                contacts     TEXT,
+                deleted      INTEGER NOT NULL DEFAULT 0,
+                client_id    TEXT
+            );
+
+            -- the only access pattern a thread has: newest first inside a chat
+            CREATE INDEX IF NOT EXISTS messages_by_chat
+                ON messages (chat_jid, ts DESC, id DESC);
+
+            CREATE TABLE IF NOT EXISTS reactions (
+                message_id  TEXT NOT NULL,
+                sender_jid  TEXT NOT NULL,
+                emoji       TEXT NOT NULL,
+                sender_name TEXT NOT NULL DEFAULT '',
+                ts          INTEGER NOT NULL,
+                PRIMARY KEY (message_id, sender_jid)
+            );
+
+            CREATE TABLE IF NOT EXISTS edits (
+                message_id TEXT NOT NULL,
+                old_text   TEXT NOT NULL,
+                at         INTEGER NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS labels (
+                id    TEXT PRIMARY KEY,
+                name  TEXT NOT NULL,
+                color TEXT
+            );
+            "#,
+        )?;
+        Ok(())
+    }
+
+    fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        let guard = self.conn.lock().expect("store mutex poisoned");
+        f(&guard)
+    }
+
+    // -- meta -----------------------------------------------------------
+
+    pub fn meta_get(&self, key: &str) -> Result<Option<String>> {
+        self.with(|c| {
+            Ok(c.query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
+                .optional()?)
+        })
+    }
+
+    pub fn meta_set(&self, key: &str, value: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![key, value],
+            )?;
+            Ok(())
+        })
+    }
+
+    // -- accounts -------------------------------------------------------
+
+    pub fn upsert_account(&self, a: &Account) -> Result<()> {
+        let state = match a.state {
+            AccountState::Disconnected => "disconnected",
+            AccountState::Connecting => "connecting",
+            AccountState::Connected => "connected",
+            AccountState::LoggedIn => "logged_in",
+        };
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO accounts (device_id, jid, phone, display_name, state, is_business)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(device_id) DO UPDATE SET
+                    jid = excluded.jid, phone = excluded.phone,
+                    display_name = excluded.display_name, state = excluded.state,
+                    is_business = excluded.is_business",
+                params![a.device_id, a.jid, a.phone, a.display_name, state, a.is_business as i32],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn accounts(&self) -> Result<Vec<Account>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT device_id, jid, phone, display_name, state, is_business
+                 FROM accounts ORDER BY rowid",
+            )?;
+            let rows = st.query_map([], |r| {
+                Ok(Account {
+                    device_id: r.get(0)?,
+                    jid: r.get(1)?,
+                    phone: r.get(2)?,
+                    display_name: r.get(3)?,
+                    state: AccountState::parse(&r.get::<_, String>(4)?),
+                    is_business: r.get::<_, i32>(5)? != 0,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn forget_account(&self, device_id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM accounts WHERE device_id = ?1", [device_id])?;
+            Ok(())
+        })
+    }
+
+    // -- chats ----------------------------------------------------------
+
+    pub fn upsert_chat(&self, chat: &Chat) -> Result<()> {
+        let labels = serde_json::to_string(&chat.labels)?;
+        let kind = chat_kind_str(chat.kind);
+        let preview_kind = chat
+            .preview_kind
+            .map(|k| serde_json::to_value(k).unwrap_or_default())
+            .and_then(|v| v.as_str().map(str::to_string));
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO chats (jid, kind, name, last_message_at, preview, preview_kind,
+                                    archived, ephemeral_secs, labels, unread, unread_count,
+                                    pinned, muted_until, draft, last_read_at)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
+                 ON CONFLICT(jid) DO UPDATE SET
+                    kind = excluded.kind,
+                    name = excluded.name,
+                    last_message_at = excluded.last_message_at,
+                    preview = COALESCE(excluded.preview, chats.preview),
+                    preview_kind = COALESCE(excluded.preview_kind, chats.preview_kind),
+                    archived = excluded.archived,
+                    ephemeral_secs = excluded.ephemeral_secs,
+                    labels = excluded.labels,
+                    unread = excluded.unread,
+                    unread_count = COALESCE(excluded.unread_count, chats.unread_count)",
+                params![
+                    chat.jid,
+                    kind,
+                    chat.name,
+                    chat.last_message_at,
+                    chat.preview,
+                    preview_kind,
+                    chat.archived as i32,
+                    chat.ephemeral_secs,
+                    labels,
+                    chat.unread as i32,
+                    chat.unread_count,
+                    chat.pinned as i32,
+                    chat.muted_until,
+                    chat.draft,
+                    chat.last_read_at,
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The chat list: pinned first, then newest, exactly the order the UI draws.
+    ///
+    /// `archived` picks which half of the list, because the UI never wants both
+    /// in one pane.
+    pub fn chats(&self, archived: bool) -> Result<Vec<Chat>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT jid, kind, name, last_message_at, preview, preview_kind, archived,
+                        ephemeral_secs, labels, unread, unread_count, pinned, muted_until,
+                        draft, last_read_at
+                 FROM chats WHERE archived = ?1
+                 ORDER BY pinned DESC, last_message_at DESC",
+            )?;
+            let rows = st.query_map([archived as i32], |r| {
+                let labels: String = r.get(8)?;
+                let preview_kind: Option<String> = r.get(5)?;
+                Ok(Chat {
+                    jid: r.get(0)?,
+                    kind: chat_kind_from(&r.get::<_, String>(1)?),
+                    name: r.get(2)?,
+                    last_message_at: r.get(3)?,
+                    preview: r.get(4)?,
+                    preview_kind: preview_kind.and_then(|k| serde_json::from_value(
+                        serde_json::Value::String(k),
+                    ).ok()),
+                    archived: r.get::<_, i32>(6)? != 0,
+                    ephemeral_secs: r.get(7)?,
+                    labels: serde_json::from_str(&labels).unwrap_or_default(),
+                    unread: r.get::<_, i32>(9)? != 0,
+                    unread_count: r.get(10)?,
+                    pinned: r.get::<_, i32>(11)? != 0,
+                    muted_until: r.get(12)?,
+                    draft: r.get(13)?,
+                    last_read_at: r.get(14)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    pub fn chat(&self, jid: &str) -> Result<Option<Chat>> {
+        Ok(self.chats(false)?.into_iter().find(|c| c.jid == jid).or_else(|| {
+            self.chats(true).ok().and_then(|v| v.into_iter().find(|c| c.jid == jid))
+        }))
+    }
+
+    /// Update the flags the daemon owns, leaving everything else alone.
+    pub fn set_chat_flags(
+        &self,
+        jid: &str,
+        archived: Option<bool>,
+        pinned: Option<bool>,
+        muted_until: Option<Option<Timestamp>>,
+        unread: Option<bool>,
+        unread_count: Option<Option<u32>>,
+        last_read_at: Option<Timestamp>,
+    ) -> Result<()> {
+        self.with(|c| {
+            if let Some(v) = archived {
+                c.execute("UPDATE chats SET archived = ?2 WHERE jid = ?1", params![jid, v as i32])?;
+            }
+            if let Some(v) = pinned {
+                c.execute("UPDATE chats SET pinned = ?2 WHERE jid = ?1", params![jid, v as i32])?;
+            }
+            if let Some(v) = muted_until {
+                c.execute("UPDATE chats SET muted_until = ?2 WHERE jid = ?1", params![jid, v])?;
+            }
+            if let Some(v) = unread {
+                c.execute("UPDATE chats SET unread = ?2 WHERE jid = ?1", params![jid, v as i32])?;
+            }
+            if let Some(v) = unread_count {
+                c.execute("UPDATE chats SET unread_count = ?2 WHERE jid = ?1", params![jid, v])?;
+            }
+            if let Some(v) = last_read_at {
+                c.execute("UPDATE chats SET last_read_at = ?2 WHERE jid = ?1", params![jid, v])?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn set_chat_preview(
+        &self,
+        jid: &str,
+        preview: &str,
+        kind: Option<joney_protocol::PreviewKind>,
+        last_message_at: Timestamp,
+    ) -> Result<()> {
+        let kind = kind
+            .map(|k| serde_json::to_value(k).unwrap_or_default())
+            .and_then(|v| v.as_str().map(str::to_string));
+        self.with(|c| {
+            c.execute(
+                "UPDATE chats SET preview = ?2, preview_kind = ?3,
+                    last_message_at = MAX(last_message_at, ?4)
+                 WHERE jid = ?1",
+                params![jid, preview, kind, last_message_at],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn remove_chat(&self, jid: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM messages WHERE chat_jid = ?1", [jid])?;
+            c.execute("DELETE FROM chats WHERE jid = ?1", [jid])?;
+            Ok(())
+        })
+    }
+
+    // -- messages -------------------------------------------------------
+
+    pub fn upsert_message(&self, m: &Message) -> Result<()> {
+        let kind = serde_json::to_value(m.kind)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "text".into());
+        let ack = serde_json::to_value(m.ack)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "sent".into());
+        let media = opt_json(&m.media)?;
+        let poll = opt_json(&m.poll)?;
+        let location = opt_json(&m.location)?;
+        let contacts = opt_json(&m.contacts)?;
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO messages (id, chat_jid, sender_jid, sender_name, ts, from_me, kind,
+                                       text, reply_to, reply_preview, media, edited_at, starred,
+                                       forwarded, view_once, expires_at, ack, poll, location,
+                                       contacts, deleted, client_id)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,0,NULL)
+                 ON CONFLICT(id) DO UPDATE SET
+                    text = COALESCE(excluded.text, messages.text),
+                    kind = excluded.kind,
+                    media = COALESCE(excluded.media, messages.media),
+                    edited_at = COALESCE(excluded.edited_at, messages.edited_at),
+                    ack = excluded.ack,
+                    reply_to = COALESCE(excluded.reply_to, messages.reply_to),
+                    reply_preview = COALESCE(excluded.reply_preview, messages.reply_preview),
+                    poll = COALESCE(excluded.poll, messages.poll),
+                    location = COALESCE(excluded.location, messages.location),
+                    contacts = COALESCE(excluded.contacts, messages.contacts),
+                    expires_at = COALESCE(excluded.expires_at, messages.expires_at)",
+                params![
+                    m.id,
+                    m.chat_jid,
+                    m.sender_jid,
+                    m.sender_name,
+                    m.ts,
+                    m.from_me as i32,
+                    kind,
+                    m.text,
+                    m.reply_to,
+                    m.reply_preview,
+                    media,
+                    m.edited_at,
+                    m.starred as i32,
+                    m.forwarded,
+                    m.view_once as i32,
+                    m.expires_at,
+                    ack,
+                    poll,
+                    location,
+                    contacts,
+                ],
+            )?;
+            // keep the chat row's ordering honest
+            c.execute(
+                "UPDATE chats SET last_message_at = MAX(last_message_at, ?2) WHERE jid = ?1",
+                params![m.chat_jid, m.ts],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// One window of a chat, newest first. `before` is an exclusive cursor on
+    /// message id. The reply says whether the store has more behind it, without
+    /// the caller ever seeing the rest.
+    pub fn messages(
+        &self,
+        chat_jid: &str,
+        before: Option<&str>,
+        limit: u32,
+    ) -> Result<(Vec<Message>, bool)> {
+        let limit = limit.clamp(1, 500);
+        self.with(|c| {
+            let mut sql = String::from(
+                "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text, reply_to,
+                        reply_preview, media, edited_at, starred, forwarded, view_once,
+                        expires_at, ack, poll, location, contacts
+                 FROM messages WHERE chat_jid = ?1 AND deleted = 0",
+            );
+            if before.is_some() {
+                // Row-value comparison: strictly older than the cursor, and
+                // ties broken by id so a burst with the same millisecond pages
+                // deterministically.
+                sql.push_str(
+                    " AND (ts, id) < (SELECT ts, id FROM messages WHERE id = ?3)",
+                );
+            }
+            sql.push_str(" ORDER BY ts DESC, id DESC LIMIT ?2");
+            let mut st = c.prepare(&sql)?;
+            let fetch = limit + 1;
+            let mut rows = match before {
+                Some(cursor) => st.query(params![chat_jid, fetch, cursor])?,
+                None => st.query(params![chat_jid, fetch])?,
+            };
+            let mut out = Vec::new();
+            while let Some(r) = rows.next()? {
+                out.push(row_to_message(r)?);
+            }
+            let has_more = out.len() as u32 > limit;
+            out.truncate(limit as usize);
+            Ok((out, has_more))
+        })
+    }
+
+    pub fn message(&self, id: &str) -> Result<Option<Message>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text, reply_to,
+                        reply_preview, media, edited_at, starred, forwarded, view_once,
+                        expires_at, ack, poll, location, contacts
+                 FROM messages WHERE id = ?1",
+            )?;
+            let mut rows = st.query([id])?;
+            match rows.next()? {
+                Some(r) => Ok(Some(row_to_message(r)?)),
+                None => Ok(None),
+            }
+        })
+    }
+
+    pub fn set_ack(&self, ids: &[String], ack: Ack) -> Result<()> {
+        let ack = serde_json::to_value(ack)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "sent".into());
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            for id in ids {
+                // a late "delivered" must never downgrade a "read"
+                tx.execute(
+                    "UPDATE messages SET ack = ?2
+                     WHERE id = ?1 AND NOT (ack = 'read' AND ?2 IN ('delivered','sent'))",
+                    params![id, ack],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub fn set_star(&self, id: &str, on: bool) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE messages SET starred = ?2 WHERE id = ?1",
+                params![id, on as i32],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn set_media(&self, id: &str, media: &Media) -> Result<()> {
+        let json = serde_json::to_string(media)?;
+        self.with(|c| {
+            c.execute("UPDATE messages SET media = ?2 WHERE id = ?1", params![id, json])?;
+            Ok(())
+        })
+    }
+
+    pub fn edit_text(&self, id: &str, text: &str, at: Timestamp) -> Result<()> {
+        self.with(|c| {
+            let old: Option<String> = c
+                .query_row("SELECT text FROM messages WHERE id = ?1", [id], |r| r.get(0))
+                .optional()?;
+            if let Some(old) = old {
+                c.execute(
+                    "INSERT INTO edits (message_id, old_text, at) VALUES (?1, ?2, ?3)",
+                    params![id, old, at],
+                )?;
+            }
+            c.execute(
+                "UPDATE messages SET text = ?2, edited_at = ?3 WHERE id = ?1",
+                params![id, text, at],
+            )?;
+            Ok(())
+        })
+    }
+
+    pub fn edit_history(&self, id: &str) -> Result<Vec<(String, Timestamp)>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT old_text, at FROM edits WHERE message_id = ?1 ORDER BY at DESC",
+            )?;
+            let rows = st.query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    /// Delete for this device only: the row goes, the chat stays.
+    pub fn delete_message(&self, id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM reactions WHERE message_id = ?1", [id])?;
+            c.execute("DELETE FROM messages WHERE id = ?1", [id])?;
+            Ok(())
+        })
+    }
+
+    /// Mark a message as revoked: the row stays in place, saying it was deleted,
+    /// because that is what the other side sees too.
+    pub fn mark_revoked(&self, id: &str) -> Result<()> {
+        let kind = serde_json::to_value(MessageKind::Revoked)
+            .ok()
+            .and_then(|v| v.as_str().map(str::to_string))
+            .unwrap_or_else(|| "revoked".into());
+        self.with(|c| {
+            c.execute(
+                "UPDATE messages SET kind = ?2, text = NULL, media = NULL WHERE id = ?1",
+                params![id, kind],
+            )?;
+            Ok(())
+        })
+    }
+
+    // -- reactions ------------------------------------------------------
+
+    /// Replace one person's reaction on one message. An empty emoji removes it,
+    /// which is how WhatsApp says "unreact".
+    pub fn set_reaction(
+        &self,
+        message_id: &str,
+        sender_jid: &str,
+        sender_name: &str,
+        emoji: &str,
+        ts: Timestamp,
+    ) -> Result<()> {
+        self.with(|c| {
+            if emoji.is_empty() {
+                c.execute(
+                    "DELETE FROM reactions WHERE message_id = ?1 AND sender_jid = ?2",
+                    params![message_id, sender_jid],
+                )?;
+            } else {
+                c.execute(
+                    "INSERT INTO reactions (message_id, sender_jid, emoji, sender_name, ts)
+                     VALUES (?1,?2,?3,?4,?5)
+                     ON CONFLICT(message_id, sender_jid) DO UPDATE SET
+                        emoji = excluded.emoji, sender_name = excluded.sender_name,
+                        ts = excluded.ts",
+                    params![message_id, sender_jid, emoji, sender_name, ts],
+                )?;
+            }
+            Ok(())
+        })
+    }
+
+    pub fn reactions(&self, message_id: &str) -> Result<Vec<Reaction>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT emoji, sender_jid, sender_name, ts FROM reactions
+                 WHERE message_id = ?1 ORDER BY ts",
+            )?;
+            let rows = st.query_map([message_id], |r| {
+                Ok(Reaction {
+                    emoji: r.get(0)?,
+                    sender_jid: r.get(1)?,
+                    sender_name: r.get(2)?,
+                    ts: r.get(3)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    // -- labels ---------------------------------------------------------
+
+    pub fn replace_labels(&self, labels: &[Label]) -> Result<()> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute("DELETE FROM labels", [])?;
+            for l in labels {
+                tx.execute(
+                    "INSERT INTO labels (id, name, color) VALUES (?1, ?2, ?3)",
+                    params![l.id, l.name, l.color],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+    }
+
+    pub fn labels(&self) -> Result<Vec<Label>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT id, name, color FROM labels ORDER BY name")?;
+            let rows = st.query_map([], |r| {
+                Ok(Label {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    color: r.get(2)?,
+                })
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })
+    }
+
+    // -- counters -------------------------------------------------------
+
+    pub fn counts(&self) -> Result<(u64, u64)> {
+        self.with(|c| {
+            let messages: i64 = c.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get(0))?;
+            let chats: i64 = c.query_row("SELECT COUNT(*) FROM chats", [], |r| r.get(0))?;
+            Ok((messages as u64, chats as u64))
+        })
+    }
+}
+
+fn opt_json<T: serde::Serialize>(v: &Option<T>) -> Result<Option<String>> {
+    match v {
+        Some(v) => Ok(Some(serde_json::to_string(v)?)),
+        None => Ok(None),
+    }
+}
+
+fn from_json<T: serde::de::DeserializeOwned>(raw: Option<String>) -> Option<T> {
+    raw.and_then(|s| serde_json::from_str(&s).ok())
+}
+
+fn row_to_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
+    let kind: String = r.get(6)?;
+    let ack: String = r.get(16)?;
+    Ok(Message {
+        id: r.get(0)?,
+        chat_jid: r.get(1)?,
+        sender_jid: r.get(2)?,
+        sender_name: r.get(3)?,
+        ts: r.get(4)?,
+        from_me: r.get::<_, i32>(5)? != 0,
+        kind: serde_json::from_value(serde_json::Value::String(kind)).unwrap_or(MessageKind::Text),
+        text: r.get(7)?,
+        reply_to: r.get(8)?,
+        reply_preview: r.get(9)?,
+        media: from_json(r.get(10)?),
+        edited_at: r.get(11)?,
+        starred: r.get::<_, i32>(12)? != 0,
+        forwarded: r.get(13)?,
+        view_once: r.get::<_, i32>(14)? != 0,
+        expires_at: r.get(15)?,
+        ack: serde_json::from_value(serde_json::Value::String(ack)).unwrap_or(Ack::Sent),
+        poll: from_json::<Poll>(r.get(17)?),
+        location: from_json(r.get(18)?),
+        contacts: from_json(r.get(19)?),
+        reactions: Vec::new(),
+    })
+}
+
+fn chat_kind_str(k: ChatKind) -> &'static str {
+    match k {
+        ChatKind::Dm => "dm",
+        ChatKind::Group => "group",
+        ChatKind::Channel => "channel",
+        ChatKind::Status => "status",
+        ChatKind::Broadcast => "broadcast",
+    }
+}
+
+fn chat_kind_from(s: &str) -> ChatKind {
+    match s {
+        "group" => ChatKind::Group,
+        "channel" => ChatKind::Channel,
+        "status" => ChatKind::Status,
+        "broadcast" => ChatKind::Broadcast,
+        _ => ChatKind::Dm,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chat(jid: &str) -> Chat {
+        Chat {
+            jid: jid.into(),
+            kind: ChatKind::of_jid(jid),
+            name: "Chat".into(),
+            last_message_at: 0,
+            ..Default::default()
+        }
+    }
+
+    fn msg(id: &str, jid: &str, ts: i64, text: &str) -> Message {
+        let mut m = Message::new(id, jid, ts);
+        m.text = Some(text.into());
+        m
+    }
+
+    #[test]
+    fn chats_sort_pinned_then_newest() {
+        let s = Store::in_memory().unwrap();
+        let mut a = chat("a@s.whatsapp.net");
+        a.last_message_at = 100;
+        let mut b = chat("b@s.whatsapp.net");
+        b.last_message_at = 200;
+        let mut c = chat("c@s.whatsapp.net");
+        c.last_message_at = 50;
+        c.pinned = true;
+        s.upsert_chat(&a).unwrap();
+        s.upsert_chat(&b).unwrap();
+        s.upsert_chat(&c).unwrap();
+        let list = s.chats(false).unwrap();
+        let order: Vec<_> = list.iter().map(|c| c.jid.as_str()).collect();
+        assert_eq!(order, vec!["c@s.whatsapp.net", "b@s.whatsapp.net", "a@s.whatsapp.net"]);
+    }
+
+    #[test]
+    fn message_windows_page_without_loading_everything() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        for i in 0..10 {
+            s.upsert_message(&msg(&format!("m{i}"), "a@s.whatsapp.net", i, &format!("t{i}")))
+                .unwrap();
+        }
+        let (page, more) = s.messages("a@s.whatsapp.net", None, 4).unwrap();
+        assert_eq!(page.len(), 4);
+        assert!(more);
+        assert_eq!(page[0].id, "m9", "newest first");
+        let (page2, more2) = s.messages("a@s.whatsapp.net", Some("m6"), 4).unwrap();
+        assert_eq!(page2.first().unwrap().id, "m5");
+        assert!(more2);
+        let (page3, more3) = s.messages("a@s.whatsapp.net", Some("m2"), 4).unwrap();
+        assert_eq!(page3.len(), 2);
+        assert!(!more3);
+    }
+
+    #[test]
+    fn read_receipts_never_downgrade() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "x")).unwrap();
+        s.set_ack(&["m1".into()], Ack::Read).unwrap();
+        s.set_ack(&["m1".into()], Ack::Delivered).unwrap();
+        assert_eq!(s.message("m1").unwrap().unwrap().ack, Ack::Read);
+    }
+
+    #[test]
+    fn unreact_removes_the_row() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "x")).unwrap();
+        s.set_reaction("m1", "u@s.whatsapp.net", "Rahul", "👍", 5).unwrap();
+        assert_eq!(s.reactions("m1").unwrap().len(), 1);
+        s.set_reaction("m1", "u@s.whatsapp.net", "Rahul", "", 6).unwrap();
+        assert!(s.reactions("m1").unwrap().is_empty());
+    }
+
+    #[test]
+    fn revoke_keeps_the_row_and_drops_the_body() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "secret")).unwrap();
+        s.mark_revoked("m1").unwrap();
+        let m = s.message("m1").unwrap().unwrap();
+        assert_eq!(m.kind, MessageKind::Revoked);
+        assert!(m.text.is_none());
+    }
+
+    #[test]
+    fn edit_keeps_the_old_text() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "before")).unwrap();
+        s.edit_text("m1", "after", 99).unwrap();
+        assert_eq!(s.message("m1").unwrap().unwrap().text.as_deref(), Some("after"));
+        assert_eq!(s.edit_history("m1").unwrap()[0].0, "before");
+    }
+
+    #[test]
+    fn deleting_a_message_hides_it_from_the_window() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "x")).unwrap();
+        s.delete_message("m1").unwrap();
+        assert!(s.messages("a@s.whatsapp.net", None, 10).unwrap().0.is_empty());
+    }
+
+    #[test]
+    fn upserting_a_chat_keeps_its_local_flags() {
+        let s = Store::in_memory().unwrap();
+        let mut c = chat("a@s.whatsapp.net");
+        s.upsert_chat(&c).unwrap();
+        s.set_chat_flags("a@s.whatsapp.net", None, Some(true), None, None, None, None)
+            .unwrap();
+        c.name = "Renamed".into();
+        c.preview = Some("hi".into());
+        s.upsert_chat(&c).unwrap();
+        let got = s.chat("a@s.whatsapp.net").unwrap().unwrap();
+        assert!(got.pinned, "a bridge refresh must not drop a local pin");
+        assert_eq!(got.name, "Renamed");
+        assert_eq!(got.preview.as_deref(), Some("hi"));
+    }
+}

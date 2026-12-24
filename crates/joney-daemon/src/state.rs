@@ -1,0 +1,220 @@
+//! The daemon's shared state: one object every task holds.
+//!
+//! Everything mutable is behind a lock that is only ever held for a memory
+//! write, never across an `.await` that talks to the network. That is the rule
+//! that keeps a slow bridge from freezing the UI's socket: a command that needs
+//! the network clones what it needs out of here first.
+
+use std::collections::{HashSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
+
+use joney_bridge::Client;
+use joney_protocol::{Account, Event, Timestamp};
+
+use crate::config::Config;
+use crate::store::Store;
+
+/// How the daemon sees the bridge right now.
+#[derive(Debug, Clone, Default)]
+pub struct BridgeStatus {
+    pub reachable: bool,
+    pub version: String,
+    pub ws_connected: bool,
+    pub reconnects: u64,
+    pub last_frame_at: Option<Timestamp>,
+    pub last_error: Option<String>,
+}
+
+/// Everything the daemon shares between tasks.
+pub struct Daemon {
+    pub config: RwLock<Config>,
+    pub store: Store,
+    /// The bridge client, rebuilt when the device slot changes.
+    pub client: RwLock<Client>,
+    /// Every push to the UI goes through here. A broadcast channel means one
+    /// slow or dead UI connection cannot hold up another, and a daemon with no
+    /// UI attached is not an error.
+    pub events: tokio::sync::broadcast::Sender<Event>,
+    pub bridge: RwLock<BridgeStatus>,
+    pub accounts: RwLock<Vec<Account>>,
+    pub started: Instant,
+    pub events_since_start: AtomicU64,
+    /// Duplicate suppression. The bridge can deliver the same event twice, and
+    /// a duplicated message in a chat is worse than a dropped one, because it
+    /// looks like the person said it twice.
+    dedup: Mutex<Dedup>,
+}
+
+impl Daemon {
+    pub fn new(config: Config) -> anyhow::Result<Arc<Daemon>> {
+        let store = Store::open(config.db_path())?;
+        let client = Client::new(config.bridge_config())?;
+        let (events, _) = tokio::sync::broadcast::channel(512);
+        let accounts = store.accounts().unwrap_or_default();
+        Ok(Arc::new(Daemon {
+            config: RwLock::new(config),
+            store,
+            client: RwLock::new(client),
+            events,
+            bridge: RwLock::new(BridgeStatus::default()),
+            accounts: RwLock::new(accounts),
+            started: Instant::now(),
+            events_since_start: AtomicU64::new(0),
+            dedup: Mutex::new(Dedup::default()),
+        }))
+    }
+
+    /// Send one event to every attached UI. No receiver is fine.
+    pub fn emit(&self, event: Event) {
+        self.events_since_start.fetch_add(1, Ordering::Relaxed);
+        if matches!(event, Event::MessageNew { .. } | Event::Receipt { .. }) {
+            self.bridge
+                .write()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_frame_at = Some(now_ms());
+        }
+        let _ = self.events.send(event);
+    }
+
+    pub fn bridge_client(&self) -> Client {
+        self.client
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Point the client at another slot. Called when the account changes.
+    pub fn set_device(&self, device_id: Option<String>) {
+        let mut cfg = self
+            .config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .bridge_config();
+        cfg.device_id = device_id;
+        if let Ok(client) = Client::new(cfg) {
+            *self.client.write().unwrap_or_else(|e| e.into_inner()) = client;
+        }
+    }
+
+    pub fn bridge_status(&self) -> BridgeStatus {
+        self.bridge
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_bridge_status(&self, f: impl FnOnce(&mut BridgeStatus)) {
+        f(&mut self.bridge.write().unwrap_or_else(|e| e.into_inner()));
+    }
+
+    pub fn accounts(&self) -> Vec<Account> {
+        self.accounts
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    pub fn set_accounts(&self, accounts: Vec<Account>) {
+        for a in &accounts {
+            let _ = self.store.upsert_account(a);
+        }
+        *self.accounts.write().unwrap_or_else(|e| e.into_inner()) = accounts;
+    }
+
+    pub fn update_account(&self, account: Account) {
+        let mut guard = self.accounts.write().unwrap_or_else(|e| e.into_inner());
+        match guard.iter_mut().find(|a| a.device_id == account.device_id) {
+            Some(slot) => *slot = account.clone(),
+            None => guard.push(account.clone()),
+        }
+        drop(guard);
+        let _ = self.store.upsert_account(&account);
+    }
+
+    /// The slot to speak for: the configured one, else the first logged-in
+    /// slot, else the first slot at all.
+    pub fn active_device(&self) -> Option<String> {
+        let configured = self
+            .config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .bridge
+            .device_id
+            .clone();
+        if !configured.is_empty() {
+            return Some(configured);
+        }
+        let accounts = self.accounts();
+        accounts
+            .iter()
+            .find(|a| matches!(a.state, joney_protocol::AccountState::LoggedIn))
+            .or_else(|| accounts.first())
+            .map(|a| a.device_id.clone())
+    }
+
+    /// True the first time this key is seen, false for a duplicate.
+    pub fn first_sight(&self, key: String) -> bool {
+        self.dedup
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .first_sight(key)
+    }
+
+    pub fn preview_chars(&self) -> usize {
+        self.config
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .client
+            .preview_chars
+    }
+}
+
+/// A small LRU of event keys, enough to cover a burst of redelivery without
+/// growing without bound.
+#[derive(Default)]
+struct Dedup {
+    order: VecDeque<String>,
+    seen: HashSet<String>,
+}
+
+impl Dedup {
+    const CAP: usize = 1024;
+
+    fn first_sight(&mut self, key: String) -> bool {
+        if self.seen.contains(&key) {
+            return false;
+        }
+        self.seen.insert(key.clone());
+        self.order.push_back(key);
+        while self.order.len() > Self::CAP {
+            if let Some(old) = self.order.pop_front() {
+                self.seen.remove(&old);
+            }
+        }
+        true
+    }
+}
+
+/// Unix milliseconds, the wire's only time unit.
+pub fn now_ms() -> Timestamp {
+    chrono::Utc::now().timestamp_millis()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dedup_keeps_recent_keys_and_forgets_old_ones() {
+        let mut d = Dedup::default();
+        assert!(d.first_sight("a".into()));
+        assert!(!d.first_sight("a".into()));
+        for i in 0..Dedup::CAP + 10 {
+            d.first_sight(format!("k{i}"));
+        }
+        // the very first key has fallen out of the window by now
+        assert!(d.first_sight("a".into()));
+    }
+}

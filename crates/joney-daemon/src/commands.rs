@@ -1,0 +1,1132 @@
+//! What the daemon does when the UI asks for something.
+//!
+//! Every arm answers within the spec's 50 ms budget: store reads are direct, and
+//! anything that needs the network is either a small call the user is waiting on
+//! (a send) or is spawned and reported through events. Nothing here blocks the
+//! socket loop.
+//!
+//! An arm that is not built answers [`ErrorCode::Unsupported`] with a sentence
+//! naming what is missing. That is deliberate: a UI that silently gets nothing
+//! back cannot tell a slow bridge from an unimplemented feature.
+
+use std::sync::Arc;
+
+use joney_protocol::{
+    AccountState, ChatList, Command, Contact, DaemonStatus, ErrorCode, Event, GroupInfo,
+    GroupParticipant, MediaState, MediaWant, Message, MessagePage, Pairing, Reply, Timestamp,
+};
+
+use crate::link;
+use crate::state::{Daemon, now_ms};
+
+/// Answer one command.
+pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply {
+    match command {
+        Command::Subscribe => Reply::ok_empty(id),
+
+        // -- reading ----------------------------------------------------
+        Command::ChatsList { archived } => match daemon.store.chats(archived) {
+            Ok(chats) => {
+                // A list that has never been filled is worth one background
+                // refresh; a list that has is not refetched behind the user's
+                // back, because that is a poll in all but name.
+                if chats.is_empty() {
+                    let d = daemon.clone();
+                    tokio::spawn(async move {
+                        let _ = link::refresh_chats(&d).await;
+                    });
+                }
+                Reply::ok(id, ChatList { chats })
+            }
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
+        Command::ChatGet { chat_jid } => match daemon.store.chat(&chat_jid) {
+            Ok(Some(chat)) => Reply::ok(id, chat),
+            Ok(None) => Reply::err(id, ErrorCode::NotFound, "no such chat"),
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
+        Command::LoadMessages {
+            chat_jid,
+            before,
+            limit,
+        } => {
+            let limit = limit.clamp(1, 500);
+            let (messages, has_more) = match daemon.store.messages(&chat_jid, before.as_deref(), limit)
+            {
+                Ok(v) => v,
+                Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+            };
+            let from_store = !messages.is_empty();
+
+            // A single message is how the list asks for one row's preview, and
+            // it must never touch the network on its own: that would be a fetch
+            // for a row the user may never look at.
+            if limit == 1 && !messages.is_empty() {
+                return Reply::ok(
+                    id,
+                    MessagePage {
+                        messages,
+                        has_more,
+                        from_store: true,
+                    },
+                );
+            }
+
+            // Empty window: fill it from the bridge in the background and tell
+            // the UI when it lands. The reply stays instant.
+            if messages.is_empty() && before.is_none() {
+                let d = daemon.clone();
+                let jid = chat_jid.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = fetch_window(&d, &jid, limit).await {
+                        tracing::warn!(error = %err, chat = %jid, "could not fetch messages");
+                        d.emit(Event::Notice {
+                            level: joney_protocol::NoticeLevel::Error,
+                            text: format!("couldn't load messages · {err}"),
+                        });
+                    }
+                });
+            }
+
+            Reply::ok(
+                id,
+                MessagePage {
+                    messages,
+                    has_more,
+                    from_store,
+                },
+            )
+        }
+
+        Command::LoadOlder { chat_jid, count } => {
+            let client = daemon.bridge_client();
+            match client.request_history(&chat_jid, count.clamp(1, 500)).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        // -- sending ----------------------------------------------------
+        Command::SendText {
+            chat_jid,
+            text,
+            reply_to,
+            mentions,
+            client_id,
+        } => {
+            let ts = now_ms();
+            let mut optimistic = Message::new(client_id.clone(), chat_jid.clone(), ts);
+            optimistic.from_me = true;
+            optimistic.text = Some(text.clone());
+            optimistic.reply_to = reply_to.clone();
+            optimistic.ack = joney_protocol::Ack::Pending;
+            let _ = daemon.store.upsert_message(&optimistic);
+            daemon.emit(Event::SendQueued {
+                client_id: client_id.clone(),
+                chat_jid: chat_jid.clone(),
+            });
+
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let result = client
+                .send_text(&target, &text, reply_to.as_deref(), mentions, None)
+                .await;
+
+            finish_send(&daemon, &client_id, &chat_jid, result, |sent, ts| {
+                let mut m = Message::new(sent.message_id.clone(), chat_jid.clone(), ts);
+                m.from_me = true;
+                m.text = Some(text.clone());
+                m.reply_to = reply_to.clone();
+                m.ack = joney_protocol::Ack::Sent;
+                m
+            });
+            Reply::ok_empty(id)
+        }
+
+        Command::SendMedia {
+            chat_jid,
+            path,
+            kind,
+            caption,
+            reply_to,
+            voice_note,
+            view_once,
+            client_id,
+        } => {
+            let bytes = match tokio::fs::read(&path).await {
+                Ok(b) => b,
+                Err(e) => {
+                    return Reply::err(
+                        id,
+                        ErrorCode::BadRequest,
+                        format!("couldn't read {path}: {e}"),
+                    );
+                }
+            };
+            let filename = std::path::Path::new(&path)
+                .file_name()
+                .map(|f| f.to_string_lossy().to_string())
+                .unwrap_or_else(|| "file".into());
+            let (endpoint, field) = match kind {
+                joney_protocol::MediaKind::Image => ("/send/image", "image"),
+                joney_protocol::MediaKind::Video | joney_protocol::MediaKind::Gif => {
+                    ("/send/video", "video")
+                }
+                joney_protocol::MediaKind::Audio | joney_protocol::MediaKind::Voice => {
+                    ("/send/audio", "audio")
+                }
+                joney_protocol::MediaKind::Sticker => ("/send/sticker", "sticker"),
+                joney_protocol::MediaKind::Document => ("/send/file", "file"),
+            };
+            daemon.emit(Event::SendQueued {
+                client_id: client_id.clone(),
+                chat_jid: chat_jid.clone(),
+            });
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let result = client
+                .send_media(
+                    endpoint,
+                    field,
+                    &target,
+                    bytes,
+                    &filename,
+                    caption.as_deref(),
+                    reply_to.as_deref(),
+                    view_once,
+                    voice_note,
+                )
+                .await;
+            let cap = caption.clone();
+            let fname = filename.clone();
+            let row_jid = chat_jid.clone();
+            finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
+                let mut m = Message::new(sent.message_id.clone(), row_jid.clone(), ts);
+                m.from_me = true;
+                m.text = cap.clone();
+                m.reply_to = reply_to.clone();
+                m.kind = match kind {
+                    joney_protocol::MediaKind::Image => joney_protocol::MessageKind::Image,
+                    joney_protocol::MediaKind::Video => joney_protocol::MessageKind::Video,
+                    joney_protocol::MediaKind::Gif => joney_protocol::MessageKind::Gif,
+                    joney_protocol::MediaKind::Audio => joney_protocol::MessageKind::Audio,
+                    joney_protocol::MediaKind::Voice => joney_protocol::MessageKind::Voice,
+                    joney_protocol::MediaKind::Sticker => joney_protocol::MessageKind::Sticker,
+                    joney_protocol::MediaKind::Document => joney_protocol::MessageKind::Document,
+                };
+                m.media = Some(joney_protocol::Media {
+                    kind,
+                    filename: Some(fname),
+                    state: MediaState::Ready,
+                    local_path: Some(path.clone()),
+                    ..Default::default()
+                });
+                m
+            });
+            Reply::ok_empty(id)
+        }
+
+        Command::React {
+            chat_jid,
+            message_id,
+            emoji,
+        } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.message_react(&message_id, &target, &emoji).await {
+                Ok(()) => {
+                    // Reflect it locally at once; the bridge's own event will
+                    // arrive later and overwrite the same row.
+                    let me = daemon
+                        .accounts()
+                        .first()
+                        .map(|a| a.jid.clone())
+                        .unwrap_or_default();
+                    let _ = daemon
+                        .store
+                        .set_reaction(&message_id, &me, "you", &emoji, now_ms());
+                    if let Ok(reactions) = daemon.store.reactions(&message_id) {
+                        daemon.emit(Event::ReactionChanged {
+                            message_id,
+                            chat_jid,
+                            reactions,
+                        });
+                    }
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::Unreact {
+            chat_jid,
+            message_id,
+        } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.message_react(&message_id, &target, "").await {
+                Ok(()) => {
+                    let me = daemon
+                        .accounts()
+                        .first()
+                        .map(|a| a.jid.clone())
+                        .unwrap_or_default();
+                    let _ = daemon
+                        .store
+                        .set_reaction(&message_id, &me, "you", "", now_ms());
+                    if let Ok(reactions) = daemon.store.reactions(&message_id) {
+                        daemon.emit(Event::ReactionChanged {
+                            message_id,
+                            chat_jid,
+                            reactions,
+                        });
+                    }
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::Edit {
+            chat_jid,
+            message_id,
+            text,
+        } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.message_edit(&message_id, &target, &text).await {
+                Ok(()) => {
+                    let at = now_ms();
+                    let _ = daemon.store.edit_text(&message_id, &text, at);
+                    daemon.emit(Event::MessageEdit {
+                        id: message_id,
+                        chat_jid,
+                        text,
+                        edited_at: at,
+                    });
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::Revoke {
+            chat_jid,
+            message_id,
+        } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.message_revoke(&message_id, &target).await {
+                Ok(()) => {
+                    let _ = daemon.store.mark_revoked(&message_id);
+                    daemon.emit(Event::MessageRevoked {
+                        id: message_id,
+                        chat_jid,
+                    });
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::DeleteLocal {
+            chat_jid,
+            message_id,
+        } => {
+            // "Delete for me" is local by definition, but the bridge keeps the
+            // row too; telling it keeps a later refetch from bringing it back.
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let _ = client.message_delete(&message_id, &target).await;
+            match daemon.store.delete_message(&message_id) {
+                Ok(()) => {
+                    daemon.emit(Event::MessageDeleted {
+                        id: message_id,
+                        chat_jid,
+                    });
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            }
+        }
+
+        Command::Star {
+            message_id, on, ..
+        } => {
+            // Starred is joney's own set: the bridge accepts a star but never
+            // lists one, so a bridge round trip would only add latency.
+            match daemon.store.set_star(&message_id, on) {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            }
+        }
+
+        Command::Forward {
+            chat_jid,
+            message_id,
+            to_jid,
+        } => {
+            let message = match daemon.store.message(&message_id) {
+                Ok(Some(m)) => m,
+                Ok(None) => return Reply::err(id, ErrorCode::NotFound, "no such message"),
+                Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+            };
+            let client = daemon.bridge_client();
+            let mut failures = Vec::new();
+            for target in to_jid {
+                let to = joney_bridge::as_send_target(&target);
+                let result = match &message.media {
+                    Some(media) if media.state == MediaState::Ready => {
+                        match media.local_path.as_ref() {
+                            Some(path) => match tokio::fs::read(path).await {
+                                Ok(bytes) => {
+                                    let filename = media
+                                        .filename
+                                        .clone()
+                                        .unwrap_or_else(|| "file".to_string());
+                                    let (endpoint, field) = media_endpoint(media.kind);
+                                    client
+                                        .send_media(
+                                            endpoint,
+                                            field,
+                                            &to,
+                                            bytes,
+                                            &filename,
+                                            message.text.as_deref(),
+                                            None,
+                                            false,
+                                            false,
+                                        )
+                                        .await
+                                        .map(|_| ())
+                                }
+                                Err(e) => Err(joney_bridge::BridgeError::Unreachable(
+                                    e.to_string(),
+                                )),
+                            },
+                            None => Err(joney_bridge::BridgeError::Unreachable(
+                                "media is not on disk yet".into(),
+                            )),
+                        }
+                    }
+                    _ => client
+                        .send_text(&to, message.text.as_deref().unwrap_or(""), None, vec![], None)
+                        .await
+                        .map(|_| ()),
+                };
+                if let Err(e) = result {
+                    failures.push(format!("{target}: {e}"));
+                }
+            }
+            let _ = chat_jid;
+            if failures.is_empty() {
+                Reply::ok_empty(id)
+            } else {
+                Reply::err(id, ErrorCode::BridgeError, failures.join("; "))
+            }
+        }
+
+        // -- receipts ---------------------------------------------------
+        Command::MarkRead {
+            chat_jid,
+            up_to_message_id: _,
+        } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let at = now_ms();
+            let _ = daemon.store.set_chat_flags(
+                &chat_jid,
+                None,
+                None,
+                None,
+                Some(false),
+                Some(Some(0)),
+                Some(at),
+            );
+            let _ = client.chat_read(&target, true).await;
+            daemon.emit(Event::ChatFlagChanged {
+                jid: chat_jid,
+                archived: None,
+                pinned: None,
+                muted_until: None,
+                unread: Some(false),
+                unread_count: Some(Some(0)),
+            });
+            Reply::ok_empty(id)
+        }
+
+        Command::MarkUnread { chat_jid } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let _ = client.chat_read(&target, false).await;
+            let _ = daemon.store.set_chat_flags(
+                &chat_jid,
+                None,
+                None,
+                None,
+                Some(true),
+                None,
+                None,
+            );
+            daemon.emit(Event::ChatFlagChanged {
+                jid: chat_jid,
+                archived: None,
+                pinned: None,
+                muted_until: None,
+                unread: Some(true),
+                unread_count: None,
+            });
+            Reply::ok_empty(id)
+        }
+
+        Command::MarkPlayed {
+            chat_jid,
+            message_id,
+        } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.message_played(&message_id, &target).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::Typing { chat_jid, state } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let action = match state {
+                joney_protocol::TypingState::Start => "start",
+                joney_protocol::TypingState::Stop => "stop",
+            };
+            // A failed typing indicator is not worth a toast: it is the least
+            // important thing on the screen.
+            let _ = client.chat_presence(&target, action).await;
+            Reply::ok_empty(id)
+        }
+
+        // -- chat flags -------------------------------------------------
+        Command::Pin { chat_jid, on } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let _ = client.chat_pin(&target, on).await;
+            let _ = daemon
+                .store
+                .set_chat_flags(&chat_jid, None, Some(on), None, None, None, None);
+            daemon.emit(Event::ChatFlagChanged {
+                jid: chat_jid,
+                archived: None,
+                pinned: Some(on),
+                muted_until: None,
+                unread: None,
+                unread_count: None,
+            });
+            Reply::ok_empty(id)
+        }
+
+        Command::Mute { chat_jid, until } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let muted = until.is_some();
+            let duration = until.map(|t| ((t - now_ms()).max(0)) / 1000);
+            let _ = client.chat_mute(&target, muted, duration).await;
+            let _ = daemon.store.set_chat_flags(
+                &chat_jid,
+                None,
+                None,
+                Some(until),
+                None,
+                None,
+                None,
+            );
+            daemon.emit(Event::ChatFlagChanged {
+                jid: chat_jid,
+                archived: None,
+                pinned: None,
+                muted_until: Some(until),
+                unread: None,
+                unread_count: None,
+            });
+            Reply::ok_empty(id)
+        }
+
+        Command::Archive { chat_jid, on } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.chat_archive(&target, on).await {
+                Ok(()) => {
+                    let _ = daemon.store.set_chat_flags(
+                        &chat_jid,
+                        Some(on),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    );
+                    daemon.emit(Event::ChatFlagChanged {
+                        jid: chat_jid,
+                        archived: Some(on),
+                        pinned: None,
+                        muted_until: None,
+                        unread: None,
+                        unread_count: None,
+                    });
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::Disappearing { chat_jid, secs } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.chat_disappearing(&target, secs).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::LabelAdd { chat_jid, label_id } | Command::LabelRemove { chat_jid, label_id } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            match client.chat_label(&target, &label_id).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::LabelsList => match daemon.store.labels() {
+            Ok(labels) => Reply::ok(id, labels),
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
+        // -- media ------------------------------------------------------
+        Command::DownloadMedia {
+            chat_jid,
+            message_id,
+            want,
+        } => {
+            let d = daemon.clone();
+            let jid = chat_jid.clone();
+            let mid = message_id.clone();
+            tokio::spawn(async move {
+                if let Err(err) = download_media(&d, &jid, &mid, want).await {
+                    d.emit(Event::Notice {
+                        level: joney_protocol::NoticeLevel::Error,
+                        text: format!("couldn't download that file · {err}"),
+                    });
+                }
+            });
+            Reply::ok_empty(id)
+        }
+
+        // -- contacts and groups ----------------------------------------
+        Command::ContactList => {
+            let client = daemon.bridge_client();
+            match client.contacts().await {
+                Ok(list) => {
+                    let contacts: Vec<Contact> = list
+                        .into_iter()
+                        .map(|c| Contact {
+                            jid: c.jid,
+                            name: c.name,
+                            phone: c.phone,
+                        })
+                        .collect();
+                    Reply::ok(id, contacts)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ContactInfo { jid } => {
+            let client = daemon.bridge_client();
+            let phone = joney_bridge::phone_of(&jid);
+            let phone = if phone.is_empty() { &jid } else { phone };
+            match client.user_info(phone).await {
+                Ok(info) => Reply::ok(
+                    id,
+                    serde_json::json!({
+                        "jid": jid,
+                        "name": info.name,
+                        "phone": info.phone,
+                        "about": info.status,
+                        "is_business": info.is_business,
+                    }),
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::Avatar { jid } => {
+            let client = daemon.bridge_client();
+            let phone = joney_bridge::phone_of(&jid);
+            let phone = if phone.is_empty() { &jid } else { phone };
+            match client.user_avatar(phone).await {
+                Ok(bytes) => {
+                    let dir = daemon_media_dir(&daemon).join("avatars");
+                    let _ = tokio::fs::create_dir_all(&dir).await;
+                    let path = dir.join(format!("{}.img", sanitise(&jid)));
+                    match tokio::fs::write(&path, &bytes).await {
+                        Ok(()) => Reply::ok(
+                            id,
+                            serde_json::json!({ "path": path.to_string_lossy() }),
+                        ),
+                        Err(e) => Reply::err(id, ErrorCode::Io, e.to_string()),
+                    }
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupInfo { jid } => {
+            let client = daemon.bridge_client();
+            match client.group_info(&jid).await {
+                Ok(g) => Reply::ok(id, group_info(g)),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupParticipants { jid } => {
+            let client = daemon.bridge_client();
+            match client.group_participants(&jid).await {
+                Ok(list) => {
+                    let parts: Vec<GroupParticipant> = list
+                        .into_iter()
+                        .map(|p| GroupParticipant {
+                            jid: p.jid,
+                            name: p.name,
+                            is_admin: p.is_admin,
+                            is_super_admin: p.is_super_admin,
+                        })
+                        .collect();
+                    Reply::ok(id, parts)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupInvite { jid } => {
+            let client = daemon.bridge_client();
+            match client.group_invite(&jid).await {
+                Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupLeave { jid } => {
+            let client = daemon.bridge_client();
+            match client.group_leave(&jid).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupAdd { .. }
+        | Command::GroupRemove { .. }
+        | Command::GroupPromote { .. }
+        | Command::GroupDemote { .. }
+        | Command::GroupSet { .. }
+        | Command::GroupRevokeInvite { .. }
+        | Command::GroupJoin { .. }
+        | Command::GroupRequests { .. }
+        | Command::GroupRequest { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "group administration is declared in the protocol and not built yet (roadmap tier 2)",
+        ),
+
+        Command::PresenceSubscribe { jid } => {
+            let client = daemon.bridge_client();
+            let phone = joney_bridge::phone_of(&jid);
+            let phone = if phone.is_empty() { &jid } else { phone };
+            let _ = client.presence_subscribe(phone).await;
+            Reply::ok_empty(id)
+        }
+
+        // -- channels ---------------------------------------------------
+        Command::NewsletterFollow { .. }
+        | Command::NewsletterUnfollow { .. }
+        | Command::NewsletterMute { .. }
+        | Command::NewsletterDirectory { .. }
+        | Command::NewsletterMessages { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "channel actions are declared in the protocol and not built yet (roadmap tier 2)",
+        ),
+
+        // -- calls ------------------------------------------------------
+        Command::CallStart { .. }
+        | Command::CallAnswer { .. }
+        | Command::CallReject { .. }
+        | Command::CallHangup { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "calls are beta in the bridge and off by default in joney (roadmap tier 3)",
+        ),
+
+        // -- account ----------------------------------------------------
+        Command::AccountList => {
+            let accounts = daemon.accounts();
+            if accounts.is_empty() {
+                let d = daemon.clone();
+                tokio::spawn(async move {
+                    let _ = link::refresh_accounts(&d).await;
+                });
+            }
+            Reply::ok(id, accounts)
+        }
+
+        Command::AccountLoginQr { device_id } => {
+            let client = daemon.bridge_client();
+            match client.login_qr(&device_id).await {
+                Ok(qr) => match client.fetch_bytes(&qr.qr_link).await {
+                    Ok(png) => Reply::ok(
+                        id,
+                        Pairing::Qr {
+                            png,
+                            expires_in: qr.qr_duration.max(1),
+                            source: qr.qr_link,
+                        },
+                    ),
+                    Err(e) => Reply::err(
+                        id,
+                        ErrorCode::BridgeError,
+                        format!("the bridge returned a QR url that would not load: {e}"),
+                    ),
+                },
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::AccountLoginCode { device_id, phone } => {
+            let client = daemon.bridge_client();
+            match client.login_code(&device_id, &phone).await {
+                Ok(code) => Reply::ok(
+                    id,
+                    Pairing::Code {
+                        code: code.pair_code,
+                        phone,
+                    },
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::AccountLogout { device_id } => {
+            let client = daemon.bridge_client();
+            match client.device_logout(&device_id).await {
+                Ok(()) => {
+                    if let Some(account) = daemon
+                        .accounts()
+                        .into_iter()
+                        .find(|a| a.device_id == device_id)
+                    {
+                        let mut account = account;
+                        account.state = AccountState::Disconnected;
+                        daemon.update_account(account.clone());
+                        daemon.emit(Event::AccountState { account });
+                    }
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::AccountReconnect { device_id } => {
+            let client = daemon.bridge_client();
+            match client.device_reconnect(&device_id).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ProfileSet { field, value } => {
+            let client = daemon.bridge_client();
+            let result = match field {
+                joney_protocol::ProfileField::Pushname => client.set_pushname(&value).await,
+                joney_protocol::ProfileField::About => client.set_about(&value).await,
+                joney_protocol::ProfileField::Photo => {
+                    return Reply::err(
+                        id,
+                        ErrorCode::Unsupported,
+                        "setting a profile photo needs a file upload; not built yet",
+                    );
+                }
+            };
+            match result {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        // -- daemon -----------------------------------------------------
+        Command::DaemonStatus => {
+            let (messages, chats) = daemon.store.counts().unwrap_or((0, 0));
+            let status = daemon.bridge_status();
+            let config = daemon.config.read().map(|c| c.clone()).unwrap_or_default();
+            Reply::ok(
+                id,
+                DaemonStatus {
+                    version: env!("CARGO_PKG_VERSION").to_string(),
+                    bridge_url: config.bridge.url.clone(),
+                    bridge_reachable: status.reachable,
+                    bridge_version: status.version,
+                    socket: config.socket_path(),
+                    accounts: daemon.accounts(),
+                    messages_stored: messages,
+                    chats_stored: chats,
+                    ws_connected: status.ws_connected,
+                    ws_reconnects: status.reconnects,
+                    last_frame_at: status.last_frame_at,
+                    events_since_start: daemon
+                        .events_since_start
+                        .load(std::sync::atomic::Ordering::Relaxed),
+                },
+            )
+        }
+    }
+}
+
+/// Finish a send: the optimistic row is replaced by the bridge's real one, or
+/// removed and reported. Either way the UI is told exactly once.
+fn finish_send<F>(
+    daemon: &Arc<Daemon>,
+    client_id: &str,
+    chat_jid: &str,
+    result: Result<joney_bridge::models::SendResult, joney_bridge::BridgeError>,
+    build: F,
+) where
+    F: FnOnce(&joney_bridge::models::SendResult, Timestamp) -> Message,
+{
+    match result {
+        Ok(sent) => {
+            // The bridge does not echo what we send through it, so this row is
+            // the only record until someone refetches.
+            let message = build(&sent, now_ms());
+            let _ = daemon.store.upsert_message(&message);
+            let _ = daemon.store.delete_message(client_id);
+            daemon.emit(Event::MessageNew {
+                message: message.clone(),
+            });
+            daemon.emit(Event::SendResult {
+                client_id: client_id.to_string(),
+                ok: true,
+                message_id: Some(message.id),
+                error: None,
+            });
+        }
+        Err(err) => {
+            let _ = daemon.store.delete_message(client_id);
+            let _ = chat_jid;
+            daemon.emit(Event::SendResult {
+                client_id: client_id.to_string(),
+                ok: false,
+                message_id: None,
+                error: Some(err.to_string()),
+            });
+        }
+    }
+}
+
+/// Fetch one window from the bridge, store it, and tell the UI it landed.
+async fn fetch_window(daemon: &Arc<Daemon>, chat_jid: &str, limit: u32) -> anyhow::Result<()> {
+    let client = daemon.bridge_client();
+    let page = client.messages(chat_jid, limit, 0, None).await?;
+    let mut count = 0u32;
+    for wire in &page.data {
+        let message = wire_to_message(wire);
+        if daemon.store.upsert_message(&message).is_ok() {
+            count += 1;
+        }
+    }
+    if count > 0 {
+        daemon.emit(Event::Backlog {
+            chat_jid: chat_jid.to_string(),
+            count,
+        });
+    }
+    Ok(())
+}
+
+/// A REST message row, as the daemon's row.
+///
+/// The REST view is thin: no ack state, no poll, no view-once. Those only ever
+/// arrive on the websocket, so a message fetched here is `Sent` and gets its
+/// real state when the socket says so.
+pub fn wire_to_message(wire: &joney_bridge::models::WireMessage) -> Message {
+    let ts = joney_bridge::events::parse_ts(&wire.timestamp).unwrap_or_else(now_ms);
+    let mut m = Message::new(wire.id.clone(), wire.chat_jid.clone(), ts);
+    m.sender_jid = wire.sender_jid.clone();
+    m.sender_name = if wire.sender_display_name.is_empty() {
+        link::display_fallback(&wire.sender_jid)
+    } else {
+        wire.sender_display_name.clone()
+    };
+    m.from_me = wire.is_from_me;
+    m.kind = joney_protocol::kind_from_media_type(wire.media_type.as_deref());
+    m.text = (!wire.content.is_empty()).then(|| wire.content.clone());
+    m.reactions = wire
+        .reactions
+        .iter()
+        .map(|r| joney_protocol::Reaction {
+            emoji: r.emoji.clone(),
+            sender_jid: r.sender_jid.clone(),
+            sender_name: r.sender_display_name.clone(),
+            ts: joney_bridge::events::parse_ts(&r.timestamp).unwrap_or(ts),
+        })
+        .collect();
+    if let Some(context) = &wire.context_metadata
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(context)
+    {
+        m.reply_to = v
+            .get("replied_to_id")
+            .and_then(|x| x.as_str())
+            .map(str::to_string);
+    }
+    if m.kind.has_media() {
+        m.media = Some(joney_protocol::Media {
+            kind: match m.kind {
+                joney_protocol::MessageKind::Image => joney_protocol::MediaKind::Image,
+                joney_protocol::MessageKind::Video => joney_protocol::MediaKind::Video,
+                joney_protocol::MessageKind::Gif => joney_protocol::MediaKind::Gif,
+                joney_protocol::MessageKind::Voice => joney_protocol::MediaKind::Voice,
+                joney_protocol::MessageKind::Audio => joney_protocol::MediaKind::Audio,
+                joney_protocol::MessageKind::Sticker => joney_protocol::MediaKind::Sticker,
+                _ => joney_protocol::MediaKind::Document,
+            },
+            filename: wire.filename.clone(),
+            bytes: wire.file_length.unwrap_or(0),
+            state: MediaState::Remote,
+            ..Default::default()
+        });
+    }
+    m.ack = if wire.is_from_me {
+        joney_protocol::Ack::Sent
+    } else {
+        joney_protocol::Ack::Sent
+    };
+    m
+}
+
+/// Download one message's media: ask the bridge to fetch it, then pull the bytes
+/// and keep them. Only ever called because the user opened or asked for it.
+async fn download_media(
+    daemon: &Arc<Daemon>,
+    chat_jid: &str,
+    message_id: &str,
+    want: MediaWant,
+) -> anyhow::Result<()> {
+    let client = daemon.bridge_client();
+    let target = joney_bridge::as_send_target(chat_jid);
+    daemon.emit(Event::MediaProgress {
+        message_id: message_id.to_string(),
+        chat_jid: chat_jid.to_string(),
+        percent: 5,
+    });
+    let info = client.download_media(message_id, &target).await?;
+    let bytes = client.fetch_bytes(&info.file_url).await?;
+    let dir = daemon_media_dir(daemon).join(sanitise(chat_jid));
+    tokio::fs::create_dir_all(&dir).await?;
+    let filename = if info.filename.is_empty() {
+        format!("{message_id}.bin")
+    } else {
+        sanitise(&info.filename)
+    };
+    let path = dir.join(filename);
+    tokio::fs::write(&path, &bytes).await?;
+
+    let mut media = daemon
+        .store
+        .message(message_id)?
+        .and_then(|m| m.media)
+        .unwrap_or_default();
+    media.state = MediaState::Ready;
+    media.bytes = bytes.len() as u64;
+    media.local_path = Some(path.to_string_lossy().to_string());
+    if media.mime.is_empty() {
+        media.mime = info.media_type.clone();
+    }
+    let _ = want;
+    daemon.store.set_media(message_id, &media)?;
+    daemon.emit(Event::MediaReady {
+        message_id: message_id.to_string(),
+        chat_jid: chat_jid.to_string(),
+        media,
+    });
+    Ok(())
+}
+
+fn media_endpoint(kind: joney_protocol::MediaKind) -> (&'static str, &'static str) {
+    match kind {
+        joney_protocol::MediaKind::Image => ("/send/image", "image"),
+        joney_protocol::MediaKind::Video | joney_protocol::MediaKind::Gif => {
+            ("/send/video", "video")
+        }
+        joney_protocol::MediaKind::Audio | joney_protocol::MediaKind::Voice => {
+            ("/send/audio", "audio")
+        }
+        joney_protocol::MediaKind::Sticker => ("/send/sticker", "sticker"),
+        joney_protocol::MediaKind::Document => ("/send/file", "file"),
+    }
+}
+
+fn daemon_media_dir(daemon: &Arc<Daemon>) -> std::path::PathBuf {
+    daemon
+        .config
+        .read()
+        .map(|c| c.media_dir())
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+}
+
+/// Strip anything that would make a file name interesting on Windows.
+fn sanitise(raw: &str) -> String {
+    raw.chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '@' => '_',
+            c => c,
+        })
+        .collect()
+}
+
+fn group_info(g: joney_bridge::models::GroupInfo) -> GroupInfo {
+    GroupInfo {
+        jid: g.group_id,
+        name: g.name,
+        topic: (!g.topic.is_empty()).then_some(g.topic),
+        participant_count: g.participant_count,
+        admin_count: g.admin_count,
+        is_locked: g.is_locked,
+        is_announce: g.is_announce,
+        is_ephemeral: g.is_ephemeral,
+        disappearing_secs: g.disappearing_timer,
+        is_join_approval_required: g.is_join_approval_required,
+        member_add_mode: (!g.member_add_mode.is_empty()).then_some(g.member_add_mode),
+        is_parent: g.is_parent,
+        linked_parent_jid: (!g.linked_parent_jid.is_empty()).then_some(g.linked_parent_jid),
+        participants: g
+            .participants
+            .into_iter()
+            .map(|p| GroupParticipant {
+                jid: p.jid,
+                name: p.name,
+                is_admin: p.is_admin,
+                is_super_admin: p.is_super_admin,
+            })
+            .collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_cannot_escape_their_directory() {
+        assert_eq!(sanitise("../../etc/passwd"), ".._.._etc_passwd");
+        assert_eq!(sanitise("a@b.com"), "a_b.com");
+        assert_eq!(sanitise("report.pdf"), "report.pdf");
+    }
+}

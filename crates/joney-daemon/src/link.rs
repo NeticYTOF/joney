@@ -1,0 +1,830 @@
+//! The daemon's link to the bridge: connect, listen, reconnect, and turn what
+//! arrives into store writes plus events for the UI.
+//!
+//! The bridge's socket does not replay what was missed while it was down, so the
+//! loop here is deliberately dumb: when the socket ends, refetch the chat list,
+//! say `reconnecting` to the UI, and try again with a growing pause. Anything
+//! cleverer would be guessing about a gap nobody can read.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use joney_bridge::BridgeEvent;
+use joney_protocol::{
+    Account, AccountState, Ack, Chat, ChatKind, ChatPresenceState, Event, Media, MediaKind,
+    MediaState, Message, MessageKind, PresenceState, Timestamp,
+};
+use joney_protocol::{BridgeConnState, NoticeLevel};
+
+use crate::state::{Daemon, now_ms};
+
+/// Run the link forever. This is a task, not a function: it never returns except
+/// when the process is shutting down.
+pub async fn run(daemon: Arc<Daemon>) {
+    let mut backoff = 1u64;
+    loop {
+        match connect_and_pump(daemon.clone()).await {
+            Ok(()) => {
+                backoff = 1;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "bridge link failed");
+                daemon.set_bridge_status(|s| {
+                    s.reachable = false;
+                    s.ws_connected = false;
+                    s.last_error = Some(err.to_string());
+                });
+                daemon.emit(Event::BridgeState {
+                    state: BridgeConnState::Offline,
+                    detail: Some(format!("{err}")),
+                });
+            }
+        }
+        let wait = Duration::from_secs(backoff.min(30));
+        daemon.emit(Event::BridgeState {
+            state: BridgeConnState::Reconnecting,
+            detail: Some(format!("retrying in {}s", wait.as_secs())),
+        });
+        tokio::time::sleep(wait).await;
+        backoff = (backoff * 2).min(30);
+    }
+}
+
+async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
+    let client = daemon.bridge_client();
+
+    // 1. Prove the bridge answers, and learn what it can do.
+    let info = client.app_info().await?;
+    daemon.set_bridge_status(|s| {
+        s.reachable = true;
+        s.version = info.version.clone();
+        s.last_error = None;
+    });
+
+    // 2. Which slot are we?
+    let accounts = refresh_accounts(&daemon).await?;
+    let device = match daemon.active_device() {
+        Some(d) => d,
+        None => {
+            daemon.emit(Event::BridgeState {
+                state: BridgeConnState::Offline,
+                detail: Some("the bridge has no device slot yet; pair one to start".into()),
+            });
+            anyhow::bail!("no device slot on the bridge");
+        }
+    };
+    daemon.set_device(Some(device.clone()));
+    let client = daemon.bridge_client();
+
+    // 3. Listen.
+    let mut socket = joney_bridge::Socket::connect(client.config(), &device).await?;
+    daemon.set_bridge_status(|s| s.ws_connected = true);
+    daemon.emit(Event::BridgeState {
+        state: BridgeConnState::Ok,
+        detail: None,
+    });
+    tracing::info!(device = %device, accounts = accounts.len(), "bridge socket connected");
+
+    // 4. The chat list, because events missed while we were away are not replayed.
+    if let Err(err) = refresh_chats(&daemon).await {
+        tracing::warn!(error = %err, "chat refresh failed");
+    }
+
+    // 5. Pump.
+    while let Some(event) = socket.next_event().await {
+        apply(&daemon, event).await;
+    }
+    daemon.set_bridge_status(|s| {
+        s.ws_connected = false;
+        s.reconnects += 1;
+    });
+    Ok(())
+}
+
+/// Ask the bridge for its slots and keep the local list in step.
+pub async fn refresh_accounts(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Account>> {
+    let client = daemon.bridge_client();
+    let devices = client.devices().await?;
+    let mut out = Vec::with_capacity(devices.len());
+    for d in devices {
+        let status = client.device_status(&d.id).await.ok();
+        out.push(Account {
+            device_id: d.id.clone(),
+            jid: status
+                .as_ref()
+                .map(|s| s.jid.clone())
+                .filter(|j| !j.is_empty())
+                .unwrap_or(d.jid),
+            phone: d.phone_number.clone(),
+            display_name: d.display_name.clone(),
+            state: AccountState::parse(&d.state),
+            is_business: status.map(|s| s.is_business).unwrap_or(false),
+        });
+    }
+    daemon.set_accounts(out.clone());
+    Ok(out)
+}
+
+/// Refetch the chat list and emit an update only for rows that changed.
+///
+/// Emitting every row on every refresh would make the UI redraw the whole list
+/// on every reconnect, which is the sort of cost that only shows up on a slow
+/// laptop.
+pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
+    let client = daemon.bridge_client();
+    let page_size = daemon
+        .config
+        .read()
+        .map(|c| c.client.chats_page)
+        .unwrap_or(200)
+        .clamp(1, 100);
+    let mut offset = 0u32;
+    let mut changed = 0usize;
+    loop {
+        let page = client.chats(None, None, None, page_size, offset, true).await?;
+        if page.data.is_empty() {
+            break;
+        }
+        for wire in &page.data {
+            let chat = chat_from_wire(wire);
+            let before = daemon.store.chat(&chat.jid).ok().flatten();
+            let materially_different = match &before {
+                None => true,
+                Some(old) => {
+                    old.name != chat.name
+                        || old.last_message_at != chat.last_message_at
+                        || old.archived != chat.archived
+                        || old.ephemeral_secs != chat.ephemeral_secs
+                        || old.labels != chat.labels
+                }
+            };
+            // A refresh must not invent local state: pinned, muted, drafts and
+            // the read watermark are joney's, and the bridge has no opinion.
+            let mut merged = chat.clone();
+            if let Some(old) = &before {
+                merged.pinned = old.pinned;
+                merged.muted_until = old.muted_until;
+                merged.draft = old.draft.clone();
+                merged.last_read_at = old.last_read_at;
+                merged.unread_count = old.unread_count;
+                merged.preview = old.preview.clone();
+                merged.preview_kind = old.preview_kind;
+            }
+            daemon.store.upsert_chat(&merged)?;
+            if materially_different {
+                changed += 1;
+                daemon.emit(Event::ChatUpsert { chat: merged });
+            }
+        }
+        offset += page.data.len() as u32;
+        if page.data.len() < page_size as usize || offset as i64 >= page.pagination.total {
+            break;
+        }
+    }
+    Ok(changed)
+}
+
+fn chat_from_wire(wire: &joney_bridge::models::WireChat) -> Chat {
+    Chat {
+        jid: wire.jid.clone(),
+        kind: ChatKind::of_jid(&wire.jid),
+        name: if wire.name.is_empty() {
+            display_fallback(&wire.jid)
+        } else {
+            wire.name.clone()
+        },
+        last_message_at: joney_bridge::events::parse_ts(&wire.last_message_time).unwrap_or(0),
+        preview: None,
+        preview_kind: None,
+        archived: wire.archived,
+        ephemeral_secs: wire.ephemeral_expiration,
+        labels: wire.labels.clone(),
+        unread: false,
+        unread_count: None,
+        pinned: false,
+        muted_until: None,
+        draft: None,
+        last_read_at: None,
+    }
+}
+
+/// A name for a chat the bridge did not name: the digits of a phone JID, or the
+/// last four of anything else. Never a raw `@lid`, which is meaningless to a
+/// person reading a list.
+pub fn display_fallback(jid: &str) -> String {
+    let user = jid.split('@').next().unwrap_or(jid);
+    let host = jid.split('@').nth(1).unwrap_or("");
+    if host.starts_with("s.whatsapp.net") || host == "c.us" {
+        format!("+{user}")
+    } else if jid == "status@broadcast" {
+        "Status".into()
+    } else if user.len() > 4 {
+        format!("…{}", &user[user.len() - 4..])
+    } else {
+        user.to_string()
+    }
+}
+
+/// Apply one bridge event: store it, then tell the UI.
+///
+/// Store first, always. If the process dies between the two, the UI is behind
+/// for a moment and refetches; if it were the other way round, the UI would show
+/// a message that no longer exists.
+pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
+    match event {
+        BridgeEvent::Message(payload) => apply_message(daemon, payload).await,
+        BridgeEvent::Reaction {
+            chat_jid,
+            message_id,
+            emoji,
+            from,
+            from_name,
+            from_me: _,
+            ts,
+        } => {
+            let ts = joney_bridge::events::parse_ts(&ts).unwrap_or_else(now_ms);
+            if daemon
+                .store
+                .set_reaction(&message_id, &from, &from_name, &emoji, ts)
+                .is_ok()
+                && let Ok(reactions) = daemon.store.reactions(&message_id)
+            {
+                daemon.emit(Event::ReactionChanged {
+                    message_id,
+                    chat_jid,
+                    reactions,
+                });
+            }
+        }
+        BridgeEvent::Revoked {
+            chat_jid,
+            message_id,
+            ..
+        } => {
+            if daemon.store.mark_revoked(&message_id).is_ok() {
+                daemon.emit(Event::MessageRevoked { id: message_id, chat_jid });
+            }
+        }
+        BridgeEvent::Deleted {
+            chat_jid,
+            message_id,
+            ..
+        } => {
+            if daemon.store.delete_message(&message_id).is_ok() {
+                daemon.emit(Event::MessageDeleted { id: message_id, chat_jid });
+            }
+        }
+        BridgeEvent::Edited {
+            chat_jid,
+            message_id,
+            body,
+            ts,
+            ..
+        } => {
+            let at = joney_bridge::events::parse_ts(&ts).unwrap_or_else(now_ms);
+            if daemon.store.edit_text(&message_id, &body, at).is_ok() {
+                daemon.emit(Event::MessageEdit {
+                    id: message_id,
+                    chat_jid,
+                    text: body,
+                    edited_at: at,
+                });
+            }
+        }
+        BridgeEvent::Ack(ack) => {
+            let kind = match ack.receipt_type.as_str() {
+                "delivered" => Ack::Delivered,
+                "read" => Ack::Read,
+                "played" => Ack::Played,
+                _ => Ack::Sent,
+            };
+            let ids = if ack.ids.is_empty() {
+                vec![ack.id]
+            } else {
+                ack.ids
+            };
+            if daemon.store.set_ack(&ids, kind).is_ok() {
+                daemon.emit(Event::Receipt {
+                    message_ids: ids,
+                    chat_jid: ack.chat_id,
+                    kind,
+                    from_jid: ack.from,
+                });
+            }
+        }
+        BridgeEvent::ChatPresence(p) => {
+            let state = match p.state.as_str() {
+                "composing" | "start" => ChatPresenceState::Typing,
+                "recording" => ChatPresenceState::Recording,
+                _ => ChatPresenceState::Paused,
+            };
+            daemon.emit(Event::ChatPresence {
+                jid: p.chat_id,
+                state,
+            });
+        }
+        BridgeEvent::Presence(p) => {
+            let state = if p.state == "available" {
+                PresenceState::Available
+            } else {
+                PresenceState::Unavailable
+            };
+            daemon.emit(Event::Presence {
+                jid: p.from,
+                state,
+                last_seen: p
+                    .last_seen
+                    .as_deref()
+                    .and_then(joney_bridge::events::parse_ts),
+            });
+        }
+        BridgeEvent::GroupParticipants(g) => {
+            let mut added = Vec::new();
+            let mut removed = Vec::new();
+            let mut promoted = Vec::new();
+            let mut demoted = Vec::new();
+            match g.action.as_str() {
+                "add" => added = g.participants,
+                "remove" => removed = g.participants,
+                "promote" => promoted = g.participants,
+                "demote" => demoted = g.participants,
+                _ => {}
+            }
+            daemon.emit(Event::GroupParticipantsChanged {
+                group_jid: g.group_id,
+                added,
+                removed,
+                promoted,
+                demoted,
+            });
+        }
+        BridgeEvent::GroupInfo(g) => {
+            daemon.emit(Event::GroupInfoChanged {
+                group_jid: g.group_id,
+                fields: g.changes,
+            });
+        }
+        BridgeEvent::LabelEdit | BridgeEvent::LabelAssociation { .. } => {
+            if let Ok(labels) = daemon.bridge_client().labels().await {
+                let mapped: Vec<joney_protocol::Label> = labels
+                    .into_iter()
+                    .map(|l| joney_protocol::Label {
+                        id: l.id,
+                        name: l.name,
+                        color: l.color,
+                    })
+                    .collect();
+                let _ = daemon.store.replace_labels(&mapped);
+                daemon.emit(Event::LabelChanged { labels: mapped });
+            }
+        }
+        BridgeEvent::NewsletterMessage { id } => {
+            daemon.emit(Event::NewsletterUpdate {
+                jid: id,
+                reactions: None,
+                views: None,
+                forwards: None,
+            });
+        }
+        BridgeEvent::NewsletterJoined { id } | BridgeEvent::NewsletterLeft { id } => {
+            daemon.emit(Event::NewsletterUpdate {
+                jid: id,
+                reactions: None,
+                views: None,
+                forwards: None,
+            });
+        }
+        BridgeEvent::NewsletterMute { id } => {
+            daemon.emit(Event::NewsletterUpdate {
+                jid: id,
+                reactions: None,
+                views: None,
+                forwards: None,
+            });
+        }
+        BridgeEvent::CallOffer(c) => {
+            daemon.emit(Event::CallOffer {
+                call_id: c.call_id,
+                from_jid: c.from,
+                group_jid: c.group_jid,
+            });
+        }
+        BridgeEvent::CallAccept(c) | BridgeEvent::CallReject(c) | BridgeEvent::CallTerminate(c) => {
+            daemon.emit(Event::CallState {
+                call_id: c.call_id,
+                state: c.state.unwrap_or_default(),
+            });
+        }
+        BridgeEvent::Device { kind, payload } => {
+            let state = match kind.as_str() {
+                "device.paired" | "device.connected" => AccountState::LoggedIn,
+                "device.logged_out" => AccountState::Disconnected,
+                _ => AccountState::parse(&payload.state),
+            };
+            let account = Account {
+                device_id: payload.device_id.clone(),
+                jid: payload.jid.clone(),
+                phone: joney_bridge::phone_of(&payload.jid).to_string(),
+                display_name: String::new(),
+                state,
+                is_business: false,
+            };
+            daemon.update_account(account.clone());
+            daemon.emit(Event::AccountState { account });
+            match kind.as_str() {
+                "device.logged_out" => daemon.emit(Event::BridgeState {
+                    state: BridgeConnState::LoggedOut,
+                    detail: Some("this account was logged out on the phone".into()),
+                }),
+                "device.temporary_ban" => daemon.emit(Event::Notice {
+                    level: NoticeLevel::Error,
+                    text: format!(
+                        "this account was banned by WhatsApp{}",
+                        payload
+                            .reason
+                            .map(|r| format!(": {r}"))
+                            .unwrap_or_default()
+                    ),
+                }),
+                "device.reachout_timelock" => daemon.emit(Event::Notice {
+                    level: NoticeLevel::Warn,
+                    text: "WhatsApp is restricting new chats for this account for a while".into(),
+                }),
+                _ => {}
+            }
+        }
+        BridgeEvent::GroupJoined { group_jid } => {
+            daemon.emit(Event::ChatUpsert {
+                chat: Chat {
+                    jid: group_jid.clone(),
+                    kind: ChatKind::Group,
+                    name: display_fallback(&group_jid),
+                    ..Default::default()
+                },
+            });
+        }
+        BridgeEvent::Unhandled { event, .. } => {
+            tracing::debug!(event = %event, "bridge event with no handler yet");
+        }
+    }
+}
+
+async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePayload) {
+    let ts = joney_bridge::events::parse_ts(&p.timestamp).unwrap_or_else(now_ms);
+    // The bridge can deliver the same message twice; the second one would look
+    // like the person said it again.
+    if !daemon.first_sight(format!("message:{}:{}", p.id, ts)) {
+        return;
+    }
+
+    let mut message = message_from_payload(&p, ts);
+    if message.sender_name.is_empty() {
+        message.sender_name = display_fallback(&message.sender_jid);
+    }
+
+    // The chat row has to exist before the message can point at it.
+    if daemon.store.chat(&message.chat_jid).ok().flatten().is_none() {
+        let chat = Chat {
+            jid: message.chat_jid.clone(),
+            kind: ChatKind::of_jid(&message.chat_jid),
+            name: if message.chat_jid.ends_with("@g.us") {
+                display_fallback(&message.chat_jid)
+            } else {
+                message.sender_name.clone()
+            },
+            last_message_at: ts,
+            ..Default::default()
+        };
+        let _ = daemon.store.upsert_chat(&chat);
+        daemon.emit(Event::ChatUpsert { chat });
+    }
+
+    if daemon.store.upsert_message(&message).is_err() {
+        return;
+    }
+
+    // Preview and unread: the two things the bridge will not compute for us.
+    let preview_chars = daemon.preview_chars();
+    let preview = preview_for(&message, preview_chars);
+    let chat_before = daemon.store.chat(&message.chat_jid).ok().flatten();
+    let _ = daemon.store.set_chat_preview(
+        &message.chat_jid,
+        &preview,
+        preview_kind_of(&message),
+        message.ts,
+    );
+
+    if !message.from_me
+        && let Some(chat) = &chat_before
+        && chat.last_read_at.unwrap_or(0) < message.ts
+    {
+        let count = chat.unread_count.unwrap_or(0) + 1;
+        let _ = daemon.store.set_chat_flags(
+            &message.chat_jid,
+            None,
+            None,
+            None,
+            Some(true),
+            Some(Some(count)),
+            None,
+        );
+        daemon.emit(Event::ChatFlagChanged {
+            jid: message.chat_jid.clone(),
+            archived: None,
+            pinned: None,
+            muted_until: None,
+            unread: Some(true),
+            unread_count: Some(Some(count)),
+        });
+    }
+
+    if let Some(chat) = daemon.store.chat(&message.chat_jid).ok().flatten() {
+        daemon.emit(Event::ChatUpsert { chat });
+    }
+    daemon.emit(Event::MessageNew {
+        message: message.clone(),
+    });
+}
+
+/// A bridge message payload, as the daemon's row.
+pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timestamp) -> Message {
+    let media_kind = p
+        .media_info
+        .as_ref()
+        .and_then(|m| m.ptt.filter(|p| *p).map(|_| MediaKind::Voice))
+        .or_else(|| {
+            p.media_info
+                .as_ref()
+                .and_then(|m| m.gif_playback.filter(|g| *g).map(|_| MediaKind::Gif))
+        })
+        .or_else(|| p.media_type.as_deref().map(media_kind_of));
+
+    let kind = match media_kind {
+        Some(MediaKind::Image) => MessageKind::Image,
+        Some(MediaKind::Video) => MessageKind::Video,
+        Some(MediaKind::Gif) => MessageKind::Gif,
+        Some(MediaKind::Audio) => MessageKind::Audio,
+        Some(MediaKind::Voice) => MessageKind::Voice,
+        Some(MediaKind::Document) => MessageKind::Document,
+        Some(MediaKind::Sticker) => MessageKind::Sticker,
+        None => {
+            if p.poll.is_some() {
+                MessageKind::Poll
+            } else if p.location.is_some() {
+                MessageKind::Location
+            } else if p.live_location.is_some() {
+                MessageKind::LiveLocation
+            } else if p.contact.is_some() {
+                MessageKind::Contact
+            } else if p.contacts_array.is_some() {
+                MessageKind::Contacts
+            } else {
+                MessageKind::Text
+            }
+        }
+    };
+
+    let media = media_kind.map(|k| {
+        let info = p.media_info.clone().unwrap_or_default();
+        Media {
+            kind: k,
+            mime: info.mime_type.unwrap_or_default(),
+            filename: p.filename.clone(),
+            bytes: p.file_length.or(info.file_length).unwrap_or(0),
+            width: info.width,
+            height: info.height,
+            seconds: info.seconds,
+            state: MediaState::Remote,
+            local_path: None,
+            thumb: None,
+        }
+    });
+
+    Message {
+        id: p.id.clone(),
+        chat_jid: p.chat_id.clone(),
+        sender_jid: p.from.clone(),
+        sender_name: p
+            .sender_display_name
+            .clone()
+            .or_else(|| p.from_name.clone())
+            .unwrap_or_default(),
+        ts,
+        from_me: p.is_from_me,
+        kind,
+        text: (!p.body.is_empty()).then(|| p.body.clone()),
+        reply_to: p.replied_to_id.clone(),
+        reply_preview: p.quoted_body.as_deref().map(|q| {
+            joney_protocol::one_line(q, 80)
+        }),
+        media,
+        reactions: Vec::new(),
+        edited_at: None,
+        starred: false,
+        forwarded: p.forwarding_score.unwrap_or(0),
+        view_once: p.view_once.unwrap_or(false),
+        expires_at: p.expiration.filter(|e| *e > 0).map(|e| ts + e * 1000),
+        ack: if p.is_from_me { Ack::Sent } else { Ack::Sent },
+        poll: p.poll.clone().and_then(parse_poll),
+        location: p
+            .location
+            .clone()
+            .or_else(|| p.live_location.clone())
+            .and_then(parse_location),
+        contacts: p
+            .contact
+            .clone()
+            .or_else(|| p.contacts_array.clone())
+            .and_then(parse_contacts),
+    }
+}
+
+/// The list row's kind glyph comes from the message kind, which is the same
+/// mapping the UI uses.
+fn preview_kind_of(m: &Message) -> Option<joney_protocol::PreviewKind> {
+    use joney_protocol::PreviewKind as P;
+    Some(match m.kind {
+        MessageKind::Text => P::Text,
+        MessageKind::Image => P::Image,
+        MessageKind::Video => P::Video,
+        MessageKind::Gif => P::Gif,
+        MessageKind::Audio => P::Audio,
+        MessageKind::Voice => P::Voice,
+        MessageKind::Document => P::Document,
+        MessageKind::Sticker => P::Sticker,
+        MessageKind::Location | MessageKind::LiveLocation => P::Location,
+        MessageKind::Contact | MessageKind::Contacts => P::Contact,
+        MessageKind::Poll => P::Poll,
+        MessageKind::System => P::System,
+        MessageKind::Call => P::Call,
+        MessageKind::Revoked => P::System,
+    })
+}
+
+fn media_kind_of(media_type: &str) -> MediaKind {
+    match media_type.to_ascii_lowercase().as_str() {
+        "image" => MediaKind::Image,
+        "video" => MediaKind::Video,
+        "audio" => MediaKind::Audio,
+        "ptt" | "voice" => MediaKind::Voice,
+        "document" => MediaKind::Document,
+        "sticker" => MediaKind::Sticker,
+        _ => MediaKind::Document,
+    }
+}
+
+/// The one-line summary a chat row shows. Documents and stickers get a word,
+/// because their "text" is a filename and the row is not the place for it.
+fn preview_for(m: &Message, max: usize) -> String {
+    match m.kind {
+        MessageKind::Text => joney_protocol::one_line(m.text.as_deref().unwrap_or(""), max),
+        MessageKind::Image => m
+            .text
+            .as_deref()
+            .map(|c| joney_protocol::one_line(c, max))
+            .unwrap_or_else(|| "photo".into()),
+        MessageKind::Video => m
+            .text
+            .as_deref()
+            .map(|c| joney_protocol::one_line(c, max))
+            .unwrap_or_else(|| "video".into()),
+        MessageKind::Gif => "gif".into(),
+        MessageKind::Voice => {
+            let secs = m.media.as_ref().and_then(|x| x.seconds).unwrap_or(0);
+            format!("voice note {}:{:02}", secs / 60, secs % 60)
+        }
+        MessageKind::Audio => "audio".into(),
+        MessageKind::Document => m
+            .media
+            .as_ref()
+            .and_then(|x| x.filename.clone())
+            .unwrap_or_else(|| "document".into()),
+        MessageKind::Sticker => "sticker".into(),
+        MessageKind::Location | MessageKind::LiveLocation => "location".into(),
+        MessageKind::Contact | MessageKind::Contacts => "contact".into(),
+        MessageKind::Poll => "poll".into(),
+        MessageKind::Call => "call".into(),
+        MessageKind::Revoked => "this message was deleted".into(),
+        MessageKind::System => joney_protocol::one_line(m.text.as_deref().unwrap_or(""), max),
+    }
+}
+
+fn parse_poll(raw: serde_json::Value) -> Option<joney_protocol::Poll> {
+    let question = raw.get("question")?.as_str()?.to_string();
+    let options = raw
+        .get("options")?
+        .as_array()?
+        .iter()
+        .map(|o| joney_protocol::PollOption {
+            name: o
+                .get("name")
+                .and_then(|v| v.as_str())
+                .or_else(|| o.as_str())
+                .unwrap_or_default()
+                .to_string(),
+            votes: o.get("votes").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+            voters: None,
+        })
+        .collect();
+    Some(joney_protocol::Poll {
+        question,
+        options,
+        max_answers: raw.get("max_answer").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+        my_votes: Vec::new(),
+    })
+}
+
+fn parse_location(raw: serde_json::Value) -> Option<joney_protocol::Location> {
+    Some(joney_protocol::Location {
+        latitude: raw.get("latitude")?.as_f64()?,
+        longitude: raw.get("longitude")?.as_f64()?,
+        name: raw.get("name").and_then(|v| v.as_str()).map(str::to_string),
+        address: raw
+            .get("address")
+            .and_then(|v| v.as_str())
+            .map(str::to_string),
+        live: raw.get("live").and_then(|v| v.as_bool()).unwrap_or(false),
+    })
+}
+
+fn parse_contacts(raw: serde_json::Value) -> Option<Vec<joney_protocol::ContactCard>> {
+    let one = |v: &serde_json::Value| joney_protocol::ContactCard {
+        name: v
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or_default()
+            .to_string(),
+        phone: v.get("phone").and_then(|x| x.as_str()).map(str::to_string),
+    };
+    match raw {
+        serde_json::Value::Array(items) => Some(items.iter().map(one).collect()),
+        serde_json::Value::Object(_) => Some(vec![one(&raw)]),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use joney_bridge::models::MessagePayload;
+
+    fn payload() -> MessagePayload {
+        MessagePayload {
+            id: "M1".into(),
+            chat_id: "9198@s.whatsapp.net".into(),
+            from: "9198@s.whatsapp.net".into(),
+            timestamp: "2026-12-24T06:30:00Z".into(),
+            body: "hello".into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_text_message_becomes_a_row() {
+        let m = message_from_payload(&payload(), 1000);
+        assert_eq!(m.kind, MessageKind::Text);
+        assert_eq!(m.text.as_deref(), Some("hello"));
+        assert_eq!(m.ts, 1000);
+        assert!(m.media.is_none());
+    }
+
+    #[test]
+    fn a_voice_note_is_a_voice_note_not_an_audio_file() {
+        let mut p = payload();
+        p.body = String::new();
+        p.media_type = Some("audio".into());
+        p.media_info = Some(joney_bridge::models::MediaInfo {
+            mime_type: Some("audio/ogg".into()),
+            ptt: Some(true),
+            seconds: Some(12),
+            ..Default::default()
+        });
+        let m = message_from_payload(&p, 1000);
+        assert_eq!(m.kind, MessageKind::Voice);
+        assert_eq!(m.media.as_ref().unwrap().seconds, Some(12));
+        assert!(m.text.is_none());
+    }
+
+    #[test]
+    fn previews_read_like_a_list_row() {
+        let mut m = Message::new("1", "c", 0);
+        m.text = Some("a very long message that will not fit in a list row at all, no".into());
+        let p = preview_for(&m, 20);
+        assert!(p.ends_with('…'));
+        assert!(p.chars().count() <= 21);
+
+        m.kind = MessageKind::Voice;
+        m.media = Some(Media {
+            seconds: Some(75),
+            ..Default::default()
+        });
+        assert_eq!(preview_for(&m, 120), "voice note 1:15");
+    }
+
+    #[test]
+    fn unnamed_chats_get_something_readable() {
+        assert_eq!(display_fallback("919812345678@s.whatsapp.net"), "+919812345678");
+        assert_eq!(display_fallback("251556368777322@lid"), "…7322");
+        assert_eq!(display_fallback("status@broadcast"), "Status");
+    }
+}
