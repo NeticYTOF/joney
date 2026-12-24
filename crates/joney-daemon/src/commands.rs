@@ -956,10 +956,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "search over the local index and jump-to-date are declared and not built",
         ),
-        Command::StorageInfo | Command::ClearCache { .. } => Reply::err(
+        Command::ClearCache { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "storage reporting and cache clearing are declared and not built",
+            "cache clearing is declared and not built; storage reporting works",
         ),
 
         // -- built now -----------------------------------------------------
@@ -1085,7 +1085,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::StorageInfo => {
-            let (messages, chats) = daemon.store.counts().unwrap_or((0, 0));
+            // A failed count is an error, not two zeros: zeros look like an
+            // empty store and would be a lie about the user's own history.
+            let (messages, chats) = match daemon.store.counts() {
+                Ok(counts) => counts,
+                Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+            };
             let db_path = daemon
                 .config
                 .read()
