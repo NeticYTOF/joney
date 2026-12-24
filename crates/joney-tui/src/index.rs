@@ -104,6 +104,27 @@ impl LineIndex {
         self.heights.get(id).copied()
     }
 
+    /// The line a message starts on, if it is in the window.
+    pub fn first_line_of(&self, id: &str) -> Option<usize> {
+        self.ids
+            .iter()
+            .position(|known| known == id)
+            .map(|index| self.firsts[index])
+    }
+
+    /// The message whose lines contain `line`. Used to anchor a scrolled view so
+    /// that a message arriving at the bottom does not move what is being read.
+    pub fn id_at_line(&self, line: usize) -> Option<&String> {
+        if self.firsts.is_empty() {
+            return None;
+        }
+        let index = self
+            .firsts
+            .partition_point(|&first| first <= line)
+            .saturating_sub(1);
+        self.ids.get(index)
+    }
+
     /// The lines to draw: only the messages that overlap the viewport.
     ///
     /// `from_bottom` is how far the view is scrolled up from the newest line, so

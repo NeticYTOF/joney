@@ -30,6 +30,18 @@ pub enum Focus {
     Composer,
 }
 
+/// Where a thread is looking: how far up from the newest line, and which
+/// message is at the top of the view.
+///
+/// The anchor is what makes new messages harmless: while it is set, the view
+/// follows that message rather than the bottom, so reading history is not
+/// interrupted by a chat that keeps arriving.
+#[derive(Debug, Default, Clone)]
+pub struct View {
+    pub from_bottom: usize,
+    pub anchor: Option<(String, usize)>,
+}
+
 /// One open conversation.
 #[derive(Debug, Default)]
 pub struct OpenChat {
@@ -62,9 +74,10 @@ pub struct App {
     pub too_small: Option<(u16, u16)>,
     /// A pairing offer on screen. While this is set, it owns the frame.
     pub pairing: Option<crate::pairing::PairingScreen>,
-    /// How many lines the open thread is scrolled up from the newest one. The
-    /// unit is a line, not a message (ui-spec 9.1).
-    pub scroll: usize,
+    /// Where the open thread is looking. The unit is a line, not a message
+    /// (ui-spec 9.1), and the anchor is the message at the top of the view, so
+    /// that a message arriving at the bottom does not move what is being read.
+    pub view: std::cell::RefCell<View>,
     /// The line index for the open thread. `RefCell` because drawing needs to
     /// update it and drawing gets the state by shared reference.
     pub index: std::cell::RefCell<crate::index::LineIndex>,
@@ -93,7 +106,7 @@ impl Default for App {
             daemon_version: String::new(),
             too_small: None,
             pairing: None,
-            scroll: 0,
+            view: std::cell::RefCell::new(View::default()),
             index: std::cell::RefCell::new(crate::index::LineIndex::default()),
             outbox: Vec::new(),
         }
@@ -464,7 +477,7 @@ impl App {
                     self.focus = Focus::Thread;
                     // A new conversation starts at the bottom, with nothing
                     // measured: the index belongs to the chat that was open.
-                    self.scroll = 0;
+                    *self.view.borrow_mut() = View::default();
                     self.index.borrow_mut().clear();
                     self.status = "loading messages…".into();
                     return Outcome::Send(Command::LoadMessages {
@@ -529,7 +542,7 @@ impl App {
                     self.selected += 1;
                 }
             }
-            Focus::Thread => self.scroll = self.scroll.saturating_sub(1),
+            Focus::Thread => self.scroll_by(-1),
             Focus::Composer => {}
         }
         Outcome::None
@@ -540,10 +553,22 @@ impl App {
     pub fn on_up(&mut self) -> Outcome {
         match self.focus {
             Focus::List => self.selected = self.selected.saturating_sub(1),
-            Focus::Thread => self.scroll = self.scroll.saturating_add(1),
+            Focus::Thread => self.scroll_by(1),
             Focus::Composer => {}
         }
         Outcome::None
+    }
+
+    /// Move the open thread by whole lines. Scrolling by hand drops the anchor:
+    /// from that moment the person's own position is what the view follows.
+    fn scroll_by(&mut self, delta: isize) {
+        let mut view = self.view.borrow_mut();
+        view.from_bottom = if delta >= 0 {
+            view.from_bottom.saturating_add(delta as usize)
+        } else {
+            view.from_bottom.saturating_sub((-delta) as usize)
+        };
+        view.anchor = None;
     }
 
     /// `r` on the open chat: mark it read and ask for anything newer.

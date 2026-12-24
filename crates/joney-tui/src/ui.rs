@@ -265,9 +265,33 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let mut index = app.index.borrow_mut();
     index.sync(&open.messages, body.width, &open.name);
     let height = body.height as usize;
-    let max_scroll = index.total().saturating_sub(height);
-    let from_bottom = app.scroll.min(max_scroll);
+    let total = index.total();
+    let max_scroll = total.saturating_sub(height);
+
+    let mut view = app.view.borrow_mut();
+    // A view that was anchored to a message stays on that message, so a chat
+    // that keeps arriving does not drag the reader away from what they were
+    // reading. At the bottom there is no anchor and the newest line wins.
+    let from_bottom = match &view.anchor {
+        Some((id, offset)) => index
+            .first_line_of(id)
+            .map(|first| total.saturating_sub(first + offset + height))
+            .unwrap_or(view.from_bottom),
+        None => view.from_bottom,
+    }
+    .min(max_scroll);
     let visible = index.visible(&open.messages, body.width, height, from_bottom, &open.name);
+    // Remember the top of the view for the next frame.
+    if from_bottom == 0 {
+        view.anchor = None;
+    } else {
+        let top = total.saturating_sub(height + from_bottom);
+        view.anchor = index
+            .id_at_line(top)
+            .and_then(|id| index.first_line_of(id).map(|first| (id.clone(), top - first)));
+    }
+    view.from_bottom = from_bottom;
+    drop(view);
     drop(index);
     frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), body);
 
@@ -298,6 +322,80 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             ..composer
         },
     );
+}
+
+#[cfg(test)]
+mod anchor_tests {
+    use super::*;
+    use crate::app::{App, OpenChat};
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn message(i: usize) -> Message {
+        let mut m = Message::new(
+            format!("m{i}"),
+            "c@s.whatsapp.net".to_string(),
+            1_700_000_000_000 + i as i64,
+        );
+        m.sender_name = "Aarav".to_string();
+        m.kind = MessageKind::Text;
+        m.text = Some(format!("message {i}"));
+        m
+    }
+
+    fn app_with(count: usize) -> App {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".to_string(),
+            name: "Aarav".to_string(),
+            messages: (0..count).map(message).collect(),
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        app
+    }
+
+    fn rows(app: &App, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
+        terminal.draw(|frame| draw(frame, app)).expect("draw");
+        let buffer = terminal.backend().buffer().clone();
+        (0..buffer.area.height)
+            .map(|y| {
+                let mut row = String::new();
+                for x in 0..buffer.area.width {
+                    row.push_str(buffer[(x, y)].symbol());
+                }
+                row
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_message_arriving_while_scrolled_up_does_not_move_the_view() {
+        let mut app = app_with(40);
+        for _ in 0..6 {
+            app.on_up();
+        }
+        let before = rows(&app, 90, 24);
+        app.open.as_mut().expect("open").messages.push(message(99));
+        let after = rows(&app, 90, 24);
+        for row in 2..10 {
+            assert_eq!(before[row], after[row], "row {row} moved");
+        }
+    }
+
+    #[test]
+    fn at_the_bottom_a_new_message_is_what_you_see() {
+        let mut app = app_with(40);
+        let before = rows(&app, 90, 24);
+        app.open.as_mut().expect("open").messages.push(message(99));
+        let after = rows(&app, 90, 24);
+        assert_ne!(before, after, "the newest message is on screen at the bottom");
+        assert!(
+            after.iter().any(|row| row.contains("message 99")),
+            "and it is the one that arrived"
+        );
+    }
 }
 
 /// The lines one message takes. `pub(crate)` because the line index measures
