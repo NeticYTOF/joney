@@ -696,6 +696,27 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             Reply::ok_empty(id)
         }
 
+        Command::MediaTile { path, cols, rows } => {
+            let d = daemon.clone();
+            tokio::spawn(async move {
+                match d.session.media_tile(&path, cols, rows).await {
+                    Ok(tile) => d.emit(Event::TileReady {
+                        path,
+                        width: tile.width,
+                        height: tile.height,
+                        rgb: tile.rgb,
+                    }),
+                    // A host that cannot decode says why, and the UI shows that
+                    // sentence where the picture would have been.
+                    Err(e) => d.emit(Event::Notice {
+                        level: joney_protocol::NoticeLevel::Error,
+                        text: format!("couldn't draw that image · {e}"),
+                    }),
+                }
+            });
+            Reply::ok_empty(id)
+        }
+
         // -- contacts and groups ----------------------------------------
         Command::ContactList => {
             // A sidecar session never calls the bridge, so its contact list comes

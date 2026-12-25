@@ -10,7 +10,7 @@
 //! difference is not measurable, and pretending to have the index would be a
 //! lie in the memory budget.
 
-use joney_protocol::{Ack, ChatKind, Message, MessageKind};
+use joney_protocol::{Ack, ChatKind, MediaState, Message, MessageKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Direction, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -291,9 +291,15 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             .and_then(|id| index.first_line_of(id).map(|first| (id.clone(), top - first)));
     }
     view.from_bottom = from_bottom;
+    let top_line = total.saturating_sub(height + from_bottom);
     drop(view);
     drop(index);
     frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), body);
+
+    // Inline photos land on the rows the text pass reserved. A picture that has
+    // not arrived leaves them blank with the [photo] line above saying what they
+    // are, so nothing jumps when it does.
+    draw_tiles(frame.buffer_mut(), body, open, app, top_line);
 
     // Composer
     let composer_style = if app.focus == Focus::Composer {
@@ -371,6 +377,57 @@ mod anchor_tests {
     }
 
     #[test]
+    fn a_photo_that_has_arrived_is_drawn_where_its_message_reserved_room() {
+        let mut app = app_with(3);
+        {
+            let open = app.open.as_mut().expect("open");
+            let message = &mut open.messages[1];
+            message.kind = MessageKind::Image;
+            message.text = Some("look".into());
+            let mut media = joney_protocol::Media::default();
+            media.kind = joney_protocol::MediaKind::Image;
+            media.mime = "image/png".into();
+            media.state = MediaState::Ready;
+            media.local_path = Some("a.png".into());
+            message.media = Some(media);
+        }
+
+        // Before the pixels arrive the rows are reserved and blank, and the line
+        // above them says what they will be.
+        let before = rows(&app, 90, 30);
+        assert!(
+            before.iter().any(|row| row.contains("[photo]")),
+            "the photo line is on screen: {before:?}"
+        );
+        assert!(
+            !before.iter().any(|row| row.contains('\u{2580}')),
+            "no half blocks before a tile arrives"
+        );
+
+        // A 32x24 pixel red tile, which is what the daemon would answer with.
+        let pixels: Vec<u8> = [255u8, 0, 0].repeat(32 * 24);
+        let tile = crate::tile::Tile::from_rgb(&pixels, 32, 24).expect("a tile");
+        app.tiles.borrow_mut().insert("a.png".to_string(), tile);
+
+        let after = rows(&app, 90, 30);
+        assert_eq!(before.len(), after.len(), "the frame is the same shape");
+        assert!(
+            after.iter().any(|row| row.contains('\u{2580}')),
+            "the tile draws as half blocks: {after:?}"
+        );
+
+        let mut terminal = Terminal::new(TestBackend::new(90, 30)).expect("terminal");
+        terminal.draw(|frame| draw(frame, &app)).expect("draw");
+        let red = terminal
+            .backend()
+            .buffer()
+            .content()
+            .iter()
+            .any(|cell| cell.fg == ratatui::style::Color::Rgb(255, 0, 0));
+        assert!(red, "the tile's own colour reaches the buffer");
+    }
+
+    #[test]
     fn a_message_arriving_while_scrolled_up_does_not_move_the_view() {
         let mut app = app_with(40);
         for _ in 0..6 {
@@ -426,6 +483,34 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
             Span::styled(" │ ", Style::default().fg(palette::ACCENT_DIM)),
             Span::styled(truncate(reply, width.saturating_sub(6) as usize), Style::default().fg(palette::DIM)),
         ]));
+    }
+
+    // An image whose bytes are on disk reserves a fixed block of rows whether or
+    // not its pixels have arrived: the line index measures with this exact
+    // function, so a tile that lands late must not shift the lines under it.
+    if message.kind == MessageKind::Image
+        && message
+            .media
+            .as_ref()
+            .map(|m| m.state == MediaState::Ready && m.local_path.is_some())
+            .unwrap_or(false)
+    {
+        out.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled("[photo]", Style::default().fg(palette::DIM)),
+        ]));
+        for _ in 0..crate::app::TILE_ROWS {
+            out.push(Line::from(""));
+        }
+        if let Some(caption) = message.text.as_deref().filter(|text| !text.is_empty()) {
+            for line in caption.lines() {
+                out.push(Line::from(vec![
+                    Span::raw(" "),
+                    Span::styled(line.to_string(), body_style),
+                ]));
+            }
+        }
+        return out;
     }
 
     let text = match message.kind {
@@ -495,6 +580,43 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
     }
     out.push(Line::from(""));
     out
+}
+
+/// Draw every inline photo that has arrived over the rows its message reserved.
+fn draw_tiles(
+    buf: &mut ratatui::buffer::Buffer,
+    body: Rect,
+    open: &crate::app::OpenChat,
+    app: &App,
+    top_line: usize,
+) {
+    let tiles = app.tiles.borrow();
+    let index = app.index.borrow();
+    for message in &open.messages {
+        let Some(path) = message.media.as_ref().and_then(|m| m.local_path.as_deref()) else {
+            continue;
+        };
+        let Some(tile) = tiles.peek(path) else {
+            continue;
+        };
+        let Some(first) = index.first_line_of(&message.id) else {
+            continue;
+        };
+        // The name line and the [photo] line sit above the picture.
+        let row = first + 2;
+        let top = body.y as i32 + row as i32 - top_line as i32;
+        let height = tile.height().min(crate::app::TILE_ROWS).min(body.height);
+        if height == 0 || top < body.y as i32 || top as u16 + height > body.y + body.height {
+            continue;
+        }
+        let area = Rect {
+            x: body.x + 1,
+            y: top as u16,
+            width: body.width.saturating_sub(2),
+            height,
+        };
+        crate::tile::draw(buf, area, tile);
+    }
 }
 
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {

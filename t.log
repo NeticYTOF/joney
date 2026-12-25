@@ -1,0 +1,37 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.29s
+     Running unittests src\lib.rs (target\debug\build\joney-tui/4996141d7b8192b9\out\joney_tui-4996141d7b8192b9.exe)
+
+running 1 test
+test ui::anchor_tests::a_photo_that_has_arrived_is_drawn_where_its_message_reserved_room ... FAILED
+
+failures:
+
+---- ui::anchor_tests::a_photo_that_has_arrived_is_drawn_where_its_message_reserved_room stdout ----
+
+thread 'ui::anchor_tests::a_photo_that_has_arrived_is_drawn_where_its_message_reserved_room' (128288) panicked at crates\joney-tui\src\ui.rs:398:9:
+the photo line is on screen: ["           Joney needs at least 64x16. Now 60x30.           ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            ", "                                                            "]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    ui::anchor_tests::a_photo_that_has_arrived_is_drawn_where_its_message_reserved_room
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 47 filtered out; finished in 0.01s
+
+error: test failed, to rerun pass `-p joney-tui --lib`

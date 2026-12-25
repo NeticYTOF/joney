@@ -203,6 +203,22 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// The bridge hands over a file path and nothing more: decoding is the
+    /// sidecar's job, and a bridge session says so instead of pretending.
+    fn media_tile(
+        &self,
+        _path: &str,
+        _cols: u16,
+        _rows: u16,
+    ) -> SessionFuture<'_, joney_session::SessionTile> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "tiles",
+                "only the sidecar decodes images; a bridge session has no decoder",
+            ))
+        })
+    }
+
     /// A plain text send, with no reply and no mentions. The bridge can do both,
     /// but the seam's shape is one text to one chat; the daemon keeps using the
     /// bridge client directly for the richer sends until the sidecar grows them.

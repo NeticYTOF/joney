@@ -361,6 +361,25 @@ impl SessionHost for SidecarHost {
         })
     }
 
+    fn media_tile(
+        &self,
+        path: &str,
+        cols: u16,
+        rows: u16,
+    ) -> SessionFuture<'_, joney_session::SessionTile> {
+        let path = path.to_string();
+        Box::pin(async move {
+            // The inherent method on this type is the one that talks to the
+            // sidecar; the fully qualified call says so and cannot recurse.
+            let (width, height, rgb) = SidecarHost::media_tile(self, &path, cols, rows).await?;
+            Ok(joney_session::SessionTile {
+                width,
+                height,
+                rgb,
+            })
+        })
+    }
+
     fn next_event(
         &self,
         timeout: Duration,

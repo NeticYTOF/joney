@@ -311,6 +311,16 @@ impl TileCache {
         Some(&entry.tile)
     }
 
+    /// Look a tile up without counting it as a use. Drawing calls this: a frame
+    /// is not a reason to reshuffle the order, and a tile on screen is kept by
+    /// `retain` anyway.
+    pub fn peek(&self, key: &str) -> Option<&Tile> {
+        self.entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .map(|entry| &entry.tile)
+    }
+
     pub fn remove(&mut self, key: &str) {
         if let Some(index) = self.entries.iter().position(|entry| entry.key == key) {
             let entry = self.entries.remove(index);

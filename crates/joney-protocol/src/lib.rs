@@ -581,6 +581,10 @@ pub enum Command {
 
     // --- media ------------------------------------------------------------
     DownloadMedia { chat_jid: String, message_id: String, want: MediaWant },
+    /// Decode a file the daemon already has on disk into a grid of cells, so the
+    /// UI can draw it. The image is decoded at the size it will be drawn, never
+    /// at full resolution: that is what keeps a photo out of the UI's memory.
+    MediaTile { path: String, cols: u16, rows: u16 },
 
     // --- contacts, groups, labels ----------------------------------------
     PresenceSubscribe { jid: String },
@@ -743,6 +747,7 @@ impl Command {
             Command::LabelAdd { .. } => "label_add",
             Command::LabelRemove { .. } => "label_remove",
             Command::DownloadMedia { .. } => "download_media",
+            Command::MediaTile { .. } => "media_tile",
             Command::PresenceSubscribe { .. } => "presence_subscribe",
             Command::ContactList => "contact_list",
             Command::ContactInfo { .. } => "contact_info",
@@ -1108,6 +1113,14 @@ pub enum Event {
         message_id: String,
         chat_jid: String,
         media: Media,
+    },
+    /// The answer to `MediaTile`: an image as RGB pixels, row major, three bytes
+    /// a pixel, at the size the UI asked for.
+    TileReady {
+        path: String,
+        width: u16,
+        height: u16,
+        rgb: Vec<u8>,
     },
     /// Older messages arrived for a chat the UI has open.
     Backlog {

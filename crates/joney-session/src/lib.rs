@@ -177,6 +177,15 @@ impl SessionError {
 /// paired, what conversations exist, how to pair and unlink. Sending, history
 /// and media still go through the bridge client directly and will move behind
 /// this trait as the sidecar grows them.
+/// A decoded image, small enough to draw: at most `width` pixels across and
+/// `height` down, `rgb` row major with three bytes a pixel.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionTile {
+    pub width: u16,
+    pub height: u16,
+    pub rgb: Vec<u8>,
+}
+
 pub trait SessionHost: Send + Sync {
     /// Which host this is, for diagnostics: "bridge" or "sidecar".
     fn name(&self) -> &'static str;
@@ -208,6 +217,12 @@ pub trait SessionHost: Send + Sync {
     /// Fetch one message's media. The host writes it somewhere and answers with
     /// the path; a host that cannot fetch answers `Unsupported` with the reason.
     fn download_media(&self, chat: &str, id: &str) -> SessionFuture<'_, SessionMediaFile>;
+
+    /// Decode a media file the host already wrote into a small RGB grid, at most
+    /// `cols` cells wide and `rows` cells tall. The full image never exists in
+    /// the backend's memory: the grid is the whole answer. A host that cannot
+    /// decode answers `Unsupported` with the reason rather than a blank tile.
+    fn media_tile(&self, path: &str, cols: u16, rows: u16) -> SessionFuture<'_, SessionTile>;
 
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
@@ -285,6 +300,17 @@ mod tests {
         fn download_media(&self, _chat: &str, _id: &str) -> SessionFuture<'_, SessionMediaFile> {
             Box::pin(async {
                 Err(SessionError::unsupported("downloads", "the fixture holds no bytes"))
+            })
+        }
+
+        fn media_tile(
+            &self,
+            _path: &str,
+            _cols: u16,
+            _rows: u16,
+        ) -> SessionFuture<'_, SessionTile> {
+            Box::pin(async {
+                Err(SessionError::unsupported("tiles", "the fixture decodes nothing"))
             })
         }
 

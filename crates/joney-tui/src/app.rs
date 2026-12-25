@@ -14,8 +14,8 @@
 use std::collections::HashMap;
 
 use joney_protocol::{
-    Account, AccountState, Ack, BridgeConnState, Chat, ChatKind, Command, Event, Message,
-    MessageKind, Pairing, Reply, Timestamp,
+    Account, AccountState, Ack, BridgeConnState, Chat, ChatKind, Command, Event, MediaState,
+    Message, MessageKind, Pairing, Reply, Timestamp,
 };
 
 /// How many messages the open chat keeps. The spec's cap is 5,000 for a UI that
@@ -85,7 +85,21 @@ pub struct App {
     /// reply, push and key. A reply cannot send anything itself, so it queues
     /// here and the loop sends it.
     pub outbox: Vec<Command>,
+    /// Decoded images, by the path the daemon wrote them to. `RefCell` because
+    /// drawing looks them up while the frame is built from a shared reference.
+    pub tiles: std::cell::RefCell<crate::tile::TileCache>,
+    /// Paths already asked for, so a redraw does not ask for the same picture
+    /// on every frame.
+    pub tile_asks: std::cell::RefCell<std::collections::HashSet<String>>,
 }
+
+/// How wide an inline photo is asked for, in cells. Fixed on purpose: the
+/// thread reserves these rows when it measures itself, so a tile that arrives
+/// after the frame was laid out cannot move the lines under it.
+pub const TILE_COLS: u16 = 32;
+
+/// How tall an inline photo is asked for, in cells.
+pub const TILE_ROWS: u16 = 12;
 
 impl Default for App {
     fn default() -> Self {
@@ -109,6 +123,8 @@ impl Default for App {
             view: std::cell::RefCell::new(View::default()),
             index: std::cell::RefCell::new(crate::index::LineIndex::default()),
             outbox: Vec::new(),
+            tiles: std::cell::RefCell::new(crate::tile::TileCache::for_screen()),
+            tile_asks: std::cell::RefCell::new(std::collections::HashSet::new()),
         }
     }
 }
@@ -245,6 +261,40 @@ impl App {
         });
     }
 
+    /// Ask for the pixels of every image in the open thread whose bytes are on
+    /// disk and that has not been asked for yet.
+    fn ask_for_tiles(&mut self) {
+        let mut wanted: Vec<String> = Vec::new();
+        if let Some(open) = &self.open {
+            for message in &open.messages {
+                if message.kind != MessageKind::Image {
+                    continue;
+                }
+                let Some(media) = &message.media else {
+                    continue;
+                };
+                if media.state != MediaState::Ready {
+                    continue;
+                }
+                let Some(path) = media.local_path.clone() else {
+                    continue;
+                };
+                wanted.push(path);
+            }
+        }
+        let mut asked = self.tile_asks.borrow_mut();
+        for path in wanted {
+            if !asked.insert(path.clone()) {
+                continue;
+            }
+            self.outbox.push(Command::MediaTile {
+                path,
+                cols: TILE_COLS,
+                rows: TILE_ROWS,
+            });
+        }
+    }
+
     /// Hand over the commands this state wants sent, and forget them.
     pub fn drain_pending(&mut self) -> Vec<Command> {
         std::mem::take(&mut self.outbox)
@@ -369,6 +419,19 @@ impl App {
                     && let Some(m) = open.messages.iter_mut().find(|m| m.id == message_id)
                 {
                     m.media = Some(media);
+                }
+                self.ask_for_tiles();
+            }
+            Event::TileReady {
+                path,
+                width,
+                height,
+                rgb,
+            } => {
+                // A tile that does not match its own size is dropped rather than
+                // drawn as garbage; the line above it still says what it is.
+                if let Some(tile) = crate::tile::Tile::from_rgb(&rgb, width, height) {
+                    self.tiles.borrow_mut().insert(path, tile);
                 }
             }
             Event::BridgeState { state, detail } => {

@@ -358,6 +358,20 @@ mod stream_tests {
             })
         }
 
+        fn media_tile(
+            &self,
+            _path: &str,
+            _cols: u16,
+            _rows: u16,
+        ) -> SessionFuture<'_, joney_session::SessionTile> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "tiles",
+                    "the scripted host decodes nothing",
+                ))
+            })
+        }
+
         fn download_media(&self, _chat: &str, _id: &str) -> SessionFuture<'_, SessionMediaFile> {
             Box::pin(async {
                 Err(SessionError::unsupported("downloads", "the script holds no bytes"))
