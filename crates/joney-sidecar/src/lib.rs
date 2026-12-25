@@ -35,6 +35,23 @@ pub enum Transport {
     Pipe(String),
 }
 
+/// Privacy settings as the transport spells them: "all", "contacts",
+/// "contact_blacklist" and so on. They are passed through rather than mapped to
+/// names of ours, because a wrong mapping sets the wrong thing.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivacyFrame {
+    #[serde(default)]
+    pub last_seen: String,
+    #[serde(default)]
+    pub profile_photo: String,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub read_receipts: String,
+    #[serde(default)]
+    pub group_add: String,
+}
+
 /// One member of a group. `admin` covers admin and super admin both: what the
 /// UI draws is a mark next to a name, not a hierarchy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -92,6 +109,9 @@ pub enum Frame {
         #[serde(default)]
         pushname: String,
     },
+    /// The account's privacy settings, in WhatsApp's own words.
+    #[serde(rename = "privacy")]
+    Privacy { privacy: PrivacyFrame },
     /// A group as the group itself describes it.
     #[serde(rename = "group")]
     Group {
@@ -283,6 +303,8 @@ pub enum Request {
         chat: String,
         id: String,
     },
+    /// Read the account's privacy settings.
+    PrivacyGet,
     /// Ask the server what a group says about itself.
     GroupInfo { jid: String },
     /// Decode an image file the sidecar wrote into a small RGB grid.
@@ -677,6 +699,25 @@ impl Sidecar {
         }
     }
 
+    /// Read the account's privacy settings.
+    pub fn privacy(&mut self, timeout: Duration) -> Result<PrivacyFrame, SidecarError> {
+        self.send(&Request::PrivacyGet)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("privacy_get".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Privacy { privacy } => return Ok(privacy),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Ask the server what a group says about itself: its subject and who is in
     /// it. This is a request every time, because whatsmeow keeps no copy.
     pub fn group_info(
@@ -838,6 +879,7 @@ mod tests {
             .to_line(),
             "{\"t\":\"send_media\",\"to\":\"9199@s.whatsapp.net\",\"path\":\"a.jpg\",\"kind\":\"image\",\"caption\":\"hi\",\"client_id\":\"c1\"}\n"
         );
+        assert_eq!(Request::PrivacyGet.to_line(), "{\"t\":\"privacy_get\"}\n");
         assert_eq!(
             Request::GroupInfo {
                 jid: "1@g.us".into()
@@ -885,6 +927,10 @@ mod tests {
                 r#"{"t":"group","jid":"1@g.us","subject":"the group","participants":[{"jid":"9@s.whatsapp.net","admin":true},{"jid":"8@s.whatsapp.net"}]}"#,
                 "group",
             ),
+            (
+                r#"{"t":"privacy","privacy":{"last_seen":"contacts","profile_photo":"contacts","status":"contacts","read_receipts":"all","group_add":"contact_blacklist"}}"#,
+                "privacy",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -908,6 +954,7 @@ mod tests {
                 | (Frame::Contact { .. }, "contact")
                 | (Frame::Tile { .. }, "tile")
                 | (Frame::Group { .. }, "group")
+                | (Frame::Privacy { .. }, "privacy")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -917,6 +964,22 @@ mod tests {
                 _ => false,
             };
             assert!(matched, "{tag} parsed as {frame:?}");
+        }
+    }
+
+    #[test]
+    fn a_privacy_frame_keeps_the_transports_own_words() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"privacy","privacy":{"last_seen":"contacts","profile_photo":"contacts","status":"contacts","read_receipts":"all","group_add":"contact_blacklist"}}"#,
+        )
+        .expect("a privacy frame");
+        match frame {
+            Frame::Privacy { privacy } => {
+                assert_eq!(privacy.last_seen, "contacts");
+                assert_eq!(privacy.group_add, "contact_blacklist");
+                assert_eq!(privacy.read_receipts, "all");
+            }
+            other => panic!("{other:?}"),
         }
     }
 

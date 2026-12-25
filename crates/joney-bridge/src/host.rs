@@ -230,6 +230,17 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// The bridge's privacy routes are the daemon's own calls, which it still
+    /// makes directly; this host says so rather than inventing settings.
+    fn privacy(&self) -> SessionFuture<'_, joney_session::SessionPrivacy> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "privacy",
+                "the bridge reads privacy through the daemon's own client",
+            ))
+        })
+    }
+
     /// A plain text send, with no reply and no mentions. The bridge can do both,
     /// but the seam's shape is one text to one chat; the daemon keeps using the
     /// bridge client directly for the richer sends until the sidecar grows them.

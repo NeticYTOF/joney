@@ -1093,6 +1093,29 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "reading the account profile is declared and not built",
         ),
+        // A sidecar session reads privacy from the server itself; writing is
+        // still declared and not built, and says so.
+        Command::PrivacyGet if daemon.session.name() == "sidecar" => {
+            match daemon.session.privacy().await {
+                Ok(privacy) => Reply::ok(
+                    id,
+                    joney_protocol::PrivacySettings {
+                        last_seen: privacy.last_seen,
+                        profile_photo: privacy.profile_photo,
+                        about: String::new(),
+                        status: privacy.status,
+                        read_receipts: privacy.read_receipts,
+                        group_add: privacy.group_add,
+                        // Read-only: the sidecar has the read route and no write
+                        // one yet, and a screen that offered to change these
+                        // would be lying.
+                        writable: false,
+                    },
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::PrivacyGet | Command::PrivacySet { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,

@@ -1,0 +1,51 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+    Blocking waiting for file lock on package cache
+   Compiling joney-session v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-session)
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+   Compiling joney-sidecar v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-sidecar)
+warning: unused import: `Modifier`
+  --> crates\joney-tui\src\diagnostics.rs:11:22
+   |
+11 | use ratatui::style::{Modifier, Style};
+   |                      ^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling joney-bridge v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-bridge)
+   Compiling joney-daemon v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-daemon)
+warning: `joney-tui` (lib) generated 1 warning (run `cargo fix --lib -p joney-tui` to apply 1 suggestion)
+   Compiling joney v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney)
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning
+warning: unused dependency `joney-protocol`
+  --> crates\joney-sidecar\Cargo.toml:12:1
+   |
+12 | joney-protocol = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `joney-protocol`
+warning: `joney-sidecar` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 17s

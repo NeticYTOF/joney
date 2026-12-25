@@ -174,6 +174,8 @@ func main() {
 				continue
 			}
 			outw.send(Frame{T: "tile", Path: body.Path, Width: w, Height: h, RGB: rgb})
+		case "privacy_get":
+			go sess.privacyInfo(ctx)
 		case "group_info":
 			var body struct {
 				JID string `json:"jid"`

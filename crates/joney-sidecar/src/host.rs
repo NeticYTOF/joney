@@ -155,6 +155,18 @@ impl SidecarHost {
         .await
     }
 
+    /// Read the account's privacy settings.
+    pub async fn privacy(&self) -> Result<crate::PrivacyFrame, SessionError> {
+        self.with("privacy_get", |sidecar| {
+            sidecar.privacy(CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Ask the server what a group says about itself.
     pub async fn group_info(
         &self,
@@ -308,6 +320,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Unsupported { .. }
         | Frame::Tile { .. }
         | Frame::Group { .. }
+        | Frame::Privacy { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }
@@ -393,6 +406,19 @@ impl SessionHost for SidecarHost {
                 width,
                 height,
                 rgb,
+            })
+        })
+    }
+
+    fn privacy(&self) -> SessionFuture<'_, joney_session::SessionPrivacy> {
+        Box::pin(async move {
+            let frame = SidecarHost::privacy(self).await?;
+            Ok(joney_session::SessionPrivacy {
+                last_seen: frame.last_seen,
+                profile_photo: frame.profile_photo,
+                status: frame.status,
+                read_receipts: frame.read_receipts,
+                group_add: frame.group_add,
             })
         })
     }

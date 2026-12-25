@@ -1,0 +1,75 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-session v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-session)
+   Compiling joney-sidecar v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-sidecar)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 15.23s
+     Running unittests src\lib.rs (target\debug\build\joney-sidecar/ca6b291d38093698\out\joney_sidecar-ca6b291d38093698.exe)
+
+running 9 tests
+test tests::a_refusal_carries_its_reason ... ok
+test tests::requests_serialize_to_the_frames_the_sidecar_reads ... ok
+test tests::an_unknown_frame_is_an_error_not_a_shrug ... ok
+test tests::a_qr_frame_keeps_its_code_verbatim ... ok
+test tests::a_pair_frame_is_the_end_of_the_flow_not_another_code ... ok
+test tests::a_group_frame_keeps_the_subject_and_who_is_in_it ... ok
+test tests::a_privacy_frame_keeps_the_transports_own_words ... ok
+test tests::a_tile_frame_keeps_its_pixels_in_row_order ... ok
+test tests::every_sidecar_frame_parses_into_its_own_variant ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\fake.rs (target\debug\build\joney-sidecar/6ece52bc5a8446a1\out\joney_sidecar_fake-6ece52bc5a8446a1.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src\probe.rs (target\debug\build\joney-sidecar/4c4d787808bca01f\out\joney_sidecar_probe-4c4d787808bca01f.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests\host.rs (target\debug\build\joney-sidecar/fadcbaafd86005b0\out\host-fadcbaafd86005b0.exe)
+
+running 6 tests
+test an_unpaired_host_refuses_the_chat_list_rather_than_returning_nothing ... ok
+test pairing_comes_back_as_the_code_a_phone_scans ... ok
+test logout_on_an_unpaired_host_is_refused_with_its_reason ... ok
+test a_send_from_an_unpaired_host_is_refused_with_the_reason ... ok
+test a_paired_host_reports_paired_and_gives_chats_with_a_real_unread_count ... ok
+test a_send_comes_back_with_the_message_id_and_the_client_id_it_was_asked_for ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.18s
+
+     Running tests\link.rs (target\debug\build\joney-sidecar/edc9c52206fe7149\out\link-edc9c52206fe7149.exe)
+
+running 5 tests
+test a_frame_this_build_does_not_know_is_an_error_with_the_frame_in_it ... ok
+test an_unpaired_store_refuses_the_chat_list_instead_of_returning_an_empty_one ... ok
+test an_incoming_message_arrives_typed_and_unformatted ... ok
+test a_paired_store_gives_its_chats_back_typed_and_ordered ... ok
+test pairing_hands_back_the_code_verbatim ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+
+   Doc-tests joney_sidecar
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

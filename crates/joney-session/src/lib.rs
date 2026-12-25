@@ -202,6 +202,16 @@ pub struct SessionGroup {
     pub participants: Vec<SessionParticipant>,
 }
 
+/// The account's privacy settings, in the transport's own words.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionPrivacy {
+    pub last_seen: String,
+    pub profile_photo: String,
+    pub status: String,
+    pub read_receipts: String,
+    pub group_add: String,
+}
+
 pub trait SessionHost: Send + Sync {
     /// Which host this is, for diagnostics: "bridge" or "sidecar".
     fn name(&self) -> &'static str;
@@ -244,6 +254,11 @@ pub trait SessionHost: Send + Sync {
     /// cannot ask answers `Unsupported` with the reason rather than an empty
     /// group, which would look like a group with nobody in it.
     fn group_info(&self, jid: &str) -> SessionFuture<'_, SessionGroup>;
+
+    /// The account's privacy settings. A host that cannot read them says so; it
+    /// does not answer with empty strings, which read as "everyone" to anyone
+    /// looking at the screen.
+    fn privacy(&self) -> SessionFuture<'_, SessionPrivacy>;
 
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
@@ -338,6 +353,12 @@ mod tests {
         fn group_info(&self, _jid: &str) -> SessionFuture<'_, SessionGroup> {
             Box::pin(async {
                 Err(SessionError::unsupported("groups", "the fixture has none"))
+            })
+        }
+
+        fn privacy(&self) -> SessionFuture<'_, SessionPrivacy> {
+            Box::pin(async {
+                Err(SessionError::unsupported("privacy", "the fixture has none"))
             })
         }
 

@@ -56,6 +56,20 @@ type Frame struct {
 	// A group, as the group itself describes it.
 	Subject      string        `json:"subject,omitempty"`
 	Participants []Participant `json:"participants,omitempty"`
+	// The account's privacy settings, in WhatsApp's own words.
+	Privacy *Privacy `json:"privacy,omitempty"`
+}
+
+// Privacy is the account's own privacy settings, kept in the transport's words
+// ("all", "contacts", "contact_blacklist") rather than mapped to names of our
+// own: a wrong mapping silently sets the wrong thing, which is the one mistake
+// this screen must not make.
+type Privacy struct {
+	LastSeen     string `json:"last_seen"`
+	ProfilePhoto string `json:"profile_photo"`
+	Status       string `json:"status"`
+	ReadReceipts string `json:"read_receipts"`
+	GroupAdd     string `json:"group_add"`
 }
 
 // Participant is one member of a group. Admin covers both admin and super
@@ -413,6 +427,28 @@ func (s *session) listChats() {
 	}
 	sort.Slice(chats, func(i, j int) bool { return chats[i].LastTS > chats[j].LastTS })
 	s.out.send(Frame{T: "chats", Chats: chats})
+}
+
+// privacyInfo reads the account's privacy settings. whatsmeow caches them and
+// fetches when the cache is empty, which is what a settings screen wants: it is
+// not a live view, and hammering the server for it would be rude.
+func (s *session) privacyInfo(ctx context.Context) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "privacy_get", Why: "this store is not paired"})
+		return
+	}
+	settings, err := s.client.TryFetchPrivacySettings(ctx, false)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "privacy_get", Why: err.Error()})
+		return
+	}
+	s.out.send(Frame{T: "privacy", Privacy: &Privacy{
+		LastSeen:     string(settings.LastSeen),
+		ProfilePhoto: string(settings.Profile),
+		Status:       string(settings.Status),
+		ReadReceipts: string(settings.ReadReceipts),
+		GroupAdd:     string(settings.GroupAdd),
+	}})
 }
 
 // groupInfo asks the server what a group says about itself. whatsmeow keeps no

@@ -372,6 +372,15 @@ mod stream_tests {
             })
         }
 
+        fn privacy(&self) -> SessionFuture<'_, joney_session::SessionPrivacy> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "privacy",
+                    "the scripted host has none",
+                ))
+            })
+        }
+
         fn group_info(&self, _jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(
