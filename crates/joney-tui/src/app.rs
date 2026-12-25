@@ -126,6 +126,8 @@ pub struct App {
     /// Whether a new group is waiting for the answer that names it, so its answer
     /// is not mistaken for a contact's.
     pub pending_group_create: bool,
+    /// Whether a group photo is on its way, so its answer can say so.
+    pub pending_photo: bool,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
     /// The settings card, when one is up. It is read-only for now.
@@ -167,6 +169,8 @@ pub enum PickerFor {
     #[default]
     Send,
     Status,
+    /// A file picked to be a group's photo.
+    Photo,
 }
 
 /// The widest an inline photo is ever asked for, in cells.
@@ -229,6 +233,7 @@ impl Default for App {
         picker_for: PickerFor::Send,
         pending_status: None,
         pending_group_create: false,
+        pending_photo: false,
             starred: None,
             settings: None,
             diagnostics: None,
@@ -342,6 +347,10 @@ impl App {
             && info.jid == card.jid
         {
             card.set_info(info);
+            if self.pending_photo {
+                self.pending_photo = false;
+                self.status = String::from("group photo changed");
+            }
             return;
         }
 

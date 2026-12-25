@@ -867,9 +867,9 @@ func (s *session) groupInvite(ctx context.Context, jid string, reset bool) {
 	s.out.send(Frame{T: "group_invite", JID: jid, Link: link})
 }
 
-// groupSet changes one thing about a group. The name, the topic and the four
-// rules are routed; a photo is a file rather than a value, so it is not a field
-// this frame can carry.
+// groupSet changes one thing about a group: the name, the topic, the photo (a
+// path, read here) and the four rules. Anything else is refused with a sentence
+// that names it rather than being guessed at.
 func (s *session) groupSet(ctx context.Context, jid, field, value string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "group_set", Why: why})
@@ -913,6 +913,19 @@ func (s *session) groupSet(ctx context.Context, jid, field, value string) {
 		s.out.send(Frame{T: "group_set", JID: jid})
 	case "announce":
 		if err := s.client.SetGroupAnnounce(ctx, parsed, value == "true"); err != nil {
+			fail(err.Error())
+			return
+		}
+		s.out.send(Frame{T: "group_set", JID: jid})
+	case "photo":
+		// A photo is a file, so the value is a path: the sidecar reads it, and a
+		// path that is not a file is refused with the sentence the read gave.
+		data, err := os.ReadFile(strings.TrimSpace(value))
+		if err != nil {
+			fail("could not read that file: " + err.Error())
+			return
+		}
+		if _, err := s.client.SetGroupPhoto(ctx, parsed, data); err != nil {
 			fail(err.Error())
 			return
 		}

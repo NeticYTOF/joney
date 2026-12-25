@@ -506,7 +506,7 @@ impl GroupCard {
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(
-                " l leave the group",
+                " P photo · l leave the group",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }

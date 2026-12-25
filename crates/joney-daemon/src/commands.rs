@@ -931,13 +931,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 joney_protocol::GroupField::Locked => "locked",
                 joney_protocol::GroupField::Announce => "announce",
                 joney_protocol::GroupField::Topic => "topic",
+                joney_protocol::GroupField::Photo => "photo",
                 joney_protocol::GroupField::JoinApproval => "join_approval",
                 joney_protocol::GroupField::MemberAddMode => "member_add_mode",
                 _ => {
                     return Reply::err(
                         id,
                         ErrorCode::Unsupported,
-                        "this host changes a group's name, its topic and its rules, and nothing else about it yet",
+                        "this host changes a group's name, its topic, its photo and its rules, and nothing else about it yet",
                     );
                 }
             };

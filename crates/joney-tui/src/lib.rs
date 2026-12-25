@@ -685,6 +685,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 KeyCode::Char('a') => card.start_adding(),
                 KeyCode::Char('n') => card.start_naming(),
                 KeyCode::Char('t') => card.start_topic(),
+                KeyCode::Char('P') => {
+                    app.picker_for = crate::app::PickerFor::Photo;
+                    app.picker = Some(crate::picker::Picker::open(
+                        crate::picker::Picker::starting_dir(),
+                    ));
+                }
                 KeyCode::Char('L') => {
                     if let Some(rule) = card.ask_rule(crate::group::Rule::Locked) {
                         status = Some(String::from("changing the group's rules…"));
@@ -821,6 +827,20 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.picker = None;
         }
         if let Some(path) = chosen {
+            if app.picker_for == crate::app::PickerFor::Photo {
+                app.picker_for = crate::app::PickerFor::Send;
+                if let Some(card) = &app.group {
+                    app.pending_photo = true;
+                    app.status = String::from("sending the group photo…");
+                    return Some(Outcome::Send(Command::GroupSet {
+                        jid: card.jid.clone(),
+                        field: joney_protocol::GroupField::Photo,
+                        value: path.to_string_lossy().into_owned(),
+                    }));
+                }
+                app.status = String::from("no group is open to put a photo on");
+                return Some(Outcome::None);
+            }
             if app.picker_for == crate::app::PickerFor::Status {
                 app.picker_for = crate::app::PickerFor::Send;
                 if let Some(composer) = &mut app.status_composer {
