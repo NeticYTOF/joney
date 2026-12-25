@@ -174,6 +174,15 @@ func main() {
 				continue
 			}
 			outw.send(Frame{T: "tile", Path: body.Path, Width: w, Height: h, RGB: rgb})
+		case "group_info":
+			var body struct {
+				JID string `json:"jid"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "group_info", Why: err.Error()})
+				continue
+			}
+			go sess.groupInfo(ctx, body.JID)
 		case "logout":
 			sess.logout(ctx)
 		case "shutdown":

@@ -155,6 +155,22 @@ impl SidecarHost {
         .await
     }
 
+    /// Ask the server what a group says about itself.
+    pub async fn group_info(
+        &self,
+        jid: &str,
+    ) -> Result<(String, Vec<crate::GroupParticipant>), SessionError> {
+        let jid = jid.to_string();
+        self.with("group_info", move |sidecar| {
+            sidecar.group_info(&jid, CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Decode a media file the sidecar wrote into a small RGB grid.
     ///
     /// Also not on the trait yet, for the same reason as `send_text`: the draw
@@ -291,6 +307,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Sent { .. }
         | Frame::Unsupported { .. }
         | Frame::Tile { .. }
+        | Frame::Group { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }
@@ -376,6 +393,24 @@ impl SessionHost for SidecarHost {
                 width,
                 height,
                 rgb,
+            })
+        })
+    }
+
+    fn group_info(&self, jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
+        let jid = jid.to_string();
+        Box::pin(async move {
+            let (subject, people) = SidecarHost::group_info(self, &jid).await?;
+            Ok(joney_session::SessionGroup {
+                jid,
+                subject,
+                participants: people
+                    .into_iter()
+                    .map(|p| joney_session::SessionParticipant {
+                        jid: p.jid,
+                        admin: p.admin,
+                    })
+                    .collect(),
             })
         })
     }

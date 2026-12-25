@@ -219,6 +219,17 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// A bridge session answers group questions through its own client, which
+    /// the daemon still calls directly; this host says so instead of guessing.
+    fn group_info(&self, _jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "groups",
+                "the bridge answers group questions through the daemon's own client",
+            ))
+        })
+    }
+
     /// A plain text send, with no reply and no mentions. The bridge can do both,
     /// but the seam's shape is one text to one chat; the daemon keeps using the
     /// bridge client directly for the richer sends until the sidecar grows them.

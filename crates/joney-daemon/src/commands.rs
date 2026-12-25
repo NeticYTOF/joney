@@ -812,6 +812,51 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::GroupInfo { jid } => {
+            // A sidecar session asks the server itself. Member names come from
+            // the address book the sync brought in, because the group does not
+            // carry them.
+            if daemon.session.name() == "sidecar" {
+                return match daemon.session.group_info(&jid).await {
+                    Ok(group) => {
+                        let participants: Vec<GroupParticipant> = group
+                            .participants
+                            .iter()
+                            .map(|p| GroupParticipant {
+                                jid: p.jid.clone(),
+                                name: daemon
+                                    .store
+                                    .contact_name(&p.jid)
+                                    .ok()
+                                    .flatten()
+                                    .unwrap_or_default(),
+                                is_admin: p.admin,
+                                is_super_admin: false,
+                            })
+                            .collect();
+                        let admins = participants.iter().filter(|p| p.is_admin).count();
+                        Reply::ok(
+                            id,
+                            GroupInfo {
+                                jid: group.jid,
+                                name: group.subject,
+                                topic: None,
+                                participant_count: participants.len() as u32,
+                                admin_count: admins as u32,
+                                is_locked: false,
+                                is_announce: false,
+                                is_ephemeral: false,
+                                disappearing_secs: 0,
+                                is_join_approval_required: false,
+                                member_add_mode: None,
+                                is_parent: false,
+                                linked_parent_jid: None,
+                                participants,
+                            },
+                        )
+                    }
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                };
+            }
             let client = daemon.bridge_client();
             match client.group_info(&jid).await {
                 Ok(g) => Reply::ok(id, group_info(g)),

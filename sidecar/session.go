@@ -53,6 +53,16 @@ type Frame struct {
 	RGB    []uint8 `json:"rgb,omitempty"`
 	ID        string `json:"id,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
+	// A group, as the group itself describes it.
+	Subject      string        `json:"subject,omitempty"`
+	Participants []Participant `json:"participants,omitempty"`
+}
+
+// Participant is one member of a group. Admin covers both admin and super
+// admin: what the UI draws is a mark next to a name, not a hierarchy.
+type Participant struct {
+	JID   string `json:"jid"`
+	Admin bool   `json:"admin,omitempty"`
 }
 
 // Chat is the little the sidecar knows about a conversation: an id, a name and
@@ -403,6 +413,38 @@ func (s *session) listChats() {
 	}
 	sort.Slice(chats, func(i, j int) bool { return chats[i].LastTS > chats[j].LastTS })
 	s.out.send(Frame{T: "chats", Chats: chats})
+}
+
+// groupInfo asks the server what a group says about itself. whatsmeow keeps no
+// copy of this, so it is a request every time, and a failure is reported as one
+// rather than as an empty group.
+func (s *session) groupInfo(ctx context.Context, jid string) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_info", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "group_info", Why: "that is not a jid: " + err.Error()})
+		return
+	}
+	if parsed.Server != types.GroupServer {
+		s.out.send(Frame{T: "unsupported", What: "group_info", Why: "that jid is not a group"})
+		return
+	}
+	group, err := s.client.GetGroupInfo(ctx, parsed)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "group_info", Why: err.Error()})
+		return
+	}
+	people := make([]Participant, 0, len(group.Participants))
+	for _, p := range group.Participants {
+		people = append(people, Participant{
+			JID:   p.JID.String(),
+			Admin: p.IsAdmin || p.IsSuperAdmin,
+		})
+	}
+	s.out.send(Frame{T: "group", JID: jid, Subject: group.Name, Participants: people})
 }
 
 // emitMessage reports one incoming message. The sidecar does not store it and

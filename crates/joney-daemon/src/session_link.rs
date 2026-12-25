@@ -372,6 +372,15 @@ mod stream_tests {
             })
         }
 
+        fn group_info(&self, _jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "groups",
+                    "the scripted host has none",
+                ))
+            })
+        }
+
         fn download_media(&self, _chat: &str, _id: &str) -> SessionFuture<'_, SessionMediaFile> {
             Box::pin(async {
                 Err(SessionError::unsupported("downloads", "the script holds no bytes"))

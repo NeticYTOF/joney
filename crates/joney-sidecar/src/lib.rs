@@ -35,6 +35,15 @@ pub enum Transport {
     Pipe(String),
 }
 
+/// One member of a group. `admin` covers admin and super admin both: what the
+/// UI draws is a mark next to a name, not a hierarchy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GroupParticipant {
+    pub jid: String,
+    #[serde(default)]
+    pub admin: bool,
+}
+
 /// Image bytes on the wire are base64, because the sidecar is Go and Go
 /// marshals a []byte that way. A JSON array of three thousand numbers would
 /// cost more to build and to parse than the string does.
@@ -82,6 +91,15 @@ pub enum Frame {
         jid: String,
         #[serde(default)]
         pushname: String,
+    },
+    /// A group as the group itself describes it.
+    #[serde(rename = "group")]
+    Group {
+        jid: String,
+        #[serde(default)]
+        subject: String,
+        #[serde(default)]
+        participants: Vec<GroupParticipant>,
     },
     /// An image decoded to a grid small enough to draw. `rgb` is row major,
     /// three bytes a pixel, and `width` x `height` pixels.
@@ -265,6 +283,8 @@ pub enum Request {
         chat: String,
         id: String,
     },
+    /// Ask the server what a group says about itself.
+    GroupInfo { jid: String },
     /// Decode an image file the sidecar wrote into a small RGB grid.
     MediaTile {
         path: String,
@@ -657,6 +677,41 @@ impl Sidecar {
         }
     }
 
+    /// Ask the server what a group says about itself: its subject and who is in
+    /// it. This is a request every time, because whatsmeow keeps no copy.
+    pub fn group_info(
+        &mut self,
+        jid: &str,
+        timeout: Duration,
+    ) -> Result<(String, Vec<GroupParticipant>), SidecarError> {
+        self.send(&Request::GroupInfo {
+            jid: jid.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_info".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Group {
+                    jid: answered,
+                    subject,
+                    participants,
+                } => {
+                    if answered != jid {
+                        continue;
+                    }
+                    return Ok((subject, participants));
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Ask the sidecar to decode a media file it wrote into a small RGB grid.
     /// The answer is the grid size and the bytes, three a pixel, row major.
     pub fn media_tile(
@@ -784,6 +839,13 @@ mod tests {
             "{\"t\":\"send_media\",\"to\":\"9199@s.whatsapp.net\",\"path\":\"a.jpg\",\"kind\":\"image\",\"caption\":\"hi\",\"client_id\":\"c1\"}\n"
         );
         assert_eq!(
+            Request::GroupInfo {
+                jid: "1@g.us".into()
+            }
+            .to_line(),
+            "{\"t\":\"group_info\",\"jid\":\"1@g.us\"}\n"
+        );
+        assert_eq!(
             Request::MediaTile {
                 path: "a.jpg".into(),
                 cols: 40,
@@ -819,6 +881,10 @@ mod tests {
                 r#"{"t":"tile","path":"a.jpg","width":2,"height":1,"rgb":"AQIDBAUG"}"#,
                 "tile",
             ),
+            (
+                r#"{"t":"group","jid":"1@g.us","subject":"the group","participants":[{"jid":"9@s.whatsapp.net","admin":true},{"jid":"8@s.whatsapp.net"}]}"#,
+                "group",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -841,6 +907,7 @@ mod tests {
                 | (Frame::Conversation { .. }, "conversation")
                 | (Frame::Contact { .. }, "contact")
                 | (Frame::Tile { .. }, "tile")
+                | (Frame::Group { .. }, "group")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -850,6 +917,28 @@ mod tests {
                 _ => false,
             };
             assert!(matched, "{tag} parsed as {frame:?}");
+        }
+    }
+
+    #[test]
+    fn a_group_frame_keeps_the_subject_and_who_is_in_it() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"group","jid":"1@g.us","subject":"the group","participants":[{"jid":"9@s.whatsapp.net","admin":true},{"jid":"8@s.whatsapp.net"}]}"#,
+        )
+        .expect("a group frame");
+        match frame {
+            Frame::Group {
+                jid,
+                subject,
+                participants,
+            } => {
+                assert_eq!(jid, "1@g.us");
+                assert_eq!(subject, "the group");
+                assert_eq!(participants.len(), 2);
+                assert!(participants[0].admin);
+                assert!(!participants[1].admin, "a plain member is not an admin");
+            }
+            other => panic!("{other:?}"),
         }
     }
 

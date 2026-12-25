@@ -186,6 +186,22 @@ pub struct SessionTile {
     pub rgb: Vec<u8>,
 }
 
+/// One member of a group, as the session reports them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionParticipant {
+    pub jid: String,
+    /// Admin and super admin both. The UI draws a mark, not a hierarchy.
+    pub admin: bool,
+}
+
+/// A group, as the group itself describes it.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionGroup {
+    pub jid: String,
+    pub subject: String,
+    pub participants: Vec<SessionParticipant>,
+}
+
 pub trait SessionHost: Send + Sync {
     /// Which host this is, for diagnostics: "bridge" or "sidecar".
     fn name(&self) -> &'static str;
@@ -223,6 +239,11 @@ pub trait SessionHost: Send + Sync {
     /// the backend's memory: the grid is the whole answer. A host that cannot
     /// decode answers `Unsupported` with the reason rather than a blank tile.
     fn media_tile(&self, path: &str, cols: u16, rows: u16) -> SessionFuture<'_, SessionTile>;
+
+    /// What a group says about itself: its subject and who is in it. A host that
+    /// cannot ask answers `Unsupported` with the reason rather than an empty
+    /// group, which would look like a group with nobody in it.
+    fn group_info(&self, jid: &str) -> SessionFuture<'_, SessionGroup>;
 
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
@@ -311,6 +332,12 @@ mod tests {
         ) -> SessionFuture<'_, SessionTile> {
             Box::pin(async {
                 Err(SessionError::unsupported("tiles", "the fixture decodes nothing"))
+            })
+        }
+
+        fn group_info(&self, _jid: &str) -> SessionFuture<'_, SessionGroup> {
+            Box::pin(async {
+                Err(SessionError::unsupported("groups", "the fixture has none"))
             })
         }
 
