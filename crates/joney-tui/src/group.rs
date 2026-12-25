@@ -29,6 +29,8 @@ pub struct GroupCard {
     pub error: Option<String>,
     /// Which member the cursor is on. Only used for scrolling the list.
     pub selected: usize,
+    /// Whether leaving has been asked for and is waiting for a second press.
+    pub leaving: bool,
 }
 
 impl GroupCard {
@@ -48,6 +50,17 @@ impl GroupCard {
     pub fn set_error(&mut self, error: String) {
         self.error = Some(error);
         self.info = None;
+    }
+
+    /// Ask to leave. The first press only asks: leaving a group is not
+    /// something a stray key should do.
+    pub fn ask_leave(&mut self) -> bool {
+        if self.leaving {
+            self.leaving = false;
+            return true;
+        }
+        self.leaving = true;
+        false
     }
 
     pub fn down(&mut self) {
@@ -108,6 +121,19 @@ impl GroupCard {
             "─".repeat(width),
             Style::default().fg(palette::LINE),
         )));
+
+        // The one action the card offers, and the question while it waits.
+        if self.leaving {
+            out.push(Line::from(Span::styled(
+                " press l again to leave this group",
+                Style::default().fg(palette::DANGER),
+            )));
+        } else {
+            out.push(Line::from(Span::styled(
+                " l leave this group",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+        }
 
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
@@ -297,6 +323,26 @@ mod tests {
         card.up();
         card.up();
         assert_eq!(card.selected, 0);
+    }
+
+    #[test]
+    fn leaving_is_asked_for_and_the_second_press_says_yes() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(text(&buf, 70, 24).contains("l leave this group"));
+
+        assert!(!card.ask_leave(), "the first press only asks");
+        assert!(card.leaving);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(
+            text(&buf, 70, 24).contains("press l again to leave this group"),
+            "the card asks before it acts"
+        );
+        assert!(card.ask_leave(), "the second press says yes");
+        assert!(!card.leaving);
     }
 
     #[test]

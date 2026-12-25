@@ -535,13 +535,26 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     // The group card owns the keyboard while it is up: it is read-only, so the
     // only things to do are scroll it and close it.
     if let Some(card) = &mut app.group {
+        let mut leave: Option<String> = None;
         match code {
             KeyCode::Esc | KeyCode::Char('g') => app.group = None,
             KeyCode::Up => card.up(),
             KeyCode::Down => card.down(),
+            KeyCode::Char('l') => {
+                if card.ask_leave() {
+                    leave = Some(card.jid.clone());
+                }
+            }
             _ => {}
         }
-        return Some(Outcome::None);
+        return Some(match leave {
+            Some(jid) => {
+                app.group = None;
+                app.status = String::from("leaving the group…");
+                Outcome::Send(Command::GroupLeave { jid })
+            }
+            None => Outcome::None,
+        });
     }
 
     // The picker owns the keyboard while it is up.
