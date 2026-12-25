@@ -241,6 +241,36 @@ impl SidecarHost {
         .await
     }
 
+    /// Follow or unfollow a channel.
+    pub async fn channel_follow(&self, id: &str, on: bool) -> Result<(), SessionError> {
+        let id = id.to_string();
+        self.with("channel_follow", move |sidecar| {
+            sidecar
+                .channel_follow(&id, on, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
+    /// Mute or unmute a channel.
+    pub async fn channel_mute(&self, id: &str, on: bool) -> Result<(), SessionError> {
+        let id = id.to_string();
+        self.with("channel_mute", move |sidecar| {
+            sidecar
+                .channel_mute(&id, on, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Decode a media file the sidecar wrote into a small RGB grid.
     ///
     /// Also not on the trait yet, for the same reason as `send_text`: the draw
@@ -383,6 +413,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Channel { .. }
         | Frame::Channels { .. }
         | Frame::ChannelMessages { .. }
+        | Frame::ChannelFollow { .. }
+        | Frame::ChannelMute { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }
@@ -552,6 +584,16 @@ impl SessionHost for SidecarHost {
                 })
                 .collect())
         })
+    }
+
+    fn channel_follow(&self, id: &str, on: bool) -> SessionFuture<'_, ()> {
+        let id = id.to_string();
+        Box::pin(async move { SidecarHost::channel_follow(self, &id, on).await })
+    }
+
+    fn channel_mute(&self, id: &str, on: bool) -> SessionFuture<'_, ()> {
+        let id = id.to_string();
+        Box::pin(async move { SidecarHost::channel_mute(self, &id, on).await })
     }
 
     fn group_info(&self, jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {

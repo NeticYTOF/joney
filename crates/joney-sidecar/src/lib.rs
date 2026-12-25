@@ -170,6 +170,22 @@ pub enum Frame {
         #[serde(default)]
         channels: Vec<ChannelFrame>,
     },
+    /// A follow that the server accepted.
+    #[serde(rename = "channel_follow")]
+    ChannelFollow {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        on: bool,
+    },
+    /// A mute that the server accepted.
+    #[serde(rename = "channel_mute")]
+    ChannelMute {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        on: bool,
+    },
     /// The posts a channel backfill found. `id` is the channel the answer is
     /// for, because a batch has to say which question it answers.
     #[serde(rename = "channel_messages")]
@@ -378,6 +394,10 @@ pub enum Request {
     ChannelInfo { id: String },
     /// Ask which channels this account follows.
     Channels,
+    /// Follow or unfollow a channel.
+    ChannelFollow { id: String, on: bool },
+    /// Mute or unmute a channel.
+    ChannelMute { id: String, on: bool },
     /// Ask a channel for its last few posts.
     ChannelMessages {
         id: String,
@@ -886,6 +906,66 @@ impl Sidecar {
         }
     }
 
+    /// Follow or unfollow a channel, and wait for the server to accept it.
+    pub fn channel_follow(
+        &mut self,
+        id: &str,
+        on: bool,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::ChannelFollow {
+            id: id.to_string(),
+            on,
+        })?;
+        self.await_channel_write("channel_follow", id, on, timeout)
+    }
+
+    /// Mute or unmute a channel, and wait for the server to accept it.
+    pub fn channel_mute(
+        &mut self,
+        id: &str,
+        on: bool,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::ChannelMute {
+            id: id.to_string(),
+            on,
+        })?;
+        self.await_channel_write("channel_mute", id, on, timeout)
+    }
+
+    /// Wait for the answer to a channel write. The answer names the channel and
+    /// the state the server took, so a reply for a different channel or the
+    /// opposite state is not taken as ours.
+    fn await_channel_write(
+        &mut self,
+        what: &'static str,
+        id: &str,
+        on: bool,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout(what.into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::ChannelFollow { id: answered, on: accepted }
+                | Frame::ChannelMute { id: answered, on: accepted }
+                    if answered == id && accepted == on =>
+                {
+                    return Ok(())
+                }
+                Frame::ChannelFollow { .. } | Frame::ChannelMute { .. } => continue,
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Read the account's privacy settings.
     pub fn privacy(&mut self, timeout: Duration) -> Result<PrivacyFrame, SidecarError> {
         self.send(&Request::PrivacyGet)?;
@@ -1087,6 +1167,22 @@ mod tests {
         );
         assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
         assert_eq!(
+            Request::ChannelFollow {
+                id: "1203630@newsletter".into(),
+                on: true,
+            }
+            .to_line(),
+            "{\"t\":\"channel_follow\",\"id\":\"1203630@newsletter\",\"on\":true}\n"
+        );
+        assert_eq!(
+            Request::ChannelMute {
+                id: "1203630@newsletter".into(),
+                on: false,
+            }
+            .to_line(),
+            "{\"t\":\"channel_mute\",\"id\":\"1203630@newsletter\",\"on\":false}\n"
+        );
+        assert_eq!(
             Request::ChannelMessages {
                 id: "1203630@newsletter".into(),
                 before: None,
@@ -1164,6 +1260,14 @@ mod tests {
                 r#"{"t":"channel_messages","id":"1203630@newsletter","posts":[{"id":"101","text":"hello","ts":1700000000000}]}"#,
                 "channel_messages",
             ),
+            (
+                r#"{"t":"channel_follow","id":"1203630@newsletter","on":true}"#,
+                "channel_follow",
+            ),
+            (
+                r#"{"t":"channel_mute","id":"1203630@newsletter"}"#,
+                "channel_mute",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -1192,6 +1296,8 @@ mod tests {
                 | (Frame::Channel { .. }, "channel")
                 | (Frame::Channels { .. }, "channels")
                 | (Frame::ChannelMessages { .. }, "channel_messages")
+                | (Frame::ChannelFollow { .. }, "channel_follow")
+                | (Frame::ChannelMute { .. }, "channel_mute")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -1219,6 +1325,22 @@ mod tests {
                 assert_eq!(status_rule, "blacklist");
                 assert_eq!(status_listed, 3);
                 assert!(!status_default, "the field is absent, so it is false");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_unfollow_answer_without_its_flag_is_read_as_off() {
+        // The sidecar omits `on` when it is false, so an unfollow arrives bare.
+        // Reading that as "on" would draw the opposite of what happened.
+        let frame: Frame =
+            serde_json::from_str(r#"{"t":"channel_follow","id":"1@newsletter"}"#)
+                .expect("an unfollow answer");
+        match frame {
+            Frame::ChannelFollow { id, on } => {
+                assert_eq!(id, "1@newsletter");
+                assert!(!on);
             }
             other => panic!("{other:?}"),
         }

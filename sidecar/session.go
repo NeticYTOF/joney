@@ -65,6 +65,8 @@ type Frame struct {
 	Channels []ChannelInfo `json:"channels,omitempty"`
 	// The posts a channel backfill found, oldest first as the server sent them.
 	Posts []ChannelPost `json:"posts,omitempty"`
+	// What a follow or mute was set to.
+	On bool `json:"on,omitempty"`
 	// Who the account's statuses go to.
 	StatusRule    string `json:"status_rule,omitempty"`
 	StatusListed  int    `json:"status_listed,omitempty"`
@@ -546,6 +548,60 @@ func (s *session) channelMessages(ctx context.Context, jid string, before string
 		})
 	}
 	s.out.send(Frame{T: "channel_messages", ID: jid, Posts: posts})
+}
+
+// channelFollow follows or unfollows a channel. The answer repeats what was
+// asked for, so a screen shows the state the server accepted rather than the one
+// the key assumed.
+func (s *session) channelFollow(ctx context.Context, jid string, on bool) {
+	parsed, ok := s.channelJID(jid, "channel_follow")
+	if !ok {
+		return
+	}
+	var err error
+	if on {
+		err = s.client.FollowNewsletter(ctx, parsed)
+	} else {
+		err = s.client.UnfollowNewsletter(ctx, parsed)
+	}
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "channel_follow", Why: err.Error()})
+		return
+	}
+	s.out.send(Frame{T: "channel_follow", ID: jid, On: on})
+}
+
+// channelMute mutes or unmutes a channel's notifications.
+func (s *session) channelMute(ctx context.Context, jid string, on bool) {
+	parsed, ok := s.channelJID(jid, "channel_mute")
+	if !ok {
+		return
+	}
+	if err := s.client.NewsletterToggleMute(ctx, parsed, on); err != nil {
+		s.out.send(Frame{T: "error", What: "channel_mute", Why: err.Error()})
+		return
+	}
+	s.out.send(Frame{T: "channel_mute", ID: jid, On: on})
+}
+
+// channelJID parses a channel jid and refuses anything else with a sentence,
+// because every channel route needs one and a wrong answer here would be a
+// wrong answer on all of them.
+func (s *session) channelJID(jid string, what string) (types.JID, bool) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: what, Why: "this store is not paired"})
+		return types.JID{}, false
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: what, Why: "that is not a jid: " + err.Error()})
+		return types.JID{}, false
+	}
+	if parsed.Server != types.NewsletterServer {
+		s.out.send(Frame{T: "unsupported", What: what, Why: "that jid is not a channel"})
+		return types.JID{}, false
+	}
+	return parsed, true
 }
 
 // channels answers the channels this account follows. Following none is an

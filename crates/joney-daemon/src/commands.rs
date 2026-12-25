@@ -1034,14 +1034,37 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         // -- channels ---------------------------------------------------
-        Command::ChannelInfo { .. }
-        | Command::ChannelCreate { .. }
-        | Command::ChannelUpdate { .. }
-        | Command::ChannelFollow { .. }
-        | Command::ChannelMute { .. } => Reply::err(
+        // Only the two that write a channel's own description are left here.
+        // ChannelInfo and ChannelFollow have their own arms below, and an arm
+        // behind a catch-all is dead: the compiler's unreachable-pattern warning
+        // is the only sign, and it left the daemon answering unsupported for
+        // channel_info even after the route was built.
+        Command::ChannelCreate { .. } | Command::ChannelUpdate { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "following and muting a channel are declared and not built; reading one, listing the ones this account follows and loading a channel's posts are",
+            "creating and renaming a channel are declared and not built",
+        ),
+
+        // A channel write answers with what the server took, not with what the
+        // key asked for, so a screen can show the state that is true now.
+        Command::ChannelFollow { id: channel, on } if daemon.session.name() == "sidecar" => {
+            match daemon.session.channel_follow(&channel, on).await {
+                Ok(()) => Reply::ok(id, serde_json::json!({ "following": on })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ChannelMute { id: channel, on } if daemon.session.name() == "sidecar" => {
+            match daemon.session.channel_mute(&channel, on).await {
+                Ok(()) => Reply::ok(id, serde_json::json!({ "muted": on })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ChannelFollow { .. } | Command::ChannelMute { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "a bridge session cannot change a channel; the sidecar can",
         ),
 
         // A channel's posts are a batch the session answers with, not a stream:

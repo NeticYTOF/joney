@@ -188,6 +188,20 @@ func main() {
 				body.Count = 30
 			}
 			go sess.channelMessages(ctx, body.ID, body.Before, body.Count)
+		case "channel_follow", "channel_mute":
+			var body struct {
+				ID string `json:"id"`
+				On bool   `json:"on"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "channel", Why: err.Error()})
+				continue
+			}
+			if req.T == "channel_follow" {
+				go sess.channelFollow(ctx, body.ID, body.On)
+			} else {
+				go sess.channelMute(ctx, body.ID, body.On)
+			}
 		case "channels":
 			go sess.channels(ctx)
 		case "channel_info":

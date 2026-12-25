@@ -422,6 +422,24 @@ mod stream_tests {
             })
         }
 
+        fn channel_follow(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "following",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
+        fn channel_mute(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "muting",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn group_info(&self, _jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(

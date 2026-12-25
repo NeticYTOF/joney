@@ -276,6 +276,26 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// The bridge has no channel route, and the daemon does not call one.
+    fn channel_follow(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "following",
+                "the bridge has no channel route; the sidecar asks the server directly",
+            ))
+        })
+    }
+
+    /// The bridge has no channel route, and the daemon does not call one.
+    fn channel_mute(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "muting",
+                "the bridge has no channel route; the sidecar asks the server directly",
+            ))
+        })
+    }
+
     /// The bridge's status routes are the daemon's own calls.
     fn status_privacy(&self) -> SessionFuture<'_, joney_session::SessionStatusAudience> {
         Box::pin(async {

@@ -308,6 +308,13 @@ pub trait SessionHost: Send + Sync {
         count: u32,
     ) -> SessionFuture<'_, Vec<SessionMessage>>;
 
+    /// Follow or unfollow a channel. The answer repeats what the server
+    /// accepted, so a screen shows that rather than the state a key assumed.
+    fn channel_follow(&self, id: &str, on: bool) -> SessionFuture<'_, ()>;
+
+    /// Mute or unmute a channel's notifications.
+    fn channel_mute(&self, id: &str, on: bool) -> SessionFuture<'_, ()>;
+
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
     ///
@@ -436,6 +443,18 @@ mod tests {
         ) -> SessionFuture<'_, Vec<SessionMessage>> {
             Box::pin(async {
                 Err(SessionError::unsupported("channel posts", "the fixture has none"))
+            })
+        }
+
+        fn channel_follow(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported("following", "the fixture writes nothing"))
+            })
+        }
+
+        fn channel_mute(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported("muting", "the fixture writes nothing"))
             })
         }
 
