@@ -1355,11 +1355,23 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             "communities are declared and read-only by nature (spec 3.2); reading them is not built",
         ),
         Command::CallState => Reply::err(id, ErrorCode::Unsupported, CALLS_NOT_BUILT),
-        Command::LoadAround { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "jump to date is declared and not built",
-        ),
+        // Jump to date is a store question, so it needs no session: the window
+        // ends at the time asked for and is drawn like any other page.
+        Command::LoadAround {
+            chat_jid,
+            ts,
+            limit,
+        } => match daemon.store.messages_around(&chat_jid, ts, limit) {
+            Ok((messages, has_more)) => Reply::ok(
+                id,
+                MessagePage {
+                    messages,
+                    has_more,
+                    from_store: true,
+                },
+            ),
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
         Command::ClearCache { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,

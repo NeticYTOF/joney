@@ -560,6 +560,39 @@ impl Store {
         })
     }
 
+    /// The window of a chat that ends at `ts`: the newest message at or before
+    /// it, and the ones before that. This is what jump-to-date asks for, and it
+    /// is the same shape as a page so the caller draws it the same way. A time
+    /// with nothing before it gives an empty window rather than the newest
+    /// messages, which would put the reader somewhere they did not ask to be.
+    pub fn messages_around(
+        &self,
+        chat_jid: &str,
+        ts: i64,
+        limit: u32,
+    ) -> Result<(Vec<Message>, bool)> {
+        let limit = limit.clamp(1, 500);
+        self.with(|c| {
+            let sql = "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text,
+                              reply_to, reply_preview, media, edited_at, starred, forwarded,
+                              view_once, expires_at, ack, poll, location, contacts
+                       FROM messages
+                       WHERE account = ?4 AND chat_jid = ?1 AND deleted = 0 AND ts <= ?3
+                       ORDER BY ts DESC, id DESC
+                       LIMIT ?2";
+            let mut st = c.prepare(sql)?;
+            let fetch = limit + 1;
+            let mut rows = st.query(params![chat_jid, fetch, ts, self.account()])?;
+            let mut out = Vec::new();
+            while let Some(r) = rows.next()? {
+                out.push(row_to_message(r)?);
+            }
+            let has_more = out.len() as u32 > limit;
+            out.truncate(limit as usize);
+            Ok((out, has_more))
+        })
+    }
+
     /// One window of a chat, newest first. `before` is an exclusive cursor on
     /// message id. The reply says whether the store has more behind it, without
     /// the caller ever seeing the rest.
@@ -1072,6 +1105,30 @@ mod tests {
         let mut m = Message::new(id, jid, ts);
         m.text = Some(text.into());
         m
+    }
+
+    #[test]
+    fn a_jump_to_a_time_lands_on_the_message_at_or_before_it() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        for (id, ts) in [("m1", 10), ("m2", 20), ("m3", 30), ("m4", 40)] {
+            s.upsert_message(&msg(id, "a@s.whatsapp.net", ts, id)).unwrap();
+        }
+
+        let (window, more) = s.messages_around("a@s.whatsapp.net", 30, 2).unwrap();
+        assert_eq!(
+            window.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["m3", "m2"],
+            "newest first, ending at the time asked for"
+        );
+        assert!(more, "m1 is still behind it");
+
+        let (window, more) = s.messages_around("a@s.whatsapp.net", 5, 10).unwrap();
+        assert!(window.is_empty(), "nothing was said before that time");
+        assert!(!more);
+
+        let (window, _) = s.messages_around("a@s.whatsapp.net", 100, 10).unwrap();
+        assert_eq!(window.len(), 4, "a time after everything is the whole chat");
     }
 
     #[test]
