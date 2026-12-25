@@ -96,6 +96,8 @@ pub struct App {
     pub overlay: Option<crate::overlay::Overlay>,
     /// The search box, when one is up. It owns the keyboard while it is.
     pub search: Option<crate::search::Search>,
+    /// The file picker, when one is up. It owns the keyboard while it is.
+    pub picker: Option<crate::picker::Picker>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -149,6 +151,7 @@ impl Default for App {
             tile_asks: std::cell::RefCell::new(std::collections::HashMap::new()),
             overlay: None,
             search: None,
+            picker: None,
             thread_width: std::cell::Cell::new(0),
         }
     }
@@ -655,6 +658,51 @@ impl App {
         }
     }
 
+    /// The kind of media a path looks like, from its extension. A file whose
+    /// type is unknown is a document: WhatsApp sends it as a file, which is what
+    /// it is, rather than guessing that it is a picture.
+    pub fn media_kind(path: &std::path::Path) -> joney_protocol::MediaKind {
+        let ext = path
+            .extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        match ext.as_str() {
+            "jpg" | "jpeg" | "png" | "gif" | "webp" | "bmp" | "heic" => {
+                joney_protocol::MediaKind::Image
+            }
+            "mp4" | "mov" | "mkv" | "webm" | "avi" => joney_protocol::MediaKind::Video,
+            "opus" | "ogg" | "m4a" | "mp3" | "wav" => joney_protocol::MediaKind::Audio,
+            _ => joney_protocol::MediaKind::Document,
+        }
+    }
+
+    /// Send the file the picker chose to the open chat.
+    pub fn send_file(&mut self, path: std::path::PathBuf) -> Outcome {
+        let Some(open) = &self.open else {
+            self.status = "open a chat first".into();
+            return Outcome::None;
+        };
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let kind = Self::media_kind(&path);
+        let chat_jid = open.jid.clone();
+        self.status = format!("sending {name}…");
+        self.outbox.push(Command::SendMedia {
+            chat_jid,
+            path: path.display().to_string(),
+            kind,
+            caption: None,
+            reply_to: None,
+            voice_note: false,
+            view_once: false,
+            client_id: format!("local-{}-{name}", self.next_client_id),
+        });
+        self.next_client_id += 1;
+        Outcome::None
+    }
+
     /// Open a chat by jid, wherever the request came from: the list, or a
     /// search hit whose chat may not be in the loaded list at all.
     pub fn open_chat(&mut self, jid: String, name: String) -> Outcome {
@@ -960,6 +1008,49 @@ mod tests {
             unread_count: None,
         });
         assert_eq!(app.chats[0].jid, "a@s.whatsapp.net");
+    }
+
+    #[test]
+    fn a_file_is_sent_to_the_open_chat_with_the_kind_its_extension_says() {
+        use joney_protocol::MediaKind;
+        use std::path::Path;
+        assert_eq!(App::media_kind(Path::new("a.PNG")), MediaKind::Image);
+        assert_eq!(App::media_kind(Path::new("a.mp4")), MediaKind::Video);
+        assert_eq!(App::media_kind(Path::new("a.opus")), MediaKind::Audio);
+        assert_eq!(
+            App::media_kind(Path::new("a.zip")),
+            MediaKind::Document,
+            "an unknown type is a file, not a guess"
+        );
+        assert_eq!(App::media_kind(Path::new("noextension")), MediaKind::Document);
+
+        let mut app = App::default();
+        app.send_file(Path::new("a.png").into());
+        assert!(app.outbox.is_empty(), "nothing to send it to");
+
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        app.send_file(Path::new("a.png").into());
+        let queued = app.drain_pending();
+        assert_eq!(queued.len(), 1, "{queued:?}");
+        match &queued[0] {
+            Command::SendMedia {
+                chat_jid,
+                path,
+                kind,
+                caption,
+                ..
+            } => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(path, "a.png");
+                assert_eq!(*kind, MediaKind::Image);
+                assert_eq!(*caption, None);
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(app.status.contains("a.png"), "{}", app.status);
     }
 
     #[test]

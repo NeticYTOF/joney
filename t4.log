@@ -1,0 +1,101 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.23s
+     Running unittests src\lib.rs (target\debug\build\joney-tui/3ba5a8080059aebf\out\joney_tui-3ba5a8080059aebf.exe)
+
+running 71 tests
+test app::tests::a_duplicate_message_is_not_drawn_twice ... ok
+test app::tests::a_file_is_sent_to_the_open_chat_with_the_kind_its_extension_says ... ok
+test app::tests::empty_composer_sends_nothing ... ok
+test app::tests::escape_never_quits ... ok
+test app::tests::sending_clears_the_composer_and_keeps_an_id ... ok
+test app::tests::a_message_is_read_in_the_open_chat_and_left_alone_elsewhere ... ok
+test app::tests::opening_a_chat_clears_its_badge_and_queues_a_read_receipt ... ok
+test app::tests::chats_sort_with_pins_first ... ok
+test app::tests::the_open_chat_keeps_one_window ... ok
+test overlay::tests::a_confirm_starts_on_no_and_needs_yes_to_accept ... ok
+test overlay::tests::a_box_bigger_than_the_frame_is_clipped_not_fatal ... ok
+test overlay::tests::a_confirm_shows_both_answers_and_marks_the_selected_one ... ok
+test overlay::tests::the_key_list_has_no_answer_to_give ... ok
+test overlay::tests::the_key_list_draws_its_keys_and_clears_what_is_behind_it ... ok
+test index::tests::a_second_sync_of_the_same_window_measures_nothing_again ... ok
+test overlay::tests::wrapping_breaks_on_spaces_and_keeps_a_long_word_whole ... ok
+test pairing::tests::a_pairing_code_is_shown_with_the_number_it_is_for ... ok
+test app::tests::times_follow_the_spec ... ok
+test pairing::tests::a_png_offer_says_so_instead_of_drawing_nothing ... ok
+test index::tests::a_new_page_at_the_top_keeps_the_heights_it_already_had ... ok
+test index::tests::a_new_width_measures_again ... ok
+test index::tests::scrolling_up_moves_by_lines_not_messages ... ok
+test index::tests::the_total_is_the_sum_of_what_each_message_takes ... ok
+test index::tests::the_viewport_gets_exactly_its_own_height_of_lines ... ok
+test picker::tests::a_size_reads_the_way_a_person_says_it ... ok
+test app::tests::a_live_code_asks_for_nothing ... ok
+test app::tests::an_expired_code_asks_for_the_next_one_once ... ok
+test app::tests::a_scan_ends_the_pairing_screen_and_asks_for_the_list_again ... ok
+test search::tests::a_query_is_scoped_to_the_chat_it_was_opened_from_or_to_the_device ... ok
+test search::tests::an_empty_query_asks_for_nothing_and_says_so ... ok
+test picker::tests::a_directory_that_cannot_be_read_says_so_instead_of_looking_empty ... ok
+test search::tests::the_footer_states_the_scope_in_messages ... ok
+test search::tests::the_box_draws_the_query_the_hits_and_the_scope ... ok
+test search::tests::the_selection_moves_within_the_hits_and_is_clamped_when_they_shrink ... ok
+test tile::tests::a_centred_rect_shrinks_to_fit_a_small_area ... ok
+test qr::tests::a_short_string_encodes_to_a_square_grid ... ok
+test qr::tests::the_first_and_last_rows_are_quiet_zone_only ... ok
+test qr::tests::the_finder_pattern_shows_up_where_it_should ... ok
+test tile::tests::a_pixel_count_that_does_not_match_the_size_is_refused ... ok
+test tile::tests::a_lookup_refreshes_an_entry_so_it_survives_eviction ... ok
+test picker::tests::the_box_draws_the_path_the_entries_and_the_hint ... ok
+test tile::tests::a_pixel_grid_becomes_half_blocks_with_the_right_colours ... ok
+test tile::tests::a_tile_frame_becomes_the_same_cells_as_a_pixel_grid ... ok
+test tile::tests::a_short_rgb_buffer_is_refused_rather_than_drawn ... ok
+test tile::tests::a_tile_that_disagrees_with_its_size_is_refused ... ok
+test tile::tests::a_tile_wider_than_its_area_is_clipped_not_fatal ... ok
+test picker::tests::going_up_lands_on_the_folder_it_came_from_and_leaves_at_the_top ... ok
+test tile::tests::an_odd_height_leaves_the_last_lower_half_empty ... ok
+test tile::tests::ansi_output_carries_both_colours_and_the_half_block ... ok
+test tile::tests::drawing_a_tile_lands_its_colours_in_the_right_cells ... ok
+test tile::tests::plain_output_shows_a_bright_pixel_darker_than_a_dark_one ... ok
+test tile::tests::retain_drops_everything_that_is_not_kept ... ok
+test picker::tests::enter_walks_into_a_folder_and_chooses_a_file ... ok
+test tile::tests::the_cache_evicts_by_bytes_too ... ok
+test qr::tests::the_rows_are_two_modules_tall_and_wide_enough_for_the_quiet_zone ... ok
+test tile::tests::the_cache_evicts_the_least_recently_used_entry_by_count ... ok
+test tile::tests::the_screen_cache_has_the_specs_caps ... ok
+test picker::tests::folders_come_first_then_files_by_name ... ok
+test ui::anchor_tests::a_picture_is_asked_for_at_the_width_of_the_pane_in_steps_of_eight ... ok
+test ui::anchor_tests::a_redraw_does_not_ask_again_but_a_resize_does ... ok
+test pairing::tests::the_countdown_counts_down_and_stops_at_zero ... ok
+test ui::tests::truncation_counts_display_columns ... ok
+test pairing::tests::a_sidecar_qr_becomes_a_matrix_and_a_countdown ... ok
+test ui::anchor_tests::the_key_list_draws_over_a_whole_frame_and_the_thread_stays_behind_it ... ok
+test ui::anchor_tests::a_message_arriving_while_scrolled_up_does_not_move_the_view ... ok
+test ui::anchor_tests::a_photo_that_has_arrived_is_drawn_where_its_message_reserved_room ... ok
+test ui::anchor_tests::at_the_bottom_a_new_message_is_what_you_see ... ok
+test pairing::tests::a_short_terminal_keeps_the_code_and_drops_the_prose ... ok
+test qr::tests::a_long_string_still_encodes ... ok
+test pairing::tests::a_terminal_too_small_for_the_code_says_so_and_draws_no_half_code ... ok
+test pairing::tests::a_tall_terminal_gets_the_code_the_countdown_and_the_instructions ... ok
+
+test result: ok. 71 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+   Doc-tests joney_tui
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

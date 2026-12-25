@@ -192,6 +192,38 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         };
         return Some(outcome);
     }
+    // The picker owns the keyboard while it is up.
+    if let Some(picker) = &mut app.picker {
+        let mut chosen: Option<std::path::PathBuf> = None;
+        let mut close = false;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Up => picker.up(),
+            KeyCode::Down => picker.down(),
+            KeyCode::Backspace => {
+                if picker.back() == crate::picker::Outcome::Closed {
+                    close = true;
+                }
+            }
+            KeyCode::Enter => match picker.enter() {
+                crate::picker::Outcome::Chose(path) => {
+                    chosen = Some(path);
+                    close = true;
+                }
+                crate::picker::Outcome::Closed => close = true,
+                crate::picker::Outcome::Stayed => {}
+            },
+            _ => {}
+        }
+        if close {
+            app.picker = None;
+        }
+        if let Some(path) = chosen {
+            return Some(app.send_file(path));
+        }
+        return Some(Outcome::None);
+    }
+
     // A search owns the keyboard while it is up: every character is part of the
     // query, which is the opposite of the rest of the app.
     if let Some(search) = &mut app.search {
@@ -274,6 +306,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.search = Some(crate::search::Search::new(in_chat));
             Outcome::None
         }
+        KeyCode::Char('o') if ctrl && app.focus != Focus::List => {
+            app.picker = Some(crate::picker::Picker::open(crate::picker::Picker::starting_dir()));
+            Outcome::None
+        }
         KeyCode::Char('l') if ctrl => {
             app.open_overlay(crate::overlay::Overlay::confirm_logout());
             Outcome::None
@@ -302,6 +338,7 @@ pub use joney_protocol::Event as DaemonEvent;
 pub mod index;
 pub mod pairing;
 pub mod overlay;
+pub mod picker;
 pub mod search;
 pub mod tile;
 pub mod qr;
