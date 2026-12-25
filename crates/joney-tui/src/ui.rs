@@ -481,6 +481,93 @@ mod anchor_tests {
         app
     }
 
+    fn poll_message(question: &str, options: Vec<(&str, u32)>, mine: Vec<&str>, max: u32) -> Message {
+        let mut message = Message::new("p1", "c@s.whatsapp.net", 5);
+        message.sender_name = "Aarav".into();
+        message.kind = MessageKind::Poll;
+        message.poll = Some(joney_protocol::Poll {
+            question: question.into(),
+            options: options
+                .into_iter()
+                .map(|(name, votes)| joney_protocol::PollOption {
+                    name: name.into(),
+                    votes,
+                    voters: None,
+                })
+                .collect(),
+            max_answers: max,
+            my_votes: mine.into_iter().map(|v| v.into()).collect(),
+        });
+        message
+    }
+
+    #[test]
+    fn a_poll_is_drawn_as_a_question_with_its_options_and_counts() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            messages: vec![poll_message(
+                "where do we eat",
+                vec![("the thai place", 3), ("the noodle bar", 1)],
+                vec!["the thai place"],
+                1,
+            )],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        let frame = rows(&app, 90, 24).join("\n");
+        assert!(frame.contains("where do we eat"), "{frame}");
+        assert!(frame.contains("the thai place"), "{frame}");
+        assert!(frame.contains("3 (75%)"), "the share of the votes: {frame}");
+        assert!(frame.contains("1 (25%)"), "{frame}");
+        assert!(frame.contains('●'), "the option this account chose: {frame}");
+        assert!(frame.contains('○'), "and one it did not: {frame}");
+        assert!(
+            !frame.contains("[poll]"),
+            "a poll is not a placeholder any more: {frame}"
+        );
+    }
+
+    #[test]
+    fn a_poll_with_no_votes_says_so_and_a_multi_answer_poll_says_how_many() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            messages: vec![poll_message(
+                "pick two",
+                vec![("one", 0), ("two", 0), ("three", 0)],
+                Vec::new(),
+                2,
+            )],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        let frame = rows(&app, 90, 24).join("\n");
+        assert!(frame.contains("no votes yet"), "{frame}");
+        assert!(
+            !frame.contains("(0%)"),
+            "no percentage before any vote: {frame}"
+        );
+        assert!(frame.contains("pick up to 2"), "{frame}");
+    }
+
+    #[test]
+    fn a_poll_whose_options_have_not_arrived_says_that() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            messages: vec![poll_message("where do we eat", Vec::new(), Vec::new(), 1)],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        let frame = rows(&app, 90, 24).join("\n");
+        assert!(frame.contains("where do we eat"), "{frame}");
+        assert!(frame.contains("options have not arrived"), "{frame}");
+    }
+
     #[test]
     fn the_cursor_starts_on_the_newest_message_and_moves_one_message_at_a_time() {
         let mut app = app_with(3);
@@ -637,6 +724,80 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
             Span::styled(" │ ", Style::default().fg(palette::ACCENT_DIM)),
             Span::styled(truncate(reply, width.saturating_sub(6) as usize), Style::default().fg(palette::DIM)),
         ]));
+    }
+
+    // A poll is drawn as itself rather than as one line of text: the question,
+    // then every option with how many people picked it and a mark on the ones
+    // this account chose. A poll whose options have not arrived says so instead
+    // of showing a question with nothing under it.
+    if message.kind == MessageKind::Poll
+        && let Some(poll) = message.poll.as_ref()
+    {
+        out.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(
+                poll.question.clone(),
+                Style::default()
+                    .fg(palette::TEXT)
+                    .add_modifier(Modifier::BOLD),
+            ),
+        ]));
+        if poll.options.is_empty() {
+            out.push(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    "the options have not arrived",
+                    Style::default().fg(palette::FAINT),
+                ),
+            ]));
+            return out;
+        }
+        let total: u32 = poll.options.iter().map(|option| option.votes).sum();
+        for option in &poll.options {
+            let chosen = poll.my_votes.iter().any(|vote| vote == &option.name);
+            let share = if total == 0 {
+                0
+            } else {
+                (option.votes as u64 * 100 / total as u64) as u32
+            };
+            out.push(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    if chosen { "● " } else { "○ " },
+                    Style::default().fg(if chosen {
+                        palette::ACCENT
+                    } else {
+                        palette::DIM
+                    }),
+                ),
+                Span::styled(
+                    option.name.clone(),
+                    if chosen {
+                        body_style.add_modifier(Modifier::BOLD)
+                    } else {
+                        body_style
+                    },
+                ),
+                Span::styled(
+                    if total == 0 {
+                        "  no votes yet".to_string()
+                    } else {
+                        format!("  {} ({share}%)", option.votes)
+                    },
+                    Style::default().fg(palette::DIM),
+                ),
+            ]));
+        }
+        if poll.max_answers > 1 {
+            out.push(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    format!("pick up to {}", poll.max_answers),
+                    Style::default().fg(palette::FAINT),
+                ),
+            ]));
+        }
+        return out;
     }
 
     // An image whose bytes are on disk reserves a fixed block of rows whether or
