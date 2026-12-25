@@ -212,6 +212,14 @@ pub struct SessionPrivacy {
     pub group_add: String,
 }
 
+/// Who an account's statuses go to, in the transport's own rule words.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionStatusAudience {
+    pub rule: String,
+    pub listed: u32,
+    pub is_default: bool,
+}
+
 pub trait SessionHost: Send + Sync {
     /// Which host this is, for diagnostics: "bridge" or "sidecar".
     fn name(&self) -> &'static str;
@@ -259,6 +267,10 @@ pub trait SessionHost: Send + Sync {
     /// does not answer with empty strings, which read as "everyone" to anyone
     /// looking at the screen.
     fn privacy(&self) -> SessionFuture<'_, SessionPrivacy>;
+
+    /// Who this account's statuses go to. A host that cannot read it says so
+    /// rather than answering "everyone", which would be a privacy claim.
+    fn status_privacy(&self) -> SessionFuture<'_, SessionStatusAudience>;
 
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
@@ -359,6 +371,12 @@ mod tests {
         fn privacy(&self) -> SessionFuture<'_, SessionPrivacy> {
             Box::pin(async {
                 Err(SessionError::unsupported("privacy", "the fixture has none"))
+            })
+        }
+
+        fn status_privacy(&self) -> SessionFuture<'_, SessionStatusAudience> {
+            Box::pin(async {
+                Err(SessionError::unsupported("status privacy", "the fixture has none"))
             })
         }
 

@@ -1,0 +1,54 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-protocol v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-protocol)
+   Compiling joney-session v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-session)
+   Compiling joney-sidecar v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-sidecar)
+   Compiling joney-bridge v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-bridge)
+   Compiling joney-daemon v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-daemon)
+warning: unreachable pattern
+    --> crates\joney-daemon\src\commands.rs:1096:9
+     |
+1054 |         Command::StatusList | Command::StatusPrivacy => Reply::err(
+     |         -------------------------------------------- matches all the relevant values
+...
+1096 |         Command::StatusPrivacy if daemon.session.name() == "sidecar" => {
+     |         ^^^^^^^^^^^^^^^^^^^^^^ no value can reach this
+     |
+     = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+warning: `joney-daemon` (lib) generated 1 warning
+   Compiling joney v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney)
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning
+warning: unused dependency `joney-protocol`
+  --> crates\joney-sidecar\Cargo.toml:12:1
+   |
+12 | joney-protocol = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `joney-protocol`
+warning: `joney-sidecar` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1m 00s

@@ -58,6 +58,10 @@ type Frame struct {
 	Participants []Participant `json:"participants,omitempty"`
 	// The account's privacy settings, in WhatsApp's own words.
 	Privacy *Privacy `json:"privacy,omitempty"`
+	// Who the account's statuses go to.
+	StatusRule    string `json:"status_rule,omitempty"`
+	StatusListed  int    `json:"status_listed,omitempty"`
+	StatusDefault bool   `json:"status_default,omitempty"`
 }
 
 // Privacy is the account's own privacy settings, kept in the transport's words
@@ -427,6 +431,29 @@ func (s *session) listChats() {
 	}
 	sort.Slice(chats, func(i, j int) bool { return chats[i].LastTS > chats[j].LastTS })
 	s.out.send(Frame{T: "chats", Chats: chats})
+}
+
+// statusPrivacy answers who this account's statuses go to. whatsmeow returns the
+// rules as a list; the first is the one in force, and its type plus how many
+// people it names is what a person needs to see. An account that has never
+// changed it reports the default, which is said rather than shown as a choice.
+func (s *session) statusPrivacy(ctx context.Context) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "status_privacy", Why: "this store is not paired"})
+		return
+	}
+	rules, err := s.client.GetStatusPrivacy(ctx)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "status_privacy", Why: err.Error()})
+		return
+	}
+	frame := Frame{T: "status_privacy", StatusDefault: true}
+	if len(rules) > 0 {
+		frame.StatusRule = string(rules[0].Type)
+		frame.StatusListed = len(rules[0].List)
+		frame.StatusDefault = rules[0].IsDefault
+	}
+	s.out.send(frame)
 }
 
 // privacyInfo reads the account's privacy settings. whatsmeow caches them and

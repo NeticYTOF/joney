@@ -241,6 +241,16 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// The bridge's status routes are the daemon's own calls.
+    fn status_privacy(&self) -> SessionFuture<'_, joney_session::SessionStatusAudience> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "status privacy",
+                "the bridge reads this through the daemon's own client",
+            ))
+        })
+    }
+
     /// A plain text send, with no reply and no mentions. The bridge can do both,
     /// but the seam's shape is one text to one chat; the daemon keeps using the
     /// bridge client directly for the richer sends until the sidecar grows them.

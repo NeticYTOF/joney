@@ -35,6 +35,14 @@ pub enum Transport {
     Pipe(String),
 }
 
+/// Who a status goes to, as the transport spells the rule.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StatusAudience {
+    pub rule: String,
+    pub listed: u32,
+    pub is_default: bool,
+}
+
 /// Privacy settings as the transport spells them: "all", "contacts",
 /// "contact_blacklist" and so on. They are passed through rather than mapped to
 /// names of ours, because a wrong mapping sets the wrong thing.
@@ -112,6 +120,17 @@ pub enum Frame {
     /// The account's privacy settings, in WhatsApp's own words.
     #[serde(rename = "privacy")]
     Privacy { privacy: PrivacyFrame },
+    /// Who the account's statuses go to: the rule in force, and how many people
+    /// it names.
+    #[serde(rename = "status_privacy")]
+    StatusPrivacy {
+        #[serde(default)]
+        status_rule: String,
+        #[serde(default)]
+        status_listed: u32,
+        #[serde(default)]
+        status_default: bool,
+    },
     /// A group as the group itself describes it.
     #[serde(rename = "group")]
     Group {
@@ -305,6 +324,8 @@ pub enum Request {
     },
     /// Read the account's privacy settings.
     PrivacyGet,
+    /// Read who the account's statuses go to.
+    StatusPrivacy,
     /// Ask the server what a group says about itself.
     GroupInfo { jid: String },
     /// Decode an image file the sidecar wrote into a small RGB grid.
@@ -699,6 +720,35 @@ impl Sidecar {
         }
     }
 
+    /// Read who the account's statuses go to.
+    pub fn status_privacy(&mut self, timeout: Duration) -> Result<StatusAudience, SidecarError> {
+        self.send(&Request::StatusPrivacy)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("status_privacy".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::StatusPrivacy {
+                    status_rule,
+                    status_listed,
+                    status_default,
+                } => {
+                    return Ok(StatusAudience {
+                        rule: status_rule,
+                        listed: status_listed,
+                        is_default: status_default,
+                    });
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Read the account's privacy settings.
     pub fn privacy(&mut self, timeout: Duration) -> Result<PrivacyFrame, SidecarError> {
         self.send(&Request::PrivacyGet)?;
@@ -881,6 +931,10 @@ mod tests {
         );
         assert_eq!(Request::PrivacyGet.to_line(), "{\"t\":\"privacy_get\"}\n");
         assert_eq!(
+            Request::StatusPrivacy.to_line(),
+            "{\"t\":\"status_privacy\"}\n"
+        );
+        assert_eq!(
             Request::GroupInfo {
                 jid: "1@g.us".into()
             }
@@ -931,6 +985,10 @@ mod tests {
                 r#"{"t":"privacy","privacy":{"last_seen":"contacts","profile_photo":"contacts","status":"contacts","read_receipts":"all","group_add":"contact_blacklist"}}"#,
                 "privacy",
             ),
+            (
+                r#"{"t":"status_privacy","status_rule":"blacklist","status_listed":3}"#,
+                "status_privacy",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -955,6 +1013,7 @@ mod tests {
                 | (Frame::Tile { .. }, "tile")
                 | (Frame::Group { .. }, "group")
                 | (Frame::Privacy { .. }, "privacy")
+                | (Frame::StatusPrivacy { .. }, "status_privacy")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -964,6 +1023,26 @@ mod tests {
                 _ => false,
             };
             assert!(matched, "{tag} parsed as {frame:?}");
+        }
+    }
+
+    #[test]
+    fn a_status_privacy_frame_keeps_the_rule_and_how_many_it_names() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"status_privacy","status_rule":"blacklist","status_listed":3}"#,
+        )
+        .expect("a status privacy frame");
+        match frame {
+            Frame::StatusPrivacy {
+                status_rule,
+                status_listed,
+                status_default,
+            } => {
+                assert_eq!(status_rule, "blacklist");
+                assert_eq!(status_listed, 3);
+                assert!(!status_default, "the field is absent, so it is false");
+            }
+            other => panic!("{other:?}"),
         }
     }
 

@@ -155,6 +155,18 @@ impl SidecarHost {
         .await
     }
 
+    /// Read who the account's statuses go to.
+    pub async fn status_privacy(&self) -> Result<crate::StatusAudience, SessionError> {
+        self.with("status_privacy", |sidecar| {
+            sidecar.status_privacy(CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Read the account's privacy settings.
     pub async fn privacy(&self) -> Result<crate::PrivacyFrame, SessionError> {
         self.with("privacy_get", |sidecar| {
@@ -321,6 +333,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Tile { .. }
         | Frame::Group { .. }
         | Frame::Privacy { .. }
+        | Frame::StatusPrivacy { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }
@@ -406,6 +419,17 @@ impl SessionHost for SidecarHost {
                 width,
                 height,
                 rgb,
+            })
+        })
+    }
+
+    fn status_privacy(&self) -> SessionFuture<'_, joney_session::SessionStatusAudience> {
+        Box::pin(async move {
+            let audience = SidecarHost::status_privacy(self).await?;
+            Ok(joney_session::SessionStatusAudience {
+                rule: audience.rule,
+                listed: audience.listed,
+                is_default: audience.is_default,
             })
         })
     }

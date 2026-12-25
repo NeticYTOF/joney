@@ -1051,6 +1051,22 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "posting a status is declared and not built; the sidecar will send to status@broadcast",
         ),
+        // A sidecar session can answer who its statuses go to; the list of other
+        // people's statuses is still declared and not built.
+        Command::StatusPrivacy if daemon.session.name() == "sidecar" => {
+            match daemon.session.status_privacy().await {
+                Ok(audience) => Reply::ok(
+                    id,
+                    joney_protocol::StatusAudience {
+                        rule: audience.rule,
+                        listed: audience.listed,
+                        is_default: audience.is_default,
+                    },
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::StatusList | Command::StatusPrivacy => Reply::err(
             id,
             ErrorCode::Unsupported,

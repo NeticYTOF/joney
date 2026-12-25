@@ -893,6 +893,16 @@ pub struct PrivacySettings {
     pub writable: bool,
 }
 
+/// Who an account's statuses go to. The rule is the transport's own word
+/// ("contacts", "blacklist", "whitelist"), and `listed` is how many people it
+/// names, which is the only part of the list this screen needs.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StatusAudience {
+    pub rule: String,
+    pub listed: u32,
+    pub is_default: bool,
+}
+
 /// A community, read-only.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CommunityInfo {
