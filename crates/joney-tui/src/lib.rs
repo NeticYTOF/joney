@@ -281,6 +281,31 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The channel list owns the keyboard while it is up: the cursor picks one,
+    // enter opens it, escape closes.
+    if app.channels.is_some() {
+        let mut open: Option<String> = None;
+        let mut close = false;
+        if let Some(list) = &mut app.channels {
+            match code {
+                KeyCode::Esc | KeyCode::Char('k') => close = true,
+                KeyCode::Up => list.up(),
+                KeyCode::Down => list.down(),
+                KeyCode::Enter => open = list.chosen().map(|channel| channel.id.clone()),
+                _ => {}
+            }
+        }
+        if close {
+            app.channels = None;
+        }
+        if let Some(id) = open {
+            app.channels = None;
+            app.channel = Some(crate::channel::ChannelCard::loading(id.clone()));
+            return Some(Outcome::Send(Command::ChannelInfo { id }));
+        }
+        return Some(Outcome::None);
+    }
+
     // The channel card is read-only: escape or k closes it.
     if app.channel.is_some() {
         if matches!(code, KeyCode::Esc | KeyCode::Char('k')) {
@@ -461,13 +486,15 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     app.channel = Some(crate::channel::ChannelCard::loading(jid.clone()));
                     Outcome::Send(Command::ChannelInfo { id: jid })
                 }
-                Some(_) => {
-                    app.status = String::from("this chat is not a channel");
-                    Outcome::None
-                }
-                None => {
-                    app.status = String::from("open a channel first");
-                    Outcome::None
+                // Anywhere else the same key lists the channels this account
+                // follows, which is what a person looking for one needs next.
+                _ => {
+                    app.channels = Some(crate::channel::ChannelList::loading());
+                    Outcome::Send(Command::ChannelDirectory {
+                        view: Some("subscribed".into()),
+                        query: None,
+                        cursor: None,
+                    })
                 }
             }
         }

@@ -103,6 +103,8 @@ pub struct App {
     /// The channel card, when one is up. It is read-only and owns the keyboard
     /// while it is.
     pub channel: Option<crate::channel::ChannelCard>,
+    /// The channels this account follows, when that list is up.
+    pub channels: Option<crate::channel::ChannelList>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
     /// The settings card, when one is up. It is read-only for now.
@@ -178,6 +180,7 @@ impl Default for App {
             picker: None,
             group: None,
         channel: None,
+        channels: None,
             starred: None,
             settings: None,
             diagnostics: None,
@@ -288,6 +291,16 @@ impl App {
             && info.jid == card.jid
         {
             card.set_info(info);
+            return;
+        }
+
+        // The channel list is a different shape from one channel's card, and
+        // it is only meaningful while the list is up.
+        if let Some(list) = &mut self.channels
+            && let Ok(answer) =
+                serde_json::from_value::<joney_protocol::ChannelList>(result.clone())
+        {
+            list.set_channels(answer.channels);
             return;
         }
 

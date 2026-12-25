@@ -125,7 +125,7 @@ impl Overlay {
                 ("ctrl-b", "filter the list by label"),
                 ("ctrl-s", "starred messages"),
                 ("ctrl-g", "what this group says about itself"),
-                ("ctrl-k", "what this channel says about itself"),
+                ("ctrl-k", "a channel's info, or the channels you follow"),
                 ("ctrl-i", "who received the message under the cursor"),
                 ("ctrl-o", "send a file"),
                 ("ctrl-p", "privacy settings"),

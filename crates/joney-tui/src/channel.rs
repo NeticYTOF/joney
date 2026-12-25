@@ -9,7 +9,7 @@
 use joney_protocol::ChannelInfo;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
@@ -154,6 +154,143 @@ impl ChannelCard {
     }
 }
 
+
+/// The channels this account follows, when the list is up. The cursor picks one
+/// and opening it asks for that channel on its own: the list carries what the
+/// server sent with it, which is not the description a card shows.
+#[derive(Debug, Clone, Default)]
+pub struct ChannelList {
+    pub channels: Vec<ChannelInfo>,
+    pub selected: usize,
+    pub error: Option<String>,
+    /// Whether the server has answered. An empty list before then is "asking",
+    /// not "this account follows none".
+    pub answered: bool,
+}
+
+impl ChannelList {
+    pub fn loading() -> ChannelList {
+        ChannelList::default()
+    }
+
+    pub fn set_channels(&mut self, channels: Vec<ChannelInfo>) {
+        self.selected = self.selected.min(channels.len().saturating_sub(1));
+        self.channels = channels;
+        self.answered = true;
+        self.error = None;
+    }
+
+    pub fn set_error(&mut self, error: String) {
+        self.error = Some(error);
+        self.answered = true;
+        self.channels.clear();
+    }
+
+    pub fn down(&mut self) {
+        if self.selected + 1 < self.channels.len() {
+            self.selected += 1;
+        }
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    pub fn chosen(&self) -> Option<&ChannelInfo> {
+        self.channels.get(self.selected)
+    }
+
+    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        if let Some(error) = &self.error {
+            out.push(Line::from(Span::styled(
+                format!(" {}", crate::overlay::wrap(error, width).join(" ")),
+                Style::default().fg(palette::DANGER),
+            )));
+            return out;
+        }
+        if !self.answered {
+            out.push(Line::from(Span::styled(
+                " asking the server…",
+                Style::default().fg(palette::FAINT),
+            )));
+            return out;
+        }
+        if self.channels.is_empty() {
+            out.push(Line::from(Span::styled(
+                " this account follows no channels",
+                Style::default().fg(palette::FAINT),
+            )));
+            return out;
+        }
+        out.push(Line::from(Span::styled(
+            "─".repeat(width),
+            Style::default().fg(palette::LINE),
+        )));
+        for (index, channel) in self.channels.iter().enumerate() {
+            let chosen = index == self.selected;
+            let style = if chosen {
+                Style::default()
+                    .fg(palette::GROUND)
+                    .bg(palette::ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(palette::TEXT)
+            };
+            let name = if channel.name.trim().is_empty() {
+                channel.id.clone()
+            } else {
+                channel.name.clone()
+            };
+            let mark = if channel.verified { "✓" } else { "" };
+            let tail = ChannelCard::followers(channel.subscribers);
+            let room = width.saturating_sub(tail.chars().count() + mark.chars().count() + 4);
+            out.push(Line::from(vec![
+                Span::styled(format!(" {} ", truncate(&name, room)), style),
+                Span::styled(
+                    format!("{mark} "),
+                    if chosen {
+                        style
+                    } else {
+                        Style::default().fg(palette::ACCENT_DIM)
+                    },
+                ),
+                Span::styled(
+                    format!("{tail} "),
+                    if chosen {
+                        style
+                    } else {
+                        Style::default().fg(palette::FAINT)
+                    },
+                ),
+            ]));
+        }
+        out
+    }
+
+    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+        let width = 56.min(area.width);
+        let lines = self.lines(width.saturating_sub(2) as usize);
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let rect = centred(area, width, height);
+
+        for y in rect.y..rect.y.saturating_add(rect.height) {
+            for x in rect.x..rect.x.saturating_add(rect.width) {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_symbol(" ");
+                    cell.set_fg(palette::TEXT);
+                    cell.set_bg(palette::RAISED);
+                }
+            }
+        }
+
+        let block = overlay_block("channels");
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        Paragraph::new(lines).render(inner, buf);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -204,8 +341,6 @@ mod tests {
         assert!(drawn.contains("verified by WhatsApp"), "{drawn}");
         assert!(drawn.contains("notes on what I am building"), "{drawn}");
         assert!(drawn.contains("invite AABBCC"), "{drawn}");
-        // The grid is the render: a failure here shows what was on screen.
-        println!("{drawn}");
     }
 
     #[test]
@@ -245,5 +380,90 @@ mod tests {
         assert!(drawn.contains("does not describe itself"), "{drawn}");
         assert!(!drawn.contains("invite"), "no invite is drawn: {drawn}");
         assert_eq!(card.summary(), "1 follower");
+    }
+}
+
+#[cfg(test)]
+mod list_tests {
+    use super::*;
+
+    fn channel(id: &str, name: &str, subscribers: u64, verified: bool) -> ChannelInfo {
+        ChannelInfo {
+            id: id.into(),
+            name: name.into(),
+            description: String::new(),
+            subscribers,
+            verified,
+            invite: None,
+        }
+    }
+
+    fn text(buf: &Buffer, width: u16, height: u16) -> String {
+        let mut out = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn a_list_that_has_not_answered_is_asking_not_empty() {
+        let list = ChannelList::loading();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let drawn = text(&buf, 70, 20);
+        assert!(drawn.contains("asking the server"), "{drawn}");
+        assert!(!drawn.contains("follows no channels"), "{drawn}");
+    }
+
+    #[test]
+    fn an_account_that_follows_none_is_told_so() {
+        let mut list = ChannelList::loading();
+        list.set_channels(Vec::new());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        assert!(text(&buf, 70, 20).contains("follows no channels"));
+    }
+
+    #[test]
+    fn the_list_names_each_channel_and_what_the_cursor_is_on() {
+        let mut list = ChannelList::loading();
+        list.set_channels(vec![
+            channel("1@newsletter", "one", 4200, true),
+            channel("2@newsletter", "", 1, false),
+        ]);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let drawn = text(&buf, 70, 20);
+        assert!(drawn.contains("one"), "{drawn}");
+        assert!(drawn.contains("4200 followers"), "{drawn}");
+        assert!(
+            drawn.contains("2@newsletter"),
+            "a channel with no name is shown by its id: {drawn}"
+        );
+        assert!(drawn.contains("1 follower"), "{drawn}");
+        assert_eq!(list.chosen().map(|c| c.id.as_str()), Some("1@newsletter"));
+        list.down();
+        assert_eq!(list.chosen().map(|c| c.id.as_str()), Some("2@newsletter"));
+        list.down();
+        assert_eq!(list.chosen().map(|c| c.id.as_str()), Some("2@newsletter"));
+        list.up();
+        list.up();
+        assert_eq!(list.chosen().map(|c| c.id.as_str()), Some("1@newsletter"));
+    }
+
+    #[test]
+    fn a_failure_is_a_sentence_not_an_empty_list() {
+        let mut list = ChannelList::loading();
+        list.set_error("this store is not paired".into());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let drawn = text(&buf, 70, 20);
+        assert!(drawn.contains("this store is not paired"), "{drawn}");
+        assert!(!drawn.contains("follows no channels"), "{drawn}");
+        assert!(list.chosen().is_none());
     }
 }
