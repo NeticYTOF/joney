@@ -481,6 +481,9 @@ pub enum Request {
         reply_sender: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reply_text: Option<String>,
+        /// Whether this is a forward, which WhatsApp marks above the message.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forwarded: bool,
     },
     DownloadMedia {
         chat: String,
@@ -863,6 +866,28 @@ impl Sidecar {
             reply_to: None,
             reply_sender: None,
             reply_text: None,
+            forwarded: false,
+        })?;
+        self.wait_sent("send_text", client_id, timeout)
+    }
+
+    /// Send one text message as a forward, which WhatsApp marks above the
+    /// message so the person receiving it knows where it came from.
+    pub fn send_forwarded(
+        &mut self,
+        to: &str,
+        text: &str,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
+        self.send(&Request::SendText {
+            to: to.to_string(),
+            text: text.to_string(),
+            client_id: client_id.to_string(),
+            reply_to: None,
+            reply_sender: None,
+            reply_text: None,
+            forwarded: true,
         })?;
         self.wait_sent("send_text", client_id, timeout)
     }
@@ -887,6 +912,7 @@ impl Sidecar {
             reply_to: Some(reply_to.to_string()),
             reply_sender: Some(reply_sender.to_string()),
             reply_text: Some(reply_text.to_string()),
+            forwarded: false,
         })?;
         self.wait_sent("send_text", client_id, timeout)
     }
@@ -1988,10 +2014,24 @@ mod tests {
                 reply_to: None,
                 reply_sender: None,
                 reply_text: None,
+                forwarded: false,
             }
             .to_line(),
             "{\"t\":\"send_text\",\"to\":\"9199@s.whatsapp.net\",\"text\":\"hi\",\"client_id\":\"c1\"}\n",
-            "a plain send is the frame it always was: the reply fields are skipped"
+            "a plain send is the frame it always was: the reply and forward fields are skipped"
+        );
+        assert_eq!(
+            Request::SendText {
+                to: "9199@s.whatsapp.net".into(),
+                text: "hi".into(),
+                client_id: "c3".into(),
+                reply_to: None,
+                reply_sender: None,
+                reply_text: None,
+                forwarded: true,
+            }
+            .to_line(),
+            "{\"t\":\"send_text\",\"to\":\"9199@s.whatsapp.net\",\"text\":\"hi\",\"client_id\":\"c3\",\"forwarded\":true}\n"
         );
         assert_eq!(
             Request::SendText {
@@ -2001,6 +2041,7 @@ mod tests {
                 reply_to: Some("ABC".into()),
                 reply_sender: Some("9188@s.whatsapp.net".into()),
                 reply_text: Some("what they said".into()),
+                forwarded: false,
             }
             .to_line(),
             "{\"t\":\"send_text\",\"to\":\"9199@s.whatsapp.net\",\"text\":\"hi\",\"client_id\":\"c2\",\"reply_to\":\"ABC\",\"reply_sender\":\"9188@s.whatsapp.net\",\"reply_text\":\"what they said\"}\n"

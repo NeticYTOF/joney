@@ -259,7 +259,7 @@ func normaliseJID(to string) string {
 	return to + "@s.whatsapp.net"
 }
 
-func (s *session) sendText(ctx context.Context, to, text, replyTo, replySender, replyText, clientID string) {
+func (s *session) sendText(ctx context.Context, to, text, replyTo, replySender, replyText string, forwarded bool, clientID string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "send_text", Why: why, ClientID: clientID})
 	}
@@ -279,19 +279,27 @@ func (s *session) sendText(ctx context.Context, to, text, replyTo, replySender, 
 	// A quote is the context info WhatsApp draws above the message: which
 	// message, who sent it, and its body. The daemon's store has all three, so
 	// they come along rather than being guessed here.
-	var msg *waE2E.Message
+	// A quote and a forward are both context info, so a message with either is
+	// an extended text rather than a plain one: WhatsApp draws the quote and the
+	// "forwarded" mark from that.
+	ctx := &waE2E.ContextInfo{}
+	if forwarded {
+		ctx.IsForwarded = proto.Bool(true)
+	}
 	if strings.TrimSpace(replyTo) != "" {
 		if strings.TrimSpace(replySender) == "" {
 			fail("a reply needs the sender of the message it quotes, and that message is not in this device's store")
 			return
 		}
+		ctx.StanzaID = proto.String(replyTo)
+		ctx.Participant = proto.String(replySender)
+		ctx.QuotedMessage = &waE2E.Message{Conversation: proto.String(replyText)}
+	}
+	var msg *waE2E.Message
+	if forwarded || strings.TrimSpace(replyTo) != "" {
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
-			Text: proto.String(text),
-			ContextInfo: &waE2E.ContextInfo{
-				StanzaID:      proto.String(replyTo),
-				Participant:   proto.String(replySender),
-				QuotedMessage: &waE2E.Message{Conversation: proto.String(replyText)},
-			},
+			Text:        proto.String(text),
+			ContextInfo: ctx,
 		}}
 	} else {
 		msg = &waE2E.Message{Conversation: proto.String(text)}

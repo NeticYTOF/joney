@@ -129,12 +129,13 @@ func main() {
 				ReplyTo     string `json:"reply_to"`
 				ReplySender string `json:"reply_sender"`
 				ReplyText   string `json:"reply_text"`
+				Forwarded   bool   `json:"forwarded"`
 			}
 			if err := json.Unmarshal([]byte(line), &body); err != nil {
 				outw.send(Frame{T: "error", What: "send_text", Why: err.Error()})
 				continue
 			}
-			go sess.sendText(ctx, body.To, body.Text, body.ReplyTo, body.ReplySender, body.ReplyText, body.ClientID)
+			go sess.sendText(ctx, body.To, body.Text, body.ReplyTo, body.ReplySender, body.ReplyText, body.Forwarded, body.ClientID)
 		case "send_media":
 			var body struct {
 				To       string `json:"to"`

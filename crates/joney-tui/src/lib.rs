@@ -270,6 +270,37 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The forward chooser owns the keyboard while it is up: it walks the chat
+    // list and Enter sends the message on.
+    if let Some(picker) = &mut app.forward {
+        let mut chosen: Option<String> = None;
+        let mut close = false;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Up => picker.up(),
+            KeyCode::Down => picker.down(),
+            KeyCode::Enter => {
+                chosen = picker.chosen().map(|chat| chat.jid.clone());
+                close = true;
+            }
+            _ => {}
+        }
+        let message_id = picker.message_id.clone();
+        let from = app.open.as_ref().map(|open| open.jid.clone());
+        if close {
+            app.forward = None;
+        }
+        if let (Some(to), Some(from)) = (chosen, from) {
+            app.status = String::from("forwarding…");
+            return Some(Outcome::Send(Command::Forward {
+                chat_jid: from,
+                message_id,
+                to_jid: vec![to],
+            }));
+        }
+        return Some(Outcome::None);
+    }
+
     // The label chooser owns the keyboard while it is up.
     if let Some(picker) = &mut app.label_picker {
         let mut chosen: Option<Option<String>> = None;
@@ -1125,6 +1156,29 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::BackTab if app.focus == Focus::Thread => app.cursor_newer(),
         KeyCode::Char('s') if !ctrl && app.focus == Focus::Thread => app.toggle_star(),
         KeyCode::Char('R') if !ctrl && app.focus == Focus::Thread => app.reply_to_cursor(),
+        KeyCode::Char('f') if !ctrl && app.focus == Focus::Thread => {
+            // Forwarding sends the message itself, so the only choice is where
+            // it goes, and the chooser is the chat list.
+            match app.cursor_message() {
+                Some(message) => {
+                    let preview = message
+                        .text
+                        .clone()
+                        .unwrap_or_else(|| String::from("this message"));
+                    let picker = crate::forward::ForwardPicker::new(
+                        app.chats.clone(),
+                        message.id.clone(),
+                        preview,
+                    );
+                    app.forward = Some(picker);
+                    Outcome::None
+                }
+                None => {
+                    app.status = String::from("no message under the cursor");
+                    Outcome::None
+                }
+            }
+        }
         _ => return None,
     };
     Some(outcome)
@@ -1144,6 +1198,7 @@ pub mod index;
 pub mod jump;
 pub mod pairing;
 pub mod diagnostics;
+pub mod forward;
 pub mod group;
 pub mod groupcreate;
 pub mod info;

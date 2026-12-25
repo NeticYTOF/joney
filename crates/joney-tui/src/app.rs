@@ -136,6 +136,9 @@ pub struct App {
     pub pending_requests: bool,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// The chooser for where a forwarded message goes, when one is up. It owns
+    /// the keyboard while it is.
+    pub forward: Option<crate::forward::ForwardPicker>,
     /// The settings card, when one is up. It is read-only for now.
     pub settings: Option<crate::settings::Settings>,
     /// The diagnostics card, when one is up. It is read-only.
@@ -246,6 +249,7 @@ impl Default for App {
         pending_photo: false,
         pending_requests: false,
             starred: None,
+            forward: None,
             settings: None,
             diagnostics: None,
             labels: Vec::new(),

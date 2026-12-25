@@ -119,6 +119,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     if let Some(starred) = &app.starred {
         starred.draw(frame.buffer_mut(), area);
     }
+    if let Some(forward) = &app.forward {
+        forward.draw(frame.buffer_mut(), area);
+    }
     if let Some(group) = &app.group {
         group.draw(frame.buffer_mut(), area);
     }

@@ -128,6 +128,29 @@ impl SidecarHost {
 }
 
 impl SidecarHost {
+    /// Send one text message as a forward: WhatsApp marks it, so the person
+    /// receiving it knows where it came from.
+    pub async fn send_forwarded(
+        &self,
+        to: &str,
+        text: &str,
+        client_id: &str,
+    ) -> Result<crate::Sent, SessionError> {
+        let to = to.to_string();
+        let text = text.to_string();
+        let client_id = client_id.to_string();
+        self.with("send_forwarded", move |sidecar| {
+            sidecar
+                .send_forwarded(&to, &text, &client_id, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Send one text message through the session, and wait for WhatsApp to
     /// accept it.
     ///
@@ -1138,6 +1161,25 @@ impl SessionHost for SidecarHost {
             Ok(SentText {
                 id: sent.id,
                 jid: answered_in,
+                ts: Some(sent.ts),
+            })
+        })
+    }
+
+    fn forward_text(
+        &self,
+        to: &str,
+        text: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        let to = to.to_string();
+        let text = text.to_string();
+        let client_id = client_id.to_string();
+        Box::pin(async move {
+            let sent = SidecarHost::send_forwarded(self, &to, &text, &client_id).await?;
+            Ok(SentText {
+                id: sent.id,
+                jid: to,
                 ts: Some(sent.ts),
             })
         })

@@ -538,6 +538,40 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Ok(None) => return Reply::err(id, ErrorCode::NotFound, "no such message"),
                 Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
             };
+            // A sidecar session forwards text: the sidecar's send carries the
+            // forwarded mark, so the message arrives saying where it came from.
+            // A photo or a file would have to be re-uploaded, and nothing here
+            // does that yet, so it is refused rather than sent unmarked.
+            if daemon.session.name() == "sidecar" {
+                if message.media.is_some() {
+                    return Reply::err(
+                        id,
+                        ErrorCode::Unsupported,
+                        "forwarding a photo or a file is not built yet: only text is. Nothing was sent",
+                    );
+                }
+                let text = message.text.clone().unwrap_or_default();
+                if text.trim().is_empty() {
+                    return Reply::err(
+                        id,
+                        ErrorCode::BadRequest,
+                        "that message has no text to forward",
+                    );
+                }
+                let mut failures = Vec::new();
+                for target in &to_jid {
+                    let client_id = format!("forward-{message_id}-{target}");
+                    if let Err(e) = daemon.session.forward_text(target, &text, &client_id).await {
+                        failures.push(format!("{target}: {e}"));
+                    }
+                }
+                return if failures.is_empty() {
+                    Reply::ok_empty(id)
+                } else {
+                    Reply::err(id, ErrorCode::BridgeError, failures.join("; "))
+                };
+            }
+
             let client = daemon.bridge_client();
             let mut failures = Vec::new();
             for target in to_jid {

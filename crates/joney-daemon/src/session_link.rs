@@ -360,6 +360,20 @@ mod stream_tests {
         fn logout(&self) -> SessionFuture<'_, ()> {
             Box::pin(async { Ok(()) })
         }
+        fn forward_text(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "forwarding",
+                    "the scripted host sends nothing",
+                ))
+            })
+        }
+
         fn send_reply(
             &self,
             _: &str,

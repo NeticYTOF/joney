@@ -437,6 +437,15 @@ pub trait SessionHost: Send + Sync {
         client_id: &str,
     ) -> SessionFuture<'_, SentText>;
 
+    /// Forward a message's text to another chat. WhatsApp marks the message as
+    /// forwarded, so the person receiving it knows where it came from.
+    fn forward_text(
+        &self,
+        to: &str,
+        text: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText>;
+
     /// Send one text message that quotes another. The quoted sender and body are
     /// what WhatsApp draws above the message, and the daemon's store is the only
     /// place that has them, so they are passed rather than looked up.
@@ -488,6 +497,20 @@ mod tests {
 
         fn logout(&self) -> SessionFuture<'_, ()> {
             Box::pin(async { Err(SessionError::refused("logout", "the fixture stays put")) })
+        }
+
+        fn forward_text(
+            &self,
+            _to: &str,
+            _text: &str,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "forwarding",
+                    "this host is a fixture",
+                ))
+            })
         }
 
         fn send_reply(
