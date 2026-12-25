@@ -643,6 +643,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 KeyCode::Up => card.up(),
                 KeyCode::Down => card.down(),
                 KeyCode::Char('a') => card.start_adding(),
+                KeyCode::Char('e') => {
+                    status = Some(String::from("writing the member list…"));
+                    change = Some(Command::GroupExportParticipants { jid: card.jid.clone() });
+                }
                 KeyCode::Char('l') => {
                     if card.ask_leave() {
                         leave = Some(card.jid.clone());

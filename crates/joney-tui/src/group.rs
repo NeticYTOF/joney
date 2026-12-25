@@ -251,7 +251,11 @@ impl GroupCard {
             )));
         } else {
             out.push(Line::from(Span::styled(
-                " r remove · p promote or demote · a add · l leave",
+                " r remove · p promote or demote · a add",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            out.push(Line::from(Span::styled(
+                " l leave · e save the members to a file",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }

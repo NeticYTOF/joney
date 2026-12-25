@@ -402,6 +402,21 @@ impl App {
             return;
         }
 
+        // An exported member list answers with the file and how many rows are
+        // in it, so the sentence says where the file is rather than that
+        // something happened.
+        if let serde_json::Value::Object(answer) = &result
+            && answer.len() == 2
+            && let Some(path) = answer.get("path").and_then(|v| v.as_str())
+            && let Some(count) = answer.get("count").and_then(|v| v.as_u64())
+        {
+            self.status = format!(
+                "saved {count} {} to {path}",
+                if count == 1 { "member" } else { "members" }
+            );
+            return;
+        }
+
         // Leaving a group answers with the jid that was left. The sentence says
         // the chat stays here, because a person who expected the row to vanish
         // would read a list that still shows it as a leave that failed.

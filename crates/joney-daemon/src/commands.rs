@@ -1343,10 +1343,43 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 "label editing is declared and not built; listing and applying work today",
             )
         }
-        Command::GroupExportParticipants { .. } | Command::GroupPhoto { .. } => Reply::err(
+        // Exporting the members is a local file: the list is already in the
+        // answer the card draws, so there is no wire for it. A photo is a file
+        // the other way, and needs SetGroupPhoto, which is not wired yet.
+        Command::GroupExportParticipants { jid } => {
+            let members: Vec<GroupParticipant> = if daemon.session.name() == "sidecar" {
+                match sidecar_group_info(&daemon, &jid).await {
+                    Ok(group) => group.participants,
+                    Err(e) => return Reply::err(id, ErrorCode::BridgeError, e),
+                }
+            } else {
+                let client = daemon.bridge_client();
+                match client.group_participants(&jid).await {
+                    Ok(list) => list
+                        .into_iter()
+                        .map(|p| GroupParticipant {
+                            jid: p.jid,
+                            name: p.name,
+                            is_admin: p.is_admin,
+                            is_super_admin: p.is_super_admin,
+                        })
+                        .collect(),
+                    Err(e) => return Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                }
+            };
+            match write_members_file(&daemon, &jid, &members).await {
+                Ok(path) => Reply::ok(
+                    id,
+                    serde_json::json!({ "path": path, "count": members.len() }),
+                ),
+                Err(e) => Reply::err(id, ErrorCode::Io, e),
+            }
+        }
+
+        Command::GroupPhoto { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "participant export and group photos are declared and not built",
+            "a group photo is declared and not built: whatsmeow has SetGroupPhoto, and the daemon has no route to it yet",
         ),
 
         // Making and leaving a group go through whichever host holds the
@@ -2198,6 +2231,56 @@ fn media_endpoint(kind: joney_protocol::MediaKind) -> (&'static str, &'static st
     }
 }
 
+/// Write a group's members to a file beside the media, and answer where it
+/// went. The first line names the columns, because a bare list of numbers is a
+/// puzzle, and the admin column is a word rather than a flag for the same reason.
+async fn write_members_file(
+    daemon: &Arc<Daemon>,
+    jid: &str,
+    members: &[GroupParticipant],
+) -> Result<String, String> {
+    let dir = daemon_media_dir(daemon);
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{}-members.csv", sanitise(jid)));
+    let text = members_csv(members);
+    tokio::fs::write(&path, text)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The csv a member list becomes: a header, then one row per person, with the
+/// phone as digits rather than a jid, because the file is for a person reading
+/// it or a spreadsheet opening it.
+fn members_csv(members: &[GroupParticipant]) -> String {
+    let mut text = String::from("name,phone,admin\n");
+    for person in members {
+        text.push_str(&format!(
+            "{},{},{}\n",
+            quote_csv(&person.name),
+            quote_csv(joney_bridge::phone_of(&person.jid)),
+            if person.is_admin || person.is_super_admin {
+                "yes"
+            } else {
+                "no"
+            },
+        ));
+    }
+    text
+}
+
+/// A csv field, quoted only when it has to be: a name can carry a comma, and a
+/// quoted field doubles its own quotes.
+fn quote_csv(value: &str) -> String {
+    if value.contains(',') || value.contains('"') || value.contains('\n') {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
 fn daemon_media_dir(daemon: &Arc<Daemon>) -> std::path::PathBuf {
     daemon
         .config
@@ -2247,6 +2330,36 @@ fn group_info(g: joney_bridge::models::GroupInfo) -> GroupInfo {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn member(jid: &str, name: &str, admin: bool) -> GroupParticipant {
+        GroupParticipant {
+            jid: jid.into(),
+            name: name.into(),
+            is_admin: admin,
+            is_super_admin: false,
+        }
+    }
+
+    #[test]
+    fn a_member_list_is_a_csv_a_person_can_read() {
+        let text = members_csv(&[
+            member("919812345678@s.whatsapp.net", "Aarav", true),
+            member("919800000000@s.whatsapp.net", "", false),
+        ]);
+        assert_eq!(
+            text,
+            "name,phone,admin\nAarav,919812345678,yes\n,919800000000,no\n",
+            "a name is not guessed and a number loses its server"
+        );
+    }
+
+    #[test]
+    fn a_name_with_a_comma_or_a_quote_is_quoted() {
+        assert_eq!(quote_csv("Aarav"), "Aarav");
+        assert_eq!(quote_csv(""), "");
+        assert_eq!(quote_csv("Singh, Aarav"), "\"Singh, Aarav\"");
+        assert_eq!(quote_csv("the \"boss\""), "\"the \"\"boss\"\"\"");
+    }
 
     #[test]
     fn file_names_cannot_escape_their_directory() {
