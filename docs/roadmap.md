@@ -129,8 +129,9 @@ the server's own list.
 
 ## Next, in order
 
-1. **The rest of group management** (10.15): participant export, group photo,
-   invite links and join requests, and the fields that change a group. Reading,
+1. **The rest of group management** (10.15): participant export, group photo
+   (buildable: whatsmeow has `SetGroupPhoto`, so this one is a route rather than a
+   gap), invite links and join requests, and the fields that change a group. Reading,
    creating, leaving and the four member changes work today; the card does not
    yet redraw from a member change's answer, which is the next small step.
 
@@ -141,8 +142,11 @@ the server's own list.
    the members the server returned, which replaces the card's list rather than
    patching it. The prompt is the new-group card's people field with the name
    field dropped, so there is one place that splits numbers on commas.
-2. **The account profile** (10.11): reading it, and changing the name, about and
-   photo.
+2. **The account profile** (10.11), as far as the library allows: whatsmeow can
+   read it (`GetUserInfo` on the account's own jid) and set the about text
+   (`SetStatusMessage`). It has no way to set the push name or the account photo,
+   so those rows say that a linked device cannot change them rather than "not
+   built yet".
 3. **Label editing**: creating, renaming and deleting labels. Filtering by a
    label and listing them work today.
 4. **Communities** (10.16), as far as the library allows: whatsmeow has no
