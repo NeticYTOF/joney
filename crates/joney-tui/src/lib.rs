@@ -378,7 +378,24 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 match app.open.as_ref().map(|open| open.jid.clone()) {
                     Some(chat_jid) => {
                         app.status = String::from("deleting from this device…");
-                        Some(Outcome::Send(Command::MessageDelete {
+                        Some(Outcome::Send(Command::DeleteLocal {
+                            chat_jid,
+                            message_id,
+                        }))
+                    }
+                    None => {
+                        app.status = String::from("open a chat first");
+                        Some(Outcome::None)
+                    }
+                }
+            }
+            Some(crate::actions::Action::Revoke) => {
+                // Taking it back from everyone is the one that cannot be
+                // undone, and the menu has already asked once.
+                match app.open.as_ref().map(|open| open.jid.clone()) {
+                    Some(chat_jid) => {
+                        app.status = String::from("taking it back for everyone…");
+                        Some(Outcome::Send(Command::Revoke {
                             chat_jid,
                             message_id,
                         }))
@@ -1736,7 +1753,7 @@ mod tests {
             "the first press asks, and the menu stays up"
         );
         match handle_key(&mut app, key(KeyCode::Char('d'))) {
-            Some(Outcome::Send(Command::MessageDelete {
+            Some(Outcome::Send(Command::DeleteLocal {
                 chat_jid,
                 message_id,
             })) => {
@@ -1744,6 +1761,43 @@ mod tests {
                 assert_eq!(message_id, "m1");
             }
             _ => panic!("the second press deletes it from this device"),
+        }
+        assert!(app.actions.is_none(), "the menu closes on the choice");
+    }
+
+    #[test]
+    fn taking_a_message_back_asks_once_and_then_sends_it() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.text = Some("the thing I said".into());
+        message.from_me = true;
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('x'))),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.actions.as_ref().map(|menu| menu.confirm).unwrap_or(false),
+            "the first press asks, and the menu stays up"
+        );
+        match handle_key(&mut app, key(KeyCode::Char('x'))) {
+            Some(Outcome::Send(Command::Revoke {
+                chat_jid,
+                message_id,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+            }
+            _ => panic!("the second press takes it back for everyone"),
         }
         assert!(app.actions.is_none(), "the menu closes on the choice");
     }

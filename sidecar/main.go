@@ -273,6 +273,16 @@ func main() {
 				continue
 			}
 			go sess.groupInvite(ctx, body.JID, body.Reset)
+		case "revoke_message":
+			var body struct {
+				JID string `json:"jid"`
+				ID  string `json:"id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "revoke_message", Why: err.Error()})
+				continue
+			}
+			go sess.revokeMessage(ctx, body.JID, body.ID)
 		case "edit_message":
 			var body struct {
 				JID  string `json:"jid"`

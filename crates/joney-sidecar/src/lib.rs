@@ -221,6 +221,14 @@ pub enum Frame {
         #[serde(default)]
         participants: Vec<GroupParticipant>,
     },
+    /// A message this account took back from everyone.
+    #[serde(rename = "revoked")]
+    Revoked {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        id: String,
+    },
     /// A message this account edited, and the id it kept.
     #[serde(rename = "edited")]
     Edited {
@@ -558,6 +566,11 @@ pub enum Request {
         jid: String,
         field: String,
         value: String,
+    },
+    /// Take a message back from everyone.
+    RevokeMessage {
+        jid: String,
+        id: String,
     },
     /// Change the text of a message this account sent.
     EditMessage {
@@ -1490,6 +1503,38 @@ impl Sidecar {
         }
     }
 
+    /// Take a message back from everyone, and wait for the sidecar to say the
+    /// server took it.
+    pub fn revoke_message(
+        &mut self,
+        jid: &str,
+        id: &str,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::RevokeMessage {
+            jid: jid.to_string(),
+            id: id.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("revoke_message".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Revoked { id: answered, .. } => {
+                    if answered == id {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Change the text of a message this account sent, and wait for the sidecar
     /// to say the server took it.
     pub fn edit_message(
@@ -2218,6 +2263,10 @@ mod tests {
                 r#"{"t":"edited","jid":"9199@s.whatsapp.net","id":"ABC"}"#,
                 "edited",
             ),
+            (
+                r#"{"t":"revoked","jid":"9199@s.whatsapp.net","id":"ABC"}"#,
+                "revoked",
+            ),
             (r#"{"t":"bye"}"#, "bye"),
         ];
         for (json, tag) in cases {
@@ -2247,6 +2296,7 @@ mod tests {
                 | (Frame::GroupRequests { .. }, "group_requests")
                 | (Frame::ChatFlag { .. }, "chat_flag")
                 | (Frame::Edited { .. }, "edited")
+                | (Frame::Revoked { .. }, "revoked")
                 | (Frame::Blocklist { .. }, "blocklist")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")

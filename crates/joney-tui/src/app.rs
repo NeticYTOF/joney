@@ -932,19 +932,6 @@ impl App {
     pub fn on_event(&mut self, event: Event) {
         match event {
             Event::MessageNew { message } => self.on_message(message),
-            Event::MessageEdit {
-                id,
-                text,
-                edited_at,
-                ..
-            } => {
-                if let Some(open) = &mut self.open
-                    && let Some(m) = open.messages.iter_mut().find(|m| m.id == id)
-                {
-                    m.text = Some(text);
-                    m.edited_at = Some(edited_at);
-                }
-            }
             Event::MessageRevoked { id, .. } => {
                 if let Some(open) = &mut self.open
                     && let Some(m) = open.messages.iter_mut().find(|m| m.id == id)

@@ -353,6 +353,10 @@ pub trait SessionHost: Send + Sync {
         approve: bool,
     ) -> SessionFuture<'_, ()>;
 
+    /// Take a message back from everyone. WhatsApp replaces it with a tombstone
+    /// for every recipient, which is what "delete for everyone" does.
+    fn revoke_message(&self, jid: &str, id: &str) -> SessionFuture<'_, ()>;
+
     /// Change the text of a message this account sent. WhatsApp keeps the
     /// original and marks the new one as an edit.
     fn edit_message(&self, jid: &str, id: &str, text: &str) -> SessionFuture<'_, ()>;
@@ -703,6 +707,15 @@ mod tests {
                 Err(SessionError::unsupported(
                     "join requests",
                     "the fixture writes nothing",
+                ))
+            })
+        }
+
+        fn revoke_message(&self, _jid: &str, _id: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "taking a message back",
+                    "this host is a fixture",
                 ))
             })
         }

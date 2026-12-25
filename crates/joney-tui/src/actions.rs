@@ -23,11 +23,12 @@ pub enum Action {
     Info,
     Edit,
     Delete,
+    Revoke,
 }
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 7] = [
+    pub const ALL: [Action; 8] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
@@ -35,6 +36,7 @@ impl Action {
         Action::Info,
         Action::Edit,
         Action::Delete,
+        Action::Revoke,
     ];
 
     /// The key that chooses it, both from the menu and from the thread.
@@ -47,6 +49,7 @@ impl Action {
             Action::Info => 'i',
             Action::Edit => 'e',
             Action::Delete => 'd',
+            Action::Revoke => 'x',
         }
     }
 
@@ -62,13 +65,20 @@ impl Action {
             Action::Info => String::from("info"),
             Action::Edit => String::from("edit the text"),
             Action::Delete => String::from("delete from this device"),
+            Action::Revoke => String::from("delete for everyone"),
         }
     }
 
     /// Whether choosing it needs a second press. Deleting a message is the one
     /// thing here that cannot be undone by doing it again.
     pub fn asks_first(self) -> bool {
-        matches!(self, Action::Delete)
+        matches!(self, Action::Delete | Action::Revoke)
+    }
+
+    /// Whether it only makes sense for a message this account sent: nobody can
+    /// edit or take back somebody else's message.
+    pub fn mine_only(self) -> bool {
+        matches!(self, Action::Edit | Action::Revoke)
     }
 
     /// The action a letter stands for, if it stands for one.
@@ -113,7 +123,7 @@ impl ActionsMenu {
     pub fn rows(&self) -> Vec<Action> {
         Action::ALL
             .into_iter()
-            .filter(|action| *action != Action::Edit || self.mine)
+            .filter(|action| !action.mine_only() || self.mine)
             .collect()
     }
 
@@ -291,7 +301,11 @@ mod tests {
             menu.down();
         }
         assert_eq!(menu.chosen(), Action::Delete, "the last row is the last");
-        assert_eq!(menu.rows().len(), 6, "editing is not offered for this one");
+        assert_eq!(
+            menu.rows().len(),
+            6,
+            "editing and taking it back are not offered for someone else's message"
+        );
     }
 
     #[test]
@@ -307,10 +321,11 @@ mod tests {
     }
 
     #[test]
-    fn only_deleting_asks_first() {
+    fn the_two_deletes_ask_first() {
         assert!(Action::Delete.asks_first());
+        assert!(Action::Revoke.asks_first(), "taking it back from everyone too");
         for action in Action::ALL {
-            if action != Action::Delete {
+            if action != Action::Delete && action != Action::Revoke {
                 assert!(!action.asks_first(), "{action:?} should not ask");
             }
         }
@@ -322,13 +337,18 @@ mod tests {
         menu.mine = true;
         let mine = drawn(&menu, 60, 20);
         assert!(mine.contains("e  edit the text"), "{mine}");
-        assert_eq!(menu.rows().len(), 7);
+        assert!(mine.contains("x  delete for everyone"), "{mine}");
+        assert_eq!(menu.rows().len(), 8);
 
         menu.mine = false;
         let theirs = drawn(&menu, 60, 20);
         assert!(
             !theirs.contains("edit the text"),
             "nobody can edit someone else's message: {theirs}"
+        );
+        assert!(
+            !theirs.contains("delete for everyone"),
+            "and nobody can take one back either: {theirs}"
         );
     }
 

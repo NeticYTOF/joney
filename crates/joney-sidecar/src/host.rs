@@ -407,6 +407,22 @@ impl SidecarHost {
         .await
     }
 
+    /// Take a message back from everyone.
+    pub async fn revoke_message(&self, jid: &str, id: &str) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        self.with("revoke_message", move |sidecar| {
+            sidecar
+                .revoke_message(&jid, &id, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Change the text of a message this account sent.
     pub async fn edit_message(&self, jid: &str, id: &str, text: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -736,7 +752,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::GroupSet { .. } => None,
         | Frame::GroupRequests { .. }
         | Frame::ChatFlag { .. }
-        | Frame::Edited { .. } => None,
+        | Frame::Edited { .. }
+        | Frame::Revoked { .. } => None,
     }
 }
 
@@ -957,6 +974,12 @@ impl SessionHost for SidecarHost {
         Box::pin(async move {
             SidecarHost::group_request(self, &jid, &participant, approve).await
         })
+    }
+
+    fn revoke_message(&self, jid: &str, id: &str) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        Box::pin(async move { SidecarHost::revoke_message(self, &jid, &id).await })
     }
 
     fn edit_message(&self, jid: &str, id: &str, text: &str) -> SessionFuture<'_, ()> {

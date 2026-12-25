@@ -961,6 +961,35 @@ func (s *session) groupRequest(ctx context.Context, jid string, participant stri
 	s.out.send(Frame{T: "group_requests", JID: jid, Participants: people})
 }
 
+// revokeMessage takes a message back from everyone. WhatsApp calls it a revoke:
+// the message is replaced by a tombstone for every recipient, which is what
+// "delete for everyone" does.
+func (s *session) revokeMessage(ctx context.Context, jid, id string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "revoke_message", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "revoke_message", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	if strings.TrimSpace(id) == "" {
+		fail("a revoke needs the message it takes back")
+		return
+	}
+	revoke := s.client.BuildRevoke(chat, types.EmptyJID, types.MessageID(id))
+	resp, err := s.client.SendMessage(ctx, chat, revoke)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "revoked", JID: jid, ID: id, TS: resp.Timestamp.UnixMilli()})
+}
+
 // editMessage changes the text of a message this account sent. WhatsApp keeps
 // the original and marks the new one as an edit, which is what BuildEdit does.
 func (s *session) editMessage(ctx context.Context, jid, id, text string) {

@@ -481,9 +481,24 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            match client.message_revoke(&message_id, &target).await {
+            // Taking a message back from everyone goes through whichever host
+            // holds the session: the sidecar builds the revoke with whatsmeow,
+            // the bridge has its own call.
+            let result = if daemon.session.name() == "sidecar" {
+                daemon
+                    .session
+                    .revoke_message(&chat_jid, &message_id)
+                    .await
+                    .map_err(|e| e.to_string())
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                client
+                    .message_revoke(&message_id, &target)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            match result {
                 Ok(()) => {
                     let _ = daemon.store.mark_revoked(&message_id);
                     daemon.emit(Event::MessageRevoked {
@@ -492,7 +507,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e),
             }
         }
 
@@ -502,6 +517,25 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         } => {
             // "Delete for me" is local by definition, but the bridge keeps the
             // row too; telling it keeps a later refetch from bringing it back.
+            // A sidecar daemon has no bridge to tell, and the tombstone in this
+            // store is what keeps the row out of view.
+            if daemon.session.name() == "sidecar" {
+                return match daemon.store.mark_message_deleted(&message_id) {
+                    Ok(true) => {
+                        daemon.emit(Event::MessageDeleted {
+                            id: message_id,
+                            chat_jid,
+                        });
+                        Reply::ok_empty(id)
+                    }
+                    Ok(false) => Reply::err(
+                        id,
+                        ErrorCode::NotFound,
+                        "that message is not on this device",
+                    ),
+                    Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                };
+            }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             let _ = client.message_delete(&message_id, &target).await;
@@ -855,25 +889,6 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
-
-        Command::MessageDelete {
-            chat_jid,
-            message_id,
-        } => match daemon.store.mark_message_deleted(&message_id) {
-            Ok(true) => {
-                daemon.emit(Event::MessageDeleted {
-                    id: message_id,
-                    chat_jid,
-                });
-                Reply::ok_empty(id)
-            }
-            Ok(false) => Reply::err(
-                id,
-                ErrorCode::NotFound,
-                "that message is not on this device",
-            ),
-            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
-        },
 
         Command::LabelsList => match daemon.store.labels() {
             Ok(labels) => Reply::ok(id, labels),

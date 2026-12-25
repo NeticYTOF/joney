@@ -619,9 +619,6 @@ pub enum Command {
         message_id: String,
         text: String,
     },
-    /// Delete one message from this device. WhatsApp's own copy stays: this is
-    /// the local delete, not the one that takes it back from everyone.
-    MessageDelete { chat_jid: String, message_id: String },
     LabelsList,
 
     // --- calls ------------------------------------------------------------
@@ -777,7 +774,6 @@ impl Command {
             Command::GroupLeave { .. } => "group_leave",
             Command::GroupRequests { .. } => "group_requests",
         Command::GroupInvitePeople { .. } => "group_invite_people",
-        Command::MessageDelete { .. } => "message_delete",
         Command::MessageEdit { .. } => "message_edit",
             Command::GroupRequest { .. } => "group_request",
             Command::LabelsList => "labels_list",

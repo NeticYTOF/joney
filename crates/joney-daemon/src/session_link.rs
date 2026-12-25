@@ -575,6 +575,15 @@ mod stream_tests {
             })
         }
 
+        fn revoke_message(&self, _jid: &str, _id: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "taking a message back",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn edit_message(&self, _jid: &str, _id: &str, _text: &str) -> SessionFuture<'_, ()> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(
