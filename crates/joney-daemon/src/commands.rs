@@ -25,7 +25,6 @@ use crate::state::{Daemon, now_ms};
 /// declares them says the same thing, and so the claim is reviewable in one spot.
 const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call needs WhatsApp's call signalling and an SRTP/DTLS media path, neither of which any library in this stack implements; whatsmeow parses incoming call events and can reject, and that is all. Weeks to months for 1:1 audio, with real risk to the account.";
 
-/// Answer one command.
 /// One group as a sidecar session sees it, in the shape the card draws. Member
 /// names come from the address book the sync brought in, because the group does
 /// not carry them.
@@ -97,6 +96,7 @@ async fn group_members(
     }
 }
 
+/// Answer one command.
 pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply {
     match command {
         Command::Subscribe => Reply::ok_empty(id),
