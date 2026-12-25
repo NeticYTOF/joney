@@ -119,7 +119,9 @@ dates are refused rather than read as something else.
 
 **Group management**: reading a group (ctrl-g), making one (ctrl-g with nothing
 open: a name and the people to add, with WhatsApp's 25-character name limit
-enforced here), and leaving one (l in the card, after a second press).
+enforced here), leaving one (l in the card, after a second press), and adding,
+removing, promoting and demoting members through the session host, which answers
+with the members the server returned.
 
 **Blocking**: b in the list blocks the chat under the cursor and ctrl-x lists the
 numbers this account has blocked, with u to unblock one. Both cards redraw from
@@ -128,9 +130,9 @@ the server's own list.
 ## Next, in order
 
 1. **The rest of group management** (10.15): participant export, group photo,
-   adding and removing people, promote and demote, invite links and join
-   requests, and the fields that change a group. Reading, creating and leaving
-   work today.
+   invite links and join requests, and the fields that change a group. Reading,
+   creating, leaving and the four member changes work today; the card does not
+   yet redraw from a member change's answer, which is the next small step.
 2. **The account profile** (10.11): reading it, and changing the name, about and
    photo.
 3. **Label editing**: creating, renaming and deleting labels. Filtering by a
