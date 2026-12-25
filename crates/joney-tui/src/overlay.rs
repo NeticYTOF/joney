@@ -131,7 +131,7 @@ impl Overlay {
                     ("ctrl-k", "a channel, or the ones you follow"),
                     ("ctrl-i", "who received the cursor's message"),
                     ("ctrl-o", "send a file"),
-                    ("ctrl-p", "privacy settings"),
+                    ("ctrl-p", "privacy settings, and change them"),
                     ("ctrl-t", "post a text status"),
                     ("ctrl-j", "jump to the last message of a day"),
                     ("ctrl-d", "diagnostics"),

@@ -234,10 +234,29 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
-    // Settings is read-only: escape closes it.
+    // Settings: escape closes it, the arrows choose a rule and enter changes it.
+    // Only a writable card answers enter, so a read-only one cannot pretend.
     if app.settings.is_some() {
-        if matches!(code, KeyCode::Esc | KeyCode::Char('p')) {
+        let mut set: Option<(&'static str, &'static str)> = None;
+        let mut close = false;
+        if let Some(card) = &mut app.settings {
+            match code {
+                KeyCode::Esc | KeyCode::Char('p') => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                KeyCode::Enter => set = card.next_value(),
+                _ => {}
+            }
+        }
+        if close {
             app.settings = None;
+        }
+        if let Some((field, value)) = set {
+            app.status = String::from("changing a privacy setting…");
+            return Some(Outcome::Send(Command::PrivacySet {
+                field: field.to_string(),
+                value: value.to_string(),
+            }));
         }
         return Some(Outcome::None);
     }

@@ -10,18 +10,31 @@
 use joney_protocol::PrivacySettings;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::Style;
+use ratatui::style::{Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
 use crate::ui::{overlay_block, palette};
 
+/// The rules the card can change, in the order they are drawn: the field name
+/// the daemon takes, and the label on screen. "about" is not here: it is the
+/// profile text, not a privacy rule.
+pub const CHANGES: [(&str, &str); 5] = [
+    ("last_seen", "last seen"),
+    ("profile_photo", "profile photo"),
+    ("status", "status"),
+    ("read_receipts", "read receipts"),
+    ("group_add", "groups"),
+];
+
 /// The card, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
     pub privacy: Option<PrivacySettings>,
     pub error: Option<String>,
+    /// Which rule the arrows are on.
+    pub selected: usize,
 }
 
 impl Settings {
@@ -32,6 +45,57 @@ impl Settings {
     pub fn set_privacy(&mut self, privacy: PrivacySettings) {
         self.privacy = Some(privacy);
         self.error = None;
+    }
+
+    /// The values a rule accepts, in the order enter cycles them.
+    pub fn values(field: &str) -> &'static [&'static str] {
+        match field {
+            "read_receipts" => &["all", "none"],
+            _ => &["all", "contacts", "contact_blacklist", "none"],
+        }
+    }
+
+    /// What the rule is set to now, as the transport spells it.
+    pub fn current(&self, field: &str) -> &str {
+        let Some(privacy) = &self.privacy else {
+            return "";
+        };
+        match field {
+            "last_seen" => &privacy.last_seen,
+            "profile_photo" => &privacy.profile_photo,
+            "status" => &privacy.status,
+            "read_receipts" => &privacy.read_receipts,
+            "group_add" => &privacy.group_add,
+            _ => "",
+        }
+    }
+
+    pub fn down(&mut self) {
+        if self.selected + 1 < CHANGES.len() {
+            self.selected += 1;
+        }
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    /// The change one press of enter would make: the next value in the rule's
+    /// list, round to the first after the last. `None` when the card is
+    /// read-only or has no settings yet, so a key can never claim a change the
+    /// account cannot take.
+    pub fn next_value(&self) -> Option<(&'static str, &'static str)> {
+        if !self.privacy.as_ref()?.writable {
+            return None;
+        }
+        let (field, _) = CHANGES.get(self.selected)?;
+        let values = Self::values(field);
+        let current = self.current(field);
+        let index = values
+            .iter()
+            .position(|value| *value == current)
+            .unwrap_or(values.len() - 1);
+        Some((field, values[(index + 1) % values.len()]))
     }
 
     pub fn set_error(&mut self, error: String) {
@@ -74,26 +138,39 @@ impl Settings {
             return out;
         };
 
-        let rows = [
-            ("last seen", privacy.last_seen.as_str()),
-            ("profile photo", privacy.profile_photo.as_str()),
-            ("about", privacy.about.as_str()),
-            ("status", privacy.status.as_str()),
-            ("read receipts", privacy.read_receipts.as_str()),
-            ("groups", privacy.group_add.as_str()),
-        ];
-        for (label, value) in rows {
-            out.push(Line::from(vec![
-                Span::styled(
-                    format!(" {label:<14}"),
+        for (index, (field, label)) in CHANGES.iter().enumerate() {
+            let chosen = index == self.selected && privacy.writable;
+            let (label_style, value_style) = if chosen {
+                (
+                    Style::default()
+                        .fg(palette::GROUND)
+                        .bg(palette::ACCENT)
+                        .add_modifier(Modifier::BOLD),
+                    Style::default().fg(palette::GROUND).bg(palette::ACCENT),
+                )
+            } else {
+                (
                     Style::default().fg(palette::DIM),
-                ),
-                Span::styled(
-                    Self::word(value).to_string(),
                     Style::default().fg(palette::TEXT),
-                ),
+                )
+            };
+            let value = Self::word(self.current(field)).to_string();
+            out.push(Line::from(vec![
+                Span::styled(format!(" {label:<14}"), label_style),
+                Span::styled(value, value_style),
             ]));
         }
+        // The profile text is shown but not changed here: it is not a rule.
+        out.push(Line::from(vec![
+            Span::styled(
+                format!(" {:<14}", "about"),
+                Style::default().fg(palette::DIM),
+            ),
+            Span::styled(
+                Self::word(&privacy.about).to_string(),
+                Style::default().fg(palette::TEXT),
+            ),
+        ]));
 
         out.push(Line::from(Span::styled(
             "─".repeat(width),
@@ -101,7 +178,7 @@ impl Settings {
         )));
         out.push(Line::from(Span::styled(
             if privacy.writable {
-                " changing these is not built yet".to_string()
+                " ↑↓ choose · enter change · esc close".to_string()
             } else {
                 " read-only: this account's settings are changed in WhatsApp".to_string()
             },
@@ -135,6 +212,66 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
+    fn writable() -> PrivacySettings {
+        PrivacySettings {
+            last_seen: "contacts".into(),
+            profile_photo: "all".into(),
+            about: String::new(),
+            status: "contacts".into(),
+            read_receipts: "all".into(),
+            group_add: "contact_blacklist".into(),
+            writable: true,
+        }
+    }
+
+    #[test]
+    fn enter_offers_the_next_value_a_rule_accepts() {
+        let mut card = Settings::loading();
+        card.set_privacy(writable());
+        assert_eq!(
+            card.next_value(),
+            Some(("last_seen", "contact_blacklist")),
+            "after contacts comes the blacklist"
+        );
+        card.down();
+        assert_eq!(card.next_value(), Some(("profile_photo", "contacts")));
+        card.down();
+        card.down();
+        assert_eq!(
+            card.next_value(),
+            Some(("read_receipts", "none")),
+            "read receipts only have two values"
+        );
+        card.down();
+        assert_eq!(
+            card.next_value(),
+            Some(("group_add", "none")),
+            "and the last value wraps to the first"
+        );
+    }
+
+    #[test]
+    fn a_read_only_card_offers_no_change() {
+        let mut card = Settings::loading();
+        let mut privacy = writable();
+        privacy.writable = false;
+        card.set_privacy(privacy);
+        assert_eq!(card.next_value(), None, "a key must not claim a change");
+    }
+
+    #[test]
+    fn the_card_marks_the_rule_the_arrows_are_on() {
+        let mut card = Settings::loading();
+        card.set_privacy(writable());
+        card.down();
+        let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 60, 20));
+        card.draw(&mut buf, ratatui::layout::Rect::new(0, 0, 60, 20));
+        let accent = (0..20u16)
+            .flat_map(|y| (0..60u16).map(move |x| (x, y)))
+            .any(|(x, y)| buf[(x, y)].bg == palette::ACCENT);
+        assert!(accent, "the chosen rule is filled with the accent colour");
+    }
+
     use super::*;
 
     fn drawn(card: &Settings, width: u16, height: u16) -> String {
