@@ -208,6 +208,26 @@ impl SidecarHost {
         .await
     }
 
+    /// Create a channel.
+    pub async fn channel_create(
+        &self,
+        name: &str,
+        description: Option<&str>,
+    ) -> Result<crate::ChannelFrame, SessionError> {
+        let name = name.to_string();
+        let description = description.map(str::to_string);
+        self.with("channel_create", move |sidecar| {
+            sidecar
+                .channel_create(&name, description.as_deref(), CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// The channels this account follows.
     pub async fn channels(&self) -> Result<Vec<crate::ChannelFrame>, SessionError> {
         self.with("channels", |sidecar| {
@@ -569,6 +589,27 @@ impl SessionHost for SidecarHost {
         let id = id.to_string();
         Box::pin(async move {
             let frame = SidecarHost::channel_info(self, &id).await?;
+            Ok(joney_session::SessionChannel {
+                id: frame.id,
+                name: frame.name,
+                description: frame.description,
+                subscribers: frame.subscribers,
+                verified: frame.verified,
+                invite: frame.invite,
+                muted: frame.muted,
+            })
+        })
+    }
+
+    fn channel_create(
+        &self,
+        name: &str,
+        description: Option<&str>,
+    ) -> SessionFuture<'_, joney_session::SessionChannel> {
+        let name = name.to_string();
+        let description = description.map(str::to_string);
+        Box::pin(async move {
+            let frame = SidecarHost::channel_create(self, &name, description.as_deref()).await?;
             Ok(joney_session::SessionChannel {
                 id: frame.id,
                 name: frame.name,

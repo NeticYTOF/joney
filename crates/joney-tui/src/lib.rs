@@ -369,14 +369,37 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     if app.channels.is_some() {
         let mut open: Option<String> = None;
         let mut close = false;
+        let mut create: Option<String> = None;
         if let Some(list) = &mut app.channels {
-            match code {
-                KeyCode::Esc | KeyCode::Char('k') => close = true,
-                KeyCode::Up => list.up(),
-                KeyCode::Down => list.down(),
-                KeyCode::Enter => open = list.chosen().map(|channel| channel.id.clone()),
-                _ => {}
+            // While a name is being typed, the keys belong to it.
+            if list.creating.is_some() {
+                match code {
+                    KeyCode::Esc => list.creating = None,
+                    KeyCode::Enter => create = list.name_to_create(),
+                    KeyCode::Backspace => list.backspace_name(),
+                    KeyCode::Char(c) => list.type_name(c),
+                    _ => {}
+                }
+            } else {
+                match code {
+                    KeyCode::Esc | KeyCode::Char('k') => close = true,
+                    KeyCode::Up => list.up(),
+                    KeyCode::Down => list.down(),
+                    KeyCode::Char('n') => list.start_creating(),
+                    KeyCode::Enter => open = list.chosen().map(|channel| channel.id.clone()),
+                    _ => {}
+                }
             }
+        }
+        if let Some(name) = create {
+            if let Some(list) = &mut app.channels {
+                list.creating = None;
+            }
+            app.status = String::from("creating the channel…");
+            return Some(Outcome::Send(Command::ChannelCreate {
+                name,
+                description: None,
+            }));
         }
         if close {
             app.channels = None;

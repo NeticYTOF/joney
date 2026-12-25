@@ -299,6 +299,15 @@ pub trait SessionHost: Send + Sync {
     /// reason, so an empty list is never a stand-in for "not built".
     fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>>;
 
+    /// Create a channel and answer what it is, so the screen can open it rather
+    /// than guess its id. A host that cannot create answers `Unsupported` with
+    /// the reason.
+    fn channel_create(
+        &self,
+        name: &str,
+        description: Option<&str>,
+    ) -> SessionFuture<'_, SessionChannel>;
+
     /// The last few posts of a channel, oldest first. They are ordinary
     /// `SessionMessage`s in the channel's own chat, so the backend stores and
     /// draws them like any other message. A host that cannot ask answers
@@ -449,6 +458,16 @@ mod tests {
         fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>> {
             Box::pin(async {
                 Err(SessionError::unsupported("channels", "the fixture follows none"))
+            })
+        }
+
+        fn channel_create(
+            &self,
+            _name: &str,
+            _description: Option<&str>,
+        ) -> SessionFuture<'_, SessionChannel> {
+            Box::pin(async {
+                Err(SessionError::unsupported("creating", "the fixture writes nothing"))
             })
         }
 

@@ -216,6 +216,16 @@ func main() {
 			} else {
 				go sess.channelMute(ctx, body.ID, body.On)
 			}
+		case "channel_create":
+			var body struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "channel_create", Why: err.Error()})
+				continue
+			}
+			go sess.channelCreate(ctx, body.Name, body.Description)
 		case "channels":
 			go sess.channels(ctx)
 		case "channel_info":

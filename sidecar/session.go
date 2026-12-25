@@ -692,6 +692,30 @@ func (s *session) channelJID(jid string, what string) (types.JID, bool) {
 	return parsed, true
 }
 
+// channelCreate makes a channel and answers what it is, so the screen can open
+// it rather than guess its id. WhatsApp wants the account to have accepted its
+// channel terms first; if it has not, the server's refusal is passed on as it
+// came, because the fix is a decision on the phone, not something to paper over.
+func (s *session) channelCreate(ctx context.Context, name, description string) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "channel_create", Why: "this store is not paired"})
+		return
+	}
+	if strings.TrimSpace(name) == "" {
+		s.out.send(Frame{T: "error", What: "channel_create", Why: "a channel needs a name"})
+		return
+	}
+	meta, err := s.client.CreateNewsletter(ctx, whatsmeow.CreateNewsletterParams{
+		Name:        name,
+		Description: description,
+	})
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "channel_create", Why: err.Error()})
+		return
+	}
+	s.out.send(Frame{T: "channel", Channel: channelOf(meta.ID.String(), meta)})
+}
+
 // channels answers the channels this account follows. Following none is an
 // empty list, which is true; a store with no pairing is refused, because an
 // empty list there would look like an account that follows nothing.

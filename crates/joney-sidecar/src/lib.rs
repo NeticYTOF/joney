@@ -424,6 +424,12 @@ pub enum Request {
     ChannelFollow { id: String, on: bool },
     /// Mute or unmute a channel.
     ChannelMute { id: String, on: bool },
+    /// Create a channel.
+    ChannelCreate {
+        name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        description: Option<String>,
+    },
     /// Ask a channel for its last few posts.
     ChannelMessages {
         id: String,
@@ -877,6 +883,34 @@ impl Sidecar {
         }
     }
 
+    /// Create a channel. The answer is the channel itself, so the caller has its
+    /// id rather than a guess at one.
+    pub fn channel_create(
+        &mut self,
+        name: &str,
+        description: Option<&str>,
+        timeout: Duration,
+    ) -> Result<ChannelFrame, SidecarError> {
+        self.send(&Request::ChannelCreate {
+            name: name.to_string(),
+            description: description.map(str::to_string),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("channel_create".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Channel { channel } => return Ok(channel),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// The channels this account follows. An empty answer is a real one: it
     /// means none, not that the question failed.
     pub fn channels(&mut self, timeout: Duration) -> Result<Vec<ChannelFrame>, SidecarError> {
@@ -1246,6 +1280,14 @@ mod tests {
             "{\"t\":\"channel_info\",\"id\":\"1203630@newsletter\"}\n"
         );
         assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
+        assert_eq!(
+            Request::ChannelCreate {
+                name: "notes".into(),
+                description: Some("what I am building".into()),
+            }
+            .to_line(),
+            "{\"t\":\"channel_create\",\"name\":\"notes\",\"description\":\"what I am building\"}\n"
+        );
         assert_eq!(
             Request::SendStatus {
                 kind: "text".into(),

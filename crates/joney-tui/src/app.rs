@@ -327,6 +327,22 @@ impl App {
             return;
         }
 
+        // A channel that was just created comes back as a channel, and the list
+        // is asked for again so the new one is in it.
+        if self.channels.is_some()
+            && let Ok(channel) =
+                serde_json::from_value::<joney_protocol::ChannelInfo>(result.clone())
+            && !channel.id.is_empty()
+        {
+            self.status = format!("created {}", channel.name);
+            self.outbox.push(Command::ChannelDirectory {
+                view: Some("subscribed".into()),
+                query: None,
+                cursor: None,
+            });
+            return;
+        }
+
         // The channel list is a different shape from one channel's card, and
         // it is only meaningful while the list is up.
         if let Some(list) = &mut self.channels

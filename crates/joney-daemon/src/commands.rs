@@ -1034,15 +1034,43 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         // -- channels ---------------------------------------------------
-        // Only the two that write a channel's own description are left here.
-        // ChannelInfo and ChannelFollow have their own arms below, and an arm
-        // behind a catch-all is dead: the compiler's unreachable-pattern warning
-        // is the only sign, and it left the daemon answering unsupported for
-        // channel_info even after the route was built.
-        Command::ChannelCreate { .. } | Command::ChannelUpdate { .. } => Reply::err(
+        // Only renaming is left here. An arm behind a catch-all is dead: the
+        // compiler's unreachable-pattern warning is the only sign, and it left
+        // the daemon answering unsupported for channel_info even after the route
+        // was built. whatsmeow has no route to rename a channel at all, so this
+        // is not "not built yet", it is "not available to a linked device".
+        Command::ChannelUpdate { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "creating and renaming a channel are declared and not built",
+            "whatsmeow has no route to rename a channel or change its description, so a linked device cannot do it",
+        ),
+
+        Command::ChannelCreate { name, description } if daemon.session.name() == "sidecar" => {
+            match daemon
+                .session
+                .channel_create(&name, description.as_deref())
+                .await
+            {
+                Ok(channel) => Reply::ok(
+                    id,
+                    joney_protocol::ChannelInfo {
+                        id: channel.id,
+                        name: channel.name,
+                        description: channel.description,
+                        subscribers: channel.subscribers,
+                        verified: channel.verified,
+                        invite: channel.invite,
+                        muted: channel.muted,
+                    },
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ChannelCreate { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "a bridge session cannot create a channel; the sidecar can",
         ),
 
         // A channel write answers with what the server took, not with what the

@@ -233,6 +233,8 @@ pub struct ChannelList {
     /// Whether the server has answered. An empty list before then is "asking",
     /// not "this account follows none".
     pub answered: bool,
+    /// The name of a channel being created, while it is being typed.
+    pub creating: Option<String>,
 }
 
 impl ChannelList {
@@ -267,6 +269,31 @@ impl ChannelList {
         self.channels.get(self.selected)
     }
 
+    /// Start naming a new channel. Nothing is created until the name is sent.
+    pub fn start_creating(&mut self) {
+        self.creating = Some(String::new());
+    }
+
+    pub fn type_name(&mut self, c: char) {
+        if let Some(name) = &mut self.creating {
+            name.push(c);
+        }
+    }
+
+    pub fn backspace_name(&mut self) {
+        if let Some(name) = &mut self.creating {
+            name.pop();
+        }
+    }
+
+    /// The name to create, if there is one worth sending.
+    pub fn name_to_create(&self) -> Option<String> {
+        self.creating
+            .as_ref()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
+    }
+
     fn lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         if let Some(error) = &self.error {
@@ -283,10 +310,25 @@ impl ChannelList {
             )));
             return out;
         }
+        if let Some(name) = &self.creating {
+            out.push(Line::from(Span::styled(
+                format!(" new channel: {name}"),
+                Style::default().fg(palette::TEXT),
+            )));
+            out.push(Line::from(Span::styled(
+                " enter create · esc cancel",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            return out;
+        }
         if self.channels.is_empty() {
             out.push(Line::from(Span::styled(
                 " this account follows no channels",
                 Style::default().fg(palette::FAINT),
+            )));
+            out.push(Line::from(Span::styled(
+                " n  start one",
+                Style::default().fg(palette::ACCENT_DIM),
             )));
             return out;
         }
@@ -584,6 +626,26 @@ mod list_tests {
         list.up();
         list.up();
         assert_eq!(list.chosen().map(|c| c.id.as_str()), Some("1@newsletter"));
+    }
+
+    #[test]
+    fn a_new_channel_is_named_before_it_is_created() {
+        let mut list = ChannelList::loading();
+        list.set_channels(Vec::new());
+        assert_eq!(list.name_to_create(), None);
+        list.start_creating();
+        assert_eq!(list.name_to_create(), None, "an empty name creates nothing");
+        for c in "notes".chars() {
+            list.type_name(c);
+        }
+        assert_eq!(list.name_to_create().as_deref(), Some("notes"));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let drawn = text(&buf, 70, 20);
+        assert!(drawn.contains("new channel: notes"), "{drawn}");
+        assert!(drawn.contains("enter create"), "{drawn}");
+        list.backspace_name();
+        assert_eq!(list.name_to_create().as_deref(), Some("note"));
     }
 
     #[test]

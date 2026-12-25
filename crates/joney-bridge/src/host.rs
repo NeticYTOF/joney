@@ -262,6 +262,20 @@ impl SessionHost for BridgeHost {
     }
 
     /// The bridge has no channel route, and the daemon does not call one.
+    fn channel_create(
+        &self,
+        _name: &str,
+        _description: Option<&str>,
+    ) -> SessionFuture<'_, joney_session::SessionChannel> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "creating a channel",
+                "the bridge has no channel route; the sidecar asks the server directly",
+            ))
+        })
+    }
+
+    /// The bridge has no channel route, and the daemon does not call one.
     fn channel_messages(
         &self,
         _id: &str,

@@ -421,6 +421,19 @@ mod stream_tests {
             })
         }
 
+        fn channel_create(
+            &self,
+            _name: &str,
+            _description: Option<&str>,
+        ) -> SessionFuture<'_, joney_session::SessionChannel> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "creating",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn channel_messages(
             &self,
             _id: &str,
