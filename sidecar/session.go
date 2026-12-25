@@ -862,10 +862,10 @@ func (s *session) groupInvite(ctx context.Context, jid string, reset bool) {
 	s.out.send(Frame{T: "group_invite", JID: jid, Link: link})
 }
 
-// groupSet changes one thing about a group. Only the name is routed: the other
-// fields need either a value this frame does not carry (a photo) or a previous
-// value it does not read (a topic's id), and guessing either would be worse than
-// saying so.
+// groupSet changes one thing about a group. The name, the lock and who may post
+// are routed; the rest need either a value this frame does not carry (a photo) or
+// a previous value it does not read (a topic's id), and guessing either would be
+// worse than saying so.
 func (s *session) groupSet(ctx context.Context, jid, field, value string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "group_set", Why: why})
@@ -883,26 +883,39 @@ func (s *session) groupSet(ctx context.Context, jid, field, value string) {
 		s.out.send(Frame{T: "unsupported", What: "group_set", Why: "that jid is not a group"})
 		return
 	}
-	if field != "name" {
-		fail("this route changes a group's name and nothing else about it yet: " + field)
-		return
+	switch field {
+	case "name":
+		name := strings.TrimSpace(value)
+		if name == "" {
+			fail("a group needs a name")
+			return
+		}
+		if utf8.RuneCountInString(name) > 25 {
+			fail("a group name is at most 25 characters")
+			return
+		}
+		if err := s.client.SetGroupName(ctx, parsed, name); err != nil {
+			fail(err.Error())
+			return
+		}
+		// The answer carries the name the server accepted, so the screen shows
+		// that rather than the words that were typed.
+		s.out.send(Frame{T: "group_set", JID: jid, Subject: name})
+	case "locked":
+		if err := s.client.SetGroupLocked(ctx, parsed, value == "true"); err != nil {
+			fail(err.Error())
+			return
+		}
+		s.out.send(Frame{T: "group_set", JID: jid})
+	case "announce":
+		if err := s.client.SetGroupAnnounce(ctx, parsed, value == "true"); err != nil {
+			fail(err.Error())
+			return
+		}
+		s.out.send(Frame{T: "group_set", JID: jid})
+	default:
+		fail("this route changes a group's name, its lock and who may post, and nothing else about it yet: " + field)
 	}
-	name := strings.TrimSpace(value)
-	if name == "" {
-		fail("a group needs a name")
-		return
-	}
-	if utf8.RuneCountInString(name) > 25 {
-		fail("a group name is at most 25 characters")
-		return
-	}
-	if err := s.client.SetGroupName(ctx, parsed, name); err != nil {
-		fail(err.Error())
-		return
-	}
-	// The answer carries the name the server accepted, so the screen shows that
-	// rather than the words that were typed.
-	s.out.send(Frame{T: "group_set", JID: jid, Subject: name})
 }
 
 // channelFollow follows or unfollows a channel. The answer repeats what was

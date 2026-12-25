@@ -920,19 +920,35 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        // A sidecar session renames a group through whatsmeow. The other fields
-        // are not routed yet: a photo is a file and a topic needs the id of the
-        // topic it replaces, so neither is a value a key can carry.
+        // A sidecar session changes a group's name, its lock and who may post
+        // through whatsmeow. The other fields are not routed yet: a photo is a
+        // file and a topic needs the id of the topic it replaces, so neither is a
+        // value a key can carry.
         Command::GroupSet { jid, field, value } if daemon.session.name() == "sidecar" => {
-            if !matches!(field, joney_protocol::GroupField::Name) {
-                return Reply::err(
-                    id,
-                    ErrorCode::Unsupported,
-                    "this host changes a group's name and nothing else about it yet",
-                );
-            }
-            match daemon.session.group_set(&jid, "name", &value).await {
-                Ok(()) => Reply::ok(id, serde_json::json!({ "name": value })),
+            let word = match field {
+                joney_protocol::GroupField::Name => "name",
+                joney_protocol::GroupField::Locked => "locked",
+                joney_protocol::GroupField::Announce => "announce",
+                _ => {
+                    return Reply::err(
+                        id,
+                        ErrorCode::Unsupported,
+                        "this host changes a group's name, its lock and who may post, and nothing else about it yet",
+                    );
+                }
+            };
+            match daemon.session.group_set(&jid, word, &value).await {
+                // The answer is the group as the server now reports it, so the
+                // card shows the rule the server took rather than the one that
+                // was asked for.
+                Ok(()) => match sidecar_group_info(&daemon, &jid).await {
+                    Ok(group) => Reply::ok(id, group),
+                    Err(e) => Reply::err(
+                        id,
+                        ErrorCode::BridgeError,
+                        format!("the change went through, but the group could not be read back · {e}"),
+                    ),
+                },
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }

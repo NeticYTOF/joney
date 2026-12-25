@@ -43,6 +43,45 @@ pub struct GroupCard {
     /// The new name being typed, while it is being typed. It starts as the name
     /// the group has, so a small correction is a small edit.
     pub naming: Option<String>,
+    /// A rule change waiting for a second press. A group's rules are the
+    /// account's, not this device's, so one key must not change them.
+    pub pending_rule: Option<Rule>,
+}
+
+/// One of the group's own rules, as the card is about to change it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rule {
+    Locked,
+    Announce,
+}
+
+impl Rule {
+    /// The key that asks for it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Rule::Locked => "L",
+            Rule::Announce => "A",
+        }
+    }
+
+    /// What the second press would do, in the card's own words, given what the
+    /// group says now.
+    pub fn sentence(self, on: bool) -> &'static str {
+        match (self, on) {
+            (Rule::Locked, false) => "lock the group's info to admins",
+            (Rule::Locked, true) => "let everyone change the group's info",
+            (Rule::Announce, false) => "let only admins post",
+            (Rule::Announce, true) => "let everyone post",
+        }
+    }
+
+    /// The value the server takes for this rule, when it is being turned on.
+    pub fn field(self) -> joney_protocol::GroupField {
+        match self {
+            Rule::Locked => joney_protocol::GroupField::Locked,
+            Rule::Announce => joney_protocol::GroupField::Announce,
+        }
+    }
 }
 
 /// A change to who is in the group, as the card is about to make it.
@@ -91,6 +130,9 @@ impl GroupCard {
         // A rename that has been answered is done, and the card now carries the
         // name the server accepted.
         self.naming = None;
+        // A rule that has been answered is done too: the answer is the group as
+        // the server reports it, which is what the question was about.
+        self.pending_rule = None;
     }
 
     pub fn set_invite(&mut self, link: String) {
@@ -178,8 +220,31 @@ impl GroupCard {
             self.asking = None;
             return Some((change, jid));
         }
+        self.pending_rule = None;
         self.asking = Some((change, jid));
         None
+    }
+
+    /// Ask to change one of the group's rules. The first press only asks; the
+    /// same press again answers yes, and a different one replaces the question.
+    /// Nothing is sent until this returns the rule.
+    pub fn ask_rule(&mut self, rule: Rule) -> Option<Rule> {
+        if self.pending_rule == Some(rule) {
+            self.pending_rule = None;
+            return Some(rule);
+        }
+        self.asking = None;
+        self.pending_rule = Some(rule);
+        None
+    }
+
+    /// What the group says about a rule right now, as the card was told it.
+    pub fn rule_is_on(&self, rule: Rule) -> bool {
+        match (&self.info, rule) {
+            (Some(info), Rule::Locked) => info.is_locked,
+            (Some(info), Rule::Announce) => info.is_announce,
+            _ => false,
+        }
     }
 
     /// Start typing the numbers to add. The prompt replaces any question, so two
@@ -319,6 +384,15 @@ impl GroupCard {
                 " enter adds them · esc cancels",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
+        } else if let Some(rule) = self.pending_rule {
+            out.push(Line::from(Span::styled(
+                format!(
+                    " press {} again to {}",
+                    rule.key(),
+                    rule.sentence(self.rule_is_on(rule))
+                ),
+                Style::default().fg(palette::DANGER),
+            )));
         } else if let Some((change, who)) = &self.asking {
             out.push(Line::from(Span::styled(
                 format!(
@@ -339,6 +413,10 @@ impl GroupCard {
             )));
             out.push(Line::from(Span::styled(
                 " i invite link · n rename · l leave",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            out.push(Line::from(Span::styled(
+                " L lock the info · A who may post",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }
@@ -555,6 +633,45 @@ mod tests {
         );
         assert!(card.ask_leave(), "the second press says yes");
         assert!(!card.leaving);
+    }
+
+    #[test]
+    fn a_rule_change_is_asked_for_and_the_second_press_says_yes() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        assert_eq!(
+            card.ask_rule(Rule::Locked),
+            None,
+            "the first press only asks"
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(
+            text(&buf, 70, 24).contains("press L again to lock the group's info"),
+            "the question says which way it goes: {}",
+            text(&buf, 70, 24)
+        );
+        assert_eq!(
+            card.ask_rule(Rule::Locked),
+            Some(Rule::Locked),
+            "the second press says yes"
+        );
+    }
+
+    #[test]
+    fn a_rule_the_group_already_has_offers_the_other_way() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        let mut locked = info();
+        locked.is_locked = true;
+        card.set_info(locked);
+        assert_eq!(card.ask_rule(Rule::Locked), None);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(
+            text(&buf, 70, 24).contains("press L again to let everyone change"),
+            "a locked group offers to unlock: {}",
+            text(&buf, 70, 24)
+        );
     }
 
     #[test]

@@ -664,6 +664,26 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 KeyCode::Down => card.down(),
                 KeyCode::Char('a') => card.start_adding(),
                 KeyCode::Char('n') => card.start_naming(),
+                KeyCode::Char('L') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::Locked) {
+                        status = Some(String::from("changing the group's rules…"));
+                        change = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: (!card.rule_is_on(rule)).to_string(),
+                        });
+                    }
+                }
+                KeyCode::Char('A') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::Announce) {
+                        status = Some(String::from("changing the group's rules…"));
+                        change = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: (!card.rule_is_on(rule)).to_string(),
+                        });
+                    }
+                }
                 KeyCode::Char('i') => {
                     status = Some(String::from("asking for the invite link…"));
                     change = Some(Command::GroupInvite { jid: card.jid.clone() });
