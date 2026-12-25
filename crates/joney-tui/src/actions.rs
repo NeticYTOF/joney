@@ -100,6 +100,18 @@ impl Action {
     }
 }
 
+/// What the copy row would put on the clipboard. A photo has no text to
+/// copy, but the file it was saved as has a path, and that path is the thing a
+/// person can paste somewhere else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum CopyTarget {
+    Text,
+    Path,
+    /// Nothing on this message can be copied, so the row is not offered.
+    #[default]
+    Nothing,
+}
+
 /// The menu, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct ActionsMenu {
@@ -120,6 +132,8 @@ pub struct ActionsMenu {
     /// Whether the message replies to another one, which is the only case a
     /// jump has somewhere to go.
     pub quoted: bool,
+    /// What copy would take, so the row says which it will be.
+    pub copy: CopyTarget,
 }
 
 impl ActionsMenu {
@@ -132,6 +146,7 @@ impl ActionsMenu {
             confirm: false,
             mine: false,
             quoted: false,
+            copy: CopyTarget::Text,
         }
     }
 
@@ -142,7 +157,17 @@ impl ActionsMenu {
             .into_iter()
             .filter(|action| !action.mine_only() || self.mine)
             .filter(|action| !action.quoted_only() || self.quoted)
+            .filter(|action| *action != Action::Copy || self.copy != CopyTarget::Nothing)
             .collect()
+    }
+
+    /// The line for one row. Copy is the one row whose wording depends on the
+    /// message, which only the menu knows.
+    fn row_label(&self, action: Action) -> String {
+        match action {
+            Action::Copy if self.copy == CopyTarget::Path => String::from("copy the file's path"),
+            other => other.label(self.starred),
+        }
     }
 
     pub fn down(&mut self) {
@@ -179,7 +204,7 @@ impl ActionsMenu {
                 format!(
                     " press {} again to {}",
                     self.chosen().key(),
-                    self.chosen().label(self.starred)
+                    self.row_label(self.chosen())
                 ),
                 Style::default().fg(palette::DANGER),
             )));
@@ -199,7 +224,7 @@ impl ActionsMenu {
                 Span::styled(
                     format!(
                         "  {}",
-                        truncate(&action.label(self.starred), width.saturating_sub(4))
+                        truncate(&self.row_label(*action), width.saturating_sub(4))
                     ),
                     style,
                 ),
@@ -386,6 +411,23 @@ mod tests {
             assert_eq!(Action::from_key(action.key()), Some(action));
         }
         assert_eq!(Action::React.key(), '+');
+    }
+
+    #[test]
+    fn the_copy_row_says_what_it_would_copy_and_is_hidden_when_there_is_nothing() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        assert!(drawn(&menu, 60, 20).contains("c  copy the text"));
+
+        menu.copy = CopyTarget::Path;
+        let path_row = drawn(&menu, 60, 20);
+        assert!(path_row.contains("c  copy the file's path"), "{path_row}");
+
+        menu.copy = CopyTarget::Nothing;
+        let nothing = drawn(&menu, 60, 20);
+        assert!(
+            !nothing.contains("copy"),
+            "a message with neither text nor a file offers no copy: {nothing}"
+        );
     }
 
     #[test]

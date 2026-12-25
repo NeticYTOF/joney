@@ -820,6 +820,30 @@ impl App {
             .filter(|text| !text.trim().is_empty())
     }
 
+    /// The path a message's media was saved to, for copying. A message whose
+    /// file was never downloaded has no path yet, which is different from a
+    /// path that is empty.
+    pub fn copied_path(&self, id: &str) -> Option<String> {
+        let open = self.open.as_ref()?;
+        let message = open.messages.iter().find(|message| message.id == id)?;
+        message
+            .media
+            .as_ref()
+            .and_then(|media| media.local_path.clone())
+            .filter(|path| !path.trim().is_empty())
+    }
+
+    /// What the menu's copy row would take from this message.
+    pub fn copy_target(&self, id: &str) -> crate::actions::CopyTarget {
+        if self.copied_text(id).is_some() {
+            crate::actions::CopyTarget::Text
+        } else if self.copied_path(id).is_some() {
+            crate::actions::CopyTarget::Path
+        } else {
+            crate::actions::CopyTarget::Nothing
+        }
+    }
+
     /// A message the daemon has deleted on this device: it leaves the thread
     /// that is open, and the cursor moves to the one above it so the next press
     /// is about a message that is still there.

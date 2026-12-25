@@ -381,10 +381,18 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     app.status = format!("copied {count} characters");
                     Some(Outcome::Copy(text))
                 }
-                None => {
-                    app.status = String::from("that message has no text to copy");
-                    Some(Outcome::None)
-                }
+                // A photo has no text, but the file it was saved as has a path,
+                // and that path is what a person can paste somewhere else.
+                None => match app.copied_path(&message_id) {
+                    Some(path) => {
+                        app.status = String::from("copied the file's path");
+                        Some(Outcome::Copy(path))
+                    }
+                    None => {
+                        app.status = String::from("that message has nothing to copy");
+                        Some(Outcome::None)
+                    }
+                },
             },
             Some(crate::actions::Action::Info) => {
                 // The same thing ctrl-i does: the card asks and shows what comes
@@ -1382,6 +1390,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 );
                 menu.mine = message.from_me;
                 menu.quoted = message.reply_to.is_some();
+                menu.copy = app.copy_target(&message.id);
                 app.actions = Some(menu);
                 Outcome::None
             }
@@ -1873,6 +1882,66 @@ mod tests {
         app.cursor = Some("m1".into());
         app.focus = Focus::Thread;
         app
+    }
+
+    #[test]
+    fn copying_a_photo_copies_the_path_it_was_saved_to() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.kind = joney_protocol::MessageKind::Image;
+        message.media = Some(joney_protocol::Media {
+            local_path: Some(String::from("C:/joney/media/photo.jpg")),
+            ..Default::default()
+        });
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+
+        handle_key(&mut app, key(KeyCode::Enter));
+        match handle_key(&mut app, key(KeyCode::Char('c'))) {
+            Some(Outcome::Copy(text)) => assert_eq!(text, "C:/joney/media/photo.jpg"),
+            _ => panic!("copy takes the path the file was saved to"),
+        }
+        assert!(
+            app.status.contains("file's path"),
+            "and the line says which it took: {}",
+            app.status
+        );
+    }
+
+    #[test]
+    fn a_photo_that_was_never_downloaded_says_it_has_nothing_to_copy() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.kind = joney_protocol::MessageKind::Image;
+        message.media = Some(joney_protocol::Media::default());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+
+        // The row is not offered, so the press falls through to the box; the
+        // message itself still answers honestly if it is asked.
+        assert_eq!(
+            app.copy_target("m1"),
+            crate::actions::CopyTarget::Nothing,
+            "nothing on it can be copied yet"
+        );
+        handle_key(&mut app, key(KeyCode::Enter));
+        let menu = app.actions.as_ref().expect("the menu is up");
+        assert!(
+            !menu.rows().contains(&crate::actions::Action::Copy),
+            "and the menu does not offer it"
+        );
     }
 
     #[test]
