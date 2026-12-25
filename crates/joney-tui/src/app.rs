@@ -102,6 +102,8 @@ pub struct App {
     pub group: Option<crate::group::GroupCard>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// The diagnostics card, when one is up. It is read-only.
+    pub diagnostics: Option<crate::diagnostics::Diagnostics>,
     /// The account's labels, as the store knows them.
     pub labels: Vec<joney_protocol::Label>,
     /// The label the chat list is narrowed to, if any.
@@ -171,6 +173,7 @@ impl Default for App {
             picker: None,
             group: None,
             starred: None,
+            diagnostics: None,
             labels: Vec::new(),
             label_filter: None,
             label_picker: None,
@@ -219,6 +222,22 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // Diagnostics answers. Both arrive while the card is up, and either one
+        // on its own is worth drawing.
+        if let Some(card) = &mut self.diagnostics {
+            if let Ok(status) =
+                serde_json::from_value::<joney_protocol::DaemonStatus>(result.clone())
+            {
+                card.set_status(status);
+                return;
+            }
+            if let Ok(storage) = serde_json::from_value::<joney_protocol::StorageInfo>(result.clone())
+            {
+                card.set_storage(storage);
+                return;
+            }
+        }
+
         // The label list. It is asked for once at startup and kept: labels
         // change rarely, and a filter that vanished mid-use would be worse than
         // a stale one.

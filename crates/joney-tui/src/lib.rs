@@ -234,6 +234,14 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // Diagnostics is read-only: escape or d closes it.
+    if app.diagnostics.is_some() {
+        if matches!(code, KeyCode::Esc | KeyCode::Char('d')) {
+            app.diagnostics = None;
+        }
+        return Some(Outcome::None);
+    }
+
     // The label chooser owns the keyboard while it is up.
     if let Some(picker) = &mut app.label_picker {
         let mut chosen: Option<Option<String>> = None;
@@ -395,6 +403,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.starred = Some(crate::starred::Starred::loading());
             Outcome::Send(Command::StarredList { limit: 100 })
         }
+        KeyCode::Char('d') if ctrl => {
+            app.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
+            // Two commands, because they are two answers: the status is the
+            // daemon's own view, the storage is what the files cost.
+            app.outbox.push(Command::StorageInfo);
+            Outcome::Send(Command::DaemonStatus)
+        }
         KeyCode::Char('b') if ctrl => {
             let mut picker = crate::labels::LabelPicker::new(app.labels.clone());
             picker.select_filter(app.label_filter.as_deref());
@@ -467,6 +482,7 @@ pub use joney_protocol::Event as DaemonEvent;
 
 pub mod index;
 pub mod pairing;
+pub mod diagnostics;
 pub mod group;
 pub mod info;
 pub mod labels;
