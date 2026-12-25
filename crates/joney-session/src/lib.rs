@@ -291,6 +291,11 @@ pub trait SessionHost: Send + Sync {
     /// with no name and no followers.
     fn channel_info(&self, id: &str) -> SessionFuture<'_, SessionChannel>;
 
+    /// The channels this account follows. An empty list means the account
+    /// follows none; a host that cannot ask answers `Unsupported` with the
+    /// reason, so an empty list is never a stand-in for "not built".
+    fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>>;
+
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
     ///
@@ -402,6 +407,12 @@ mod tests {
         fn channel_info(&self, _id: &str) -> SessionFuture<'_, SessionChannel> {
             Box::pin(async {
                 Err(SessionError::unsupported("channels", "the fixture has none"))
+            })
+        }
+
+        fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>> {
+            Box::pin(async {
+                Err(SessionError::unsupported("channels", "the fixture follows none"))
             })
         }
 

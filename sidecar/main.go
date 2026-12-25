@@ -174,6 +174,8 @@ func main() {
 				continue
 			}
 			outw.send(Frame{T: "tile", Path: body.Path, Width: w, Height: h, RGB: rgb})
+		case "channels":
+			go sess.channels(ctx)
 		case "channel_info":
 			var body struct {
 				ID string `json:"id"`

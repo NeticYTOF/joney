@@ -152,6 +152,12 @@ pub enum Frame {
     /// A channel, as the channel describes itself.
     #[serde(rename = "channel")]
     Channel { channel: ChannelFrame },
+    /// The channels the account follows.
+    #[serde(rename = "channels")]
+    Channels {
+        #[serde(default)]
+        channels: Vec<ChannelFrame>,
+    },
     /// A group as the group itself describes it.
     #[serde(rename = "group")]
     Group {
@@ -349,6 +355,8 @@ pub enum Request {
     StatusPrivacy,
     /// Ask the server what a channel says about itself.
     ChannelInfo { id: String },
+    /// Ask which channels this account follows.
+    Channels,
     /// Ask the server what a group says about itself.
     GroupInfo { jid: String },
     /// Decode an image file the sidecar wrote into a small RGB grid.
@@ -794,6 +802,26 @@ impl Sidecar {
         }
     }
 
+    /// The channels this account follows. An empty answer is a real one: it
+    /// means none, not that the question failed.
+    pub fn channels(&mut self, timeout: Duration) -> Result<Vec<ChannelFrame>, SidecarError> {
+        self.send(&Request::Channels)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("channels".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Channels { channels } => return Ok(channels),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Read the account's privacy settings.
     pub fn privacy(&mut self, timeout: Duration) -> Result<PrivacyFrame, SidecarError> {
         self.send(&Request::PrivacyGet)?;
@@ -993,6 +1021,7 @@ mod tests {
             .to_line(),
             "{\"t\":\"channel_info\",\"id\":\"1203630@newsletter\"}\n"
         );
+        assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
         assert_eq!(
             Request::MediaTile {
                 path: "a.jpg".into(),
@@ -1045,6 +1074,10 @@ mod tests {
                 r#"{"t":"channel","channel":{"id":"1203630@newsletter","name":"Aarav's channel","description":"notes","subscribers":4200,"verified":true,"invite":"AABBCC"}}"#,
                 "channel",
             ),
+            (
+                r#"{"t":"channels","channels":[{"id":"1203630@newsletter","name":"one"},{"id":"1203631@newsletter","name":"two"}]}"#,
+                "channels",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -1071,6 +1104,7 @@ mod tests {
                 | (Frame::Privacy { .. }, "privacy")
                 | (Frame::StatusPrivacy { .. }, "status_privacy")
                 | (Frame::Channel { .. }, "channel")
+                | (Frame::Channels { .. }, "channels")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -1099,6 +1133,34 @@ mod tests {
                 assert_eq!(status_listed, 3);
                 assert!(!status_default, "the field is absent, so it is false");
             }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_channel_list_keeps_the_order_the_server_sent() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"channels","channels":[{"id":"1203630@newsletter","name":"one"},{"id":"1203631@newsletter","name":"two"}]}"#,
+        )
+        .expect("a channel list");
+        match frame {
+            Frame::Channels { channels } => {
+                assert_eq!(channels.len(), 2);
+                assert_eq!(channels[0].name, "one");
+                assert_eq!(channels[1].id, "1203631@newsletter");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_empty_channel_list_is_an_answer_not_a_failure() {
+        // The sidecar omits an empty slice, so following no channels arrives as
+        // a bare frame. That must decode to an empty list, not an error.
+        let frame: Frame =
+            serde_json::from_str(r#"{"t":"channels"}"#).expect("a bare channel list");
+        match frame {
+            Frame::Channels { channels } => assert!(channels.is_empty()),
             other => panic!("{other:?}"),
         }
     }

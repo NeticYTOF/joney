@@ -60,6 +60,8 @@ type Frame struct {
 	Privacy *Privacy `json:"privacy,omitempty"`
 	// A channel, as the channel describes itself.
 	Channel *ChannelInfo `json:"channel,omitempty"`
+	// The channels this account follows.
+	Channels []ChannelInfo `json:"channels,omitempty"`
 	// Who the account's statuses go to.
 	StatusRule    string `json:"status_rule,omitempty"`
 	StatusListed  int    `json:"status_listed,omitempty"`
@@ -469,14 +471,40 @@ func (s *session) channelInfo(ctx context.Context, jid string) {
 		s.out.send(Frame{T: "error", What: "channel_info", Why: err.Error()})
 		return
 	}
-	s.out.send(Frame{T: "channel", Channel: &ChannelInfo{
+	s.out.send(Frame{T: "channel", Channel: channelOf(jid, meta)})
+}
+
+// channelOf turns the server's metadata into this client's shape once, so the
+// one channel card and the list of followed channels cannot disagree.
+func channelOf(jid string, meta *types.NewsletterMetadata) *ChannelInfo {
+	return &ChannelInfo{
 		JID:         jid,
 		Name:        meta.ThreadMeta.Name.Text,
 		Description: meta.ThreadMeta.Description.Text,
 		Subscribers: meta.ThreadMeta.SubscriberCount,
 		Verified:    meta.ThreadMeta.VerificationState == types.NewsletterVerificationStateVerified,
 		Invite:      meta.ThreadMeta.InviteCode,
-	}})
+	}
+}
+
+// channels answers the channels this account follows. Following none is an
+// empty list, which is true; a store with no pairing is refused, because an
+// empty list there would look like an account that follows nothing.
+func (s *session) channels(ctx context.Context) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "channels", Why: "this store is not paired"})
+		return
+	}
+	list, err := s.client.GetSubscribedNewsletters(ctx)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "channels", Why: err.Error()})
+		return
+	}
+	out := make([]ChannelInfo, 0, len(list))
+	for _, meta := range list {
+		out = append(out, *channelOf(meta.ID.String(), meta))
+	}
+	s.out.send(Frame{T: "channels", Channels: out})
 }
 
 // statusPrivacy answers who this account's statuses go to. whatsmeow returns the

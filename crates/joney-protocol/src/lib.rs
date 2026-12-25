@@ -931,6 +931,12 @@ pub struct ChannelInfo {
     pub invite: Option<String>,
 }
 
+/// The channels this account follows, in the order the server sent them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChannelList {
+    pub channels: Vec<ChannelInfo>,
+}
+
 /// Which size of media to fetch.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

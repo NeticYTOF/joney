@@ -1039,11 +1039,50 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         | Command::ChannelUpdate { .. }
         | Command::ChannelFollow { .. }
         | Command::ChannelMute { .. }
-        | Command::ChannelMessages { .. }
-        | Command::ChannelDirectory { .. } => Reply::err(
+        | Command::ChannelMessages { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "following, muting, reading a channel's messages and browsing the directory are declared and not built; reading one channel's info is",
+            "following, muting and reading a channel's messages are declared and not built; reading one channel's info and listing the ones this account follows are",
+        ),
+
+        // The directory is the subscribed list for now. Searching all of
+        // WhatsApp's channels is a different question with a cursor, and it is
+        // answered as unbuilt rather than answered with the followed ones.
+        Command::ChannelDirectory { view, .. } if daemon.session.name() == "sidecar" => {
+            let view = view.as_deref().unwrap_or("subscribed");
+            if view == "subscribed" {
+                match daemon.session.channels().await {
+                    Ok(list) => Reply::ok(
+                        id,
+                        joney_protocol::ChannelList {
+                            channels: list
+                                .into_iter()
+                                .map(|channel| joney_protocol::ChannelInfo {
+                                    id: channel.id,
+                                    name: channel.name,
+                                    description: channel.description,
+                                    subscribers: channel.subscribers,
+                                    verified: channel.verified,
+                                    invite: channel.invite,
+                                })
+                                .collect(),
+                        },
+                    ),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                }
+            } else {
+                Reply::err(
+                    id,
+                    ErrorCode::Unsupported,
+                    "only the channels this account follows can be listed; searching all channels needs the directory cursor and is not built",
+                )
+            }
+        }
+
+        Command::ChannelDirectory { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "a bridge session cannot list channels; the sidecar can",
         ),
 
         // A sidecar session asks the server what a channel says about itself.

@@ -208,6 +208,18 @@ impl SidecarHost {
         .await
     }
 
+    /// The channels this account follows.
+    pub async fn channels(&self) -> Result<Vec<crate::ChannelFrame>, SessionError> {
+        self.with("channels", |sidecar| {
+            sidecar.channels(CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Decode a media file the sidecar wrote into a small RGB grid.
     ///
     /// Also not on the trait yet, for the same reason as `send_text`: the draw
@@ -348,6 +360,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Privacy { .. }
         | Frame::StatusPrivacy { .. }
         | Frame::Channel { .. }
+        | Frame::Channels { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }
@@ -473,6 +486,23 @@ impl SessionHost for SidecarHost {
                 verified: frame.verified,
                 invite: frame.invite,
             })
+        })
+    }
+
+    fn channels(&self) -> SessionFuture<'_, Vec<joney_session::SessionChannel>> {
+        Box::pin(async move {
+            let frames = SidecarHost::channels(self).await?;
+            Ok(frames
+                .into_iter()
+                .map(|frame| joney_session::SessionChannel {
+                    id: frame.id,
+                    name: frame.name,
+                    description: frame.description,
+                    subscribers: frame.subscribers,
+                    verified: frame.verified,
+                    invite: frame.invite,
+                })
+                .collect())
         })
     }
 
