@@ -823,6 +823,25 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::MessageDelete {
+            chat_jid,
+            message_id,
+        } => match daemon.store.mark_message_deleted(&message_id) {
+            Ok(true) => {
+                daemon.emit(Event::MessageDeleted {
+                    id: message_id,
+                    chat_jid,
+                });
+                Reply::ok_empty(id)
+            }
+            Ok(false) => Reply::err(
+                id,
+                ErrorCode::NotFound,
+                "that message is not on this device",
+            ),
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
         Command::LabelsList => match daemon.store.labels() {
             Ok(labels) => Reply::ok(id, labels),
             Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),

@@ -291,10 +291,18 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             KeyCode::Up => menu.up(),
             KeyCode::Down => menu.down(),
             KeyCode::Enter => {
-                chosen = Some(menu.chosen());
-                close = true;
+                let action = menu.chosen();
+                if action.asks_first() && !menu.confirm {
+                    menu.confirm = true;
+                } else {
+                    chosen = Some(action);
+                    close = true;
+                }
             }
-            KeyCode::Char(c) => chosen = crate::actions::Action::from_key(c),
+            KeyCode::Char(c) => match crate::actions::Action::from_key(c) {
+                Some(action) if action.asks_first() && !menu.confirm => menu.confirm = true,
+                other => chosen = other,
+            },
             _ => {}
         }
         let message_id = menu.message_id.clone();
@@ -338,6 +346,24 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     Some(chat_jid) => {
                         app.info = Some(crate::info::InfoCard::loading(message_id.clone()));
                         Some(Outcome::Send(Command::MessageInfo {
+                            chat_jid,
+                            message_id,
+                        }))
+                    }
+                    None => {
+                        app.status = String::from("open a chat first");
+                        Some(Outcome::None)
+                    }
+                }
+            }
+            Some(crate::actions::Action::Delete) => {
+                // Deleting here deletes on this device: WhatsApp's own copy
+                // stays, and the daemon keeps the row with a tombstone so a
+                // later sync does not bring it back into view.
+                match app.open.as_ref().map(|open| open.jid.clone()) {
+                    Some(chat_jid) => {
+                        app.status = String::from("deleting from this device…");
+                        Some(Outcome::Send(Command::MessageDelete {
                             chat_jid,
                             message_id,
                         }))
@@ -1667,6 +1693,42 @@ mod tests {
         ));
         assert!(app.actions.is_none(), "escape closes the menu");
         assert_eq!(app.reply_to, None, "and does nothing else");
+    }
+
+    #[test]
+    fn deleting_a_message_asks_once_and_then_sends_it() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.text = Some("the thing I said".into());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('d'))),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.actions.as_ref().map(|menu| menu.confirm).unwrap_or(false),
+            "the first press asks, and the menu stays up"
+        );
+        match handle_key(&mut app, key(KeyCode::Char('d'))) {
+            Some(Outcome::Send(Command::MessageDelete {
+                chat_jid,
+                message_id,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+            }
+            _ => panic!("the second press deletes it from this device"),
+        }
+        assert!(app.actions.is_none(), "the menu closes on the choice");
     }
 
     #[test]

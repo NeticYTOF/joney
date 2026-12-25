@@ -21,16 +21,18 @@ pub enum Action {
     Forward,
     Copy,
     Info,
+    Delete,
 }
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 5] = [
+    pub const ALL: [Action; 6] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
         Action::Copy,
         Action::Info,
+        Action::Delete,
     ];
 
     /// The key that chooses it, both from the menu and from the thread.
@@ -41,6 +43,7 @@ impl Action {
             Action::Forward => 'f',
             Action::Copy => 'c',
             Action::Info => 'i',
+            Action::Delete => 'd',
         }
     }
 
@@ -54,7 +57,14 @@ impl Action {
             Action::Forward => String::from("forward"),
             Action::Copy => String::from("copy the text"),
             Action::Info => String::from("info"),
+            Action::Delete => String::from("delete from this device"),
         }
+    }
+
+    /// Whether choosing it needs a second press. Deleting a message is the one
+    /// thing here that cannot be undone by doing it again.
+    pub fn asks_first(self) -> bool {
+        matches!(self, Action::Delete)
     }
 
     /// The action a letter stands for, if it stands for one.
@@ -74,6 +84,9 @@ pub struct ActionsMenu {
     pub starred: bool,
     /// Which row is chosen.
     pub selected: usize,
+    /// Whether the chosen row has been asked for once and is waiting for the
+    /// second press.
+    pub confirm: bool,
 }
 
 impl ActionsMenu {
@@ -83,6 +96,7 @@ impl ActionsMenu {
             preview,
             starred,
             selected: 0,
+            confirm: false,
         }
     }
 
@@ -114,6 +128,16 @@ impl ActionsMenu {
             "─".repeat(width),
             Style::default().fg(palette::LINE),
         )));
+        if self.confirm {
+            out.push(Line::from(Span::styled(
+                format!(
+                    " press {} again to {}",
+                    self.chosen().key(),
+                    self.chosen().label(self.starred)
+                ),
+                Style::default().fg(palette::DANGER),
+            )));
+        }
         for (index, action) in Action::ALL.iter().enumerate() {
             let chosen = index == self.selected;
             let style = if chosen {
@@ -222,6 +246,7 @@ mod tests {
             ('f', "forward"),
             ('c', "copy the text"),
             ('i', "info"),
+            ('d', "delete from this device"),
         ] {
             assert!(drawn.contains(&format!("{key}  {label}")), "{key}: {drawn}");
         }
@@ -247,7 +272,29 @@ mod tests {
         for _ in 0..10 {
             menu.down();
         }
-        assert_eq!(menu.chosen(), Action::Info, "the last row is the last");
+        assert_eq!(menu.chosen(), Action::Delete, "the last row is the last");
+    }
+
+    #[test]
+    fn the_menu_says_when_a_row_is_waiting_for_the_second_press() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        menu.selected = Action::ALL.len() - 1;
+        menu.confirm = true;
+        let drawn = drawn(&menu, 60, 20);
+        assert!(
+            drawn.contains("press d again to delete from this device"),
+            "the question names what the second press does: {drawn}"
+        );
+    }
+
+    #[test]
+    fn only_deleting_asks_first() {
+        assert!(Action::Delete.asks_first());
+        for action in Action::ALL {
+            if action != Action::Delete {
+                assert!(!action.asks_first(), "{action:?} should not ask");
+            }
+        }
     }
 
     #[test]

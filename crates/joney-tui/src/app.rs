@@ -787,6 +787,28 @@ impl App {
             .filter(|text| !text.trim().is_empty())
     }
 
+    /// A message the daemon has deleted on this device: it leaves the thread
+    /// that is open, and the cursor moves to the one above it so the next press
+    /// is about a message that is still there.
+    fn message_gone(&mut self, chat_jid: &str, message_id: &str) {
+        let Some(open) = &mut self.open else {
+            return;
+        };
+        if open.jid != chat_jid {
+            return;
+        }
+        let Some(index) = open.messages.iter().position(|m| m.id == message_id) else {
+            return;
+        };
+        open.messages.remove(index);
+        if self.cursor.as_deref() == Some(message_id) {
+            self.cursor = open
+                .messages
+                .get(index.saturating_sub(1))
+                .map(|message| message.id.clone());
+        }
+    }
+
     /// The message being quoted, for the line above the box.
     pub fn quoted(&self) -> Option<&joney_protocol::Message> {
         let id = self.reply_to.as_ref()?;
@@ -927,10 +949,10 @@ impl App {
                     m.text = None;
                 }
             }
-            Event::MessageDeleted { id, .. } => {
-                if let Some(open) = &mut self.open {
-                    open.messages.retain(|m| m.id != id);
-                }
+            Event::MessageDeleted { id, chat_jid } => {
+                // The thread that is open loses the message, and the cursor
+                // moves up to one that is still there.
+                self.message_gone(&chat_jid, &id);
             }
             Event::ReactionChanged {
                 message_id,
@@ -2203,6 +2225,58 @@ mod tests {
             Outcome::Send(Command::Mute { until, .. }) => assert_eq!(until, None),
             _ => panic!("expected a mute"),
         }
+    }
+
+    #[test]
+    fn a_deleted_message_leaves_the_thread_and_the_cursor_moves_up() {
+        let mut app = App::default();
+        let mut first = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        first.text = Some("the first".into());
+        let mut second = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        second.text = Some("the second".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![first, second],
+            ..Default::default()
+        });
+        app.cursor = Some("m2".into());
+
+        app.on_event(joney_protocol::Event::MessageDeleted {
+            id: "m2".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+        });
+
+        let open = app.open.as_ref().expect("the thread stays open");
+        assert_eq!(open.messages.len(), 1, "the deleted message is gone");
+        assert_eq!(open.messages[0].id, "m1");
+        assert_eq!(
+            app.cursor.as_deref(),
+            Some("m1"),
+            "the cursor is on a message that is still there"
+        );
+    }
+
+    #[test]
+    fn a_delete_in_another_chat_leaves_this_thread_alone() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.text = Some("the first".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.on_event(joney_protocol::Event::MessageDeleted {
+            id: "m9".into(),
+            chat_jid: "other@s.whatsapp.net".into(),
+        });
+        assert_eq!(
+            app.open.as_ref().map(|open| open.messages.len()),
+            Some(1),
+            "another chat's message is not this thread's business"
+        );
     }
 
     #[test]

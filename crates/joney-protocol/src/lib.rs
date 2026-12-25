@@ -613,6 +613,9 @@ pub enum Command {
     /// Send a group's invite link to these numbers instead of adding them: the
     /// add request has no invite option, so the invite is the link in a message.
     GroupInvitePeople { jid: String, participants: Vec<String> },
+    /// Delete one message from this device. WhatsApp's own copy stays: this is
+    /// the local delete, not the one that takes it back from everyone.
+    MessageDelete { chat_jid: String, message_id: String },
     LabelsList,
 
     // --- calls ------------------------------------------------------------
@@ -768,6 +771,7 @@ impl Command {
             Command::GroupLeave { .. } => "group_leave",
             Command::GroupRequests { .. } => "group_requests",
         Command::GroupInvitePeople { .. } => "group_invite_people",
+        Command::MessageDelete { .. } => "message_delete",
             Command::GroupRequest { .. } => "group_request",
             Command::LabelsList => "labels_list",
             Command::ChannelInfo { .. } => "channel_info",

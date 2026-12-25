@@ -494,6 +494,18 @@ impl Store {
 
     // -- messages -------------------------------------------------------
 
+    /// Hide one message on this device. The row stays with `deleted` set, so a
+    /// later sync of the same message does not bring it back into view.
+    pub fn mark_message_deleted(&self, id: &str) -> Result<bool> {
+        self.with(|c| {
+            let changed = c.execute(
+                "UPDATE messages SET deleted = 1 WHERE id = ?1",
+                rusqlite::params![id],
+            )?;
+            Ok(changed > 0)
+        })
+    }
+
     pub fn upsert_message(&self, m: &Message) -> Result<()> {
         let kind = serde_json::to_value(m.kind)
             .ok()
