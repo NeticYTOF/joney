@@ -133,6 +133,14 @@ the server's own list.
    invite links and join requests, and the fields that change a group. Reading,
    creating, leaving and the four member changes work today; the card does not
    yet redraw from a member change's answer, which is the next small step.
+
+   The shape that step takes, decided while reading the card: the members list
+   already has a cursor, so `r` removes and `p` promotes the member under it (both
+   after a second press, like every other change to an account), `a` opens a
+   one-field prompt for the numbers to add, and the answer to any of them carries
+   the members the server returned, which replaces the card's list rather than
+   patching it. The prompt is the new-group card's people field with the name
+   field dropped, so there is one place that splits numbers on commas.
 2. **The account profile** (10.11): reading it, and changing the name, about and
    photo.
 3. **Label editing**: creating, renaming and deleting labels. Filtering by a
