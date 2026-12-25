@@ -857,6 +857,17 @@ pub struct SearchHit {
     pub message: Message,
 }
 
+/// The answer to a search: the hits, and how many messages were looked at.
+///
+/// The count is not decoration. Search covers what has been synced to this
+/// device, and the only honest way to say so is to state the number searched
+/// (spec 10.6), so it travels with the answer rather than being guessed at.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SearchResults {
+    pub hits: Vec<SearchHit>,
+    pub searched: u64,
+}
+
 /// What the store and the caches are using.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct StorageInfo {

@@ -94,6 +94,8 @@ pub struct App {
     /// The one thing on top of the frame, if anything is. While it is set it
     /// owns the keyboard.
     pub overlay: Option<crate::overlay::Overlay>,
+    /// The search box, when one is up. It owns the keyboard while it is.
+    pub search: Option<crate::search::Search>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -146,6 +148,7 @@ impl Default for App {
             tiles: std::cell::RefCell::new(crate::tile::TileCache::for_screen()),
             tile_asks: std::cell::RefCell::new(std::collections::HashMap::new()),
             overlay: None,
+            search: None,
             thread_width: std::cell::Cell::new(0),
         }
     }
@@ -188,6 +191,15 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // A search answer is only meaningful while the box is up.
+        if let Some(search) = &mut self.search
+            && let Ok(results) =
+                serde_json::from_value::<joney_protocol::SearchResults>(result.clone())
+        {
+            search.set_hits(results.hits, Some(results.searched));
+            return;
+        }
+
         // A pairing offer is its own shape, and it takes the screen.
         if let Ok(offer) = serde_json::from_value::<Pairing>(result.clone()) {
             // A scan that lands while the screen is still waiting ends the flow:
@@ -629,31 +641,9 @@ impl App {
                 if let Some(chat) = self.selected_chat() {
                     let jid = chat.jid.clone();
                     let name = chat.name.clone();
-                    self.open = Some(OpenChat {
-                        jid: jid.clone(),
-                        name,
-                        loading: true,
-                        ..Default::default()
-                    });
-                    self.focus = Focus::Thread;
-                    // A new conversation starts at the bottom, with nothing
-                    // measured: the index belongs to the chat that was open.
-                    *self.view.borrow_mut() = View::default();
-                    self.index.borrow_mut().clear();
-                    self.status = "loading messages…".into();
-                    // Opening a chat is reading it. The badge goes now rather
-                    // than waiting for WhatsApp to agree, and the read receipt
-                    // goes out with it; a server that disagrees puts it back.
-                    self.clear_unread(&jid);
-                    self.outbox.push(Command::MarkRead {
-                        chat_jid: jid.clone(),
-                        up_to_message_id: None,
-                    });
-                    return Outcome::Send(Command::LoadMessages {
-                        chat_jid: jid.clone(),
-                        before: None,
-                        limit: 50,
-                    });
+                    // Opening a chat is reading it, and that lives in open_chat
+                    // so a search hit and the list behave the same way.
+                    return self.open_chat(jid, name);
                 }
                 Outcome::None
             }
@@ -663,6 +653,34 @@ impl App {
             }
             Focus::Composer => self.send_composer(),
         }
+    }
+
+    /// Open a chat by jid, wherever the request came from: the list, or a
+    /// search hit whose chat may not be in the loaded list at all.
+    pub fn open_chat(&mut self, jid: String, name: String) -> Outcome {
+        if let Some(index) = self.chats.iter().position(|c| c.jid == jid) {
+            self.selected = index;
+        }
+        self.open = Some(OpenChat {
+            jid: jid.clone(),
+            name,
+            loading: true,
+            ..Default::default()
+        });
+        self.focus = Focus::Thread;
+        *self.view.borrow_mut() = View::default();
+        self.index.borrow_mut().clear();
+        self.status = "loading messages…".into();
+        self.clear_unread(&jid);
+        self.outbox.push(Command::MarkRead {
+            chat_jid: jid.clone(),
+            up_to_message_id: None,
+        });
+        Outcome::Send(Command::LoadMessages {
+            chat_jid: jid,
+            before: None,
+            limit: 50,
+        })
     }
 
     fn send_composer(&mut self) -> Outcome {

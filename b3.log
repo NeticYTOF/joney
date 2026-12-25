@@ -1,0 +1,21 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-protocol v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-protocol)
+   Compiling joney-sidecar v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-sidecar)
+   Compiling joney-bridge v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-bridge)
+   Compiling joney-daemon v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-daemon)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 12.63s

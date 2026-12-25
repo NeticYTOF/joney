@@ -192,6 +192,44 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         };
         return Some(outcome);
     }
+    // A search owns the keyboard while it is up: every character is part of the
+    // query, which is the opposite of the rest of the app.
+    if let Some(search) = &mut app.search {
+        let mut wanted: Option<Command> = None;
+        let mut close = false;
+        let mut open: Option<(String, String)> = None;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Enter => {
+                if let Some(hit) = search.selected_hit() {
+                    open = Some((hit.chat_jid.clone(), hit.chat_name.clone()));
+                    close = true;
+                }
+            }
+            KeyCode::Up => search.up(),
+            KeyCode::Down => search.down(),
+            KeyCode::Backspace => {
+                search.backspace();
+                wanted = search.command();
+            }
+            KeyCode::Char(c) if !ctrl => {
+                search.push(c);
+                wanted = search.command();
+            }
+            _ => {}
+        }
+        if close {
+            app.search = None;
+        }
+        if let Some((jid, name)) = open {
+            return Some(app.open_chat(jid, name));
+        }
+        return Some(match wanted {
+            Some(command) => Outcome::Send(command),
+            None => Outcome::None,
+        });
+    }
+
     // An overlay owns the keyboard while it is up: nothing behind it is usable
     // until it closes, which is the point of asking.
     if app.overlay.is_some() {
@@ -229,6 +267,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.open_overlay(crate::overlay::Overlay::help());
             Outcome::None
         }
+        KeyCode::Char('f') if ctrl => {
+            // Scoped to the open thread when there is one, which is what the
+            // spec asks for first: find it in the conversation you are reading.
+            let in_chat = app.open.as_ref().map(|open| open.jid.clone());
+            app.search = Some(crate::search::Search::new(in_chat));
+            Outcome::None
+        }
         KeyCode::Char('l') if ctrl => {
             app.open_overlay(crate::overlay::Overlay::confirm_logout());
             Outcome::None
@@ -257,5 +302,6 @@ pub use joney_protocol::Event as DaemonEvent;
 pub mod index;
 pub mod pairing;
 pub mod overlay;
+pub mod search;
 pub mod tile;
 pub mod qr;

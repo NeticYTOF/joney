@@ -102,6 +102,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     draw_thread(frame, app, cols[3]);
     draw_status(frame, app, rows[2]);
 
+    // The search box, then the overlay: the overlay is the more modal of the
+    // two, and both sit on the frame that was already laid out.
+    if let Some(search) = &app.search {
+        search.draw(frame.buffer_mut(), area);
+    }
+
     // Overlays are last, so nothing can draw over them, and the frame they sit
     // on is the one that was already laid out.
     if let Some(overlay) = &app.overlay {
@@ -724,7 +730,7 @@ fn centre(text: &str, width: u16) -> String {
 }
 
 /// Truncate to `max` display columns, with an ellipsis.
-fn truncate(text: &str, max: usize) -> String {
+pub(crate) fn truncate(text: &str, max: usize) -> String {
     use unicode_width::UnicodeWidthChar;
     let mut out = String::new();
     let mut used = 0;

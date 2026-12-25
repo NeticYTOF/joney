@@ -1,0 +1,65 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-daemon v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 9.50s
+     Running unittests src\lib.rs (target\debug\build\joney-daemon/812916d84c14d0c4\out\joney_daemon-812916d84c14d0c4.exe)
+
+running 35 tests
+test commands::tests::file_names_cannot_escape_their_directory ... ok
+test link::tests::a_voice_note_is_a_voice_note_not_an_audio_file ... ok
+test link::tests::a_text_message_becomes_a_row ... ok
+test link::tests::unnamed_chats_get_something_readable ... ok
+test link::tests::previews_read_like_a_list_row ... ok
+test session_link::tests::a_media_kind_this_build_cannot_draw_is_not_stored ... ok
+test config::tests::defaults_are_usable ... ok
+test session_link::tests::a_receipt_kind_maps_to_the_tick_it_means ... ok
+test session_link::tests::a_missing_timestamp_is_stamped_now_rather_than_zero ... ok
+test session_link::tests::a_reported_conversation_keeps_its_kind_name_and_count ... ok
+test config::tests::missing_sections_fall_back ... ok
+test session_link::tests::a_reported_message_becomes_a_stored_message_without_invention ... ok
+test config::tests::round_trips_through_toml ... ok
+test session_link::tests::an_empty_body_is_no_text_rather_than_an_empty_string ... ok
+test session_link::tests::our_own_message_keeps_from_me ... ok
+test state::tests::an_unknown_session_host_is_an_error_not_a_silent_bridge ... ok
+test state::tests::dedup_keeps_recent_keys_and_forgets_old_ones ... ok
+test state::tests::the_default_session_host_is_the_bridge ... ok
+test state::tests::a_sidecar_config_builds_a_sidecar_host_without_starting_it ... ok
+test store::tests::read_receipts_never_downgrade ... ok
+test store::tests::unreact_removes_the_row ... ok
+test store::tests::chats_sort_pinned_then_newest ... ok
+test store::tests::upserting_a_chat_keeps_its_local_flags ... ok
+test store::tests::edit_keeps_the_old_text ... ok
+test store::tests::revoke_keeps_the_row_and_drops_the_body ... ok
+test store::tests::deleting_a_message_hides_it_from_the_window ... ok
+test store::tests::an_empty_query_finds_nothing_rather_than_everything ... ok
+test store::tests::search_finds_a_message_by_a_piece_of_its_text ... ok
+test store::tests::a_wildcard_in_the_query_is_a_character_not_a_pattern ... ok
+test store::tests::search_keeps_to_its_chat_when_it_is_given_one ... ok
+test store::tests::message_windows_page_without_loading_everything ... ok
+test session_link::stream_tests::a_contact_name_fills_in_for_a_message_that_carried_none ... ok
+test session_link::stream_tests::media_is_described_when_it_arrives_and_ready_when_it_is_fetched ... ok
+test session_link::stream_tests::a_history_sync_lands_as_a_conversation_and_its_messages_in_order ... ok
+test session_link::stream_tests::a_reported_message_lands_in_the_store_and_is_pushed_to_the_ui ... ok
+
+test result: ok. 35 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+   Doc-tests joney_daemon
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

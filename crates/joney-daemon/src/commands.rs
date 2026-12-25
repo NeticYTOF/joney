@@ -1197,7 +1197,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         message,
                     })
                     .collect();
-                Reply::ok(id, hits)
+                match daemon.store.message_count() {
+                    Ok(searched) => Reply::ok(
+                        id,
+                        joney_protocol::SearchResults {
+                            hits,
+                            searched,
+                        },
+                    ),
+                    Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                }
             }
             Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
         },
