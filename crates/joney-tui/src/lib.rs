@@ -192,6 +192,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         };
         return Some(outcome);
     }
+    // An overlay owns the keyboard while it is up: nothing behind it is usable
+    // until it closes, which is the point of asking.
+    if app.overlay.is_some() {
+        let outcome = match code {
+            KeyCode::Esc => app.close_overlay(),
+            KeyCode::Char('n') | KeyCode::Char('N') => app.overlay_choose(false),
+            KeyCode::Char('y') | KeyCode::Char('Y') => app.overlay_choose(true),
+            KeyCode::Left => app.overlay_choose(false),
+            KeyCode::Right => app.overlay_choose(true),
+            KeyCode::Enter => app.accept_overlay(),
+            KeyCode::Char('?') => app.close_overlay(),
+            _ => Outcome::None,
+        };
+        return Some(outcome);
+    }
+
     // Ctrl-N is how a device gets paired: there is no other way into 10.2 yet.
     if ctrl && code == KeyCode::Char('n') {
         app.status = String::from("getting a code...");
@@ -205,6 +221,16 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('c') if ctrl && app.focus != Focus::Composer => Outcome::Quit,
         KeyCode::Char('j') if ctrl && app.focus == Focus::Composer => {
             app.composer.push('\n');
+            Outcome::None
+        }
+        // The key list and the unlink question. Neither is available while the
+        // composer has the keys, where every character is text.
+        KeyCode::Char('?') if !ctrl && app.focus != Focus::Composer => {
+            app.open_overlay(crate::overlay::Overlay::help());
+            Outcome::None
+        }
+        KeyCode::Char('l') if ctrl => {
+            app.open_overlay(crate::overlay::Overlay::confirm_logout());
             Outcome::None
         }
         KeyCode::Char(c) if !ctrl => app.on_char(c),
@@ -230,5 +256,6 @@ pub use joney_protocol::Event as DaemonEvent;
 
 pub mod index;
 pub mod pairing;
+pub mod overlay;
 pub mod tile;
 pub mod qr;

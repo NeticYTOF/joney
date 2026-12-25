@@ -101,6 +101,12 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     );
     draw_thread(frame, app, cols[3]);
     draw_status(frame, app, rows[2]);
+
+    // Overlays are last, so nothing can draw over them, and the frame they sit
+    // on is the one that was already laid out.
+    if let Some(overlay) = &app.overlay {
+        overlay.draw(frame.buffer_mut(), area);
+    }
 }
 
 fn draw_rail(frame: &mut Frame<'_>, app: &App, area: Rect) {
@@ -442,6 +448,19 @@ mod anchor_tests {
         media.local_path = Some("a.png".into());
         message.media = Some(media);
         app
+    }
+
+    #[test]
+    fn the_key_list_draws_over_a_whole_frame_and_the_thread_stays_behind_it() {
+        let mut app = app_with(4);
+        app.open_overlay(crate::overlay::Overlay::help());
+        let frame = rows(&app, 90, 30);
+        assert!(frame.iter().any(|row| row.contains("keys")), "{frame:?}");
+        assert!(frame.iter().any(|row| row.contains("ctrl-n")));
+        assert!(
+            frame.iter().any(|row| row.contains("message 0")),
+            "the thread is still there behind the box"
+        );
     }
 
     #[test]

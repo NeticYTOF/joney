@@ -91,6 +91,9 @@ pub struct App {
     /// How wide each picture was asked for, so a redraw does not ask again at
     /// the same size, and a resize asks again at the new one.
     pub tile_asks: std::cell::RefCell<std::collections::HashMap<String, u16>>,
+    /// The one thing on top of the frame, if anything is. While it is set it
+    /// owns the keyboard.
+    pub overlay: Option<crate::overlay::Overlay>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -142,6 +145,7 @@ impl Default for App {
             outbox: Vec::new(),
             tiles: std::cell::RefCell::new(crate::tile::TileCache::for_screen()),
             tile_asks: std::cell::RefCell::new(std::collections::HashMap::new()),
+            overlay: None,
             thread_width: std::cell::Cell::new(0),
         }
     }
@@ -313,6 +317,41 @@ impl App {
                 rows: TILE_ROWS,
             });
         }
+    }
+
+    /// Put something on top of the frame.
+    pub fn open_overlay(&mut self, overlay: crate::overlay::Overlay) {
+        self.overlay = Some(overlay);
+    }
+
+    /// Enter, or y: do what the overlay names, if it named anything.
+    pub fn accept_overlay(&mut self) -> Outcome {
+        let Some(overlay) = self.overlay.take() else {
+            return Outcome::None;
+        };
+        match overlay.accept() {
+            crate::overlay::Answer::Accepted(crate::overlay::Action::Logout) => {
+                self.status = String::from("unlinking this device…");
+                Outcome::Send(Command::AccountLogout {
+                    device_id: String::new(),
+                })
+            }
+            _ => Outcome::None,
+        }
+    }
+
+    /// Escape, or n: close it and do nothing.
+    pub fn close_overlay(&mut self) -> Outcome {
+        self.overlay = None;
+        Outcome::None
+    }
+
+    /// Move the selection on an overlay that has one.
+    pub fn overlay_choose(&mut self, yes: bool) -> Outcome {
+        if let Some(overlay) = &mut self.overlay {
+            overlay.choose(yes);
+        }
+        Outcome::None
     }
 
     /// Called once after a frame is drawn. Drawing is what knows how wide the

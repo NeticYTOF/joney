@@ -1,0 +1,310 @@
+//!
+//! One thing on top of the frame, owning the keys while it is up (ui-spec
+//! 10.12). An overlay is drawn last, over whatever is behind it, and the frame
+//! underneath is not re-laid-out: a dialog that resized the thread would make
+//! the text jump while the reader is looking at it.
+//!
+//! The overlay only asks. What yes means lives in the caller, so a confirm can
+//! never do something the app did not name in advance.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+
+use crate::tile::centred;
+use crate::ui::{overlay_block, palette};
+
+/// The overlays that exist. One enum rather than a trait object: there are few,
+/// and a match is what makes the key handling say something about each of them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Overlay {
+    /// The key list.
+    Help,
+    /// A question with two answers, defaulting to no.
+    Confirm(Confirm),
+}
+
+/// A question the app asks before doing something it cannot undo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Confirm {
+    pub title: String,
+    pub body: String,
+    pub action: Action,
+    /// Which answer is selected. It starts on no, because a dialog that starts
+    /// on yes turns a stray enter into an unlink.
+    pub yes: bool,
+}
+
+/// What a confirmed dialog does. Named, so the dialog cannot invent an action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    /// Unlink this device.
+    Logout,
+}
+
+/// What a key did to the overlay.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    /// Still up.
+    Stayed,
+    /// Closed, and this should happen.
+    Accepted(Action),
+    /// Closed with nothing to do.
+    Closed,
+}
+
+impl Overlay {
+    /// The key list.
+    pub fn help() -> Overlay {
+        Overlay::Help
+    }
+
+    /// The unlink question.
+    pub fn confirm_logout() -> Overlay {
+        Overlay::Confirm(Confirm {
+            title: "unlink this device".into(),
+            body: "This terminal forgets the session and has to be paired again. \
+                   The phone keeps every message."
+                .into(),
+            action: Action::Logout,
+            yes: false,
+        })
+    }
+
+    pub fn title(&self) -> &str {
+        match self {
+            Overlay::Help => "keys",
+            Overlay::Confirm(confirm) => &confirm.title,
+        }
+    }
+
+    /// Move the selection. Only a confirm has one, so this does nothing to the
+    /// key list rather than pretending it moved something.
+    pub fn choose(&mut self, yes: bool) {
+        if let Overlay::Confirm(confirm) = self {
+            confirm.yes = yes;
+        }
+    }
+
+    /// What the selected answer is, or `None` for an overlay with no answer.
+    pub fn selected(&self) -> Option<bool> {
+        match self {
+            Overlay::Confirm(confirm) => Some(confirm.yes),
+            Overlay::Help => None,
+        }
+    }
+
+    /// Enter, or y on a confirm.
+    pub fn accept(&self) -> Answer {
+        match self {
+            Overlay::Help => Answer::Closed,
+            Overlay::Confirm(confirm) if confirm.yes => Answer::Accepted(confirm.action),
+            Overlay::Confirm(_) => Answer::Closed,
+        }
+    }
+
+    /// Escape, or n on a confirm.
+    pub fn cancel(&self) -> Answer {
+        Answer::Closed
+    }
+
+    /// The lines inside the box, without the border.
+    fn lines(&self, width: u16) -> Vec<Line<'static>> {
+        let inner = width.saturating_sub(4).max(8) as usize;
+        match self {
+            Overlay::Help => [
+                ("enter", "open the chat under the cursor"),
+                ("esc", "leave the thread, or clear the box"),
+                ("pgup", "older messages"),
+                ("ctrl-r", "mark the open chat read"),
+                ("ctrl-n", "pair a device"),
+                ("ctrl-l", "unlink this device"),
+                ("?", "this list"),
+            ]
+            .into_iter()
+            .map(|(key, what)| {
+                Line::from(vec![
+                    Span::styled(
+                        format!(" {key:<8}"),
+                        Style::default()
+                            .fg(palette::ACCENT)
+                            .add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(what.to_string(), Style::default().fg(palette::TEXT)),
+                ])
+            })
+            .collect(),
+            Overlay::Confirm(confirm) => {
+                let mut lines: Vec<Line<'static>> = wrap(&confirm.body, inner)
+                    .into_iter()
+                    .map(|line| {
+                        Line::from(Span::styled(line, Style::default().fg(palette::TEXT)))
+                    })
+                    .collect();
+                lines.push(Line::from(""));
+                let button = |label: &str, chosen: bool| {
+                    if chosen {
+                        Span::styled(
+                            format!(" {label} "),
+                            Style::default()
+                                .fg(palette::GROUND)
+                                .bg(palette::ACCENT)
+                                .add_modifier(Modifier::BOLD),
+                        )
+                    } else {
+                        Span::styled(format!(" {label} "), Style::default().fg(palette::DIM))
+                    }
+                };
+                lines.push(Line::from(vec![
+                    Span::raw(" "),
+                    button("[y] yes", confirm.yes),
+                    Span::raw("   "),
+                    button("[n] no", !confirm.yes),
+                ]));
+                lines
+            }
+        }
+    }
+
+    /// How wide the box wants to be, before it is shrunk to fit.
+    fn wanted_width(&self) -> u16 {
+        match self {
+            Overlay::Help => 44,
+            Overlay::Confirm(_) => 56,
+        }
+    }
+
+    /// Draw the overlay over `area`, centred, clipped when the frame is smaller
+    /// than the box.
+    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+        let width = self.wanted_width().min(area.width);
+        let lines = self.lines(width);
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let rect = centred(area, width, height);
+
+        // Clear first: the frame behind must not show through the box, and a
+        // cell whose style is left alone keeps the colours of what was under it.
+        for y in rect.y..rect.y.saturating_add(rect.height) {
+            for x in rect.x..rect.x.saturating_add(rect.width) {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_symbol(" ");
+                    cell.set_fg(palette::TEXT);
+                    cell.set_bg(palette::RAISED);
+                }
+            }
+        }
+
+        let block = overlay_block(self.title());
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        Paragraph::new(lines).render(inner, buf);
+    }
+}
+
+/// Break a sentence into lines of at most `width` characters, on spaces. A word
+/// longer than the line is kept whole and clipped by the box rather than cut
+/// mid-word, which reads worse than an overflow.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut line = String::new();
+    for word in text.split_whitespace() {
+        if !line.is_empty() && line.chars().count() + 1 + word.chars().count() > width {
+            out.push(std::mem::take(&mut line));
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(word);
+    }
+    if !line.is_empty() {
+        out.push(line);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::style::Color;
+
+    fn text(buf: &Buffer, rect: Rect) -> String {
+        let mut out = String::new();
+        for y in rect.y..rect.y + rect.height {
+            for x in rect.x..rect.x + rect.width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn a_confirm_starts_on_no_and_needs_yes_to_accept() {
+        let mut overlay = Overlay::confirm_logout();
+        assert_eq!(overlay.selected(), Some(false), "no is the default");
+        assert_eq!(overlay.accept(), Answer::Closed, "enter on no does nothing");
+        overlay.choose(true);
+        assert_eq!(overlay.selected(), Some(true));
+        assert_eq!(overlay.accept(), Answer::Accepted(Action::Logout));
+        assert_eq!(overlay.cancel(), Answer::Closed, "escape never accepts");
+    }
+
+    #[test]
+    fn the_key_list_has_no_answer_to_give() {
+        let mut overlay = Overlay::help();
+        assert_eq!(overlay.selected(), None);
+        overlay.choose(true);
+        assert_eq!(overlay.selected(), None, "choosing moves nothing");
+        assert_eq!(overlay.accept(), Answer::Closed);
+        assert_eq!(overlay.cancel(), Answer::Closed);
+    }
+
+    #[test]
+    fn the_key_list_draws_its_keys_and_clears_what_is_behind_it() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
+        for y in 0..20u16 {
+            for x in 0..60u16 {
+                buf[(x, y)].set_symbol("#");
+                buf[(x, y)].set_bg(Color::Reset);
+            }
+        }
+        Overlay::help().draw(&mut buf, Rect::new(0, 0, 60, 20));
+        let all = text(&buf, Rect::new(0, 0, 60, 20));
+        assert!(all.contains("keys"), "the title is drawn: {all}");
+        assert!(all.contains("ctrl-l"), "and the keys are: {all}");
+        assert!(all.contains("unlink this device"));
+        assert_eq!(buf[(0, 0)].symbol(), "#", "outside the box is untouched");
+        assert_eq!(buf[(59, 19)].symbol(), "#");
+    }
+
+    #[test]
+    fn a_confirm_shows_both_answers_and_marks_the_selected_one() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        Overlay::confirm_logout().draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let all = text(&buf, Rect::new(0, 0, 70, 20));
+        assert!(all.contains("[y] yes"), "{all}");
+        assert!(all.contains("[n] no"), "{all}");
+        assert!(all.contains("paired again"), "the body is wrapped in: {all}");
+        let accent = (0..20u16)
+            .flat_map(|y| (0..70u16).map(move |x| (x, y)))
+            .any(|(x, y)| buf[(x, y)].bg == palette::ACCENT);
+        assert!(accent, "the selected answer is filled with the accent colour");
+    }
+
+    #[test]
+    fn a_box_bigger_than_the_frame_is_clipped_not_fatal() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 20, 6));
+        Overlay::confirm_logout().draw(&mut buf, Rect::new(0, 0, 20, 6));
+        let all = text(&buf, Rect::new(0, 0, 20, 6));
+        assert!(all.contains("[y] yes") || all.contains("unlink"), "{all}");
+    }
+
+    #[test]
+    fn wrapping_breaks_on_spaces_and_keeps_a_long_word_whole() {
+        assert_eq!(wrap("one two three", 7), vec!["one two", "three"]);
+        assert_eq!(wrap("supercalifragilistic", 4), vec!["supercalifragilistic"]);
+        assert_eq!(wrap("", 4), Vec::<String>::new());
+    }
+}
