@@ -251,6 +251,25 @@ impl GroupCard {
             format!(" {}", truncate(&self.summary(), width)),
             Style::default().fg(palette::DIM),
         )));
+        // The group's own rules, said plainly: a person deciding whether to post
+        // needs to know before they type, and a locked group cannot be renamed.
+        if let Some(info) = &self.info {
+            let mut rules: Vec<&str> = Vec::new();
+            if info.is_locked {
+                rules.push("only admins can change its info");
+            }
+            if info.is_announce {
+                rules.push("only admins can post");
+            }
+            // One rule a line: joined with a dot they would be cut off at the
+            // card's width, and a half-said rule is worse than two short ones.
+            for rule in rules {
+                out.push(Line::from(Span::styled(
+                    format!(" {}", truncate(rule, width)),
+                    Style::default().fg(palette::FAINT),
+                )));
+            }
+        }
         if let Some(topic) = self
             .info
             .as_ref()
@@ -536,6 +555,39 @@ mod tests {
         );
         assert!(card.ask_leave(), "the second press says yes");
         assert!(!card.leaving);
+    }
+
+    #[test]
+    fn a_group_that_only_admins_may_post_says_so() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        let mut locked = info();
+        locked.is_locked = true;
+        locked.is_announce = true;
+        card.set_info(locked);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(
+            drawn.contains("only admins can change its info"),
+            "a locked group says it is locked: {drawn}"
+        );
+        assert!(
+            drawn.contains("only admins can post"),
+            "an announce group says who may post: {drawn}"
+        );
+    }
+
+    #[test]
+    fn a_group_with_no_rules_says_nothing_about_them() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(
+            !drawn.contains("only admins"),
+            "an open group does not claim a rule it does not have: {drawn}"
+        );
     }
 
     #[test]

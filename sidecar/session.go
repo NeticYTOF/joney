@@ -58,7 +58,10 @@ type Frame struct {
 	// A group, as the group itself describes it.
 	Subject string `json:"subject,omitempty"`
 	// A group's invite link, or the new one after a reset.
-	Link         string        `json:"link,omitempty"`
+	Link string `json:"link,omitempty"`
+	// A group's own rules: who may change it, and who may post.
+	Locked       bool          `json:"locked,omitempty"`
+	Announce     bool          `json:"announce,omitempty"`
 	Participants []Participant `json:"participants,omitempty"`
 	// The account's privacy settings, in WhatsApp's own words.
 	Privacy *Privacy `json:"privacy,omitempty"`
@@ -1126,7 +1129,14 @@ func (s *session) groupInfo(ctx context.Context, jid string) {
 			Admin: p.IsAdmin || p.IsSuperAdmin,
 		})
 	}
-	s.out.send(Frame{T: "group", JID: jid, Subject: group.Name, Participants: people})
+	s.out.send(Frame{
+		T:            "group",
+		JID:          jid,
+		Subject:      group.Name,
+		Participants: people,
+		Locked:       group.IsLocked,
+		Announce:     group.IsAnnounce,
+	})
 }
 
 // emitMessage reports one incoming message. The sidecar does not store it and

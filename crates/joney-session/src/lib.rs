@@ -200,6 +200,10 @@ pub struct SessionGroup {
     pub jid: String,
     pub subject: String,
     pub participants: Vec<SessionParticipant>,
+    /// Only admins may change the group's info.
+    pub locked: bool,
+    /// Only admins may post.
+    pub announce: bool,
 }
 
 /// The account's privacy settings, in the transport's own words.

@@ -243,6 +243,12 @@ pub enum Frame {
         subject: String,
         #[serde(default)]
         participants: Vec<GroupParticipant>,
+        /// Only admins may change the group's info.
+        #[serde(default)]
+        locked: bool,
+        /// Only admins may post.
+        #[serde(default)]
+        announce: bool,
     },
     /// An image decoded to a grid small enough to draw. `rgb` is row major,
     /// three bytes a pixel, and `width` x `height` pixels.
@@ -1396,7 +1402,7 @@ impl Sidecar {
         &mut self,
         jid: &str,
         timeout: Duration,
-    ) -> Result<(String, Vec<GroupParticipant>), SidecarError> {
+    ) -> Result<(String, Vec<GroupParticipant>, bool, bool), SidecarError> {
         self.send(&Request::GroupInfo {
             jid: jid.to_string(),
         })?;
@@ -1411,11 +1417,13 @@ impl Sidecar {
                     jid: answered,
                     subject,
                     participants,
+                    locked,
+                    announce,
                 } => {
                     if answered != jid {
                         continue;
                     }
-                    return Ok((subject, participants));
+                    return Ok((subject, participants, locked, announce));
                 }
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
@@ -1982,7 +1990,7 @@ mod tests {
     #[test]
     fn a_group_frame_keeps_the_subject_and_who_is_in_it() {
         let frame: Frame = serde_json::from_str(
-            r#"{"t":"group","jid":"1@g.us","subject":"the group","participants":[{"jid":"9@s.whatsapp.net","admin":true},{"jid":"8@s.whatsapp.net"}]}"#,
+            r#"{"t":"group","jid":"1@g.us","subject":"the group","locked":true,"participants":[{"jid":"9@s.whatsapp.net","admin":true},{"jid":"8@s.whatsapp.net"}]}"#,
         )
         .expect("a group frame");
         match frame {
@@ -1990,12 +1998,16 @@ mod tests {
                 jid,
                 subject,
                 participants,
+                locked,
+                announce,
             } => {
                 assert_eq!(jid, "1@g.us");
                 assert_eq!(subject, "the group");
                 assert_eq!(participants.len(), 2);
                 assert!(participants[0].admin);
                 assert!(!participants[1].admin, "a plain member is not an admin");
+                assert!(locked, "the frame says the group is locked");
+                assert!(!announce, "a field the sidecar leaves out is not a yes");
             }
             other => panic!("{other:?}"),
         }
