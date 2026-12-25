@@ -320,6 +320,9 @@ mod stream_tests {
     struct Scripted {
         name: &'static str,
         events: Mutex<Vec<SessionEvent>>,
+        /// Every group change the daemon asked for, in the order it asked: the
+        /// only way a test can say what reached the wire.
+        asks: Mutex<Vec<(String, String, String)>>,
     }
 
     impl Scripted {
@@ -327,6 +330,7 @@ mod stream_tests {
             Arc::new(Scripted {
                 name: "scripted",
                 events: Mutex::new(events),
+                asks: Mutex::new(Vec::new()),
             })
         }
 
@@ -335,6 +339,7 @@ mod stream_tests {
             Arc::new(Scripted {
                 name: "sidecar",
                 events: Mutex::new(events),
+                asks: Mutex::new(Vec::new()),
             })
         }
     }
@@ -497,13 +502,13 @@ mod stream_tests {
             })
         }
 
-        fn group_set(&self, _jid: &str, _field: &str, _value: &str) -> SessionFuture<'_, ()> {
-            Box::pin(async {
-                Err(joney_session::SessionError::unsupported(
-                    "group settings",
-                    "the scripted host writes nothing",
-                ))
-            })
+        fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {
+            self.asks.lock().expect("asks").push((
+                jid.to_string(),
+                field.to_string(),
+                value.to_string(),
+            ));
+            Box::pin(async { Ok(()) })
         }
 
         fn channel_create(
@@ -689,6 +694,45 @@ mod stream_tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("temp dir");
         dir
+    }
+
+    #[tokio::test]
+    async fn a_group_photo_reaches_the_host_as_a_path() {
+        let dir = scratch("group-photo");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let path = dir.join("photo.jpg").to_string_lossy().into_owned();
+        let reply = crate::commands::handle(
+            daemon,
+            "1".to_string(),
+            joney_protocol::Command::GroupSet {
+                jid: "1@g.us".to_string(),
+                field: joney_protocol::GroupField::Photo,
+                value: path.clone(),
+            },
+        )
+        .await;
+
+        assert_eq!(
+            *host.asks.lock().expect("asks"),
+            vec![("1@g.us".to_string(), "photo".to_string(), path.clone())],
+            "the host is asked for the photo, by the path that was picked"
+        );
+        // The scripted host has no group to answer with, so the read-back fails.
+        // What matters is which sentence came back: that the change went through,
+        // not the refusal that says this host cannot change a group's photo.
+        let why = reply
+            .error
+            .map(|e| e.message)
+            .unwrap_or_else(|| String::from("no error"));
+        assert!(
+            why.contains("could not be read back"),
+            "the photo was refused before it was sent: {why}"
+        );
     }
 
     #[tokio::test]

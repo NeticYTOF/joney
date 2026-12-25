@@ -1,3 +1,4 @@
+
 //! joney's terminal interface.
 //!
 //! The UI draws, takes keys, and sends commands to the daemon over a local
@@ -612,8 +613,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     }
 
     // The group card owns the keyboard while it is up. It scrolls the members,
-    // and every change to the group asks for a second press first.
-    if let Some(card) = &mut app.group {
+    // and every change to the group asks for a second press first. A picker over
+    // it is the top of the stack: a card that took the picker's keys would leave
+    // a file chosen by a keypress the picker never saw.
+    if app.picker.is_none()
+        && let Some(card) = &mut app.group
+    {
         let mut leave: Option<String> = None;
         let mut change: Option<Command> = None;
         let mut status: Option<String> = None;
@@ -1079,3 +1084,48 @@ pub mod starred;
 pub mod status;
 pub mod tile;
 pub mod qr;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::PickerFor;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode) -> TermEvent {
+        TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn a_photo_picked_on_the_group_card_is_sent_as_a_group_set() {
+        let dir = std::env::temp_dir().join(format!("joney-photo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        let file = dir.join("photo.jpg");
+        std::fs::write(&file, b"not really a jpeg").expect("the file");
+
+        let mut app = App::default();
+        app.group = Some(crate::group::GroupCard::loading("1@g.us".into()));
+
+        // P asks for a photo, and the picker that opens is for a photo.
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('P'))),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.picker_for, PickerFor::Photo);
+        assert!(app.picker.is_some(), "P opens the picker");
+
+        // Stand the picker in the temp dir, where the one file is under the
+        // cursor, and press enter as a person would.
+        app.picker = Some(crate::picker::Picker::open(&dir));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::GroupSet { jid, field, value })) => {
+                assert_eq!(jid, "1@g.us");
+                assert_eq!(field, joney_protocol::GroupField::Photo);
+                assert_eq!(value, file.to_string_lossy(), "the path that was picked");
+            }
+            _ => panic!("the picked file did not become a group_set"),
+        }
+        assert!(app.pending_photo, "the card knows an answer is coming");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
