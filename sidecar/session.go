@@ -742,6 +742,67 @@ func (s *session) groupCreate(ctx context.Context, name string, participants []s
 	s.out.send(Frame{T: "group", JID: info.JID.String(), Subject: info.Name})
 }
 
+// groupMembers adds, removes, promotes or demotes people in a group. The action
+// travels as one of four words and anything else is refused, because a typo
+// here would silently do nothing or, worse, remove the wrong people.
+func (s *session) groupMembers(ctx context.Context, jid, action string, participants []string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "group_members", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_members", Why: "this store is not paired"})
+		return
+	}
+	group, err := types.ParseJID(jid)
+	if err != nil {
+		fail("that is not a jid: " + err.Error())
+		return
+	}
+	if group.Server != types.GroupServer {
+		s.out.send(Frame{T: "unsupported", What: "group_members", Why: "that jid is not a group"})
+		return
+	}
+	var change whatsmeow.ParticipantChange
+	switch action {
+	case "add":
+		change = whatsmeow.ParticipantChangeAdd
+	case "remove":
+		change = whatsmeow.ParticipantChangeRemove
+	case "promote":
+		change = whatsmeow.ParticipantChangePromote
+	case "demote":
+		change = whatsmeow.ParticipantChangeDemote
+	default:
+		fail("that is not something this client does to a group: " + action)
+		return
+	}
+	if len(participants) == 0 {
+		fail("nobody was named")
+		return
+	}
+	people := make([]types.JID, 0, len(participants))
+	for _, person := range participants {
+		parsed, err := types.ParseJID(normaliseJID(person))
+		if err != nil {
+			fail("that is not a number or a jid: " + person)
+			return
+		}
+		people = append(people, parsed)
+	}
+	changed, err := s.client.UpdateGroupParticipants(ctx, group, people, change)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	// Answer with the group as it is now, so the card redraws from the server's
+	// list of members rather than from the change that was asked for.
+	out := make([]Participant, 0, len(changed))
+	for _, person := range changed {
+		out = append(out, Participant{JID: person.JID.String(), Admin: person.IsAdmin || person.IsSuperAdmin})
+	}
+	s.out.send(Frame{T: "group", JID: jid, Participants: out})
+}
+
 // groupLeave leaves a group. The chat stays on this device; the account stops
 // being in it.
 func (s *session) groupLeave(ctx context.Context, jid string) {

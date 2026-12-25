@@ -238,6 +238,17 @@ func main() {
 				continue
 			}
 			go sess.groupCreate(ctx, body.Name, body.Participants)
+		case "group_members":
+			var body struct {
+				JID          string   `json:"jid"`
+				Action       string   `json:"action"`
+				Participants []string `json:"participants"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "group_members", Why: err.Error()})
+				continue
+			}
+			go sess.groupMembers(ctx, body.JID, body.Action, body.Participants)
 		case "group_leave":
 			var body struct {
 				JID string `json:"jid"`

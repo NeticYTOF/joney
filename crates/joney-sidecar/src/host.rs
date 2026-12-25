@@ -273,6 +273,28 @@ impl SidecarHost {
         .await
     }
 
+    /// Add, remove, promote or demote people in a group.
+    pub async fn group_members(
+        &self,
+        jid: &str,
+        action: &str,
+        participants: &[String],
+    ) -> Result<Vec<crate::GroupParticipant>, SessionError> {
+        let jid = jid.to_string();
+        let action = action.to_string();
+        let participants = participants.to_vec();
+        self.with("group_members", move |sidecar| {
+            sidecar
+                .group_members(&jid, &action, &participants, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Leave a group.
     pub async fn group_leave(&self, jid: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -704,6 +726,27 @@ impl SessionHost for SidecarHost {
                 subject,
                 participants: Vec::new(),
             })
+        })
+    }
+
+    fn group_members(
+        &self,
+        jid: &str,
+        action: &str,
+        participants: &[String],
+    ) -> SessionFuture<'_, Vec<joney_session::SessionParticipant>> {
+        let jid = jid.to_string();
+        let action = action.to_string();
+        let participants = participants.to_vec();
+        Box::pin(async move {
+            let people = SidecarHost::group_members(self, &jid, &action, &participants).await?;
+            Ok(people
+                .into_iter()
+                .map(|person| joney_session::SessionParticipant {
+                    jid: person.jid,
+                    admin: person.admin,
+                })
+                .collect())
         })
     }
 

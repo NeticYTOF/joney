@@ -465,6 +465,20 @@ mod stream_tests {
             })
         }
 
+        fn group_members(
+            &self,
+            _jid: &str,
+            _action: &str,
+            _participants: &[String],
+        ) -> SessionFuture<'_, Vec<joney_session::SessionParticipant>> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "group members",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn group_leave(&self, _jid: &str) -> SessionFuture<'_, ()> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(
@@ -606,6 +620,26 @@ mod stream_tests {
             joney_protocol::Command::ChannelMute {
                 id: "1@newsletter".into(),
                 on: true,
+            },
+            // The four member changes, guarded the same way: each has a bridge
+            // arm above it, so a wrong order would send a sidecar session to the
+            // bridge client.
+            joney_protocol::Command::GroupAdd {
+                jid: "1@g.us".into(),
+                participants: vec!["9199@s.whatsapp.net".into()],
+                send_invite: false,
+            },
+            joney_protocol::Command::GroupRemove {
+                jid: "1@g.us".into(),
+                participants: vec!["9199@s.whatsapp.net".into()],
+            },
+            joney_protocol::Command::GroupPromote {
+                jid: "1@g.us".into(),
+                participants: vec!["9199@s.whatsapp.net".into()],
+            },
+            joney_protocol::Command::GroupDemote {
+                jid: "1@g.us".into(),
+                participants: vec!["9199@s.whatsapp.net".into()],
             },
             // Not a channel command, but guarded the same way, and it was the
             // same class of bug: a route nobody could reach.

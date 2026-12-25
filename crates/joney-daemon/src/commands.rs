@@ -26,6 +26,33 @@ use crate::state::{Daemon, now_ms};
 const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call needs WhatsApp's call signalling and an SRTP/DTLS media path, neither of which any library in this stack implements; whatsmeow parses incoming call events and can reject, and that is all. Weeks to months for 1:1 audio, with real risk to the account.";
 
 /// Answer one command.
+/// Add, remove, promote or demote people in a group through the session, and
+/// answer the members the server returned. One helper for the four arms: they
+/// differ only in the word the sidecar takes.
+async fn group_members(
+    id: String,
+    daemon: Arc<Daemon>,
+    jid: String,
+    action: &'static str,
+    participants: Vec<String>,
+) -> Reply {
+    match daemon.session.group_members(&jid, action, &participants).await {
+        Ok(people) => Reply::ok(
+            id,
+            serde_json::json!({
+                "participants": people
+                    .iter()
+                    .map(|person| serde_json::json!({
+                        "jid": person.jid,
+                        "admin": person.admin,
+                    }))
+                    .collect::<Vec<_>>(),
+            }),
+        ),
+        Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+    }
+}
+
 pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply {
     match command {
         Command::Subscribe => Reply::ok_empty(id),
@@ -902,16 +929,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::GroupAdd { jid, participants, send_invite: _ } => {
+        Command::GroupAdd { jid, participants, send_invite: _ } if daemon.session.name() != "sidecar" => {
             group_change(&daemon, id, &jid, &participants, GroupAction::Add).await
         }
-        Command::GroupRemove { jid, participants } => {
+        Command::GroupRemove { jid, participants } if daemon.session.name() != "sidecar" => {
             group_change(&daemon, id, &jid, &participants, GroupAction::Remove).await
         }
-        Command::GroupPromote { jid, participants } => {
+        Command::GroupPromote { jid, participants } if daemon.session.name() != "sidecar" => {
             group_change(&daemon, id, &jid, &participants, GroupAction::Promote).await
         }
-        Command::GroupDemote { jid, participants } => {
+        Command::GroupDemote { jid, participants } if daemon.session.name() != "sidecar" => {
             group_change(&daemon, id, &jid, &participants, GroupAction::Demote).await
         }
 
@@ -1311,6 +1338,34 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
+
+        // The four member changes, for a sidecar session. They answer with the
+        // members the server returned, so a card redraws from the group rather
+        // than from the change that was asked for.
+        Command::GroupAdd { jid, participants, .. } if daemon.session.name() == "sidecar" => {
+            group_members(id, daemon.clone(), jid, "add", participants).await
+        }
+        Command::GroupRemove { jid, participants } if daemon.session.name() == "sidecar" => {
+            group_members(id, daemon.clone(), jid, "remove", participants).await
+        }
+        Command::GroupPromote { jid, participants } if daemon.session.name() == "sidecar" => {
+            group_members(id, daemon.clone(), jid, "promote", participants).await
+        }
+        Command::GroupDemote { jid, participants } if daemon.session.name() == "sidecar" => {
+            group_members(id, daemon.clone(), jid, "demote", participants).await
+        }
+
+        // The compiler needs one arm that covers the four when neither guard
+        // matched. In practice the bridge arms above take every non-sidecar
+        // session, so this is the sentence nobody reaches.
+        Command::GroupAdd { .. }
+        | Command::GroupRemove { .. }
+        | Command::GroupPromote { .. }
+        | Command::GroupDemote { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "that change to a group's members is not available from this session",
+        ),
 
         Command::GroupCreate { .. } | Command::GroupLeave { .. } => Reply::err(
             id,

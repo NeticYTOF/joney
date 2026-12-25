@@ -1,0 +1,45 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-daemon v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-daemon)
+error[E0382]: use of partially moved value: `command`
+    --> crates\joney-daemon\src\commands.rs:1324:32
+     |
+1318 |         Command::GroupAdd { jid, participants, .. }
+     |                                  ------------ value partially moved here
+...
+1324 |             let action = match command {
+     |                                ^^^^^^^ value used here after partial move
+     |
+     = note: partial move occurs because value has type `Vec<std::string::String>`, which does not implement the `Copy` trait
+help: borrow this binding in the pattern to avoid moving the value
+     |
+1318 |         Command::GroupAdd { jid, ref participants, .. }
+     |                                  +++
+
+For more information about this error, try `rustc --explain E0382`.
+error: could not compile `joney-daemon` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `joney-daemon` (lib test) due to 1 previous error
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning

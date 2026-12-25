@@ -1,0 +1,61 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-session v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-session)
+   Compiling joney-sidecar v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-sidecar)
+   Compiling joney-bridge v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-bridge)
+   Compiling joney-daemon v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-daemon)
+error[E0004]: non-exhaustive patterns: `joney_protocol::Command::GroupAdd { .. }`, `joney_protocol::Command::GroupRemove { .. }`, `joney_protocol::Command::GroupPromote { .. }` and 1 more not covered
+    --> crates\joney-daemon\src\commands.rs:30:11
+     |
+  30 |     match command {
+     |           ^^^^^^^ patterns `joney_protocol::Command::GroupAdd { .. }`, `joney_protocol::Command::GroupRemove { .. }`, `joney_protocol::Command::GroupPromote { .. }` and 1 more not covered
+     |
+note: `joney_protocol::Command` defined here
+    --> crates\joney-protocol\src\lib.rs:498:1
+     |
+ 498 | pub enum Command {
+     | ^^^^^^^^^^^^^^^^
+...
+ 596 |     GroupAdd {
+     |     -------- not covered
+...
+ 603 |     GroupRemove { jid: String, participants: Vec<String> },
+     |     ----------- not covered
+ 604 |     GroupPromote { jid: String, participants: Vec<String> },
+     |     ------------ not covered
+ 605 |     GroupDemote { jid: String, participants: Vec<String> },
+     |     ----------- not covered
+     = note: the matched value is of type `joney_protocol::Command`
+     = note: match arms with guards don't count towards exhaustivity
+help: ensure that all possible cases are being handled by adding a match arm with a wildcard pattern as shown, or multiple match arms
+     |
+1842 ~         },
+1843 +         _ => todo!()
+     |
+
+For more information about this error, try `rustc --explain E0004`.
+error: could not compile `joney-daemon` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning

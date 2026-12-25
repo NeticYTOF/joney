@@ -255,6 +255,21 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// A bridge session changes members through its own client.
+    fn group_members(
+        &self,
+        _jid: &str,
+        _action: &str,
+        _participants: &[String],
+    ) -> SessionFuture<'_, Vec<joney_session::SessionParticipant>> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "group members",
+                "the bridge changes members through the daemon's own client",
+            ))
+        })
+    }
+
     /// A bridge session leaves a group through its own client.
     fn group_leave(&self, _jid: &str) -> SessionFuture<'_, ()> {
         Box::pin(async {

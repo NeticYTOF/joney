@@ -323,6 +323,15 @@ pub trait SessionHost: Send + Sync {
     /// it, which is why a screen asks first.
     fn group_leave(&self, jid: &str) -> SessionFuture<'_, ()>;
 
+    /// Add, remove, promote or demote people in a group, and answer the members
+    /// the server returned so a screen shows who is in it now.
+    fn group_members(
+        &self,
+        jid: &str,
+        action: &str,
+        participants: &[String],
+    ) -> SessionFuture<'_, Vec<SessionParticipant>>;
+
     /// Create a channel and answer what it is, so the screen can open it rather
     /// than guess its id. A host that cannot create answers `Unsupported` with
     /// the reason.
@@ -530,6 +539,17 @@ mod tests {
         fn group_leave(&self, _jid: &str) -> SessionFuture<'_, ()> {
             Box::pin(async {
                 Err(SessionError::unsupported("leaving", "the fixture writes nothing"))
+            })
+        }
+
+        fn group_members(
+            &self,
+            _jid: &str,
+            _action: &str,
+            _participants: &[String],
+        ) -> SessionFuture<'_, Vec<SessionParticipant>> {
+            Box::pin(async {
+                Err(SessionError::unsupported("group members", "the fixture writes nothing"))
             })
         }
 

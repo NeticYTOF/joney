@@ -450,6 +450,13 @@ pub enum Request {
     },
     /// Leave a group.
     GroupLeave { jid: String },
+    /// Add, remove, promote or demote people in a group.
+    GroupMembers {
+        jid: String,
+        action: String,
+        #[serde(default)]
+        participants: Vec<String>,
+    },
     /// Create a channel.
     ChannelCreate {
         name: String,
@@ -979,6 +986,44 @@ impl Sidecar {
         }
     }
 
+    /// Add, remove, promote or demote people in a group, and answer the members
+    /// the server returned.
+    pub fn group_members(
+        &mut self,
+        jid: &str,
+        action: &str,
+        participants: &[String],
+        timeout: Duration,
+    ) -> Result<Vec<GroupParticipant>, SidecarError> {
+        self.send(&Request::GroupMembers {
+            jid: jid.to_string(),
+            action: action.to_string(),
+            participants: participants.to_vec(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_members".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Group {
+                    jid: answered,
+                    participants,
+                    ..
+                } => {
+                    if answered == jid {
+                        return Ok(participants);
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Leave a group, and wait for the server to accept it.
     pub fn group_leave(&mut self, jid: &str, timeout: Duration) -> Result<(), SidecarError> {
         self.send(&Request::GroupLeave {
@@ -1462,6 +1507,15 @@ mod tests {
             }
             .to_line(),
             "{\"t\":\"group_leave\",\"jid\":\"1@g.us\"}\n"
+        );
+        assert_eq!(
+            Request::GroupMembers {
+                jid: "1@g.us".into(),
+                action: "add".into(),
+                participants: vec!["9199@s.whatsapp.net".into()],
+            }
+            .to_line(),
+            "{\"t\":\"group_members\",\"jid\":\"1@g.us\",\"action\":\"add\",\"participants\":[\"9199@s.whatsapp.net\"]}\n"
         );
         assert_eq!(
             Request::ChannelCreate {
