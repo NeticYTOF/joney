@@ -282,24 +282,25 @@ func (s *session) sendText(ctx context.Context, to, text, replyTo, replySender, 
 	// A quote and a forward are both context info, so a message with either is
 	// an extended text rather than a plain one: WhatsApp draws the quote and the
 	// "forwarded" mark from that.
-	ctx := &waE2E.ContextInfo{}
+	// `info` rather than `ctx`: ctx is this function's context.
+	info := &waE2E.ContextInfo{}
 	if forwarded {
-		ctx.IsForwarded = proto.Bool(true)
+		info.IsForwarded = proto.Bool(true)
 	}
 	if strings.TrimSpace(replyTo) != "" {
 		if strings.TrimSpace(replySender) == "" {
 			fail("a reply needs the sender of the message it quotes, and that message is not in this device's store")
 			return
 		}
-		ctx.StanzaID = proto.String(replyTo)
-		ctx.Participant = proto.String(replySender)
-		ctx.QuotedMessage = &waE2E.Message{Conversation: proto.String(replyText)}
+		info.StanzaID = proto.String(replyTo)
+		info.Participant = proto.String(replySender)
+		info.QuotedMessage = &waE2E.Message{Conversation: proto.String(replyText)}
 	}
 	var msg *waE2E.Message
 	if forwarded || strings.TrimSpace(replyTo) != "" {
 		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 			Text:        proto.String(text),
-			ContextInfo: ctx,
+			ContextInfo: info,
 		}}
 	} else {
 		msg = &waE2E.Message{Conversation: proto.String(text)}
