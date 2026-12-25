@@ -350,6 +350,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         if let Some((name, participants)) = create {
             app.group_create = None;
+            app.pending_group_create = true;
             app.status = String::from("creating the group…");
             return Some(Outcome::Send(Command::GroupCreate { name, participants }));
         }

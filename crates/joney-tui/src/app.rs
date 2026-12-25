@@ -123,6 +123,9 @@ pub struct App {
     /// The status that was sent and is waiting for its id, so its answer is not
     /// mistaken for a message's.
     pub pending_status: Option<String>,
+    /// Whether a new group is waiting for the answer that names it, so its answer
+    /// is not mistaken for a contact's.
+    pub pending_group_create: bool,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
     /// The settings card, when one is up. It is read-only for now.
@@ -225,6 +228,7 @@ impl Default for App {
         danger_ask: None,
         picker_for: PickerFor::Send,
         pending_status: None,
+        pending_group_create: false,
             starred: None,
             settings: None,
             diagnostics: None,
@@ -271,6 +275,9 @@ impl App {
                 .unwrap_or_else(|| "something went wrong".into());
             self.status = what.clone();
             self.toast(&what);
+            // A create that failed is no longer waiting for an answer that would
+            // open its card.
+            self.pending_group_create = false;
             return;
         }
         let Some(result) = reply.result else {
@@ -373,6 +380,36 @@ impl App {
                 "cleared {cleared} {}",
                 if cleared == 1 { "message" } else { "messages" }
             );
+            return;
+        }
+
+        // A group that was just made answers with its jid and name and nothing
+        // else. The card is opened on it, because the chat list is fed by the
+        // sync and a group made a second ago may not be in it yet: the card is
+        // the one screen that shows what the server actually made.
+        if self.pending_group_create
+            && let serde_json::Value::Object(answer) = &result
+            && answer.len() == 2
+            && let Some(jid) = answer.get("jid").and_then(|v| v.as_str())
+            && let Some(name) = answer.get("name").and_then(|v| v.as_str())
+        {
+            self.pending_group_create = false;
+            self.status = format!("created {name}");
+            self.group = Some(crate::group::GroupCard::loading(jid.to_string()));
+            self.outbox.push(Command::GroupInfo {
+                jid: jid.to_string(),
+            });
+            return;
+        }
+
+        // Leaving a group answers with the jid that was left. The sentence says
+        // the chat stays here, because a person who expected the row to vanish
+        // would read a list that still shows it as a leave that failed.
+        if let serde_json::Value::Object(answer) = &result
+            && let Some(left) = answer.get("left").and_then(|v| v.as_str())
+            && !left.is_empty()
+        {
+            self.status = String::from("left the group · the chat stays on this device");
             return;
         }
 

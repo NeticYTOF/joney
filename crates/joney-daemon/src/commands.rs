@@ -26,9 +26,51 @@ use crate::state::{Daemon, now_ms};
 const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call needs WhatsApp's call signalling and an SRTP/DTLS media path, neither of which any library in this stack implements; whatsmeow parses incoming call events and can reject, and that is all. Weeks to months for 1:1 audio, with real risk to the account.";
 
 /// Answer one command.
+/// One group as a sidecar session sees it, in the shape the card draws. Member
+/// names come from the address book the sync brought in, because the group does
+/// not carry them.
+async fn sidecar_group_info(daemon: &Daemon, jid: &str) -> Result<GroupInfo, String> {
+    let group = match daemon.session.group_info(jid).await {
+        Ok(group) => group,
+        Err(e) => return Err(e.to_string()),
+    };
+    let participants: Vec<GroupParticipant> = group
+        .participants
+        .iter()
+        .map(|p| GroupParticipant {
+            jid: p.jid.clone(),
+            name: daemon
+                .store
+                .contact_name(&p.jid)
+                .ok()
+                .flatten()
+                .unwrap_or_default(),
+            is_admin: p.admin,
+            is_super_admin: false,
+        })
+        .collect();
+    let admins = participants.iter().filter(|p| p.is_admin).count();
+    Ok(GroupInfo {
+        jid: group.jid,
+        name: group.subject,
+        topic: None,
+        participant_count: participants.len() as u32,
+        admin_count: admins as u32,
+        is_locked: false,
+        is_announce: false,
+        is_ephemeral: false,
+        disappearing_secs: 0,
+        is_join_approval_required: false,
+        member_add_mode: None,
+        is_parent: false,
+        linked_parent_jid: None,
+        participants,
+    })
+}
+
 /// Add, remove, promote or demote people in a group through the session, and
-/// answer the members the server returned. One helper for the four arms: they
-/// differ only in the word the sidecar takes.
+/// answer the group as the server reports it afterwards. One helper for the four
+/// arms: they differ only in the word the sidecar takes.
 async fn group_members(
     id: String,
     daemon: Arc<Daemon>,
@@ -37,18 +79,20 @@ async fn group_members(
     participants: Vec<String>,
 ) -> Reply {
     match daemon.session.group_members(&jid, action, &participants).await {
-        Ok(people) => Reply::ok(
-            id,
-            serde_json::json!({
-                "participants": people
-                    .iter()
-                    .map(|person| serde_json::json!({
-                        "jid": person.jid,
-                        "admin": person.admin,
-                    }))
-                    .collect::<Vec<_>>(),
-            }),
-        ),
+        // The change landed, so the answer is the group as the server now reports
+        // it rather than the member list the change asked for: the card already
+        // draws a GroupInfo, and one reply path means no second branch in the UI
+        // that patches a member list in place. One extra round trip.
+        Ok(_) => match sidecar_group_info(&daemon, &jid).await {
+            Ok(group) => Reply::ok(id, group),
+            // The change happened even though the group could not be read back,
+            // so the sentence says that rather than failing as if nothing had.
+            Err(e) => Reply::err(
+                id,
+                ErrorCode::BridgeError,
+                format!("the change went through, but the group could not be read back · {e}"),
+            ),
+        },
         Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
     }
 }
@@ -843,45 +887,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // the address book the sync brought in, because the group does not
             // carry them.
             if daemon.session.name() == "sidecar" {
-                return match daemon.session.group_info(&jid).await {
-                    Ok(group) => {
-                        let participants: Vec<GroupParticipant> = group
-                            .participants
-                            .iter()
-                            .map(|p| GroupParticipant {
-                                jid: p.jid.clone(),
-                                name: daemon
-                                    .store
-                                    .contact_name(&p.jid)
-                                    .ok()
-                                    .flatten()
-                                    .unwrap_or_default(),
-                                is_admin: p.admin,
-                                is_super_admin: false,
-                            })
-                            .collect();
-                        let admins = participants.iter().filter(|p| p.is_admin).count();
-                        Reply::ok(
-                            id,
-                            GroupInfo {
-                                jid: group.jid,
-                                name: group.subject,
-                                topic: None,
-                                participant_count: participants.len() as u32,
-                                admin_count: admins as u32,
-                                is_locked: false,
-                                is_announce: false,
-                                is_ephemeral: false,
-                                disappearing_secs: 0,
-                                is_join_approval_required: false,
-                                member_add_mode: None,
-                                is_parent: false,
-                                linked_parent_jid: None,
-                                participants,
-                            },
-                        )
-                    }
-                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                return match sidecar_group_info(&daemon, &jid).await {
+                    Ok(group) => Reply::ok(id, group),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e),
                 };
             }
             let client = daemon.bridge_client();
