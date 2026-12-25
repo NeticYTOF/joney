@@ -985,8 +985,12 @@ impl App {
     pub fn on_event(&mut self, event: Event) {
         match event {
             Event::MessageNew { message } => self.on_message(message),
-            Event::MessageRevoked { id, .. } => {
+            Event::MessageRevoked { id, chat_jid } => {
+                // The chat is checked, not just the id: an id names a message
+                // only inside its own conversation, and a push about a chat
+                // that is not open has nothing here to change.
                 if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
                     && let Some(m) = open.messages.iter_mut().find(|m| m.id == id)
                 {
                     m.kind = MessageKind::Revoked;
@@ -1014,19 +1018,25 @@ impl App {
             }
             Event::ReactionChanged {
                 message_id,
+                chat_jid,
                 reactions,
-                ..
             } => {
                 if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
                     && let Some(m) = open.messages.iter_mut().find(|m| m.id == message_id)
                 {
                     m.reactions = reactions;
                 }
             }
             Event::Receipt {
-                message_ids, kind, ..
+                message_ids,
+                chat_jid,
+                kind,
+                ..
             } => {
-                if let Some(open) = &mut self.open {
+                if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
+                {
                     for m in open.messages.iter_mut() {
                         if message_ids.contains(&m.id) {
                             m.ack = kind;
@@ -1747,6 +1757,95 @@ pub fn chat_glyph(kind: ChatKind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    /// The three pushes that change a message somebody already has on screen: a
+    /// reaction, an edit and a revoke. Each carries the chat it belongs to, and
+    /// a message id is only an id inside its own conversation.
+    #[test]
+    fn a_push_for_another_chat_leaves_the_open_thread_alone() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "a@s.whatsapp.net", 1);
+        message.text = Some("the thing I said".into());
+        app.open = Some(OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+
+        let elsewhere = String::from("b@s.whatsapp.net");
+        app.on_event(Event::ReactionChanged {
+            message_id: "m1".into(),
+            chat_jid: elsewhere.clone(),
+            reactions: vec![joney_protocol::Reaction {
+                emoji: "👍".into(),
+                sender_jid: "b@s.whatsapp.net".into(),
+                sender_name: "Ravi".into(),
+                ts: 2,
+            }],
+        });
+        app.on_event(Event::MessageEdit {
+            id: "m1".into(),
+            chat_jid: elsewhere.clone(),
+            text: "something else entirely".into(),
+            edited_at: 3,
+        });
+        app.on_event(Event::MessageRevoked {
+            id: "m1".into(),
+            chat_jid: elsewhere,
+        });
+
+        let open = app.open.as_ref().expect("a chat is open");
+        let message = &open.messages[0];
+        assert!(
+            message.reactions.is_empty(),
+            "a reaction in another chat is not this message's"
+        );
+        assert_eq!(
+            message.text.as_deref(),
+            Some("the thing I said"),
+            "and an edit there does not rewrite it here"
+        );
+        assert_eq!(
+            message.kind,
+            MessageKind::Text,
+            "nor is it taken back by a revoke in another chat"
+        );
+
+        // The same three, addressed to the chat that is open, do land.
+        app.on_event(Event::ReactionChanged {
+            message_id: "m1".into(),
+            chat_jid: "a@s.whatsapp.net".into(),
+            reactions: vec![joney_protocol::Reaction {
+                emoji: "👍".into(),
+                sender_jid: "b@s.whatsapp.net".into(),
+                sender_name: "Ravi".into(),
+                ts: 2,
+            }],
+        });
+        app.on_event(Event::MessageEdit {
+            id: "m1".into(),
+            chat_jid: "a@s.whatsapp.net".into(),
+            text: "the thing I said, twice".into(),
+            edited_at: 3,
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        let message = &open.messages[0];
+        assert_eq!(message.reactions.len(), 1, "the reaction lands");
+        assert_eq!(message.text.as_deref(), Some("the thing I said, twice"));
+
+        app.on_event(Event::MessageRevoked {
+            id: "m1".into(),
+            chat_jid: "a@s.whatsapp.net".into(),
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(
+            open.messages[0].kind,
+            MessageKind::Revoked,
+            "and so does a revoke"
+        );
+    }
+
     use super::*;
 
     fn chat(jid: &str, ts: Timestamp) -> Chat {
