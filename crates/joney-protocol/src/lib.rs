@@ -610,6 +610,9 @@ pub enum Command {
     GroupLeave { jid: String },
     GroupRequests { jid: String },
     GroupRequest { jid: String, participant: String, approve: bool },
+    /// Send a group's invite link to these numbers instead of adding them: the
+    /// add request has no invite option, so the invite is the link in a message.
+    GroupInvitePeople { jid: String, participants: Vec<String> },
     LabelsList,
 
     // --- calls ------------------------------------------------------------
@@ -764,6 +767,7 @@ impl Command {
             Command::GroupJoin { .. } => "group_join",
             Command::GroupLeave { .. } => "group_leave",
             Command::GroupRequests { .. } => "group_requests",
+        Command::GroupInvitePeople { .. } => "group_invite_people",
             Command::GroupRequest { .. } => "group_request",
             Command::LabelsList => "labels_list",
             Command::ChannelInfo { .. } => "channel_info",

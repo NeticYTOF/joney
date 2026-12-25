@@ -431,6 +431,25 @@ impl App {
             return;
         }
 
+        // Sending the invite link answers with how many went and the link
+        // itself, so the sentence says what happened to each of them.
+        if let serde_json::Value::Object(answer) = &result
+            && let Some(sent) = answer.get("sent").and_then(|v| v.as_u64())
+            && answer.contains_key("link")
+        {
+            let failed = answer
+                .get("failed")
+                .and_then(|v| v.as_array())
+                .map(|list| list.len())
+                .unwrap_or(0);
+            self.status = if failed == 0 {
+                format!("sent the invite link to {sent}")
+            } else {
+                format!("sent the invite link to {sent}, {failed} did not go")
+            };
+            return;
+        }
+
         // An invite link belongs to the group card that asked for it, and it is
         // shown rather than announced: a link in a status line is a link nobody
         // can copy.

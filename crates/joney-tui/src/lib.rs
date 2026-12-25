@@ -670,15 +670,29 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     if let Some(people) = card.numbers_to_add() {
                         let jid = card.jid.clone();
                         card.adding = None;
-                        status = Some(String::from("adding…"));
-                        change = Some(Command::GroupAdd {
-                            jid,
-                            participants: people,
-                            send_invite: false,
-                        });
+                        // The add request has no invite option, so the invite is
+                        // the group's link sent to them: a different command,
+                        // because it is a different thing happening.
+                        if card.add_with_invite {
+                            status = Some(String::from("sending the invite link…"));
+                            change = Some(Command::GroupInvitePeople {
+                                jid,
+                                participants: people,
+                            });
+                        } else {
+                            status = Some(String::from("adding…"));
+                            change = Some(Command::GroupAdd {
+                                jid,
+                                participants: people,
+                                send_invite: false,
+                            });
+                        }
                     }
                 }
                 KeyCode::Backspace => card.backspace_digit(),
+                // Before the digit arm: the numbers box takes any character, so
+                // v would be typed into it rather than choosing the invite.
+                KeyCode::Char('v') => card.toggle_invite(),
                 KeyCode::Char(c) => card.type_digit(c),
                 _ => {}
             }

@@ -37,6 +37,11 @@ pub struct GroupCard {
     pub asking: Option<(Change, String)>,
     /// The numbers being typed to add, while they are being typed.
     pub adding: Option<String>,
+    /// Whether the people being typed should be sent an invite instead of added
+    /// silently. Adding is what people usually mean; the invite is the half that
+    /// gets skipped when someone's privacy settings stop the add, and the person
+    /// typing the numbers is the only one who can choose it.
+    pub add_with_invite: bool,
     /// The group's invite link, once the server has answered with one. Asking
     /// for it changes nothing, so no second press is involved.
     pub invite: Option<String>,
@@ -379,6 +384,14 @@ impl GroupCard {
     pub fn start_adding(&mut self) {
         self.asking = None;
         self.adding = Some(String::new());
+        // Each add starts from adding them: an invite is a deliberate choice,
+        // not a mode that carries over to the next person.
+        self.add_with_invite = false;
+    }
+
+    /// Send an invite instead of adding them silently, or back to adding.
+    pub fn toggle_invite(&mut self) {
+        self.add_with_invite = !self.add_with_invite;
     }
 
     pub fn type_digit(&mut self, c: char) {
@@ -564,10 +577,25 @@ impl GroupCard {
                 format!(" add {}", truncate(numbers, room)),
                 Style::default().fg(palette::TEXT),
             )));
-            out.push(Line::from(Span::styled(
-                " enter adds them · esc cancels",
-                Style::default().fg(palette::ACCENT_DIM),
-            )));
+            if self.add_with_invite {
+                out.push(Line::from(Span::styled(
+                    " enter sends them the invite link · esc cancels",
+                    Style::default().fg(palette::ACCENT_DIM),
+                )));
+                out.push(Line::from(Span::styled(
+                    " v adds them directly instead",
+                    Style::default().fg(palette::ACCENT_DIM),
+                )));
+            } else {
+                out.push(Line::from(Span::styled(
+                    " enter adds them · esc cancels",
+                    Style::default().fg(palette::ACCENT_DIM),
+                )));
+                out.push(Line::from(Span::styled(
+                    " v sends them the invite link instead",
+                    Style::default().fg(palette::ACCENT_DIM),
+                )));
+            }
         } else if let Some(rule) = self.pending_rule {
             out.push(Line::from(Span::styled(
                 format!(
@@ -1216,6 +1244,45 @@ mod tests {
         card.set_requests(vec![person("919000000002@s.whatsapp.net", "Meera", false)]);
         assert_eq!(card.asking_request, None, "the row it was about is gone");
         assert_eq!(card.chosen_request().map(|p| p.name.as_str()), Some("Meera"));
+    }
+
+    #[test]
+    fn an_invite_is_a_choice_the_prompt_states() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.start_adding();
+        for c in "919000000001".chars() {
+            card.type_digit(c);
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(drawn.contains("enter adds them"), "{drawn}");
+        assert!(
+            drawn.contains("v sends them the invite link instead"),
+            "{drawn}"
+        );
+        card.toggle_invite();
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(
+            drawn.contains("enter sends them the invite link"),
+            "{drawn}"
+        );
+        assert!(drawn.contains("v adds them directly instead"), "{drawn}");
+    }
+
+    #[test]
+    fn a_new_add_starts_from_adding_them_rather_than_inviting() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.start_adding();
+        card.toggle_invite();
+        assert!(card.add_with_invite);
+        card.adding = None;
+        card.start_adding();
+        assert!(!card.add_with_invite, "the next add starts from adding them");
     }
 
     #[test]

@@ -1010,6 +1010,37 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::GroupInvitePeople { jid, participants } => {
+            // WhatsApp's add is one request with no "invite instead" flag, and
+            // whatsmeow cannot ask for one. The invite WhatsApp Web sends is the
+            // group's own link in a message, which is two calls this daemon can
+            // already make, so that is what this does.
+            if participants.is_empty() {
+                return Reply::err(id, ErrorCode::BadRequest, "nobody was named");
+            }
+            let link = match daemon.session.group_invite(&jid, false).await {
+                Ok(link) => link,
+                Err(e) => return Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            };
+            let mut sent = 0u32;
+            let mut failed: Vec<String> = Vec::new();
+            for person in &participants {
+                let text = format!("Join this group on WhatsApp: {link}");
+                match daemon
+                    .session
+                    .send_text(person, &text, &format!("group-invite-{person}"))
+                    .await
+                {
+                    Ok(_) => sent += 1,
+                    Err(_) => failed.push(person.clone()),
+                }
+            }
+            Reply::ok(
+                id,
+                serde_json::json!({"sent": sent, "link": link, "failed": failed}),
+            )
+        }
+
         Command::GroupParticipants { .. }
         | Command::GroupJoin { .. }
             if daemon.session.name() == "sidecar" =>
