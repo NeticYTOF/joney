@@ -1,5 +1,7 @@
 
 
+
+
 The build order is the UI spec's (`docs/ui-spec.md` section 11). This file says
 where joney is in it, and what is deliberately not done.
 
@@ -140,8 +142,13 @@ the server's own list.
 ## Next, in order
 
 1. **The rest of group management** (10.15): join requests, the group's other
-   settings (locked, announce, member-add mode, join approval, disappearing, and
-   the topic, which needs the id of the topic it replaces), and the group photo
+   settings (locked and announce first: neither the frame nor `SessionGroup`
+   carries them today, so the card cannot show them without inventing them;
+   whatsmeow's `GroupInfo` has `IsLocked`, `IsAnnounce`,
+   `IsJoinApprovalRequired` and `MemberAddMode`, and `SetGroupLocked` /
+   `SetGroupAnnounce` take a bool), the rest of them (member-add mode, join
+   approval, disappearing, and the topic, which needs the id of the topic it
+   replaces), and the group photo
    (buildable: whatsmeow has `SetGroupPhoto`, so this one is a route rather than a
    gap). Reading, creating, leaving, the four member changes, the rename, the
    invite link and the member-list export work today.
