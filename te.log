@@ -1,0 +1,71 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+warning: unreachable pattern
+    --> crates\joney-daemon\src\commands.rs:1127:9
+     |
+1037 | /         Command::ChannelInfo { .. }
+1038 | |         | Command::ChannelCreate { .. }
+1039 | |         | Command::ChannelUpdate { .. }
+1040 | |         | Command::ChannelFollow { .. }
+1041 | |         | Command::ChannelMute { .. } => Reply::err(
+     | |_____________________________________- matches all the relevant values
+...
+1127 |           Command::ChannelInfo { id: channel } if daemon.session.name() == "sidecar" => {
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ no value can reach this
+     |
+     = note: `#[warn(unreachable_patterns)]` (part of `#[warn(unused)]`) on by default
+
+warning: unreachable pattern
+    --> crates\joney-daemon\src\commands.rs:1144:9
+     |
+1037 | /         Command::ChannelInfo { .. }
+1038 | |         | Command::ChannelCreate { .. }
+1039 | |         | Command::ChannelUpdate { .. }
+1040 | |         | Command::ChannelFollow { .. }
+1041 | |         | Command::ChannelMute { .. } => Reply::err(
+     | |_____________________________________- matches all the relevant values
+...
+1144 |           Command::ChannelInfo { .. } => Reply::err(
+     |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^ no value can reach this
+
+warning: `joney-daemon` (lib) generated 2 warnings
+error[E0277]: `app::Outcome` doesn't implement `Debug`
+    --> crates\joney-tui\src\app.rs:1331:30
+     |
+1331 |             other => panic!("{other:?}"),
+     |                              ^^^^^^^^^ `app::Outcome` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+     |
+     = help: the trait `Debug` is not implemented for `app::Outcome`
+help: consider annotating `app::Outcome` with `#[derive(Debug)]`
+     |
+ 198 + #[derive(Debug)]
+ 199 | pub enum Outcome {
+     |
+
+For more information about this error, try `rustc --explain E0277`.
+error: could not compile `joney-tui` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning

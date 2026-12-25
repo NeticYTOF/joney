@@ -1044,8 +1044,39 @@ impl App {
         }
     }
 
-    /// PageUp at the top of a thread: one more page, oldest-first cursor.
+    /// PageUp at the top of a thread: one more page, oldest-first cursor. In a
+    /// channel the store holds only what has been backfilled, so the page comes
+    /// from the server instead, keyed by the oldest post's server id.
     pub fn on_load_older(&mut self) -> Outcome {
+        let channel = self
+            .open
+            .as_ref()
+            .filter(|open| open.jid.ends_with("@newsletter"))
+            .map(|open| {
+                (
+                    open.jid.clone(),
+                    open.messages
+                        .first()
+                        .and_then(|message| message.id.parse::<i64>().ok()),
+                )
+            });
+        if let Some((jid, oldest)) = channel {
+            return match oldest {
+                Some(before) => {
+                    self.status = String::from("loading older posts…");
+                    Outcome::Send(Command::ChannelMessages {
+                        id: jid,
+                        before: Some(before.to_string()),
+                        count: Some(30),
+                    })
+                }
+                None => {
+                    // Nothing loaded yet, so there is no post id to ask past.
+                    self.status = String::from("no older posts to ask for");
+                    Outcome::None
+                }
+            };
+        }
         match &self.open {
             Some(open) if !open.messages.is_empty() => Outcome::Send(Command::LoadMessages {
                 chat_jid: open.jid.clone(),
@@ -1278,6 +1309,56 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert!(app.status.contains("a.png"), "{}", app.status);
+    }
+
+    #[test]
+    fn older_posts_in_a_channel_are_asked_for_from_the_oldest_one() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "1203630@newsletter".into(),
+            messages: vec![
+                Message::new("100", "1203630@newsletter", 10),
+                Message::new("101", "1203630@newsletter", 20),
+            ],
+            ..Default::default()
+        });
+        match app.on_load_older() {
+            Outcome::Send(Command::ChannelMessages { id, before, count }) => {
+                assert_eq!(id, "1203630@newsletter");
+                assert_eq!(before.as_deref(), Some("100"), "past the oldest post");
+                assert_eq!(count, Some(30));
+            }
+            _ => panic!("expected a channel posts request"),
+        }
+        assert!(app.status.contains("older posts"), "{}", app.status);
+    }
+
+    #[test]
+    fn a_channel_with_nothing_loaded_has_no_post_id_to_ask_past() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "1203630@newsletter".into(),
+            ..Default::default()
+        });
+        assert!(matches!(app.on_load_older(), Outcome::None));
+        assert_eq!(app.status, "no older posts to ask for");
+    }
+
+    #[test]
+    fn older_posts_in_an_ordinary_chat_still_come_from_the_store() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            messages: vec![Message::new("m1", "a@s.whatsapp.net", 10)],
+            ..Default::default()
+        });
+        assert!(
+            matches!(
+                app.on_load_older(),
+                Outcome::Send(Command::LoadMessages { .. })
+            ),
+            "a person's chat pages from the store, not the server"
+        );
     }
 
     #[test]
