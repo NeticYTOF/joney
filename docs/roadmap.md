@@ -88,10 +88,11 @@ chats second, with the count of what was searched shown rather than implied.
 
 ## Next, in order
 
-1. **The channel directory and the rest of channels** (10.17): the subscribed
-   list from the sidecar, reading a channel's messages, following, muting and
-   creating. `channel_info` is the only one built; the others answer
-   `unsupported` with that sentence.
+1. **The rest of channels** (10.17): reading a channel's messages, following,
+   muting and creating. Listing the channels this account follows and reading one
+   channel's info work today; the directory's search across all channels is
+   refused because it needs the cursor, and the rest answer `unsupported` with
+   that sentence.
 2. **Group management** (10.15): create, participant export, group photo, and the
    fields that change a group. Reading a group works today; nothing that writes
    does, and every write needs its own confirm.
