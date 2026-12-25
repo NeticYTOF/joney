@@ -515,6 +515,14 @@ pub enum Request {
     },
     /// List the people waiting to be let into a group.
     GroupRequests { jid: String },
+    /// Let one person waiting into a group, or turn them away. The sidecar
+    /// answers with the people still waiting, which this reads and discards:
+    /// the daemon reads the group again for the card.
+    GroupRequest {
+        jid: String,
+        participant: String,
+        approve: bool,
+    },
     /// Change one thing about a group.
     GroupSet {
         jid: String,
@@ -1325,6 +1333,42 @@ impl Sidecar {
         }
     }
 
+    /// Let one person waiting into a group, or turn them away, and wait for the
+    /// sidecar to say the server took it. The people still waiting come back in
+    /// the answer, which the caller discards: the daemon reads the group again
+    /// so the card redraws from what the server says.
+    pub fn group_request(
+        &mut self,
+        jid: &str,
+        participant: &str,
+        approve: bool,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::GroupRequest {
+            jid: jid.to_string(),
+            participant: participant.to_string(),
+            approve,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_request".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::GroupRequests { jid: answered, .. } => {
+                    if answered == jid {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Change one thing about a group, and wait for the server to accept it.
     pub fn group_set(
         &mut self,
@@ -1677,6 +1721,24 @@ mod tests {
             }
             .to_line(),
             "{\"t\":\"group_requests\",\"jid\":\"1@g.us\"}\n"
+        );
+        assert_eq!(
+            Request::GroupRequest {
+                jid: "1@g.us".into(),
+                participant: "9199@s.whatsapp.net".into(),
+                approve: true,
+            }
+            .to_line(),
+            "{\"t\":\"group_request\",\"jid\":\"1@g.us\",\"participant\":\"9199@s.whatsapp.net\",\"approve\":true}\n"
+        );
+        assert_eq!(
+            Request::GroupRequest {
+                jid: "1@g.us".into(),
+                participant: "9199@s.whatsapp.net".into(),
+                approve: false,
+            }
+            .to_line(),
+            "{\"t\":\"group_request\",\"jid\":\"1@g.us\",\"participant\":\"9199@s.whatsapp.net\",\"approve\":false}\n"
         );
         assert_eq!(
             Request::GroupSet {

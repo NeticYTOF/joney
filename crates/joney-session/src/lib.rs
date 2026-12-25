@@ -344,6 +344,15 @@ pub trait SessionHost: Send + Sync {
     /// would read as nobody waiting.
     fn group_requests(&self, jid: &str) -> SessionFuture<'_, Vec<SessionParticipant>>;
 
+    /// Let one person waiting into a group, or turn them away. This changes the
+    /// account rather than this device, which is why a screen asks first.
+    fn group_request(
+        &self,
+        jid: &str,
+        participant: &str,
+        approve: bool,
+    ) -> SessionFuture<'_, ()>;
+
     /// Change one thing about a group, and answer nothing: the caller reads the
     /// group again, so a screen shows what the server says rather than what was
     /// typed.
@@ -585,6 +594,20 @@ mod tests {
                 Err(SessionError::unsupported(
                     "join requests",
                     "the fixture reads nothing",
+                ))
+            })
+        }
+
+        fn group_request(
+            &self,
+            _jid: &str,
+            _participant: &str,
+            _approve: bool,
+        ) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "join requests",
+                    "the fixture writes nothing",
                 ))
             })
         }

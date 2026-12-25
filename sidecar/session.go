@@ -871,6 +871,51 @@ func (s *session) groupRequests(ctx context.Context, jid string) {
 	s.out.send(Frame{T: "group_requests", JID: jid, Participants: people})
 }
 
+// groupRequest lets one person waiting into a group, or turns them away, and
+// answers with the people still waiting so the card redraws from the server's
+// list rather than from the change that was asked for.
+func (s *session) groupRequest(ctx context.Context, jid string, participant string, approve bool) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "group_request", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_request", Why: "this store is not paired"})
+		return
+	}
+	group, err := types.ParseJID(jid)
+	if err != nil {
+		fail("that is not a jid: " + err.Error())
+		return
+	}
+	if group.Server != types.GroupServer {
+		s.out.send(Frame{T: "unsupported", What: "group_request", Why: "that jid is not a group"})
+		return
+	}
+	who, err := types.ParseJID(normaliseJID(participant))
+	if err != nil {
+		fail("that is not a number or a jid: " + participant)
+		return
+	}
+	action := whatsmeow.ParticipantChangeReject
+	if approve {
+		action = whatsmeow.ParticipantChangeApprove
+	}
+	if _, err := s.client.UpdateGroupRequestParticipants(ctx, group, []types.JID{who}, action); err != nil {
+		fail(err.Error())
+		return
+	}
+	waiting, err := s.client.GetGroupRequestParticipants(ctx, group)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	people := make([]Participant, 0, len(waiting))
+	for _, person := range waiting {
+		people = append(people, Participant{JID: person.JID.String()})
+	}
+	s.out.send(Frame{T: "group_requests", JID: jid, Participants: people})
+}
+
 // groupInvite asks for a group's invite link, or for a new one when reset is
 // set. Revoking is the same call: WhatsApp replaces the link rather than
 // deleting it, so the old one stops working and the answer is the new one.

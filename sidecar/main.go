@@ -277,6 +277,17 @@ func main() {
 				continue
 			}
 			go sess.groupRequests(ctx, body.JID)
+		case "group_request":
+			var body struct {
+				JID         string `json:"jid"`
+				Participant string `json:"participant"`
+				Approve     bool   `json:"approve"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "group_request", Why: err.Error()})
+				continue
+			}
+			go sess.groupRequest(ctx, body.JID, body.Participant, body.Approve)
 		case "group_set":
 			var body struct {
 				JID   string `json:"jid"`

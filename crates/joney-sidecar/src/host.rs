@@ -337,6 +337,27 @@ impl SidecarHost {
         .await
     }
 
+    /// Let one person waiting into a group, or turn them away.
+    pub async fn group_request(
+        &self,
+        jid: &str,
+        participant: &str,
+        approve: bool,
+    ) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let participant = participant.to_string();
+        self.with("group_request", move |sidecar| {
+            sidecar
+                .group_request(&jid, &participant, approve, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Change one thing about a group.
     pub async fn group_set(&self, jid: &str, field: &str, value: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -832,6 +853,19 @@ impl SessionHost for SidecarHost {
                     admin: p.admin,
                 })
                 .collect())
+        })
+    }
+
+    fn group_request(
+        &self,
+        jid: &str,
+        participant: &str,
+        approve: bool,
+    ) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let participant = participant.to_string();
+        Box::pin(async move {
+            SidecarHost::group_request(self, &jid, &participant, approve).await
         })
     }
 

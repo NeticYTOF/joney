@@ -684,9 +684,48 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             }
         } else {
             match code {
-                KeyCode::Esc | KeyCode::Char('g') => app.group = None,
-                KeyCode::Up => card.up(),
-                KeyCode::Down => card.down(),
+                KeyCode::Esc => {
+                    // Escape closes the waiting list first, then the card: the
+                    // list is a reading of the group, not a screen of its own.
+                    if card.requests.is_some() {
+                        card.close_requests();
+                    } else {
+                        app.group = None;
+                    }
+                }
+                KeyCode::Char('g') => app.group = None,
+                KeyCode::Up => {
+                    if card.requests.is_some() {
+                        card.request_up();
+                    } else {
+                        card.up();
+                    }
+                }
+                KeyCode::Down => {
+                    if card.requests.is_some() {
+                        card.request_down();
+                    } else {
+                        card.down();
+                    }
+                }
+                KeyCode::Char('y') | KeyCode::Char('x') if card.requests.is_some() => {
+                    // One key for each way, and the second press is the one that
+                    // changes the account.
+                    let approve = code == KeyCode::Char('y');
+                    if let Some((approve, who)) = card.ask_request(approve) {
+                        let jid = card.jid.clone();
+                        status = Some(String::from(if approve {
+                            "letting them in…"
+                        } else {
+                            "turning them away…"
+                        }));
+                        change = Some(Command::GroupRequest {
+                            jid,
+                            participant: who,
+                            approve,
+                        });
+                    }
+                }
                 KeyCode::Char('a') => card.start_adding(),
                 KeyCode::Char('n') => card.start_naming(),
                 KeyCode::Char('t') => card.start_topic(),

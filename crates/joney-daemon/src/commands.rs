@@ -986,9 +986,32 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::GroupRequest {
+            jid,
+            participant,
+            approve,
+        } if daemon.session.name() == "sidecar" => {
+            match daemon
+                .session
+                .group_request(&jid, &participant, approve)
+                .await
+            {
+                // The answer is the group as the server now reports it, so the
+                // card shows who is in it rather than the row that was pressed.
+                Ok(()) => match sidecar_group_info(&daemon, &jid).await {
+                    Ok(group) => Reply::ok(id, group),
+                    Err(e) => Reply::err(
+                        id,
+                        ErrorCode::BridgeError,
+                        format!("the change went through, but the group could not be read back · {e}"),
+                    ),
+                },
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::GroupParticipants { .. }
         | Command::GroupJoin { .. }
-        | Command::GroupRequest { .. }
             if daemon.session.name() == "sidecar" =>
         {
             Reply::err(

@@ -43,6 +43,12 @@ pub struct GroupCard {
     /// Who is waiting to be let in, once the server has answered. Asking for
     /// the list changes nothing either, so it needs no second press.
     pub requests: Option<Vec<GroupParticipant>>,
+    /// Which person waiting to join the cursor is on.
+    pub request_cursor: usize,
+    /// A join request waiting for a second press: whether the press would let
+    /// them in, and who it is for. Letting someone into a group changes the
+    /// account, so one key must not do it.
+    pub asking_request: Option<(bool, String)>,
     /// The new name being typed, while it is being typed. It starts as the name
     /// the group has, so a small correction is a small edit.
     pub naming: Option<String>,
@@ -168,6 +174,10 @@ impl GroupCard {
         self.pending_rule = None;
         // And a topic edit is done once the group answers with its own topic.
         self.topic_edit = None;
+        // A reading of the group says nothing about who is waiting, and a list
+        // read before it may be out of date, so it is dropped rather than shown
+        // as if it were current.
+        self.close_requests();
     }
 
     pub fn set_invite(&mut self, link: String) {
@@ -177,7 +187,49 @@ impl GroupCard {
     /// The people waiting to be let in. An empty list is a real answer: it says
     /// nobody is waiting, which is not the same as not having asked.
     pub fn set_requests(&mut self, people: Vec<GroupParticipant>) {
+        self.request_cursor = self.request_cursor.min(people.len().saturating_sub(1));
         self.requests = Some(people);
+        // The list is the server's answer, so a question asked before it arrived
+        // was about a row that has since been replaced.
+        self.asking_request = None;
+    }
+
+    /// The person waiting to join under the cursor, if the list is open.
+    pub fn chosen_request(&self) -> Option<&GroupParticipant> {
+        self.requests.as_ref()?.get(self.request_cursor)
+    }
+
+    pub fn request_down(&mut self) {
+        if let Some(people) = &self.requests
+            && !people.is_empty()
+        {
+            self.request_cursor = (self.request_cursor + 1).min(people.len() - 1);
+        }
+    }
+
+    pub fn request_up(&mut self) {
+        self.request_cursor = self.request_cursor.saturating_sub(1);
+    }
+
+    /// Ask to let the person under the cursor in, or turn them away. The first
+    /// press only asks: who is in a group is the account's, not this device's.
+    pub fn ask_request(&mut self, approve: bool) -> Option<(bool, String)> {
+        let who = self.chosen_request()?.jid.clone();
+        if self.asking_request == Some((approve, who.clone())) {
+            self.asking_request = None;
+            return Some((approve, who));
+        }
+        // A second question replaces the first: only one thing waits at a time.
+        self.asking_request = Some((approve, who));
+        None
+    }
+
+    /// Close the waiting list, because it is a reading of the group and a fresh
+    /// one is a keystroke away.
+    pub fn close_requests(&mut self) {
+        self.requests = None;
+        self.request_cursor = 0;
+        self.asking_request = None;
     }
 
     /// Start renaming the group, with the name it has already in the box.
@@ -446,20 +498,30 @@ impl GroupCard {
                 truncate(&said, width),
                 Style::default().fg(palette::TEXT),
             )));
-            for person in people.iter().take(4) {
+            let start = self.request_cursor.saturating_sub(3);
+            for (index, person) in people.iter().enumerate().skip(start).take(4) {
                 let name = if person.name.trim().is_empty() {
                     person.jid.clone()
                 } else {
                     person.name.clone()
                 };
+                let style = if index == self.request_cursor {
+                    Style::default()
+                        .fg(palette::GROUND)
+                        .bg(palette::ACCENT)
+                        .add_modifier(Modifier::BOLD)
+                } else {
+                    Style::default().fg(palette::FAINT)
+                };
                 out.push(Line::from(Span::styled(
                     format!("   {}", truncate(&name, width.saturating_sub(4))),
-                    Style::default().fg(palette::FAINT),
+                    style,
                 )));
             }
-            if people.len() > 4 {
+            let shown = people.len().saturating_sub(start).min(4);
+            if people.len() > shown {
                 out.push(Line::from(Span::styled(
-                    format!("   and {} more", people.len() - 4),
+                    format!("   and {} more", people.len() - shown),
                     Style::default().fg(palette::FAINT),
                 )));
             }
@@ -523,6 +585,42 @@ impl GroupCard {
                     change.sentence(&self.name_of(who))
                 ),
                 Style::default().fg(palette::DANGER),
+            )));
+        } else if let Some((approve, who)) = &self.asking_request {
+            let name = self
+                .requests
+                .as_ref()
+                .and_then(|people| people.iter().find(|p| &p.jid == who))
+                .map(|p| {
+                    if p.name.trim().is_empty() {
+                        p.jid.clone()
+                    } else {
+                        p.name.clone()
+                    }
+                })
+                .unwrap_or_else(|| who.clone());
+            out.push(Line::from(Span::styled(
+                format!(
+                    " press {} again to {}",
+                    if *approve { "y" } else { "x" },
+                    if *approve {
+                        format!("let {name} in")
+                    } else {
+                        format!("turn {name} away")
+                    }
+                ),
+                Style::default().fg(palette::DANGER),
+            )));
+        } else if self.requests.is_some() {
+            // The list's own keys. Nothing else is offered while it is open,
+            // because a key that is not on the card is a key nobody finds.
+            out.push(Line::from(Span::styled(
+                " y let in · x turn away",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            out.push(Line::from(Span::styled(
+                " esc closes the list",
+                Style::default().fg(palette::ACCENT_DIM),
             )));
         } else {
             out.push(Line::from(Span::styled(
@@ -1041,6 +1139,83 @@ mod tests {
         card.draw(&mut buf, Rect::new(0, 0, 70, 24));
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("1 person is waiting to join"), "{drawn}");
+    }
+
+    #[test]
+    fn letting_someone_in_is_asked_for_and_the_second_press_says_yes() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(vec![
+            person("919000000001@s.whatsapp.net", "Ravi", false),
+            person("919000000002@s.whatsapp.net", "Meera", false),
+        ]);
+        assert_eq!(card.ask_request(true), None, "the first press only asks");
+        assert_eq!(
+            card.asking_request,
+            Some((true, "919000000001@s.whatsapp.net".into()))
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 26));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 26));
+        let drawn = text(&buf, 70, 26);
+        assert!(
+            drawn.contains("press y again to let Ravi in"),
+            "the question names the person: {drawn}"
+        );
+        assert_eq!(
+            card.ask_request(true),
+            Some((true, "919000000001@s.whatsapp.net".into())),
+            "the second press answers"
+        );
+        assert_eq!(card.asking_request, None);
+    }
+
+    #[test]
+    fn turning_someone_away_is_a_different_question_from_letting_them_in() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(vec![person("919000000001@s.whatsapp.net", "Ravi", false)]);
+        assert_eq!(card.ask_request(true), None);
+        assert_eq!(
+            card.ask_request(false),
+            None,
+            "turning away is not the press that was asked for, so it asks its own"
+        );
+        assert_eq!(
+            card.asking_request,
+            Some((false, "919000000001@s.whatsapp.net".into()))
+        );
+    }
+
+    #[test]
+    fn the_cursor_moves_within_the_waiting_list_and_stops_at_the_ends() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(vec![
+            person("919000000001@s.whatsapp.net", "Ravi", false),
+            person("919000000002@s.whatsapp.net", "Meera", false),
+        ]);
+        card.request_down();
+        assert_eq!(card.chosen_request().map(|p| p.name.as_str()), Some("Meera"));
+        card.request_down();
+        assert_eq!(
+            card.chosen_request().map(|p| p.name.as_str()),
+            Some("Meera"),
+            "there is nobody below the last person waiting"
+        );
+        card.request_up();
+        assert_eq!(card.chosen_request().map(|p| p.name.as_str()), Some("Ravi"));
+    }
+
+    #[test]
+    fn an_answer_from_the_server_drops_a_question_about_the_old_list() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(vec![person("919000000001@s.whatsapp.net", "Ravi", false)]);
+        card.ask_request(true);
+        assert!(card.asking_request.is_some());
+        card.set_requests(vec![person("919000000002@s.whatsapp.net", "Meera", false)]);
+        assert_eq!(card.asking_request, None, "the row it was about is gone");
+        assert_eq!(card.chosen_request().map(|p| p.name.as_str()), Some("Meera"));
     }
 
     #[test]
