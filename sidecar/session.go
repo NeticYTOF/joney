@@ -67,6 +67,8 @@ type Frame struct {
 	Posts []ChannelPost `json:"posts,omitempty"`
 	// What a follow or mute was set to.
 	On bool `json:"on,omitempty"`
+	// A status the server accepted.
+	StatusPosted bool `json:"status_posted,omitempty"`
 	// Who the account's statuses go to.
 	StatusRule    string `json:"status_rule,omitempty"`
 	StatusListed  int    `json:"status_listed,omitempty"`
@@ -268,6 +270,72 @@ func (s *session) sendText(ctx context.Context, to, text, clientID string) {
 		JID:      jid.String(),
 		TS:       resp.Timestamp.UnixMilli(),
 	})
+}
+
+// sendStatus posts a text status. A status is an ordinary message sent to
+// status@broadcast, and whatsmeow fills the recipient list from the account's
+// own status privacy, so the audience is whatever the phone already set.
+//
+// A photo or video status is refused rather than sent as text: a status with no
+// body would be a post nobody can read.
+func (s *session) sendStatus(ctx context.Context, text, background, font, path, clientID string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "send_status", Why: why, ClientID: clientID})
+	}
+	if !s.paired() {
+		fail("this store is not paired, so there is nothing to post from")
+		return
+	}
+	if strings.TrimSpace(path) != "" {
+		fail("posting a photo or video status is not built; a text status is")
+		return
+	}
+	if strings.TrimSpace(text) == "" {
+		fail("a status needs some text")
+		return
+	}
+	if strings.TrimSpace(font) != "" {
+		fail("the status font is not applied yet; the text is posted in WhatsApp's default")
+		return
+	}
+	ext := &waE2E.ExtendedTextMessage{Text: proto.String(text)}
+	if colour, ok := parseArgb(background); ok {
+		ext.BackgroundArgb = proto.Uint32(colour)
+	}
+	resp, err := s.client.SendMessage(ctx, types.StatusBroadcastJID, &waE2E.Message{
+		ExtendedTextMessage: ext,
+	})
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{
+		T:            "status_posted",
+		ClientID:     clientID,
+		ID:           resp.ID,
+		JID:          types.StatusBroadcastJID.String(),
+		TS:           resp.Timestamp.UnixMilli(),
+		StatusPosted: true,
+	})
+}
+
+// parseArgb turns "#rrggbb" or "rrggbb" into the opaque colour WhatsApp's status
+// editor stores, which is ARGB with a full alpha channel. An empty string means
+// the default background, which is not an error; anything else that does not
+// parse is refused by the caller's own sentence.
+func parseArgb(value string) (uint32, bool) {
+	value = strings.TrimPrefix(strings.TrimSpace(value), "#")
+	if value == "" {
+		return 0, false
+	}
+	if len(value) != 6 {
+		return 0, false
+	}
+	rgb, err := strconv.ParseUint(value, 16, 32)
+	if err != nil {
+		return 0, false
+	}
+	return 0xFF000000 | uint32(rgb), true
 }
 
 // sendMedia sends one file: upload it, then send the message that points at it.

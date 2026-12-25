@@ -435,6 +435,21 @@ mod stream_tests {
             })
         }
 
+        fn send_status(
+            &self,
+            _text: &str,
+            _background: Option<&str>,
+            _font: Option<&str>,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "statuses",
+                    "the scripted host posts nothing",
+                ))
+            })
+        }
+
         fn channel_follow(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(
@@ -523,6 +538,16 @@ mod stream_tests {
             joney_protocol::Command::ChannelMute {
                 id: "1@newsletter".into(),
                 on: true,
+            },
+            // Not a channel command, but guarded the same way, and it was the
+            // same class of bug: a route nobody could reach.
+            joney_protocol::Command::SendStatus {
+                kind: joney_protocol::StatusKind::Text,
+                text: Some("hello".into()),
+                path: None,
+                background: None,
+                font: None,
+                client_id: "c1".into(),
             },
         ];
         for command in commands {

@@ -1170,6 +1170,39 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             "a bridge session cannot ask a channel what it says about itself; the sidecar can",
         ),
 
+        // A text status goes out through whichever host holds the session. A
+        // photo or video status is refused here with the sidecar's own sentence
+        // rather than sent as an empty post.
+        Command::SendStatus {
+            kind,
+            text,
+            path,
+            background,
+            font,
+            client_id,
+        } if daemon.session.name() == "sidecar" => {
+            if path.is_some() || !matches!(kind, joney_protocol::StatusKind::Text) {
+                Reply::err(
+                    id,
+                    ErrorCode::Unsupported,
+                    "posting a photo or video status is not built; a text status is",
+                )
+            } else {
+                let text = text.unwrap_or_default();
+                match daemon
+                    .session
+                    .send_status(&text, background.as_deref(), font.as_deref(), &client_id)
+                    .await
+                {
+                    Ok(sent) => Reply::ok(
+                        id,
+                        serde_json::json!({ "id": sent.id, "ts": sent.ts }),
+                    ),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                }
+            }
+        }
+
         Command::SendStatus { .. } | Command::DeleteStatus { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,

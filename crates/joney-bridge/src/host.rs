@@ -276,6 +276,23 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// Posting a status is the bridge's own route, which the daemon still calls
+    /// directly; this host says so rather than inventing one.
+    fn send_status(
+        &self,
+        _text: &str,
+        _background: Option<&str>,
+        _font: Option<&str>,
+        _client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "statuses",
+                "the bridge posts statuses through the daemon's own client",
+            ))
+        })
+    }
+
     /// The bridge has no channel route, and the daemon does not call one.
     fn channel_follow(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
         Box::pin(async {

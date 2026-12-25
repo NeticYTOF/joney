@@ -1,0 +1,39 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-session v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-session)
+   Compiling joney-sidecar v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-sidecar)
+   Compiling joney-bridge v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-bridge)
+error[E0560]: struct `Sent` has no field named `client_id`
+   --> crates\joney-sidecar\src\lib.rs:953:25
+    |
+953 |                         client_id: answered,
+    |                         ^^^^^^^^^ `Sent` does not have this field
+    |
+    = note: all struct fields are already assigned
+
+For more information about this error, try `rustc --explain E0560`.
+error: could not compile `joney-sidecar` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning

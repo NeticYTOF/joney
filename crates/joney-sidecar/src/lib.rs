@@ -170,6 +170,16 @@ pub enum Frame {
         #[serde(default)]
         channels: Vec<ChannelFrame>,
     },
+    /// A status the server accepted.
+    #[serde(rename = "status_posted")]
+    StatusPosted {
+        #[serde(default)]
+        client_id: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        ts: i64,
+    },
     /// A follow that the server accepted.
     #[serde(rename = "channel_follow")]
     ChannelFollow {
@@ -394,6 +404,16 @@ pub enum Request {
     ChannelInfo { id: String },
     /// Ask which channels this account follows.
     Channels,
+    /// Post a text status.
+    SendStatus {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        font: Option<String>,
+        #[serde(default)]
+        client_id: String,
+    },
     /// Follow or unfollow a channel.
     ChannelFollow { id: String, on: bool },
     /// Mute or unmute a channel.
@@ -906,6 +926,45 @@ impl Sidecar {
         }
     }
 
+    /// Post a text status, and wait for WhatsApp to accept it.
+    pub fn send_status(
+        &mut self,
+        text: &str,
+        background: Option<&str>,
+        font: Option<&str>,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
+        self.send(&Request::SendStatus {
+            text: text.to_string(),
+            background: background.map(str::to_string),
+            font: font.map(str::to_string),
+            client_id: client_id.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("send_status".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::StatusPosted { id, ts, .. } => {
+                    return Ok(Sent {
+                        id,
+                        // A status is addressed to the broadcast list, which is
+                        // where the sidecar says it went.
+                        jid: String::new(),
+                        ts,
+                    });
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Follow or unfollow a channel, and wait for the server to accept it.
     pub fn channel_follow(
         &mut self,
@@ -1167,6 +1226,16 @@ mod tests {
         );
         assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
         assert_eq!(
+            Request::SendStatus {
+                text: "hello".into(),
+                background: None,
+                font: None,
+                client_id: "c1".into(),
+            }
+            .to_line(),
+            "{\"t\":\"send_status\",\"text\":\"hello\",\"client_id\":\"c1\"}\n"
+        );
+        assert_eq!(
             Request::ChannelFollow {
                 id: "1203630@newsletter".into(),
                 on: true,
@@ -1261,6 +1330,10 @@ mod tests {
                 "channel_messages",
             ),
             (
+                r#"{"t":"status_posted","client_id":"c1","id":"3EB9","ts":1700000000000}"#,
+                "status_posted",
+            ),
+            (
                 r#"{"t":"channel_follow","id":"1203630@newsletter","on":true}"#,
                 "channel_follow",
             ),
@@ -1296,6 +1369,7 @@ mod tests {
                 | (Frame::Channel { .. }, "channel")
                 | (Frame::Channels { .. }, "channels")
                 | (Frame::ChannelMessages { .. }, "channel_messages")
+                | (Frame::StatusPosted { .. }, "status_posted")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")
                 | (Frame::Media { .. }, "media")
@@ -1325,6 +1399,22 @@ mod tests {
                 assert_eq!(status_rule, "blacklist");
                 assert_eq!(status_listed, 3);
                 assert!(!status_default, "the field is absent, so it is false");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_posted_status_keeps_the_id_the_server_gave_it() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"status_posted","client_id":"c1","id":"3EB9","ts":1700000000000}"#,
+        )
+        .expect("a posted status");
+        match frame {
+            Frame::StatusPosted { client_id, id, ts } => {
+                assert_eq!(client_id, "c1");
+                assert_eq!(id, "3EB9");
+                assert_eq!(ts, 1_700_000_000_000);
             }
             other => panic!("{other:?}"),
         }

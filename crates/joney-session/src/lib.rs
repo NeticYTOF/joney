@@ -315,6 +315,17 @@ pub trait SessionHost: Send + Sync {
     /// Mute or unmute a channel's notifications.
     fn channel_mute(&self, id: &str, on: bool) -> SessionFuture<'_, ()>;
 
+    /// Post a text status. The audience is the account's own status privacy,
+    /// which this client reads and never sets. A host that cannot post answers
+    /// `Unsupported` with the reason rather than pretending it went out.
+    fn send_status(
+        &self,
+        text: &str,
+        background: Option<&str>,
+        font: Option<&str>,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText>;
+
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
     ///
@@ -455,6 +466,18 @@ mod tests {
         fn channel_mute(&self, _id: &str, _on: bool) -> SessionFuture<'_, ()> {
             Box::pin(async {
                 Err(SessionError::unsupported("muting", "the fixture writes nothing"))
+            })
+        }
+
+        fn send_status(
+            &self,
+            _text: &str,
+            _background: Option<&str>,
+            _font: Option<&str>,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(SessionError::unsupported("statuses", "the fixture posts nothing"))
             })
         }
 

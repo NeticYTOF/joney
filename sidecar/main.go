@@ -188,6 +188,19 @@ func main() {
 				body.Count = 30
 			}
 			go sess.channelMessages(ctx, body.ID, body.Before, body.Count)
+		case "send_status":
+			var body struct {
+				Text       string `json:"text"`
+				Background string `json:"background"`
+				Font       string `json:"font"`
+				Path       string `json:"path"`
+				ClientID   string `json:"client_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "send_status", Why: err.Error()})
+				continue
+			}
+			go sess.sendStatus(ctx, body.Text, body.Background, body.Font, body.Path, body.ClientID)
 		case "channel_follow", "channel_mute":
 			var body struct {
 				ID string `json:"id"`

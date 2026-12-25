@@ -271,6 +271,36 @@ impl SidecarHost {
         .await
     }
 
+    /// Post a text status.
+    pub async fn send_status(
+        &self,
+        text: &str,
+        background: Option<&str>,
+        font: Option<&str>,
+        client_id: &str,
+    ) -> Result<crate::Sent, SessionError> {
+        let text = text.to_string();
+        let background = background.map(str::to_string);
+        let font = font.map(str::to_string);
+        let client_id = client_id.to_string();
+        self.with("send_status", move |sidecar| {
+            sidecar
+                .send_status(
+                    &text,
+                    background.as_deref(),
+                    font.as_deref(),
+                    &client_id,
+                    CALL_TIMEOUT,
+                )
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Decode a media file the sidecar wrote into a small RGB grid.
     ///
     /// Also not on the trait yet, for the same reason as `send_text`: the draw
@@ -413,6 +443,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Channel { .. }
         | Frame::Channels { .. }
         | Frame::ChannelMessages { .. }
+        | Frame::StatusPosted { .. }
         | Frame::ChannelFollow { .. }
         | Frame::ChannelMute { .. }
         | Frame::Error { .. }
@@ -583,6 +614,35 @@ impl SessionHost for SidecarHost {
                     push_name: String::new(),
                 })
                 .collect())
+        })
+    }
+
+    fn send_status(
+        &self,
+        text: &str,
+        background: Option<&str>,
+        font: Option<&str>,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        let text = text.to_string();
+        let background = background.map(str::to_string);
+        let font = font.map(str::to_string);
+        let client_id = client_id.to_string();
+        Box::pin(async move {
+            let sent = SidecarHost::send_status(
+                self,
+                &text,
+                background.as_deref(),
+                font.as_deref(),
+                &client_id,
+            )
+            .await?;
+            Ok(SentText {
+                id: sent.id,
+                // A status has no chat of its own beyond the broadcast list.
+                jid: sent.jid,
+                ts: if sent.ts > 0 { Some(sent.ts) } else { None },
+            })
         })
     }
 
