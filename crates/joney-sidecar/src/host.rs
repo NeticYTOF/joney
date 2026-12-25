@@ -208,6 +208,39 @@ impl SidecarHost {
         .await
     }
 
+    /// Make a group.
+    pub async fn group_create(
+        &self,
+        name: &str,
+        participants: &[String],
+    ) -> Result<(String, String), SessionError> {
+        let name = name.to_string();
+        let participants = participants.to_vec();
+        self.with("group_create", move |sidecar| {
+            sidecar
+                .group_create(&name, &participants, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
+    /// Leave a group.
+    pub async fn group_leave(&self, jid: &str) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        self.with("group_leave", move |sidecar| {
+            sidecar.group_leave(&jid, CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Create a channel.
     pub async fn channel_create(
         &self,
@@ -470,6 +503,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Channels { .. }
         | Frame::ChannelMessages { .. }
         | Frame::StatusPosted { .. }
+        | Frame::GroupLeft { .. }
         | Frame::ChannelFollow { .. }
         | Frame::ChannelMute { .. }
         | Frame::Error { .. }
@@ -599,6 +633,28 @@ impl SessionHost for SidecarHost {
                 muted: frame.muted,
             })
         })
+    }
+
+    fn group_create(
+        &self,
+        name: &str,
+        participants: &[String],
+    ) -> SessionFuture<'_, joney_session::SessionGroup> {
+        let name = name.to_string();
+        let participants = participants.to_vec();
+        Box::pin(async move {
+            let (jid, subject) = SidecarHost::group_create(self, &name, &participants).await?;
+            Ok(joney_session::SessionGroup {
+                jid,
+                subject,
+                participants: Vec::new(),
+            })
+        })
+    }
+
+    fn group_leave(&self, jid: &str) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        Box::pin(async move { SidecarHost::group_leave(self, &jid).await })
     }
 
     fn channel_create(

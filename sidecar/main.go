@@ -216,6 +216,25 @@ func main() {
 			} else {
 				go sess.channelMute(ctx, body.ID, body.On)
 			}
+		case "group_create":
+			var body struct {
+				Name         string   `json:"name"`
+				Participants []string `json:"participants"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "group_create", Why: err.Error()})
+				continue
+			}
+			go sess.groupCreate(ctx, body.Name, body.Participants)
+		case "group_leave":
+			var body struct {
+				JID string `json:"jid"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "group_leave", Why: err.Error()})
+				continue
+			}
+			go sess.groupLeave(ctx, body.JID)
 		case "channel_create":
 			var body struct {
 				Name        string `json:"name"`

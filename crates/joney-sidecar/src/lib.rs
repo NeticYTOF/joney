@@ -172,6 +172,12 @@ pub enum Frame {
         #[serde(default)]
         channels: Vec<ChannelFrame>,
     },
+    /// A group this account is no longer in.
+    #[serde(rename = "group_left")]
+    GroupLeft {
+        #[serde(default)]
+        jid: String,
+    },
     /// A status the server accepted.
     #[serde(rename = "status_posted")]
     StatusPosted {
@@ -424,6 +430,14 @@ pub enum Request {
     ChannelFollow { id: String, on: bool },
     /// Mute or unmute a channel.
     ChannelMute { id: String, on: bool },
+    /// Make a group.
+    GroupCreate {
+        name: String,
+        #[serde(default)]
+        participants: Vec<String>,
+    },
+    /// Leave a group.
+    GroupLeave { jid: String },
     /// Create a channel.
     ChannelCreate {
         name: String,
@@ -883,6 +897,58 @@ impl Sidecar {
         }
     }
 
+    /// Make a group. The answer is the group that was made.
+    pub fn group_create(
+        &mut self,
+        name: &str,
+        participants: &[String],
+        timeout: Duration,
+    ) -> Result<(String, String), SidecarError> {
+        self.send(&Request::GroupCreate {
+            name: name.to_string(),
+            participants: participants.to_vec(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_create".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Group { jid, subject, .. } => return Ok((jid, subject)),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Leave a group, and wait for the server to accept it.
+    pub fn group_leave(&mut self, jid: &str, timeout: Duration) -> Result<(), SidecarError> {
+        self.send(&Request::GroupLeave {
+            jid: jid.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_leave".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::GroupLeft { jid: answered } => {
+                    if answered == jid {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Create a channel. The answer is the channel itself, so the caller has its
     /// id rather than a guess at one.
     pub fn channel_create(
@@ -1281,6 +1347,21 @@ mod tests {
         );
         assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
         assert_eq!(
+            Request::GroupCreate {
+                name: "the group".into(),
+                participants: vec!["9199@s.whatsapp.net".into()],
+            }
+            .to_line(),
+            "{\"t\":\"group_create\",\"name\":\"the group\",\"participants\":[\"9199@s.whatsapp.net\"]}\n"
+        );
+        assert_eq!(
+            Request::GroupLeave {
+                jid: "1@g.us".into()
+            }
+            .to_line(),
+            "{\"t\":\"group_leave\",\"jid\":\"1@g.us\"}\n"
+        );
+        assert_eq!(
             Request::ChannelCreate {
                 name: "notes".into(),
                 description: Some("what I am building".into()),
@@ -1410,6 +1491,7 @@ mod tests {
                 r#"{"t":"status_posted","client_id":"c1","id":"3EB9","ts":1700000000000}"#,
                 "status_posted",
             ),
+            (r#"{"t":"group_left","jid":"1@g.us"}"#, "group_left"),
             (
                 r#"{"t":"channel_follow","id":"1203630@newsletter","on":true}"#,
                 "channel_follow",
@@ -1447,6 +1529,7 @@ mod tests {
                 | (Frame::Channels { .. }, "channels")
                 | (Frame::ChannelMessages { .. }, "channel_messages")
                 | (Frame::StatusPosted { .. }, "status_posted")
+                | (Frame::GroupLeft { .. }, "group_left")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")
                 | (Frame::Media { .. }, "media")

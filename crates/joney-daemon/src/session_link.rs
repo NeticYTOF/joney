@@ -421,6 +421,28 @@ mod stream_tests {
             })
         }
 
+        fn group_create(
+            &self,
+            _name: &str,
+            _participants: &[String],
+        ) -> SessionFuture<'_, joney_session::SessionGroup> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "groups",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
+        fn group_leave(&self, _jid: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "leaving",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn channel_create(
             &self,
             _name: &str,

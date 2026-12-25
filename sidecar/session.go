@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -69,6 +70,8 @@ type Frame struct {
 	On bool `json:"on,omitempty"`
 	// A status the server accepted.
 	StatusPosted bool `json:"status_posted,omitempty"`
+	// A group this account is no longer in.
+	GroupLeft bool `json:"group_left,omitempty"`
 	// Who the account's statuses go to.
 	StatusRule    string `json:"status_rule,omitempty"`
 	StatusListed  int    `json:"status_listed,omitempty"`
@@ -636,6 +639,73 @@ func (s *session) channelMessages(ctx context.Context, jid string, before string
 		})
 	}
 	s.out.send(Frame{T: "channel_messages", ID: jid, Posts: posts})
+}
+
+// groupCreate makes a group with a name and the people in it, and answers with
+// the group itself so a screen can open it. WhatsApp limits a group name to 25
+// characters, so a longer one is refused here with that sentence rather than
+// sent to fail as a server error nobody can act on.
+func (s *session) groupCreate(ctx context.Context, name string, participants []string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "group_create", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_create", Why: "this store is not paired"})
+		return
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		fail("a group needs a name")
+		return
+	}
+	if utf8.RuneCountInString(name) > 25 {
+		fail("a group name is at most 25 characters")
+		return
+	}
+	jids := make([]types.JID, 0, len(participants))
+	for _, person := range participants {
+		jid, err := types.ParseJID(normaliseJID(person))
+		if err != nil {
+			fail("that is not a number or a jid: " + person)
+			return
+		}
+		jids = append(jids, jid)
+	}
+	info, err := s.client.CreateGroup(ctx, whatsmeow.ReqCreateGroup{
+		Name:         name,
+		Participants: jids,
+	})
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "group", JID: info.JID.String(), Subject: info.Name})
+}
+
+// groupLeave leaves a group. The chat stays on this device; the account stops
+// being in it.
+func (s *session) groupLeave(ctx context.Context, jid string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "group_leave", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_leave", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		fail("that is not a jid: " + err.Error())
+		return
+	}
+	if parsed.Server != types.GroupServer {
+		s.out.send(Frame{T: "unsupported", What: "group_leave", Why: "that jid is not a group"})
+		return
+	}
+	if err := s.client.LeaveGroup(ctx, parsed); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "group_left", JID: jid, GroupLeft: true})
 }
 
 // channelFollow follows or unfollows a channel. The answer repeats what was

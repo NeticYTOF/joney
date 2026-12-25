@@ -1284,12 +1284,35 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 "label editing is declared and not built; listing and applying work today",
             )
         }
-        Command::GroupCreate { .. }
-        | Command::GroupExportParticipants { .. }
-        | Command::GroupPhoto { .. } => Reply::err(
+        Command::GroupExportParticipants { .. } | Command::GroupPhoto { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "group creation, participant export and group photos are declared and not built",
+            "participant export and group photos are declared and not built",
+        ),
+
+        // Making and leaving a group go through whichever host holds the
+        // session; the sidecar asks whatsmeow and answers the group it made.
+        Command::GroupCreate { name, participants } if daemon.session.name() == "sidecar" => {
+            match daemon.session.group_create(&name, &participants).await {
+                Ok(group) => Reply::ok(
+                    id,
+                    serde_json::json!({ "jid": group.jid, "name": group.subject }),
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupLeave { jid } if daemon.session.name() == "sidecar" => {
+            match daemon.session.group_leave(&jid).await {
+                Ok(()) => Reply::ok(id, serde_json::json!({ "left": jid })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::GroupCreate { .. } | Command::GroupLeave { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "a bridge session makes and leaves groups through the daemon's own client, which is not wired here",
         ),
         Command::BusinessProfile { jid } => {
             let client = daemon.bridge_client();

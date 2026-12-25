@@ -219,6 +219,31 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// A bridge session makes and leaves groups through its own client, which the
+    /// daemon still calls directly; this host says so rather than inventing it.
+    fn group_create(
+        &self,
+        _name: &str,
+        _participants: &[String],
+    ) -> SessionFuture<'_, joney_session::SessionGroup> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "groups",
+                "the bridge creates groups through the daemon's own client",
+            ))
+        })
+    }
+
+    /// A bridge session leaves a group through its own client.
+    fn group_leave(&self, _jid: &str) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "leaving",
+                "the bridge leaves groups through the daemon's own client",
+            ))
+        })
+    }
+
     /// A bridge session answers group questions through its own client, which
     /// the daemon still calls directly; this host says so instead of guessing.
     fn group_info(&self, _jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {

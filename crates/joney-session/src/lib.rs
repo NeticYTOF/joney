@@ -299,6 +299,18 @@ pub trait SessionHost: Send + Sync {
     /// reason, so an empty list is never a stand-in for "not built".
     fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>>;
 
+    /// Make a group with a name and the people in it, and answer the group that
+    /// was made so the caller has its jid rather than a guess.
+    fn group_create(
+        &self,
+        name: &str,
+        participants: &[String],
+    ) -> SessionFuture<'_, SessionGroup>;
+
+    /// Leave a group. The chat stays on this device; the account stops being in
+    /// it, which is why a screen asks first.
+    fn group_leave(&self, jid: &str) -> SessionFuture<'_, ()>;
+
     /// Create a channel and answer what it is, so the screen can open it rather
     /// than guess its id. A host that cannot create answers `Unsupported` with
     /// the reason.
@@ -468,6 +480,22 @@ mod tests {
         ) -> SessionFuture<'_, SessionChannel> {
             Box::pin(async {
                 Err(SessionError::unsupported("creating", "the fixture writes nothing"))
+            })
+        }
+
+        fn group_create(
+            &self,
+            _name: &str,
+            _participants: &[String],
+        ) -> SessionFuture<'_, SessionGroup> {
+            Box::pin(async {
+                Err(SessionError::unsupported("groups", "the fixture writes nothing"))
+            })
+        }
+
+        fn group_leave(&self, _jid: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported("leaving", "the fixture writes nothing"))
             })
         }
 
