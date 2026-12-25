@@ -58,6 +58,7 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
         terminal.draw(|frame| ui::draw(frame, &app))?;
         // Drawing can ask for a picture it does not have yet, and a frame is the
         // only thing that knows how big the thread is.
+        app.after_draw();
         for command in app.drain_pending() {
             client.send(command).await;
         }

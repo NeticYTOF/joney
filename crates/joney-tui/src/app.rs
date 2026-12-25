@@ -88,18 +88,35 @@ pub struct App {
     /// Decoded images, by the path the daemon wrote them to. `RefCell` because
     /// drawing looks them up while the frame is built from a shared reference.
     pub tiles: std::cell::RefCell<crate::tile::TileCache>,
-    /// Paths already asked for, so a redraw does not ask for the same picture
-    /// on every frame.
-    pub tile_asks: std::cell::RefCell<std::collections::HashSet<String>>,
+    /// How wide each picture was asked for, so a redraw does not ask again at
+    /// the same size, and a resize asks again at the new one.
+    pub tile_asks: std::cell::RefCell<std::collections::HashMap<String, u16>>,
+    /// The thread's inner width at the last frame. Drawing is the only thing
+    /// that knows it, and asking for pixels happens after a frame for that
+    /// reason.
+    pub thread_width: std::cell::Cell<u16>,
 }
 
-/// How wide an inline photo is asked for, in cells. Fixed on purpose: the
-/// thread reserves these rows when it measures itself, so a tile that arrives
-/// after the frame was laid out cannot move the lines under it.
-pub const TILE_COLS: u16 = 32;
+/// The widest an inline photo is ever asked for, in cells.
+pub const TILE_MAX_COLS: u16 = 64;
 
-/// How tall an inline photo is asked for, in cells.
+/// The narrowest: below this a picture is a smudge, so a narrow pane keeps this
+/// width and clips instead.
+pub const TILE_MIN_COLS: u16 = 8;
+
+/// How tall an inline photo is asked for, in cells. Fixed on purpose: the thread
+/// reserves these rows when it measures itself, so a tile that arrives after the
+/// frame was laid out cannot move the lines under it. A picture wider than it is
+/// tall simply uses fewer of them.
 pub const TILE_ROWS: u16 = 12;
+
+/// The width to ask for in a thread this wide, in cells, bucketed to eight so
+/// that dragging a window edge does not ask for a new decode of every picture
+/// on screen at every pixel.
+pub fn tile_cols(thread_width: u16) -> u16 {
+    let usable = thread_width.saturating_sub(2).clamp(TILE_MIN_COLS, TILE_MAX_COLS);
+    (usable / 8) * 8
+}
 
 impl Default for App {
     fn default() -> Self {
@@ -124,7 +141,8 @@ impl Default for App {
             index: std::cell::RefCell::new(crate::index::LineIndex::default()),
             outbox: Vec::new(),
             tiles: std::cell::RefCell::new(crate::tile::TileCache::for_screen()),
-            tile_asks: std::cell::RefCell::new(std::collections::HashSet::new()),
+            tile_asks: std::cell::RefCell::new(std::collections::HashMap::new()),
+            thread_width: std::cell::Cell::new(0),
         }
     }
 }
@@ -282,17 +300,26 @@ impl App {
                 wanted.push(path);
             }
         }
+        let cols = tile_cols(self.thread_width.get());
         let mut asked = self.tile_asks.borrow_mut();
         for path in wanted {
-            if !asked.insert(path.clone()) {
+            if asked.get(&path) == Some(&cols) {
                 continue;
             }
+            asked.insert(path.clone(), cols);
             self.outbox.push(Command::MediaTile {
                 path,
-                cols: TILE_COLS,
+                cols,
                 rows: TILE_ROWS,
             });
         }
+    }
+
+    /// Called once after a frame is drawn. Drawing is what knows how wide the
+    /// thread is, so this is where a picture is asked for at the size it will
+    /// actually be drawn.
+    pub fn after_draw(&mut self) {
+        self.ask_for_tiles();
     }
 
     /// Hand over the commands this state wants sent, and forget them.

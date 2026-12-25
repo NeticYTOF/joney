@@ -262,6 +262,9 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     // Only the messages the viewport touches are laid out. The index says which
     // ones those are, and holds numbers rather than lines, so a chat that is
     // mostly above the fold costs nothing to scroll past (ui-spec 9.1).
+    // The width a picture will be asked for at. Drawing is the only place that
+    // knows it, so it is recorded here and read after the frame.
+    app.thread_width.set(body.width);
     let mut index = app.index.borrow_mut();
     index.sync(&open.messages, body.width, &open.name);
     let height = body.height as usize;
@@ -334,6 +337,7 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
 mod anchor_tests {
     use super::*;
     use crate::app::{App, OpenChat};
+    use joney_protocol::Command;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
 
@@ -425,6 +429,52 @@ mod anchor_tests {
             .iter()
             .any(|cell| cell.fg == ratatui::style::Color::Rgb(255, 0, 0));
         assert!(red, "the tile's own colour reaches the buffer");
+    }
+
+    fn with_a_photo(count: usize) -> App {
+        let mut app = app_with(count);
+        let open = app.open.as_mut().expect("open");
+        let message = &mut open.messages[0];
+        message.kind = MessageKind::Image;
+        let mut media = joney_protocol::Media::default();
+        media.kind = joney_protocol::MediaKind::Image;
+        media.state = MediaState::Ready;
+        media.local_path = Some("a.png".into());
+        message.media = Some(media);
+        app
+    }
+
+    #[test]
+    fn a_picture_is_asked_for_at_the_width_of_the_pane_in_steps_of_eight() {
+        use crate::app::tile_cols;
+        assert_eq!(tile_cols(90), 64, "a wide pane is capped, not unbounded");
+        assert_eq!(tile_cols(34), 32, "two cells of padding come off first");
+        assert_eq!(tile_cols(20), 16, "bucketed down to eight");
+        assert_eq!(tile_cols(4), 8, "a narrow pane still asks for something");
+        assert_eq!(tile_cols(0), 8, "and an unmeasured frame asks for the minimum");
+    }
+
+    #[test]
+    fn a_redraw_does_not_ask_again_but_a_resize_does() {
+        let mut app = with_a_photo(2);
+        app.thread_width.set(34);
+        app.after_draw();
+        let first = app.drain_pending();
+        assert_eq!(first.len(), 1, "one picture, one ask");
+        match &first[0] {
+            Command::MediaTile { cols, rows, path } => {
+                assert_eq!(*cols, 32);
+                assert_eq!(*rows, crate::app::TILE_ROWS);
+                assert_eq!(path, "a.png");
+            }
+            other => panic!("{other:?}"),
+        }
+        app.after_draw();
+        assert!(app.drain_pending().is_empty(), "the same width asks once");
+        app.thread_width.set(90);
+        app.after_draw();
+        let again = app.drain_pending();
+        assert_eq!(again.len(), 1, "a wider pane asks for a bigger decode");
     }
 
     #[test]
