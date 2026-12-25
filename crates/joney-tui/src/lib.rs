@@ -280,6 +280,53 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The reaction picker owns the keyboard while it is up. It is one emoji on
+    // the message it was opened on, and nothing else.
+    if let Some(picker) = &mut app.react {
+        let mut pick: Option<String> = None;
+        let mut close = false;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Left | KeyCode::Up => picker.prev(),
+            KeyCode::Right | KeyCode::Down => picker.next(),
+            KeyCode::Enter => pick = Some(picker.chosen().to_string()),
+            KeyCode::Char(c) if ('1'..='6').contains(&c) => {
+                picker.selected = (c as usize) - ('1' as usize);
+                pick = Some(picker.chosen().to_string());
+            }
+            _ => {}
+        }
+        let message_id = picker.message_id.clone();
+        let removes = picker.chosen_removes();
+        if pick.is_some() || close {
+            app.react = None;
+        }
+        if let Some(emoji) = pick {
+            return match app.open.as_ref().map(|open| open.jid.clone()) {
+                Some(chat_jid) if removes => {
+                    app.status = String::from("taking the reaction off…");
+                    Some(Outcome::Send(Command::Unreact {
+                        chat_jid,
+                        message_id,
+                    }))
+                }
+                Some(chat_jid) => {
+                    app.status = format!("reacting {emoji}…");
+                    Some(Outcome::Send(Command::React {
+                        chat_jid,
+                        message_id,
+                        emoji,
+                    }))
+                }
+                None => {
+                    app.status = String::from("open a chat first");
+                    Some(Outcome::None)
+                }
+            };
+        }
+        return Some(Outcome::None);
+    }
+
     // The message-actions menu owns the keyboard while it is up. Every action is
     // about the message it was opened on, so the menu carries the id and the
     // actions look nothing up themselves.
@@ -355,6 +402,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                         Some(Outcome::None)
                     }
                 }
+            }
+            Some(crate::actions::Action::React) => {
+                // One emoji out of a small set, so the menu hands over to the
+                // picker rather than sending anything itself.
+                app.react = Some(crate::react::ReactPicker::new(message_id));
+                app.status = String::from("pick a reaction · esc cancels");
+                Some(Outcome::None)
             }
             Some(crate::actions::Action::Edit) => {
                 // The box takes the text that is there, so a small correction is
@@ -1365,6 +1419,7 @@ pub mod jump;
 pub mod pairing;
 pub mod diagnostics;
 pub mod actions;
+pub mod react;
 pub mod forward;
 pub mod group;
 pub mod groupcreate;
@@ -1800,6 +1855,69 @@ mod tests {
             _ => panic!("the second press takes it back for everyone"),
         }
         assert!(app.actions.is_none(), "the menu closes on the choice");
+    }
+
+    fn a_thread_with_one_message() -> App {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.text = Some("the thing I said".into());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+        app
+    }
+
+    #[test]
+    fn reacting_picks_one_emoji_and_sends_it() {
+        let mut app = a_thread_with_one_message();
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('+'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.react.is_some(), "the picker is up");
+        assert!(app.actions.is_none(), "and the menu handed over");
+
+        // 3 is the third emoji, picked without moving the cursor first.
+        match handle_key(&mut app, key(KeyCode::Char('3'))) {
+            Some(Outcome::Send(Command::React {
+                chat_jid,
+                message_id,
+                emoji,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+                assert_eq!(emoji, "😂");
+            }
+            _ => panic!("a number picks that emoji"),
+        }
+        assert!(app.react.is_none(), "the picker closes on the choice");
+    }
+
+    #[test]
+    fn the_last_row_of_the_picker_takes_the_reaction_off() {
+        let mut app = a_thread_with_one_message();
+        handle_key(&mut app, key(KeyCode::Enter));
+        handle_key(&mut app, key(KeyCode::Char('+')));
+        for _ in 0..10 {
+            handle_key(&mut app, key(KeyCode::Right));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::Unreact {
+                chat_jid,
+                message_id,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+            }
+            _ => panic!("the last row takes the reaction off"),
+        }
+        assert!(app.react.is_none(), "the picker closes on the choice");
     }
 
     #[test]

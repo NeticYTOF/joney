@@ -21,6 +21,7 @@ pub enum Action {
     Forward,
     Copy,
     Info,
+    React,
     Edit,
     Delete,
     Revoke,
@@ -28,12 +29,13 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 8] = [
+    pub const ALL: [Action; 9] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
         Action::Copy,
         Action::Info,
+        Action::React,
         Action::Edit,
         Action::Delete,
         Action::Revoke,
@@ -47,6 +49,7 @@ impl Action {
             Action::Forward => 'f',
             Action::Copy => 'c',
             Action::Info => 'i',
+            Action::React => '+',
             Action::Edit => 'e',
             Action::Delete => 'd',
             Action::Revoke => 'x',
@@ -63,6 +66,7 @@ impl Action {
             Action::Forward => String::from("forward"),
             Action::Copy => String::from("copy the text"),
             Action::Info => String::from("info"),
+            Action::React => String::from("react"),
             Action::Edit => String::from("edit the text"),
             Action::Delete => String::from("delete from this device"),
             Action::Revoke => String::from("delete for everyone"),
@@ -303,15 +307,19 @@ mod tests {
         assert_eq!(menu.chosen(), Action::Delete, "the last row is the last");
         assert_eq!(
             menu.rows().len(),
-            6,
-            "editing and taking it back are not offered for someone else's message"
+            7,
+            "reacting is offered on anyone's message; editing and taking one back are not"
         );
     }
 
     #[test]
     fn the_menu_says_when_a_row_is_waiting_for_the_second_press() {
         let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
-        menu.selected = menu.rows().len() - 1;
+        menu.selected = menu
+            .rows()
+            .iter()
+            .position(|action| *action == Action::Delete)
+            .expect("delete is on the menu");
         menu.confirm = true;
         let drawn = drawn(&menu, 60, 20);
         assert!(
@@ -338,7 +346,7 @@ mod tests {
         let mine = drawn(&menu, 60, 20);
         assert!(mine.contains("e  edit the text"), "{mine}");
         assert!(mine.contains("x  delete for everyone"), "{mine}");
-        assert_eq!(menu.rows().len(), 8);
+        assert_eq!(menu.rows().len(), 9);
 
         menu.mine = false;
         let theirs = drawn(&menu, 60, 20);
@@ -350,6 +358,20 @@ mod tests {
             !theirs.contains("delete for everyone"),
             "and nobody can take one back either: {theirs}"
         );
+    }
+
+    #[test]
+    fn anyone_can_react_and_every_action_has_its_own_key() {
+        // A reaction is the one action that is not about the message being
+        // yours: it goes on anyone's.
+        assert!(!Action::React.mine_only());
+        let mut seen = Vec::new();
+        for action in Action::ALL {
+            assert!(!seen.contains(&action.key()), "two actions share a key");
+            seen.push(action.key());
+            assert_eq!(Action::from_key(action.key()), Some(action));
+        }
+        assert_eq!(Action::React.key(), '+');
     }
 
     #[test]

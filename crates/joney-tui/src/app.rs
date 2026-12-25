@@ -142,6 +142,9 @@ pub struct App {
     /// The message-actions menu, when one is up. It owns the keyboard while it
     /// is, and every action it offers is about the message it was opened on.
     pub actions: Option<crate::actions::ActionsMenu>,
+    /// The reaction picker, when one is up. It owns the keyboard while it is,
+    /// and the emoji it sends goes on the message it was opened on.
+    pub react: Option<crate::react::ReactPicker>,
     /// The settings card, when one is up. It is read-only for now.
     pub settings: Option<crate::settings::Settings>,
     /// The diagnostics card, when one is up. It is read-only.
@@ -257,6 +260,7 @@ impl Default for App {
             starred: None,
             forward: None,
             actions: None,
+            react: None,
             settings: None,
             diagnostics: None,
             labels: Vec::new(),
