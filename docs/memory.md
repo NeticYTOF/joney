@@ -88,10 +88,20 @@ follows the same rules: sqlite with WAL, one row per message, one file per
 downloaded medium, and a bounded dedup window (1,024 keys) so a burst of
 redelivery cannot grow it without bound.
 
-## What is not built yet
+## Where the contract stands
 
-The UI's line index (spec 9.1), the decoded-image LRU, and per-message wrap
-caching are the parts of the memory contract that belong to the UI and are not in
-this first cut. `ui::draw` wraps the visible window per frame, which is fine at a
-50-message window and is the thing the line index will replace. It is listed in
-`docs/roadmap.md` so it does not get forgotten.
+All three parts of the UI's share of it are built:
+
+- the line index (spec 9.1): a message is measured once per width and the result
+  is cached by message id, so the per-frame wrap work is the visible window only.
+  A view scrolled up is anchored to the message at the top, so arriving messages
+  land below without moving what is being read.
+- the decoded-image cache: a tile is held in a cache with the spec's caps, 24 MB
+  and 64 entries, and a pane that changes width asks for its tiles again at the
+  new size rather than scaling the old ones.
+- inline pictures are drawn from that cache into rows reserved before the message
+  is laid out, so a tile arriving never reflows the thread.
+
+What proves it: tests draw the real frame into a buffer and check the anchoring
+and the reserved rows, and one checks the caps directly rather than trusting the
+constructor.
