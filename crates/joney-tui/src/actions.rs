@@ -22,6 +22,7 @@ pub enum Action {
     Copy,
     Info,
     React,
+    Jump,
     Edit,
     Delete,
     Revoke,
@@ -29,13 +30,14 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 9] = [
+    pub const ALL: [Action; 10] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
         Action::Copy,
         Action::Info,
         Action::React,
+        Action::Jump,
         Action::Edit,
         Action::Delete,
         Action::Revoke,
@@ -50,6 +52,7 @@ impl Action {
             Action::Copy => 'c',
             Action::Info => 'i',
             Action::React => '+',
+            Action::Jump => 'j',
             Action::Edit => 'e',
             Action::Delete => 'd',
             Action::Revoke => 'x',
@@ -67,6 +70,7 @@ impl Action {
             Action::Copy => String::from("copy the text"),
             Action::Info => String::from("info"),
             Action::React => String::from("react"),
+            Action::Jump => String::from("jump to the message it replies to"),
             Action::Edit => String::from("edit the text"),
             Action::Delete => String::from("delete from this device"),
             Action::Revoke => String::from("delete for everyone"),
@@ -83,6 +87,11 @@ impl Action {
     /// edit or take back somebody else's message.
     pub fn mine_only(self) -> bool {
         matches!(self, Action::Edit | Action::Revoke)
+    }
+
+    /// Whether it only makes sense for a message that quotes another one.
+    pub fn quoted_only(self) -> bool {
+        matches!(self, Action::Jump)
     }
 
     /// The action a letter stands for, if it stands for one.
@@ -108,6 +117,9 @@ pub struct ActionsMenu {
     /// Whether the message is this account's own. Only its own messages can be
     /// edited, so the row is not offered for anyone else's.
     pub mine: bool,
+    /// Whether the message replies to another one, which is the only case a
+    /// jump has somewhere to go.
+    pub quoted: bool,
 }
 
 impl ActionsMenu {
@@ -119,6 +131,7 @@ impl ActionsMenu {
             selected: 0,
             confirm: false,
             mine: false,
+            quoted: false,
         }
     }
 
@@ -128,6 +141,7 @@ impl ActionsMenu {
         Action::ALL
             .into_iter()
             .filter(|action| !action.mine_only() || self.mine)
+            .filter(|action| !action.quoted_only() || self.quoted)
             .collect()
     }
 
@@ -372,6 +386,18 @@ mod tests {
             assert_eq!(Action::from_key(action.key()), Some(action));
         }
         assert_eq!(Action::React.key(), '+');
+    }
+
+    #[test]
+    fn a_jump_is_only_offered_on_a_message_that_replies_to_one() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        assert!(
+            !drawn(&menu, 60, 20).contains("jump to the message it replies to"),
+            "a message that replies to nothing has nowhere to jump"
+        );
+        menu.quoted = true;
+        let drawn = drawn(&menu, 60, 20);
+        assert!(drawn.contains("j  jump to the message it replies to"), "{drawn}");
     }
 
     #[test]

@@ -403,6 +403,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     }
                 }
             }
+            Some(crate::actions::Action::Jump) => Some(app.jump_to_quote()),
             Some(crate::actions::Action::React) => {
                 // One emoji out of a small set, so the menu hands over to the
                 // picker rather than sending anything itself.
@@ -1342,6 +1343,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         // them keys nobody could press.)
         KeyCode::Char('s') if !ctrl && app.focus == Focus::Thread => app.toggle_star(),
         KeyCode::Char('R') if !ctrl && app.focus == Focus::Thread => app.reply_to_cursor(),
+        KeyCode::Char('J') if !ctrl && app.focus == Focus::Thread => app.jump_to_quote(),
         KeyCode::Char('f') if !ctrl && app.focus == Focus::Thread => {
             // Forwarding sends the message itself, so the only choice is where
             // it goes, and the chooser is the chat list.
@@ -1379,6 +1381,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     message.starred,
                 );
                 menu.mine = message.from_me;
+                menu.quoted = message.reply_to.is_some();
                 app.actions = Some(menu);
                 Outcome::None
             }
@@ -1870,6 +1873,62 @@ mod tests {
         app.cursor = Some("m1".into());
         app.focus = Focus::Thread;
         app
+    }
+
+    #[test]
+    fn jumping_from_a_reply_moves_the_cursor_to_the_message_it_quotes() {
+        let mut app = App::default();
+        let first = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        let mut answer = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        answer.text = Some("about that".into());
+        answer.reply_to = Some("m1".into());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![first, answer],
+            ..Default::default()
+        });
+        app.cursor = Some("m2".into());
+        app.focus = Focus::Thread;
+
+        // J is the shortcut, and the menu offers the same thing.
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('J'))),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.cursor.as_deref(), Some("m1"), "the cursor moved to the quote");
+
+        app.cursor = Some("m2".into());
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('j'))),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.cursor.as_deref(), Some("m1"), "and the menu row does too");
+        assert!(app.actions.is_none(), "the menu closes on the choice");
+    }
+
+    #[test]
+    fn a_quote_older_than_the_window_is_said_to_be_missing() {
+        let mut app = App::default();
+        let mut answer = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        answer.reply_to = Some("m0".into());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![answer],
+            ..Default::default()
+        });
+        app.cursor = Some("m2".into());
+        app.focus = Focus::Thread;
+
+        handle_key(&mut app, key(KeyCode::Char('J')));
+        assert_eq!(app.cursor.as_deref(), Some("m2"), "the cursor stays put");
+        assert!(
+            app.status.contains("older than this window"),
+            "and the line says why: {}",
+            app.status
+        );
     }
 
     #[test]

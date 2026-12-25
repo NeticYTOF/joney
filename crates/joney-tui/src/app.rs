@@ -783,6 +783,31 @@ impl App {
         Outcome::None
     }
 
+    /// `J` in a thread, or the menu: move to the message this one replies to.
+    /// A thread holds a window, not the whole conversation, so a quote older
+    /// than the window is said to be missing rather than guessed at.
+    pub fn jump_to_quote(&mut self) -> Outcome {
+        let Some(message) = self.cursor_message() else {
+            self.status = String::from("no message under the cursor");
+            return Outcome::None;
+        };
+        let Some(quoted) = message.reply_to.clone() else {
+            self.status = String::from("this message does not reply to one");
+            return Outcome::None;
+        };
+        let Some(open) = &self.open else {
+            self.status = String::from("open a chat first");
+            return Outcome::None;
+        };
+        if !open.messages.iter().any(|message| message.id == quoted) {
+            self.status = String::from("the message it replies to is older than this window");
+            return Outcome::None;
+        }
+        self.cursor = Some(quoted);
+        self.status = String::from("jumped to the message it replies to");
+        Outcome::None
+    }
+
     /// The text of a message in the open thread, for copying. A message with no
     /// text of its own has nothing to copy, which is different from copying an
     /// empty string.
