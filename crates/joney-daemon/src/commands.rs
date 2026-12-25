@@ -203,17 +203,6 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             mentions,
             client_id,
         } => {
-            // The sidecar's send carries no quoted message and no mentions, and
-            // the fallback below is the bridge, which a sidecar-only daemon does
-            // not have. Refusing with the reason is honest; sending the text
-            // without the quote would look like a reply and not be one.
-            if daemon.session.name() == "sidecar" && (reply_to.is_some() || !mentions.is_empty()) {
-                return Reply::err(
-                    id,
-                    ErrorCode::Unsupported,
-                    "replying and mentioning are not built for the sidecar yet: its send has no quoted message, so nothing was sent",
-                );
-            }
             let ts = now_ms();
             let mut optimistic = Message::new(client_id.clone(), chat_jid.clone(), ts);
             optimistic.from_me = true;
@@ -229,7 +218,26 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // A plain text goes through whichever host holds the session. A
             // reply or mentions need the bridge's richer call, so those keep
             // using the client directly until the sidecar grows them.
-            let result = if reply_to.is_none() && mentions.is_empty() {
+            // A reply quotes the message it answers, so the quoted message's
+            // sender and body go with it: WhatsApp draws them above the message,
+            // and no host keeps a copy of the quoted body.
+            let result = if let Some(quoted_id) = reply_to.clone() {
+                let quoted = daemon.store.message(&quoted_id).ok().flatten();
+                let sender = quoted
+                    .as_ref()
+                    .map(|m| m.sender_jid.clone())
+                    .unwrap_or_default();
+                let body = quoted
+                    .as_ref()
+                    .and_then(|m| m.text.clone())
+                    .unwrap_or_default();
+                daemon
+                    .session
+                    .send_reply(&chat_jid, &text, &quoted_id, &sender, &body, &client_id)
+                    .await
+                    .map(|sent| SentId { id: sent.id })
+                    .map_err(|e| e.to_string())
+            } else if mentions.is_empty() {
                 daemon
                     .session
                     .send_text(&chat_jid, &text, &client_id)

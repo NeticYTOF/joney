@@ -425,6 +425,19 @@ pub trait SessionHost: Send + Sync {
         text: &str,
         client_id: &str,
     ) -> SessionFuture<'_, SentText>;
+
+    /// Send one text message that quotes another. The quoted sender and body are
+    /// what WhatsApp draws above the message, and the daemon's store is the only
+    /// place that has them, so they are passed rather than looked up.
+    fn send_reply(
+        &self,
+        to: &str,
+        text: &str,
+        reply_to: &str,
+        reply_sender: &str,
+        reply_text: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText>;
 }
 
 #[cfg(test)]
@@ -464,6 +477,23 @@ mod tests {
 
         fn logout(&self) -> SessionFuture<'_, ()> {
             Box::pin(async { Err(SessionError::refused("logout", "the fixture stays put")) })
+        }
+
+        fn send_reply(
+            &self,
+            _to: &str,
+            _text: &str,
+            _reply_to: &str,
+            _reply_sender: &str,
+            _reply_text: &str,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "replying",
+                    "this host is a fixture",
+                ))
+            })
         }
 
         fn send_text(

@@ -1058,6 +1058,56 @@ impl SessionHost for SidecarHost {
         })
     }
 
+    fn send_reply(
+        &self,
+        to: &str,
+        text: &str,
+        reply_to: &str,
+        reply_sender: &str,
+        reply_text: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        let to = to.to_string();
+        let text = text.to_string();
+        let reply_to = reply_to.to_string();
+        let reply_sender = reply_sender.to_string();
+        let reply_text = reply_text.to_string();
+        let client_id = client_id.to_string();
+        // The closure below moves the strings; the answer still needs the
+        // conversation, so it keeps its own copy.
+        let answered_in = to.clone();
+        Box::pin(async move {
+            let sent = self
+                .with("send_reply", move |sidecar| {
+                    sidecar
+                        .send_reply(
+                            &to,
+                            &text,
+                            &reply_to,
+                            &reply_sender,
+                            &reply_text,
+                            &client_id,
+                            CALL_TIMEOUT,
+                        )
+                        .map_err(|e| match e {
+                            crate::SidecarError::Refused { what, why } => {
+                                SessionError::Refused { what, why }
+                            }
+                            crate::SidecarError::Failed { what, why } => {
+                                SessionError::Refused { what, why }
+                            }
+                            other => SessionError::Transport(other.to_string()),
+                        })
+                })
+                .await?;
+            Ok(SentText {
+                id: sent.id,
+                jid: answered_in,
+                ts: Some(sent.ts),
+            })
+        })
+    }
+
     fn send_text(&self, to: &str, text: &str, client_id: &str) -> SessionFuture<'_, SentText> {
         let to = to.to_string();
         let text = text.to_string();

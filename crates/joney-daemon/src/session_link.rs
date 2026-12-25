@@ -360,6 +360,23 @@ mod stream_tests {
         fn logout(&self) -> SessionFuture<'_, ()> {
             Box::pin(async { Ok(()) })
         }
+        fn send_reply(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "replying",
+                    "the scripted host sends nothing",
+                ))
+            })
+        }
+
         fn send_text(&self, _: &str, _: &str, _: &str) -> SessionFuture<'_, SentText> {
             Box::pin(async { Err(SessionError::unsupported("sending", "the script says no")) })
         }

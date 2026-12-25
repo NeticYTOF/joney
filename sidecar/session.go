@@ -258,7 +258,7 @@ func normaliseJID(to string) string {
 	return to + "@s.whatsapp.net"
 }
 
-func (s *session) sendText(ctx context.Context, to, text, clientID string) {
+func (s *session) sendText(ctx context.Context, to, text, replyTo, replySender, replyText, clientID string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "send_text", Why: why, ClientID: clientID})
 	}
@@ -275,7 +275,27 @@ func (s *session) sendText(ctx context.Context, to, text, clientID string) {
 		fail("that is not a JID: " + err.Error())
 		return
 	}
-	resp, err := s.client.SendMessage(ctx, jid, &waE2E.Message{Conversation: proto.String(text)})
+	// A quote is the context info WhatsApp draws above the message: which
+	// message, who sent it, and its body. The daemon's store has all three, so
+	// they come along rather than being guessed here.
+	var msg *waE2E.Message
+	if strings.TrimSpace(replyTo) != "" {
+		if strings.TrimSpace(replySender) == "" {
+			fail("a reply needs the sender of the message it quotes, and that message is not in this device's store")
+			return
+		}
+		msg = &waE2E.Message{ExtendedTextMessage: &waE2E.ExtendedTextMessage{
+			Text: proto.String(text),
+			ContextInfo: &waE2E.ContextInfo{
+				StanzaID:      proto.String(replyTo),
+				Participant:   proto.String(replySender),
+				QuotedMessage: &waE2E.Message{Conversation: proto.String(replyText)},
+			},
+		}}
+	} else {
+		msg = &waE2E.Message{Conversation: proto.String(text)}
+	}
+	resp, err := s.client.SendMessage(ctx, jid, msg)
 	if err != nil {
 		fail(err.Error())
 		return

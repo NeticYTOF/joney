@@ -109,6 +109,36 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn send_reply(
+        &self,
+        to: &str,
+        text: &str,
+        reply_to: &str,
+        _reply_sender: &str,
+        _reply_text: &str,
+        _client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        // The bridge's own send takes a reply id and lets the bridge build the
+        // quote, so the sender and body are not needed on this route.
+        let client = self.client.clone();
+        let to = to.to_string();
+        let text = text.to_string();
+        let reply_to = reply_to.to_string();
+        Box::pin(async move {
+            let target = crate::as_send_target(&to);
+            let sent = client
+                .send_text(&target, &text, Some(&reply_to), Vec::new(), None)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))?;
+            Ok(SentText {
+                id: sent.message_id,
+                jid: to,
+                // The bridge does not say when; the daemon stamps its own row.
+                ts: None,
+            })
+        })
+    }
+
     fn pair_start(&self) -> SessionFuture<'_, Pairing> {
         let client = self.client.clone();
         let device_id = self.device_id.clone();

@@ -462,6 +462,14 @@ pub enum Request {
         text: String,
         #[serde(default)]
         client_id: String,
+        /// The message this one quotes, who sent it, and what it said. Absent
+        /// for a plain send and skipped on the wire, so that frame is unchanged.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_to: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_sender: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reply_text: Option<String>,
     },
     DownloadMedia {
         chat: String,
@@ -832,6 +840,33 @@ impl Sidecar {
             to: to.to_string(),
             text: text.to_string(),
             client_id: client_id.to_string(),
+            reply_to: None,
+            reply_sender: None,
+            reply_text: None,
+        })?;
+        self.wait_sent("send_text", client_id, timeout)
+    }
+
+    /// Send one text message that quotes another. The quoted sender and body go
+    /// along because WhatsApp draws them above the message and the sidecar keeps
+    /// no store of message bodies.
+    pub fn send_reply(
+        &mut self,
+        to: &str,
+        text: &str,
+        reply_to: &str,
+        reply_sender: &str,
+        reply_text: &str,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
+        self.send(&Request::SendText {
+            to: to.to_string(),
+            text: text.to_string(),
+            client_id: client_id.to_string(),
+            reply_to: Some(reply_to.to_string()),
+            reply_sender: Some(reply_sender.to_string()),
+            reply_text: Some(reply_text.to_string()),
         })?;
         self.wait_sent("send_text", client_id, timeout)
     }
@@ -1873,9 +1908,25 @@ mod tests {
                 to: "9199@s.whatsapp.net".into(),
                 text: "hi".into(),
                 client_id: "c1".into(),
+                reply_to: None,
+                reply_sender: None,
+                reply_text: None,
             }
             .to_line(),
-            "{\"t\":\"send_text\",\"to\":\"9199@s.whatsapp.net\",\"text\":\"hi\",\"client_id\":\"c1\"}\n"
+            "{\"t\":\"send_text\",\"to\":\"9199@s.whatsapp.net\",\"text\":\"hi\",\"client_id\":\"c1\"}\n",
+            "a plain send is the frame it always was: the reply fields are skipped"
+        );
+        assert_eq!(
+            Request::SendText {
+                to: "9199@s.whatsapp.net".into(),
+                text: "hi".into(),
+                client_id: "c2".into(),
+                reply_to: Some("ABC".into()),
+                reply_sender: Some("9188@s.whatsapp.net".into()),
+                reply_text: Some("what they said".into()),
+            }
+            .to_line(),
+            "{\"t\":\"send_text\",\"to\":\"9199@s.whatsapp.net\",\"text\":\"hi\",\"client_id\":\"c2\",\"reply_to\":\"ABC\",\"reply_sender\":\"9188@s.whatsapp.net\",\"reply_text\":\"what they said\"}\n"
         );
     }
 
