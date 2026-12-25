@@ -19,6 +19,8 @@ use crate::ui::{overlay_block, palette, truncate};
 #[derive(Debug, Clone, Default)]
 pub struct StatusComposer {
     pub text: String,
+    /// A photo or video to post with the text, when one was attached.
+    pub path: Option<String>,
     /// Why the last attempt failed, when it did.
     pub error: Option<String>,
 }
@@ -38,9 +40,25 @@ impl StatusComposer {
         self.error = None;
     }
 
-    /// A status of spaces is not a status.
+    /// A status needs words or a picture. A photo with no caption is a normal
+    /// status, and a status of spaces is not a status at all.
     pub fn can_post(&self) -> bool {
-        !self.text.trim().is_empty()
+        !self.text.trim().is_empty() || self.path.is_some()
+    }
+
+    pub fn attach(&mut self, path: std::path::PathBuf) {
+        self.path = Some(path.to_string_lossy().into_owned());
+        self.error = None;
+    }
+
+    /// The file's own name, for the line that says what is attached.
+    pub fn attached_name(&self) -> Option<String> {
+        self.path.as_ref().map(|path| {
+            std::path::Path::new(path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone())
+        })
     }
 
     pub fn set_error(&mut self, error: String) {
@@ -58,9 +76,19 @@ impl StatusComposer {
             Style::default().fg(palette::LINE),
         )));
 
+        if let Some(name) = self.attached_name() {
+            out.push(Line::from(Span::styled(
+                format!(" attached {}", truncate(&name, width.saturating_sub(10))),
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+        }
         if self.text.is_empty() {
             out.push(Line::from(Span::styled(
-                " type your status",
+                if self.path.is_some() {
+                    " add a caption, or post it as it is"
+                } else {
+                    " type your status"
+                },
                 Style::default().fg(palette::FAINT),
             )));
         } else {
@@ -87,7 +115,7 @@ impl StatusComposer {
         // Said on its own line, because the box is 56 cells wide and a longer
         // line would be cut off at the exact word that matters.
         out.push(Line::from(Span::styled(
-            " photo and video statuses are not built yet",
+            " a attach a photo or a video",
             Style::default().fg(palette::FAINT),
         )));
         out
@@ -141,10 +169,7 @@ mod tests {
         assert!(drawn.contains("post a status"), "{drawn}");
         assert!(drawn.contains("type your status"), "{drawn}");
         assert!(drawn.contains("esc cancel"), "{drawn}");
-        assert!(
-            drawn.contains("photo and video statuses are not built"),
-            "the card says what it cannot do: {drawn}"
-        );
+        assert!(drawn.contains("a attach a photo or a video"), "{drawn}");
     }
 
     #[test]
@@ -159,6 +184,20 @@ mod tests {
         assert!(text(&buf, 70, 20).contains("shipping the tile fix"));
         composer.backspace();
         assert_eq!(composer.text, "shipping the tile fi");
+    }
+
+    #[test]
+    fn an_attached_photo_is_named_and_can_be_posted_without_a_caption() {
+        let mut composer = StatusComposer::new();
+        assert!(!composer.can_post(), "nothing to post yet");
+        composer.attach(std::path::PathBuf::from("C:\\photos\\sunset.jpg"));
+        assert!(composer.can_post(), "a photo with no caption is a status");
+        assert_eq!(composer.attached_name().as_deref(), Some("sunset.jpg"));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(drawn.contains("attached sunset.jpg"), "{drawn}");
+        assert!(drawn.contains("post it as it is"), "{drawn}");
     }
 
     #[test]

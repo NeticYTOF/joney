@@ -107,6 +107,9 @@ pub struct App {
     pub channels: Option<crate::channel::ChannelList>,
     /// The status composer, when one is up. It owns the keyboard while it is.
     pub status_composer: Option<crate::status::StatusComposer>,
+    /// Why the file picker is open: to send a file to the open chat, or to
+    /// attach one to the status being written.
+    pub picker_for: PickerFor,
     /// The status that was sent and is waiting for its id, so its answer is not
     /// mistaken for a message's.
     pub pending_status: Option<String>,
@@ -133,6 +136,15 @@ pub struct App {
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
     pub thread_width: std::cell::Cell<u16>,
+}
+
+/// Why the file picker is open. One picker, two jobs, and the key that opened it
+/// decides which: a picked file goes to the open chat unless a status asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PickerFor {
+    #[default]
+    Send,
+    Status,
 }
 
 /// The widest an inline photo is ever asked for, in cells.
@@ -187,6 +199,7 @@ impl Default for App {
         channel: None,
         channels: None,
         status_composer: None,
+        picker_for: PickerFor::Send,
         pending_status: None,
             starred: None,
             settings: None,

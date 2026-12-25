@@ -282,9 +282,11 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     }
 
     // The status composer owns the keyboard: typing goes into it, enter posts.
-    if app.status_composer.is_some() {
+    // The picker is modal over the composer: while it is up its keys are its own.
+    if app.status_composer.is_some() && app.picker.is_none() {
         let mut post = false;
         let mut close = false;
+        let mut attach = false;
         if let Some(composer) = &mut app.status_composer {
             match code {
                 KeyCode::Esc => close = true,
@@ -296,16 +298,47 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     }
                 }
                 KeyCode::Backspace => composer.backspace(),
+                KeyCode::Char('a') => {
+                    attach = true;
+                }
                 KeyCode::Char(c) => composer.type_char(c),
                 _ => {}
             }
         }
+        if attach {
+            // The composer stays where it is: the picker draws over it and hands
+            // the file back to the same draft.
+            app.picker_for = crate::app::PickerFor::Status;
+            app.picker = Some(crate::picker::Picker::open(crate::picker::Picker::starting_dir()));
+            return Some(Outcome::None);
+        }
         if post {
-            let text = app
+            let (text, attached) = app
                 .status_composer
                 .as_ref()
-                .map(|composer| composer.text.trim().to_string())
+                .map(|composer| (composer.text.trim().to_string(), composer.path.clone()))
                 .unwrap_or_default();
+            // What is being posted decides the kind. A file that is neither a
+            // photo nor a video is refused here, before it reaches the daemon.
+            let (kind, path) = match &attached {
+                None => (joney_protocol::StatusKind::Text, None),
+                Some(path) => match App::media_kind(std::path::Path::new(path)) {
+                    joney_protocol::MediaKind::Image => {
+                        (joney_protocol::StatusKind::Image, Some(path.clone()))
+                    }
+                    joney_protocol::MediaKind::Video => {
+                        (joney_protocol::StatusKind::Video, Some(path.clone()))
+                    }
+                    _ => {
+                        if let Some(composer) = &mut app.status_composer {
+                            composer.set_error(String::from(
+                                "a status is a photo, a video, or text: that file is none of them",
+                            ));
+                        }
+                        return Some(Outcome::None);
+                    }
+                },
+            };
             // The daemon keys the post by this id, so two in one second are two
             // posts rather than one overwriting the other.
             let stamp = std::time::SystemTime::now()
@@ -317,9 +350,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.pending_status = Some(client_id.clone());
             app.status = String::from("posting your status…");
             return Some(Outcome::Send(Command::SendStatus {
-                kind: joney_protocol::StatusKind::Text,
+                kind,
                 text: Some(text),
-                path: None,
+                path,
                 background: None,
                 font: None,
                 client_id,
@@ -475,6 +508,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.picker = None;
         }
         if let Some(path) = chosen {
+            if app.picker_for == crate::app::PickerFor::Status {
+                app.picker_for = crate::app::PickerFor::Send;
+                if let Some(composer) = &mut app.status_composer {
+                    composer.attach(path);
+                }
+                return Some(Outcome::None);
+            }
             return Some(app.send_file(path));
         }
         return Some(Outcome::None);
@@ -639,6 +679,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             }
         }
         KeyCode::Char('o') if ctrl && app.focus != Focus::List => {
+            app.picker_for = crate::app::PickerFor::Send;
             app.picker = Some(crate::picker::Picker::open(crate::picker::Picker::starting_dir()));
             Outcome::None
         }
