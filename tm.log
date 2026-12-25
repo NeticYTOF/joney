@@ -1,0 +1,45 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+error[E0382]: borrow of partially moved value: `result`
+   --> crates\joney-tui\src\app.rs:321:71
+    |
+307 |             && let serde_json::Value::Object(answer) = result
+    |                                              ------ value partially moved here
+...
+321 |                 serde_json::from_value::<joney_protocol::ChannelList>(result.clone())
+    |                                                                       ^^^^^^ value borrowed here after partial move
+    |
+    = note: partial move occurs because value has type `serde_json::Map<std::string::String, Value>`, which does not implement the `Copy` trait
+help: borrow this binding in the pattern to avoid moving the value
+    |
+307 |             && let serde_json::Value::Object(ref answer) = result
+    |                                              +++
+
+For more information about this error, try `rustc --explain E0382`.
+error: could not compile `joney-tui` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `joney-tui` (lib test) due to 1 previous error
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning

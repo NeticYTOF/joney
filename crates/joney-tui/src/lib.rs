@@ -281,6 +281,56 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The status composer owns the keyboard: typing goes into it, enter posts.
+    if app.status_composer.is_some() {
+        let mut post = false;
+        let mut close = false;
+        if let Some(composer) = &mut app.status_composer {
+            match code {
+                KeyCode::Esc => close = true,
+                KeyCode::Enter => {
+                    if composer.can_post() {
+                        post = true;
+                    } else {
+                        composer.set_error(String::from("a status needs some text"));
+                    }
+                }
+                KeyCode::Backspace => composer.backspace(),
+                KeyCode::Char(c) => composer.type_char(c),
+                _ => {}
+            }
+        }
+        if post {
+            let text = app
+                .status_composer
+                .as_ref()
+                .map(|composer| composer.text.trim().to_string())
+                .unwrap_or_default();
+            // The daemon keys the post by this id, so two in one second are two
+            // posts rather than one overwriting the other.
+            let stamp = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|since| since.as_millis())
+                .unwrap_or(0);
+            let client_id = format!("status-{stamp}");
+            app.status_composer = None;
+            app.pending_status = Some(client_id.clone());
+            app.status = String::from("posting your status…");
+            return Some(Outcome::Send(Command::SendStatus {
+                kind: joney_protocol::StatusKind::Text,
+                text: Some(text),
+                path: None,
+                background: None,
+                font: None,
+                client_id,
+            }));
+        }
+        if close {
+            app.status_composer = None;
+        }
+        return Some(Outcome::None);
+    }
+
     // The channel list owns the keyboard while it is up: the cursor picks one,
     // enter opens it, escape closes.
     if app.channels.is_some() {
@@ -525,6 +575,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
         }
+        KeyCode::Char('t') if ctrl => {
+            app.status_composer = Some(crate::status::StatusComposer::new());
+            Outcome::None
+        }
         KeyCode::Char('k') if ctrl => {
             // A channel card is about the channel that is open, and a channel is
             // the only thing it can describe: a person's jid has no name or
@@ -606,5 +660,6 @@ pub mod picker;
 pub mod search;
 pub mod settings;
 pub mod starred;
+pub mod status;
 pub mod tile;
 pub mod qr;

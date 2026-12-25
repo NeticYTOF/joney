@@ -128,6 +128,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     if let Some(list) = &app.channels {
         list.draw(frame.buffer_mut(), area);
     }
+    if let Some(composer) = &app.status_composer {
+        composer.draw(frame.buffer_mut(), area);
+    }
     if let Some(picker) = &app.picker {
         picker.draw(frame.buffer_mut(), area);
     }

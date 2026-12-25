@@ -129,6 +129,7 @@ impl Overlay {
                 ("ctrl-i", "who received the message under the cursor"),
                 ("ctrl-o", "send a file"),
                 ("ctrl-p", "privacy settings"),
+                ("ctrl-t", "post a text status"),
                 ("ctrl-d", "diagnostics"),
                 ("ctrl-n", "pair a device"),
                 ("ctrl-l", "unlink this device"),

@@ -1,0 +1,183 @@
+//! Posting a status: one line of text, sent to the account's own audience.
+//!
+//! The audience is the phone's status privacy, which this client reads on the
+//! settings card and never sets, so the composer says nothing about who will see
+//! it: a guess there would be a privacy claim. A photo or video status is not
+//! built, and the card says so rather than offering a key that would refuse.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+
+use crate::overlay::wrap;
+use crate::tile::centred;
+use crate::ui::{overlay_block, palette, truncate};
+
+/// The composer, as the screen holds it.
+#[derive(Debug, Clone, Default)]
+pub struct StatusComposer {
+    pub text: String,
+    /// Why the last attempt failed, when it did.
+    pub error: Option<String>,
+}
+
+impl StatusComposer {
+    pub fn new() -> StatusComposer {
+        StatusComposer::default()
+    }
+
+    pub fn type_char(&mut self, c: char) {
+        self.text.push(c);
+        self.error = None;
+    }
+
+    pub fn backspace(&mut self) {
+        self.text.pop();
+        self.error = None;
+    }
+
+    /// A status of spaces is not a status.
+    pub fn can_post(&self) -> bool {
+        !self.text.trim().is_empty()
+    }
+
+    pub fn set_error(&mut self, error: String) {
+        self.error = Some(error);
+    }
+
+    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        out.push(Line::from(Span::styled(
+            " your status goes to the audience set on your phone",
+            Style::default().fg(palette::DIM),
+        )));
+        out.push(Line::from(Span::styled(
+            "─".repeat(width),
+            Style::default().fg(palette::LINE),
+        )));
+
+        if self.text.is_empty() {
+            out.push(Line::from(Span::styled(
+                " type your status",
+                Style::default().fg(palette::FAINT),
+            )));
+        } else {
+            // The text wraps rather than scrolling sideways: a status is short,
+            // and a line that runs off the box hides what is being posted.
+            for line in wrap(&self.text, width.saturating_sub(1)) {
+                out.push(Line::from(Span::styled(
+                    format!(" {line}"),
+                    Style::default().fg(palette::TEXT),
+                )));
+            }
+        }
+
+        if let Some(error) = &self.error {
+            out.push(Line::from(Span::styled(
+                format!(" {}", truncate(error, width)),
+                Style::default().fg(palette::DANGER),
+            )));
+        }
+        out.push(Line::from(Span::styled(
+            " enter post · esc cancel",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
+        // Said on its own line, because the box is 56 cells wide and a longer
+        // line would be cut off at the exact word that matters.
+        out.push(Line::from(Span::styled(
+            " photo and video statuses are not built yet",
+            Style::default().fg(palette::FAINT),
+        )));
+        out
+    }
+
+    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+        let width = 56.min(area.width);
+        let lines = self.lines(width.saturating_sub(2) as usize);
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let rect = centred(area, width, height);
+
+        for y in rect.y..rect.y.saturating_add(rect.height) {
+            for x in rect.x..rect.x.saturating_add(rect.width) {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_symbol(" ");
+                    cell.set_fg(palette::TEXT);
+                    cell.set_bg(palette::RAISED);
+                }
+            }
+        }
+
+        let block = overlay_block("post a status");
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        Paragraph::new(lines).render(inner, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(buf: &Buffer, width: u16, height: u16) -> String {
+        let mut out = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn an_empty_composer_asks_for_text_and_posts_nothing() {
+        let composer = StatusComposer::new();
+        assert!(!composer.can_post());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let drawn = text(&buf, 70, 20);
+        assert!(drawn.contains("post a status"), "{drawn}");
+        assert!(drawn.contains("type your status"), "{drawn}");
+        assert!(drawn.contains("esc cancel"), "{drawn}");
+        assert!(
+            drawn.contains("photo and video statuses are not built"),
+            "the card says what it cannot do: {drawn}"
+        );
+    }
+
+    #[test]
+    fn the_composer_shows_the_words_that_will_be_posted() {
+        let mut composer = StatusComposer::new();
+        for c in "shipping the tile fix".chars() {
+            composer.type_char(c);
+        }
+        assert!(composer.can_post());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        assert!(text(&buf, 70, 20).contains("shipping the tile fix"));
+        composer.backspace();
+        assert_eq!(composer.text, "shipping the tile fi");
+    }
+
+    #[test]
+    fn spaces_alone_are_not_a_status() {
+        let mut composer = StatusComposer::new();
+        composer.type_char(' ');
+        composer.type_char(' ');
+        assert!(!composer.can_post(), "a status of spaces says nothing");
+    }
+
+    #[test]
+    fn a_failure_is_a_sentence_on_the_card() {
+        let mut composer = StatusComposer::new();
+        composer.type_char('h');
+        composer.set_error("a status needs some text".into());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        assert!(text(&buf, 70, 20).contains("a status needs some text"));
+        composer.type_char('i');
+        assert_eq!(composer.error, None, "typing clears the last failure");
+    }
+}

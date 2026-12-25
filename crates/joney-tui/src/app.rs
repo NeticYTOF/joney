@@ -105,6 +105,11 @@ pub struct App {
     pub channel: Option<crate::channel::ChannelCard>,
     /// The channels this account follows, when that list is up.
     pub channels: Option<crate::channel::ChannelList>,
+    /// The status composer, when one is up. It owns the keyboard while it is.
+    pub status_composer: Option<crate::status::StatusComposer>,
+    /// The status that was sent and is waiting for its id, so its answer is not
+    /// mistaken for a message's.
+    pub pending_status: Option<String>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
     /// The settings card, when one is up. It is read-only for now.
@@ -181,6 +186,8 @@ impl Default for App {
             group: None,
         channel: None,
         channels: None,
+        status_composer: None,
+        pending_status: None,
             starred: None,
             settings: None,
             diagnostics: None,
@@ -291,6 +298,19 @@ impl App {
             && info.jid == card.jid
         {
             card.set_info(info);
+            return;
+        }
+
+        // A posted status answers with the id and time the server gave it and
+        // nothing else, which is how it is told apart from a message.
+        if self.pending_status.is_some()
+            && let serde_json::Value::Object(answer) = &result
+            && answer.len() == 2
+            && answer.contains_key("id")
+            && answer.contains_key("ts")
+        {
+            self.pending_status = None;
+            self.status = String::from("status posted");
             return;
         }
 
