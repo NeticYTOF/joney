@@ -210,6 +210,32 @@ impl SidecarHost {
         .await
     }
 
+    /// Send one file as a forward.
+    pub async fn send_media_forwarded(
+        &self,
+        to: &str,
+        path: &str,
+        kind: &str,
+        caption: &str,
+        client_id: &str,
+    ) -> Result<crate::Sent, SessionError> {
+        let to = to.to_string();
+        let path = path.to_string();
+        let kind = kind.to_string();
+        let caption = caption.to_string();
+        let client_id = client_id.to_string();
+        self.with("send_media_forwarded", move |sidecar| {
+            sidecar
+                .send_media_forwarded(&to, &path, &kind, &caption, &client_id, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Read the account's privacy settings.
     pub async fn privacy(&self) -> Result<crate::PrivacyFrame, SessionError> {
         self.with("privacy_get", |sidecar| {
@@ -1158,6 +1184,38 @@ impl SessionHost for SidecarHost {
                         })
                 })
                 .await?;
+            Ok(SentText {
+                id: sent.id,
+                jid: answered_in,
+                ts: Some(sent.ts),
+            })
+        })
+    }
+
+    fn forward_media(
+        &self,
+        to: &str,
+        path: &str,
+        kind: &str,
+        caption: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        let to = to.to_string();
+        let path = path.to_string();
+        let kind = kind.to_string();
+        let caption = caption.to_string();
+        let client_id = client_id.to_string();
+        let answered_in = to.clone();
+        Box::pin(async move {
+            let sent = SidecarHost::send_media_forwarded(
+                self,
+                &to,
+                &path,
+                &kind,
+                &caption,
+                &client_id,
+            )
+            .await?;
             Ok(SentText {
                 id: sent.id,
                 jid: answered_in,

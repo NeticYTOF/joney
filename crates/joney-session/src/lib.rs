@@ -446,6 +446,17 @@ pub trait SessionHost: Send + Sync {
         client_id: &str,
     ) -> SessionFuture<'_, SentText>;
 
+    /// Forward a message's file to another chat. The host re-uploads it, which
+    /// is what WhatsApp does when a photo is passed on, and marks it forwarded.
+    fn forward_media(
+        &self,
+        to: &str,
+        path: &str,
+        kind: &str,
+        caption: &str,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText>;
+
     /// Send one text message that quotes another. The quoted sender and body are
     /// what WhatsApp draws above the message, and the daemon's store is the only
     /// place that has them, so they are passed rather than looked up.
@@ -497,6 +508,22 @@ mod tests {
 
         fn logout(&self) -> SessionFuture<'_, ()> {
             Box::pin(async { Err(SessionError::refused("logout", "the fixture stays put")) })
+        }
+
+        fn forward_media(
+            &self,
+            _to: &str,
+            _path: &str,
+            _kind: &str,
+            _caption: &str,
+            _client_id: &str,
+        ) -> SessionFuture<'_, SentText> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "forwarding a file",
+                    "this host is a fixture",
+                ))
+            })
         }
 
         fn forward_text(

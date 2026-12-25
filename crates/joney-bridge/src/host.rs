@@ -144,6 +144,24 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn forward_media(
+        &self,
+        _to: &str,
+        _path: &str,
+        _kind: &str,
+        _caption: &str,
+        _client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        // The daemon's forward path re-uploads through the bridge client itself,
+        // so this route never carries one.
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "forwarding a file",
+                "the bridge forwards through the daemon's own client",
+            ))
+        })
+    }
+
     fn forward_text(
         &self,
         _to: &str,

@@ -138,17 +138,18 @@ func main() {
 			go sess.sendText(ctx, body.To, body.Text, body.ReplyTo, body.ReplySender, body.ReplyText, body.Forwarded, body.ClientID)
 		case "send_media":
 			var body struct {
-				To       string `json:"to"`
-				Path     string `json:"path"`
-				Kind     string `json:"kind"`
-				Caption  string `json:"caption"`
-				ClientID string `json:"client_id"`
+				To        string `json:"to"`
+				Path      string `json:"path"`
+				Kind      string `json:"kind"`
+				Caption   string `json:"caption"`
+				ClientID  string `json:"client_id"`
+				Forwarded bool   `json:"forwarded"`
 			}
 			if err := json.Unmarshal([]byte(line), &body); err != nil {
 				outw.send(Frame{T: "error", What: "send_media", Why: err.Error()})
 				continue
 			}
-			go sess.sendMedia(ctx, body.To, body.Path, body.Kind, body.Caption, body.ClientID)
+			go sess.sendMedia(ctx, body.To, body.Path, body.Kind, body.Caption, body.Forwarded, body.ClientID)
 		case "download_media":
 			var body struct {
 				Chat string `json:"chat"`

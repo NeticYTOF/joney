@@ -597,6 +597,9 @@ pub enum Request {
         caption: String,
         #[serde(default)]
         client_id: String,
+        /// Whether this is a forward, which WhatsApp marks above the message.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        forwarded: bool,
     },
     Logout,
     Shutdown,
@@ -934,6 +937,29 @@ impl Sidecar {
             kind: kind.to_string(),
             caption: caption.to_string(),
             client_id: client_id.to_string(),
+            forwarded: false,
+        })?;
+        self.wait_sent("send_media", client_id, timeout)
+    }
+
+    /// Send one file as a forward. The sidecar re-uploads it, which is what
+    /// WhatsApp does when a photo is passed on.
+    pub fn send_media_forwarded(
+        &mut self,
+        to: &str,
+        path: &str,
+        kind: &str,
+        caption: &str,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
+        self.send(&Request::SendMedia {
+            to: to.to_string(),
+            path: path.to_string(),
+            kind: kind.to_string(),
+            caption: caption.to_string(),
+            client_id: client_id.to_string(),
+            forwarded: true,
         })?;
         self.wait_sent("send_media", client_id, timeout)
     }
@@ -1801,9 +1827,22 @@ mod tests {
                 kind: "image".into(),
                 caption: "hi".into(),
                 client_id: "c1".into(),
+                forwarded: false,
             }
             .to_line(),
             "{\"t\":\"send_media\",\"to\":\"9199@s.whatsapp.net\",\"path\":\"a.jpg\",\"kind\":\"image\",\"caption\":\"hi\",\"client_id\":\"c1\"}\n"
+        );
+        assert_eq!(
+            Request::SendMedia {
+                to: "9199@s.whatsapp.net".into(),
+                path: "a.jpg".into(),
+                kind: "image".into(),
+                caption: "".into(),
+                client_id: "c2".into(),
+                forwarded: true,
+            }
+            .to_line(),
+            "{\"t\":\"send_media\",\"to\":\"9199@s.whatsapp.net\",\"path\":\"a.jpg\",\"kind\":\"image\",\"caption\":\"\",\"client_id\":\"c2\",\"forwarded\":true}\n"
         );
         assert_eq!(Request::PrivacyGet.to_line(), "{\"t\":\"privacy_get\"}\n");
         assert_eq!(

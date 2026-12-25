@@ -341,7 +341,7 @@ func (s *session) sendStatus(ctx context.Context, text, background, font, path, 
 			fail("a status is a photo, a video, or text")
 			return
 		}
-		s.sendMedia(ctx, types.StatusBroadcastJID.String(), path, kind, text, clientID)
+		s.sendMedia(ctx, types.StatusBroadcastJID.String(), path, kind, text, false, clientID)
 		return
 	}
 	if strings.TrimSpace(text) == "" {
@@ -397,7 +397,7 @@ func parseArgb(value string) (uint32, bool) {
 // The kind decides which message WhatsApp gets. An unknown kind is refused
 // rather than guessed at, because a video sent as a document arrives as a file
 // nobody can play.
-func (s *session) sendMedia(ctx context.Context, to, path, kind, caption, clientID string) {
+func (s *session) sendMedia(ctx context.Context, to, path, kind, caption string, forwarded bool, clientID string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "send_media", Why: why, ClientID: clientID})
 	}
@@ -485,6 +485,21 @@ func (s *session) sendMedia(ctx context.Context, to, path, kind, caption, client
 			FileSHA256:    up.FileSHA256,
 			FileEncSHA256: up.FileEncSHA256,
 			FileLength:    proto.Uint64(up.FileLength),
+		}
+	}
+	if forwarded {
+		mark := &waE2E.ContextInfo{IsForwarded: proto.Bool(true)}
+		switch {
+		case message.ImageMessage != nil:
+			message.ImageMessage.ContextInfo = mark
+		case message.VideoMessage != nil:
+			message.VideoMessage.ContextInfo = mark
+		case message.AudioMessage != nil:
+			message.AudioMessage.ContextInfo = mark
+		case message.DocumentMessage != nil:
+			message.DocumentMessage.ContextInfo = mark
+		case message.StickerMessage != nil:
+			message.StickerMessage.ContextInfo = mark
 		}
 	}
 	resp, err := s.client.SendMessage(ctx, jid, message)

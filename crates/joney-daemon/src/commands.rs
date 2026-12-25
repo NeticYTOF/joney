@@ -543,25 +543,49 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // A photo or a file would have to be re-uploaded, and nothing here
             // does that yet, so it is refused rather than sent unmarked.
             if daemon.session.name() == "sidecar" {
-                if message.media.is_some() {
-                    return Reply::err(
-                        id,
-                        ErrorCode::Unsupported,
-                        "forwarding a photo or a file is not built yet: only text is. Nothing was sent",
-                    );
-                }
+                // A file is forwarded by sending it again, which is what
+                // WhatsApp does: the sidecar uploads it and marks it forwarded.
+                // The bytes have to be on this device, or there is nothing to
+                // send.
+                let file = message.media.as_ref().and_then(|media| {
+                    media
+                        .local_path
+                        .clone()
+                        .map(|path| (path, media.kind, media.filename.clone()))
+                });
                 let text = message.text.clone().unwrap_or_default();
-                if text.trim().is_empty() {
+                if file.is_none() && text.trim().is_empty() {
                     return Reply::err(
                         id,
                         ErrorCode::BadRequest,
-                        "that message has no text to forward",
+                        "that message has nothing to forward: it has no text, and its file is not on this device",
                     );
                 }
                 let mut failures = Vec::new();
                 for target in &to_jid {
                     let client_id = format!("forward-{message_id}-{target}");
-                    if let Err(e) = daemon.session.forward_text(target, &text, &client_id).await {
+                    let sent = match &file {
+                        Some((path, kind, filename)) => {
+                            let kind_str = serde_json::to_value(kind)
+                                .ok()
+                                .and_then(|v| v.as_str().map(str::to_string))
+                                .unwrap_or_else(|| "document".into());
+                            // The caption travels with the file; a photo's
+                            // filename is not a caption.
+                            let _ = filename;
+                            daemon
+                                .session
+                                .forward_media(target, path, &kind_str, &text, &client_id)
+                                .await
+                                .map(|_| ())
+                        }
+                        None => daemon
+                            .session
+                            .forward_text(target, &text, &client_id)
+                            .await
+                            .map(|_| ()),
+                    };
+                    if let Err(e) = sent {
                         failures.push(format!("{target}: {e}"));
                     }
                 }
