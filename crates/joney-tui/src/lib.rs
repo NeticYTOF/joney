@@ -1112,6 +1112,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Tab if app.focus == Focus::Thread => app.cursor_older(),
         KeyCode::BackTab if app.focus == Focus::Thread => app.cursor_newer(),
         KeyCode::Char('s') if !ctrl && app.focus == Focus::Thread => app.toggle_star(),
+        KeyCode::Char('R') if !ctrl && app.focus == Focus::Thread => app.reply_to_cursor(),
         _ => return None,
     };
     Some(outcome)

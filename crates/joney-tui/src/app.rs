@@ -150,6 +150,10 @@ pub struct App {
     /// The thread scrolls by line, so this is a second, coarser position that
     /// moves a whole message at a time.
     pub cursor: Option<String>,
+    /// The message the next send quotes, while a reply is being written. One
+    /// reply is about one message in one thread, so it is cleared by the send,
+    /// by Escape, and by opening another chat.
+    pub reply_to: Option<String>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -246,6 +250,7 @@ impl Default for App {
             label_picker: None,
             info: None,
             cursor: None,
+            reply_to: None,
             thread_width: std::cell::Cell::new(0),
         }
     }
@@ -691,6 +696,26 @@ impl App {
         let open = self.open.as_ref()?;
         let id = self.cursor.as_ref()?;
         open.messages.iter().find(|m| &m.id == id)
+    }
+
+    /// `R` in a thread: quote the message under the cursor in the next send.
+    /// The box takes the focus, because the next thing to type is the answer.
+    pub fn reply_to_cursor(&mut self) -> Outcome {
+        let Some(message) = self.cursor_message() else {
+            self.status = String::from("no message under the cursor");
+            return Outcome::None;
+        };
+        self.reply_to = Some(message.id.clone());
+        self.focus = Focus::Composer;
+        self.status = String::from("replying · esc cancels");
+        Outcome::None
+    }
+
+    /// The message being quoted, for the line above the box.
+    pub fn quoted(&self) -> Option<&joney_protocol::Message> {
+        let id = self.reply_to.as_ref()?;
+        let open = self.open.as_ref()?;
+        open.messages.iter().find(|message| &message.id == id)
     }
 
     /// `s` in a thread: star the message under the cursor, or clear its star.
@@ -1177,6 +1202,8 @@ impl App {
             ..Default::default()
         });
         self.focus = Focus::Thread;
+        // A reply waiting in the last chat is about that chat's message.
+        self.reply_to = None;
         *self.view.borrow_mut() = View::default();
         self.index.borrow_mut().clear();
         self.status = "loading messages…".into();
@@ -1282,7 +1309,9 @@ impl App {
         Outcome::Send(Command::SendText {
             chat_jid,
             text,
-            reply_to: None,
+            // Taken rather than read: the reply is spent by the send, and a
+            // second message is not a second answer to the same one.
+            reply_to: self.reply_to.take(),
             mentions: Vec::new(),
             client_id,
         })
@@ -1290,6 +1319,12 @@ impl App {
 
     /// Esc: back one level, never quit.
     pub fn on_escape(&mut self) -> Outcome {
+        // A reply waiting to be sent is the first thing Escape lets go of: it is
+        // the most recent thing asked for, and the box keeps what was typed.
+        if self.reply_to.is_some() {
+            self.reply_to = None;
+            return Outcome::None;
+        }
         match self.focus {
             Focus::Composer => {
                 self.focus = Focus::Thread;
@@ -1953,6 +1988,58 @@ mod tests {
         }
         assert!(app.composer.is_empty());
         assert_eq!(app.pending.len(), 1);
+    }
+
+    #[test]
+    fn a_reply_quotes_the_message_under_the_cursor_and_the_send_carries_it() {
+        let mut app = App::default();
+        let mut message =
+            joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        message.text = Some("the thing I said".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+        app.reply_to_cursor();
+        assert_eq!(app.reply_to.as_deref(), Some("m1"));
+        assert_eq!(
+            app.quoted().and_then(|m| m.text.as_deref()),
+            Some("the thing I said"),
+            "the box can name what it is answering"
+        );
+        app.composer = "answering".into();
+        match app.on_enter() {
+            Outcome::Send(Command::SendText { reply_to, .. }) => {
+                assert_eq!(reply_to.as_deref(), Some("m1"), "the send quotes it");
+            }
+            _ => panic!("expected a send"),
+        }
+        assert_eq!(app.reply_to, None, "the reply is spent once it is sent");
+    }
+
+    #[test]
+    fn escape_lets_go_of_a_reply_before_it_leaves_the_thread() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        app.reply_to = Some("m1".into());
+        app.on_escape();
+        assert_eq!(app.reply_to, None);
+        assert!(app.open.is_some(), "the thread is still open");
+    }
+
+    #[test]
+    fn a_reply_does_not_follow_into_another_chat() {
+        let mut app = App::default();
+        app.reply_to = Some("m1".into());
+        app.open_chat("other@s.whatsapp.net".into(), "someone".into());
+        assert_eq!(app.reply_to, None, "a reply is about one message in one chat");
     }
 
     #[test]

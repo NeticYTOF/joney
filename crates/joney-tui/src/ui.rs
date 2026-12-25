@@ -283,7 +283,10 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     };
 
     let header = Rect { height: 1, ..area };
-    let composer_rows = 2 + (app.composer.matches('\n').count() as u16).min(3);
+    // A reply adds one row above the box: the message being quoted, named, so
+    // the person can see what the answer will be attached to before sending it.
+    let quoting = app.reply_to.is_some();
+    let composer_rows = 2 + u16::from(quoting) + (app.composer.matches('\n').count() as u16).min(3);
     let body = Rect {
         y: area.y + 2,
         height: area.height.saturating_sub(2 + composer_rows),
@@ -391,9 +394,40 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     } else {
         Span::styled(app.composer.clone(), composer_style)
     };
+    let mut box_area = composer;
+    if quoting {
+        let who = match app.quoted() {
+            Some(quoted) if quoted.from_me => String::from("you"),
+            Some(quoted) if !quoted.sender_name.trim().is_empty() => quoted.sender_name.clone(),
+            Some(_) => String::from("them"),
+            None => String::from("a message that has gone"),
+        };
+        let said = app
+            .quoted()
+            .and_then(|quoted| quoted.text.clone())
+            .unwrap_or_default()
+            .replace('\n', " ");
+        let room = (composer.width as usize).saturating_sub(who.chars().count() + 4);
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                format!(" ↳ {who} · {}", truncate(&said, room)),
+                Style::default().fg(palette::ACCENT_DIM),
+            )),
+            Rect {
+                y: composer.y,
+                height: 1,
+                ..composer
+            },
+        );
+        box_area = Rect {
+            y: composer.y + 1,
+            height: composer.height.saturating_sub(1),
+            ..composer
+        };
+    }
     frame.render_widget(
         Paragraph::new(Line::from(vec![Span::raw(" "), text])).wrap(Wrap { trim: false }),
-        composer,
+        box_area,
     );
     frame.render_widget(
         Paragraph::new(Span::styled(
@@ -454,6 +488,33 @@ mod anchor_tests {
                 row
             })
             .collect()
+    }
+
+    #[test]
+    fn a_reply_is_named_above_the_box_before_it_is_sent() {
+        let mut app = app_with(2);
+        app.reply_to = Some("m1".into());
+        app.composer = "the answer".into();
+        app.focus = Focus::Composer;
+        let drawn = rows(&app, 90, 30);
+        assert!(
+            drawn
+                .iter()
+                .any(|row| row.contains('\u{21b3}') && row.contains("message 1")),
+            "the quoted message is named above the box: {drawn:?}"
+        );
+        assert!(
+            drawn.iter().any(|row| row.contains("the answer")),
+            "the box still shows what is being typed: {drawn:?}"
+        );
+
+        // Without a reply there is no quote row, so nothing moves.
+        app.reply_to = None;
+        let plain = rows(&app, 90, 30);
+        assert!(
+            !plain.iter().any(|row| row.contains('\u{21b3}')),
+            "no quote row without a reply: {plain:?}"
+        );
     }
 
     #[test]

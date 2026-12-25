@@ -203,6 +203,17 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             mentions,
             client_id,
         } => {
+            // The sidecar's send carries no quoted message and no mentions, and
+            // the fallback below is the bridge, which a sidecar-only daemon does
+            // not have. Refusing with the reason is honest; sending the text
+            // without the quote would look like a reply and not be one.
+            if daemon.session.name() == "sidecar" && (reply_to.is_some() || !mentions.is_empty()) {
+                return Reply::err(
+                    id,
+                    ErrorCode::Unsupported,
+                    "replying and mentioning are not built for the sidecar yet: its send has no quoted message, so nothing was sent",
+                );
+            }
             let ts = now_ms();
             let mut optimistic = Message::new(client_id.clone(), chat_jid.clone(), ts);
             optimistic.from_me = true;
