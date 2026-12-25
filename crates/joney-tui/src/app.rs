@@ -109,6 +109,8 @@ pub struct App {
     pub status_composer: Option<crate::status::StatusComposer>,
     /// The jump-to-date box, when one is up. It owns the keyboard while it is.
     pub jump: Option<crate::jump::JumpToDate>,
+    /// The new-group card, when one is up. It owns the keyboard while it is.
+    pub group_create: Option<crate::groupcreate::GroupCreate>,
     /// Why the file picker is open: to send a file to the open chat, or to
     /// attach one to the status being written.
     pub picker_for: PickerFor,
@@ -202,6 +204,7 @@ impl Default for App {
         channels: None,
         status_composer: None,
         jump: None,
+        group_create: None,
         picker_for: PickerFor::Send,
         pending_status: None,
             starred: None,

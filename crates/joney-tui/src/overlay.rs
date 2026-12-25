@@ -125,7 +125,7 @@ impl Overlay {
                     ("ctrl-f", "search"),
                     ("ctrl-b", "filter the list by label"),
                     ("ctrl-s", "starred messages"),
-                    ("ctrl-g", "what this group says about itself"),
+                    ("ctrl-g", "a group's info, or make one"),
                     ("ctrl-k", "a channel, or the ones you follow"),
                     ("ctrl-i", "who received the cursor's message"),
                     ("ctrl-o", "send a file"),

@@ -281,6 +281,39 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The new-group card owns the keyboard: two fields, tab between them.
+    if app.group_create.is_some() {
+        let mut create: Option<(String, Vec<String>)> = None;
+        let mut close = false;
+        if let Some(card) = &mut app.group_create {
+            match code {
+                KeyCode::Esc => close = true,
+                KeyCode::Tab | KeyCode::BackTab => card.tab(),
+                KeyCode::Backspace => card.backspace(),
+                KeyCode::Enter => {
+                    if card.can_create() {
+                        create = Some((card.name.trim().to_string(), card.participants()));
+                    } else {
+                        card.set_error(String::from(
+                            "a group needs a name and at least one person",
+                        ));
+                    }
+                }
+                KeyCode::Char(c) => card.type_char(c),
+                _ => {}
+            }
+        }
+        if let Some((name, participants)) = create {
+            app.group_create = None;
+            app.status = String::from("creating the group…");
+            return Some(Outcome::Send(Command::GroupCreate { name, participants }));
+        }
+        if close {
+            app.group_create = None;
+        }
+        return Some(Outcome::None);
+    }
+
     // The date box owns the keyboard while it is up: type a day, enter jumps.
     if app.jump.is_some() {
         let mut jump: Option<i64> = None;
@@ -753,7 +786,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     Outcome::Send(Command::GroupInfo { jid })
                 }
                 None => {
-                    app.status = String::from("open a chat first");
+                    // With no group open there is nothing to describe, so the
+                    // same key offers to make one.
+                    app.group_create = Some(crate::groupcreate::GroupCreate::new());
                     Outcome::None
                 }
             }
@@ -799,6 +834,7 @@ pub mod jump;
 pub mod pairing;
 pub mod diagnostics;
 pub mod group;
+pub mod groupcreate;
 pub mod info;
 pub mod labels;
 pub mod overlay;
