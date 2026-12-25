@@ -102,6 +102,8 @@ pub struct App {
     pub group: Option<crate::group::GroupCard>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// The settings card, when one is up. It is read-only for now.
+    pub settings: Option<crate::settings::Settings>,
     /// The diagnostics card, when one is up. It is read-only.
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
     /// The account's labels, as the store knows them.
@@ -173,6 +175,7 @@ impl Default for App {
             picker: None,
             group: None,
             starred: None,
+            settings: None,
             diagnostics: None,
             labels: Vec::new(),
             label_filter: None,
@@ -222,6 +225,15 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // The privacy answer belongs to the settings card.
+        if let Some(card) = &mut self.settings
+            && let Ok(privacy) =
+                serde_json::from_value::<joney_protocol::PrivacySettings>(result.clone())
+        {
+            card.set_privacy(privacy);
+            return;
+        }
+
         // Diagnostics answers. Both arrive while the card is up, and either one
         // on its own is worth drawing.
         if let Some(card) = &mut self.diagnostics {

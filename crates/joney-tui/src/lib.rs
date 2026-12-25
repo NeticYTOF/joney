@@ -234,6 +234,14 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // Settings is read-only: escape closes it.
+    if app.settings.is_some() {
+        if matches!(code, KeyCode::Esc | KeyCode::Char('p')) {
+            app.settings = None;
+        }
+        return Some(Outcome::None);
+    }
+
     // Diagnostics is read-only: escape or d closes it.
     if app.diagnostics.is_some() {
         if matches!(code, KeyCode::Esc | KeyCode::Char('d')) {
@@ -403,6 +411,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.starred = Some(crate::starred::Starred::loading());
             Outcome::Send(Command::StarredList { limit: 100 })
         }
+        KeyCode::Char('p') if ctrl => {
+            app.settings = Some(crate::settings::Settings::loading());
+            Outcome::Send(Command::PrivacyGet)
+        }
         KeyCode::Char('d') if ctrl => {
             app.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
             // Two commands, because they are two answers: the status is the
@@ -489,6 +501,7 @@ pub mod labels;
 pub mod overlay;
 pub mod picker;
 pub mod search;
+pub mod settings;
 pub mod starred;
 pub mod tile;
 pub mod qr;
