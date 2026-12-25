@@ -100,6 +100,8 @@ pub struct App {
     pub picker: Option<crate::picker::Picker>,
     /// The group card, when one is up. It owns the keyboard while it is.
     pub group: Option<crate::group::GroupCard>,
+    /// The starred list, when one is up. It owns the keyboard while it is.
+    pub starred: Option<crate::starred::Starred>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -155,6 +157,7 @@ impl Default for App {
             search: None,
             picker: None,
             group: None,
+            starred: None,
             thread_width: std::cell::Cell::new(0),
         }
     }
@@ -197,6 +200,15 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // A starred answer belongs to the list that asked for it.
+        if let Some(list) = &mut self.starred
+            && let Ok(hits) =
+                serde_json::from_value::<Vec<joney_protocol::SearchHit>>(result.clone())
+        {
+            list.set_hits(hits);
+            return;
+        }
+
         // A group answer belongs to the card that asked for it.
         if let Some(card) = &mut self.group
             && let Ok(info) = serde_json::from_value::<joney_protocol::GroupInfo>(result.clone())

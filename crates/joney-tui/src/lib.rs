@@ -192,6 +192,48 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         };
         return Some(outcome);
     }
+    // The starred list owns the keyboard while it is up: move, unstar, open,
+    // close.
+    if let Some(list) = &mut app.starred {
+        let mut open: Option<(String, String)> = None;
+        let mut close = false;
+        let mut unstar: Option<(String, String)> = None;
+        match code {
+            KeyCode::Esc | KeyCode::Char('s') if !ctrl => close = true,
+            KeyCode::Up => list.up(),
+            KeyCode::Down => list.down(),
+            KeyCode::Enter => {
+                if let Some(hit) = list.selected_hit() {
+                    open = Some((hit.chat_jid.clone(), hit.chat_name.clone()));
+                    close = true;
+                }
+            }
+            KeyCode::Char('u') => {
+                if let Some(hit) = list.selected_hit() {
+                    unstar = Some((hit.chat_jid.clone(), hit.message.id.clone()));
+                }
+            }
+            _ => {}
+        }
+        if close {
+            app.starred = None;
+        }
+        if let Some((chat_jid, message_id)) = unstar {
+            if let Some(list) = &mut app.starred {
+                list.remove_selected();
+            }
+            return Some(Outcome::Send(Command::Star {
+                chat_jid,
+                message_id,
+                on: false,
+            }));
+        }
+        if let Some((jid, name)) = open {
+            return Some(app.open_chat(jid, name));
+        }
+        return Some(Outcome::None);
+    }
+
     // The group card owns the keyboard while it is up: it is read-only, so the
     // only things to do are scroll it and close it.
     if let Some(card) = &mut app.group {
@@ -318,6 +360,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.search = Some(crate::search::Search::new(in_chat));
             Outcome::None
         }
+        KeyCode::Char('s') if ctrl => {
+            app.starred = Some(crate::starred::Starred::loading());
+            Outcome::Send(Command::StarredList { limit: 100 })
+        }
         KeyCode::Char('g') if ctrl => {
             // The card asks the daemon and shows what comes back; it never
             // claims a group before the server has described it.
@@ -367,5 +413,6 @@ pub mod group;
 pub mod overlay;
 pub mod picker;
 pub mod search;
+pub mod starred;
 pub mod tile;
 pub mod qr;
