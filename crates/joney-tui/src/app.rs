@@ -102,6 +102,9 @@ pub struct App {
     pub group: Option<crate::group::GroupCard>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// The message info card, when one is up. It is read-only and owns the
+    /// keyboard while it is.
+    pub info: Option<crate::info::InfoCard>,
     /// The message the thread's actions apply to: starring, replying, info.
     /// The thread scrolls by line, so this is a second, coarser position that
     /// moves a whole message at a time.
@@ -162,6 +165,7 @@ impl Default for App {
             picker: None,
             group: None,
             starred: None,
+            info: None,
             cursor: None,
             thread_width: std::cell::Cell::new(0),
         }
@@ -205,6 +209,15 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // A message-info answer belongs to the card that asked for it.
+        if let Some(card) = &mut self.info
+            && let Ok(info) = serde_json::from_value::<joney_protocol::MessageInfo>(result.clone())
+            && info.message.id == card.message_id
+        {
+            card.set_info(info);
+            return;
+        }
+
         // A starred answer belongs to the list that asked for it.
         if let Some(list) = &mut self.starred
             && let Ok(hits) =

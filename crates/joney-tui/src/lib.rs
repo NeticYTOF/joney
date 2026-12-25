@@ -234,6 +234,14 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The info card is read-only: escape or i closes it.
+    if app.info.is_some() {
+        if matches!(code, KeyCode::Esc | KeyCode::Char('i')) {
+            app.info = None;
+        }
+        return Some(Outcome::None);
+    }
+
     // The group card owns the keyboard while it is up: it is read-only, so the
     // only things to do are scroll it and close it.
     if let Some(card) = &mut app.group {
@@ -364,6 +372,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.starred = Some(crate::starred::Starred::loading());
             Outcome::Send(Command::StarredList { limit: 100 })
         }
+        KeyCode::Char('i') if ctrl => {
+            // Info is about one message, so it needs the thread's cursor.
+            match (app.open.as_ref().map(|open| open.jid.clone()), app.cursor.clone()) {
+                (Some(chat_jid), Some(message_id)) => {
+                    app.info = Some(crate::info::InfoCard::loading(message_id.clone()));
+                    Outcome::Send(Command::MessageInfo {
+                        chat_jid,
+                        message_id,
+                    })
+                }
+                _ => {
+                    app.status = String::from("open a chat first");
+                    Outcome::None
+                }
+            }
+        }
         KeyCode::Char('g') if ctrl => {
             // The card asks the daemon and shows what comes back; it never
             // claims a group before the server has described it.
@@ -415,6 +439,7 @@ pub use joney_protocol::Event as DaemonEvent;
 pub mod index;
 pub mod pairing;
 pub mod group;
+pub mod info;
 pub mod overlay;
 pub mod picker;
 pub mod search;
