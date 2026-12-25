@@ -86,21 +86,32 @@ path that names the media kind, proven through the sidecar's upload.
 **Search** (10.6): the store's full-text index, in the open chat first and across
 chats second, with the count of what was searched shown rather than implied.
 
+**Channels** (10.17): what a channel says about itself (ctrl-k), the channels
+this account follows, a channel's last posts loaded into the store as ordinary
+messages so the thread draws them, older posts paged from the server past the
+oldest one loaded, and follow, unfollow and mute, each asking for a second press
+before it changes the account. A channel post is a message in a chat whose jid is
+the channel, so nothing about the store had to change.
+
+**Status posting** (10.18), text only: ctrl-t opens a composer, the post goes to
+`status@broadcast` and whatsmeow fills the audience from the account's own status
+privacy, which this client reads and never sets. A photo or video status and a
+status font are refused with a sentence rather than sent as something else.
+
 ## Next, in order
 
-1. **The rest of channels** (10.17): reading a channel's messages, following,
-   muting and creating. Listing the channels this account follows and reading one
-   channel's info work today; the directory's search across all channels is
-   refused because it needs the cursor, and the rest answer `unsupported` with
-   that sentence.
-2. **Group management** (10.15): create, participant export, group photo, and the
+1. **Photo and video statuses** (10.18): the upload path exists for sending a
+   file, and a status needs the same upload with the message pointed at
+   `status@broadcast`. Text statuses work today.
+2. **Channel creation and renaming, and the directory's search** (10.17): the
+   subscribed list, one channel's info, its posts and follow/mute all work; the
+   search across all of WhatsApp's channels needs its cursor and is refused.
+3. **Group management** (10.15): create, participant export, group photo, and the
    fields that change a group. Reading a group works today; nothing that writes
    does, and every write needs its own confirm.
-3. **Privacy writes and the blocklist**: whatsmeow can set privacy, so the
+4. **Privacy writes and the blocklist**: whatsmeow can set privacy, so the
    settings card becomes editable once that path exists. Until then it is
    read-only and says so.
-4. **Status posting** (10.18): text and media to `status@broadcast`. Other
-   people's statuses stay refused: a linked device is not given them.
 5. **Jump to date** (ctrl-j, `LoadAround`): the store pages by timestamp already;
    the screen for it is not built.
 6. **Communities** (10.16), the business profile card (10.11), and the account
