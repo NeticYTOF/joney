@@ -988,6 +988,15 @@ impl App {
     /// Open a chat by jid, wherever the request came from: the list, or a
     /// search hit whose chat may not be in the loaded list at all.
     pub fn open_chat(&mut self, jid: String, name: String) -> Outcome {
+        // A draft belongs to the chat it was written in: the one being left is
+        // saved first, and the one being opened brings its own back.
+        self.save_draft();
+        self.composer = self
+            .chats
+            .iter()
+            .find(|chat| chat.jid == jid)
+            .and_then(|chat| chat.draft.clone())
+            .unwrap_or_default();
         if let Some(index) = self.chats.iter().position(|c| c.jid == jid) {
             self.selected = index;
         }
@@ -1013,6 +1022,17 @@ impl App {
         })
     }
 
+    /// Keep what is in the composer with the chat it was written in. A draft is
+    /// this device's own (spec 3.4), so nothing about it goes to WhatsApp.
+    pub fn save_draft(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let chat_jid = open.jid.clone();
+        let text = self.composer.trim_end().to_string();
+        self.outbox.push(Command::DraftSet { chat_jid, text });
+    }
+
     fn send_composer(&mut self) -> Outcome {
         let text = self.composer.trim_end().to_string();
         if text.is_empty() {
@@ -1026,6 +1046,11 @@ impl App {
         let chat_jid = open.jid.clone();
         self.pending.insert(client_id.clone(), text.clone());
         self.composer.clear();
+        // Sending is the end of the draft: what is left is nothing.
+        self.outbox.push(Command::DraftSet {
+            chat_jid: chat_jid.clone(),
+            text: String::new(),
+        });
         Outcome::Send(Command::SendText {
             chat_jid,
             text,
@@ -1043,8 +1068,11 @@ impl App {
                 Outcome::None
             }
             Focus::Thread => {
+                self.save_draft();
                 self.focus = Focus::List;
                 self.open = None;
+                // The next chat starts empty unless it has a draft of its own.
+                self.composer.clear();
                 Outcome::None
             }
             Focus::List => Outcome::None,
@@ -1414,6 +1442,65 @@ mod tests {
             ),
             "a person's chat pages from the store, not the server"
         );
+    }
+
+    #[test]
+    fn a_draft_stays_with_the_chat_it_was_written_in() {
+        let mut app = App::default();
+        let mut with_draft = chat("a@s.whatsapp.net", 10);
+        with_draft.draft = Some("half a thought".into());
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![with_draft, chat("b@s.whatsapp.net", 5)],
+            },
+        ));
+
+        app.open_chat("a@s.whatsapp.net".into(), "A".into());
+        assert_eq!(
+            app.composer, "half a thought",
+            "the draft comes back with its chat"
+        );
+
+        // Typing more and leaving saves the whole thing, not the old draft.
+        app.composer.push_str(" and more");
+        app.focus = Focus::Thread;
+        app.on_escape();
+        let queued = app.drain_pending();
+        let saved = queued
+            .iter()
+            .find_map(|command| match command {
+                Command::DraftSet { chat_jid, text } => Some((chat_jid.clone(), text.clone())),
+                _ => None,
+            })
+            .expect("leaving the thread saves the draft");
+        assert_eq!(saved.0, "a@s.whatsapp.net");
+        assert_eq!(saved.1, "half a thought and more");
+        assert!(app.composer.is_empty(), "the box does not carry it away");
+
+        // The other chat has no draft, so it opens empty.
+        app.open_chat("b@s.whatsapp.net".into(), "B".into());
+        assert!(app.composer.is_empty());
+    }
+
+    #[test]
+    fn sending_ends_the_draft() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![chat("a@s.whatsapp.net", 10)],
+            },
+        ));
+        app.open_chat("a@s.whatsapp.net".into(), "A".into());
+        app.composer = "hello".into();
+        app.focus = Focus::Composer;
+        app.on_enter();
+        let queued = app.drain_pending();
+        let cleared = queued.iter().any(|command| {
+            matches!(command, Command::DraftSet { text, .. } if text.is_empty())
+        });
+        assert!(cleared, "the stored draft is cleared: {queued:?}");
     }
 
     #[test]
