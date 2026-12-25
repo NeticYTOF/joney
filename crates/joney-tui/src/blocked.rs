@@ -1,0 +1,238 @@
+//! The blocklist (ctrl-x): the numbers this account has blocked, and unblocking
+//! one.
+//!
+//! The list always comes from the server's answer, never from what a key did: a
+//! block that the server refused would otherwise look like a block on screen.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+
+use crate::tile::centred;
+use crate::ui::{overlay_block, palette, truncate};
+
+/// How many numbers are on screen at once.
+pub const VISIBLE: usize = 12;
+
+/// The card, as the screen holds it.
+#[derive(Debug, Clone, Default)]
+pub struct Blocked {
+    pub ids: Vec<String>,
+    pub selected: usize,
+    /// Whether the server has answered. An empty list before then is "asking",
+    /// not "nobody is blocked".
+    pub answered: bool,
+    pub error: Option<String>,
+    /// The number an unblock was asked for, waiting for a second press.
+    pub asking: Option<String>,
+}
+
+impl Blocked {
+    pub fn loading() -> Blocked {
+        Blocked::default()
+    }
+
+    pub fn set_ids(&mut self, ids: Vec<String>) {
+        self.selected = self.selected.min(ids.len().saturating_sub(1));
+        self.ids = ids;
+        self.answered = true;
+        self.error = None;
+        self.asking = None;
+    }
+
+    pub fn set_error(&mut self, error: String) {
+        self.error = Some(error);
+        self.answered = true;
+        self.asking = None;
+    }
+
+    pub fn down(&mut self) {
+        if self.selected + 1 < self.ids.len() {
+            self.selected += 1;
+        }
+        self.asking = None;
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+        self.asking = None;
+    }
+
+    pub fn chosen(&self) -> Option<&String> {
+        self.ids.get(self.selected)
+    }
+
+    /// Ask to unblock the number under the cursor. The first press only asks.
+    pub fn ask_unblock(&mut self) -> Option<String> {
+        let Some(jid) = self.chosen().cloned() else {
+            return None;
+        };
+        if self.asking.as_deref() == Some(jid.as_str()) {
+            self.asking = None;
+            return Some(jid);
+        }
+        self.asking = Some(jid);
+        None
+    }
+
+    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        if let Some(error) = &self.error {
+            out.push(Line::from(Span::styled(
+                format!(" {}", truncate(error, width)),
+                Style::default().fg(palette::DANGER),
+            )));
+            return out;
+        }
+        if !self.answered {
+            out.push(Line::from(Span::styled(
+                " asking the server…",
+                Style::default().fg(palette::FAINT),
+            )));
+            return out;
+        }
+        if self.ids.is_empty() {
+            out.push(Line::from(Span::styled(
+                " nobody is blocked",
+                Style::default().fg(palette::FAINT),
+            )));
+            return out;
+        }
+
+        if let Some(asking) = &self.asking {
+            out.push(Line::from(Span::styled(
+                format!(" press u again to unblock {asking}"),
+                Style::default().fg(palette::DANGER),
+            )));
+        }
+
+        let start = self.selected.saturating_sub(VISIBLE - 1);
+        for (index, jid) in self.ids.iter().enumerate().skip(start).take(VISIBLE) {
+            let chosen = index == self.selected;
+            let style = if chosen {
+                Style::default()
+                    .fg(palette::GROUND)
+                    .bg(palette::ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(palette::TEXT)
+            };
+            out.push(Line::from(Span::styled(
+                format!(" {}", truncate(jid, width)),
+                style,
+            )));
+        }
+        out.push(Line::from(Span::styled(
+            " u unblock · esc close",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
+        out
+    }
+
+    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+        let width = 46.min(area.width);
+        let lines = self.lines(width.saturating_sub(2) as usize);
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let rect = centred(area, width, height);
+
+        for y in rect.y..rect.y.saturating_add(rect.height) {
+            for x in rect.x..rect.x.saturating_add(rect.width) {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_symbol(" ");
+                    cell.set_fg(palette::TEXT);
+                    cell.set_bg(palette::RAISED);
+                }
+            }
+        }
+
+        let block = overlay_block("blocked numbers");
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        Paragraph::new(lines).render(inner, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn text(buf: &Buffer, width: u16, height: u16) -> String {
+        let mut out = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    fn drawn(card: &Blocked) -> String {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 60, 20));
+        text(&buf, 60, 20)
+    }
+
+    #[test]
+    fn a_card_that_has_not_answered_is_asking_not_empty() {
+        let card = Blocked::loading();
+        let picture = drawn(&card);
+        assert!(picture.contains("asking the server"), "{picture}");
+        assert!(!picture.contains("nobody is blocked"), "{picture}");
+    }
+
+    #[test]
+    fn an_account_with_nobody_blocked_is_told_so() {
+        let mut card = Blocked::loading();
+        card.set_ids(Vec::new());
+        assert!(drawn(&card).contains("nobody is blocked"));
+    }
+
+    #[test]
+    fn the_listed_numbers_can_be_walked_and_the_cursor_stops_at_the_ends() {
+        let mut card = Blocked::loading();
+        card.set_ids(vec!["9199@s.whatsapp.net".into(), "9188@s.whatsapp.net".into()]);
+        assert_eq!(card.chosen().map(String::as_str), Some("9199@s.whatsapp.net"));
+        card.down();
+        assert_eq!(card.chosen().map(String::as_str), Some("9188@s.whatsapp.net"));
+        card.down();
+        assert_eq!(card.chosen().map(String::as_str), Some("9188@s.whatsapp.net"));
+        card.up();
+        card.up();
+        assert_eq!(card.chosen().map(String::as_str), Some("9199@s.whatsapp.net"));
+    }
+
+    #[test]
+    fn unblocking_asks_first_and_the_second_press_names_the_number() {
+        let mut card = Blocked::loading();
+        card.set_ids(vec!["9199@s.whatsapp.net".into()]);
+        assert_eq!(card.ask_unblock(), None, "the first press only asks");
+        // The number is on the line above; this line only has to ask.
+        assert!(drawn(&card).contains("press u again to unblock"));
+        assert_eq!(card.ask_unblock().as_deref(), Some("9199@s.whatsapp.net"));
+        assert_eq!(card.asking, None, "the question is answered");
+    }
+
+    #[test]
+    fn moving_the_cursor_drops_an_unanswered_question() {
+        let mut card = Blocked::loading();
+        card.set_ids(vec!["9199@s.whatsapp.net".into(), "9188@s.whatsapp.net".into()]);
+        assert_eq!(card.ask_unblock(), None);
+        card.down();
+        assert_eq!(
+            card.asking, None,
+            "an unblock nobody answered must not fire on the next number"
+        );
+    }
+
+    #[test]
+    fn a_failure_is_a_sentence_not_an_empty_list() {
+        let mut card = Blocked::loading();
+        card.set_error("this store is not paired".into());
+        let picture = drawn(&card);
+        assert!(picture.contains("this store is not paired"), "{picture}");
+        assert!(!picture.contains("nobody is blocked"), "{picture}");
+    }
+}

@@ -113,6 +113,8 @@ pub struct App {
     pub group_create: Option<crate::groupcreate::GroupCreate>,
     /// The chat a block was asked for, waiting for a second press.
     pub block_ask: Option<String>,
+    /// The blocklist, when the card is up. It owns the keyboard while it is.
+    pub blocked: Option<crate::blocked::Blocked>,
     /// Why the file picker is open: to send a file to the open chat, or to
     /// attach one to the status being written.
     pub picker_for: PickerFor,
@@ -208,6 +210,7 @@ impl Default for App {
         jump: None,
         group_create: None,
         block_ask: None,
+        blocked: None,
         picker_for: PickerFor::Send,
         pending_status: None,
             starred: None,
@@ -333,6 +336,20 @@ impl App {
         {
             self.pending_status = None;
             self.status = String::from("status posted");
+            return;
+        }
+
+        // The blocklist card redraws from the server's own list, whether the
+        // list was asked for or a block changed it.
+        if let Some(card) = &mut self.blocked
+            && let serde_json::Value::Object(answer) = &result
+            && let Some(ids) = answer.get("blocked").and_then(|v| v.as_array())
+        {
+            card.set_ids(
+                ids.iter()
+                    .filter_map(|id| id.as_str().map(str::to_string))
+                    .collect(),
+            );
             return;
         }
 

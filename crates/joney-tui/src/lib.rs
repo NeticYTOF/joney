@@ -281,6 +281,32 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The blocklist owns the keyboard: walk it, u to unblock.
+    if app.blocked.is_some() {
+        let mut unblock: Option<String> = None;
+        let mut close = false;
+        if let Some(card) = &mut app.blocked {
+            match code {
+                KeyCode::Esc | KeyCode::Char('x') if ctrl => close = true,
+                KeyCode::Esc => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                KeyCode::Char('u') => unblock = card.ask_unblock(),
+                _ => {}
+            }
+        }
+        if close {
+            app.blocked = None;
+        }
+        return Some(match unblock {
+            Some(jid) => {
+                app.status = String::from("unblocking…");
+                Outcome::Send(Command::Block { jid, on: false })
+            }
+            None => Outcome::None,
+        });
+    }
+
     // The new-group card owns the keyboard: two fields, tab between them.
     if app.group_create.is_some() {
         let mut create: Option<(String, Vec<String>)> = None;
@@ -748,6 +774,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
         }
+        KeyCode::Char('x') if ctrl => {
+            app.blocked = Some(crate::blocked::Blocked::loading());
+            Outcome::Send(Command::BlocklistList)
+        }
         KeyCode::Char('j') if ctrl && app.focus != Focus::Composer => {
             app.jump = Some(crate::jump::JumpToDate::new());
             Outcome::None
@@ -830,6 +860,7 @@ pub fn subscribe() -> Command {
 /// Re-export so the binary can name the event type without another import.
 pub use joney_protocol::Event as DaemonEvent;
 
+pub mod blocked;
 pub mod channel;
 pub mod index;
 pub mod jump;

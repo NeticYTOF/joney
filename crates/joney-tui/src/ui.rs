@@ -137,6 +137,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     if let Some(create) = &app.group_create {
         create.draw(frame.buffer_mut(), area);
     }
+    if let Some(blocked) = &app.blocked {
+        blocked.draw(frame.buffer_mut(), area);
+    }
     if let Some(picker) = &app.picker {
         picker.draw(frame.buffer_mut(), area);
     }
