@@ -321,6 +321,21 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     drop(index);
     frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), body);
 
+    // The cursor marks the message that actions apply to. It is drawn in the
+    // gutter of the message's first line, so the text itself never moves.
+    if let Some(cursor) = &app.cursor {
+        let index = app.index.borrow();
+        if let Some(first) = index.first_line_of(cursor) {
+            let top = body.y as i32 + first as i32 - top_line as i32;
+            if top >= body.y as i32 && top < (body.y + body.height) as i32 {
+                if let Some(cell) = frame.buffer_mut().cell_mut((body.x, top as u16)) {
+                    cell.set_symbol("▸");
+                    cell.set_fg(palette::ACCENT);
+                }
+            }
+        }
+    }
+
     // Inline photos land on the rows the text pass reserved. A picture that has
     // not arrived leaves them blank with the [photo] line above saying what they
     // are, so nothing jumps when it does.
@@ -358,7 +373,7 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
 #[cfg(test)]
 mod anchor_tests {
     use super::*;
-    use crate::app::{App, OpenChat};
+    use crate::app::{App, OpenChat, Outcome};
     use joney_protocol::Command;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -464,6 +479,60 @@ mod anchor_tests {
         media.local_path = Some("a.png".into());
         message.media = Some(media);
         app
+    }
+
+    #[test]
+    fn the_cursor_starts_on_the_newest_message_and_moves_one_message_at_a_time() {
+        let mut app = app_with(3);
+        app.after_draw();
+        assert_eq!(app.cursor.as_deref(), Some("m2"), "the newest message");
+        app.cursor_older();
+        assert_eq!(app.cursor.as_deref(), Some("m1"));
+        app.cursor_older();
+        app.cursor_older();
+        assert_eq!(app.cursor.as_deref(), Some("m0"), "it stops at the oldest");
+        app.cursor_newer();
+        assert_eq!(app.cursor.as_deref(), Some("m1"));
+    }
+
+    #[test]
+    fn s_stars_the_message_under_the_cursor_and_clears_it_again() {
+        let mut app = app_with(3);
+        app.after_draw();
+        app.cursor_older();
+        match app.toggle_star() {
+            Outcome::Send(Command::Star {
+                chat_jid,
+                message_id,
+                on,
+            }) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+                assert!(on, "it was not starred, so this stars it");
+            }
+            _ => panic!("s in a thread must send a star command"),
+        }
+        if let Some(open) = &mut app.open {
+            if let Some(message) = open.messages.iter_mut().find(|m| m.id == "m1") {
+                message.starred = true;
+            }
+        }
+        match app.toggle_star() {
+            Outcome::Send(Command::Star { on, .. }) => assert!(!on),
+            _ => panic!("the second press must send a star command"),
+        }
+    }
+
+    #[test]
+    fn the_cursor_is_marked_on_screen() {
+        let mut app = app_with(3);
+        app.after_draw();
+        app.cursor_older();
+        let frame = rows(&app, 90, 30);
+        assert!(
+            frame.iter().any(|row| row.contains('▸')),
+            "the cursor is drawn: {frame:?}"
+        );
     }
 
     #[test]

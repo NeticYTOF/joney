@@ -394,6 +394,11 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Up => app.on_up(),
         KeyCode::PageUp => app.on_load_older(),
         KeyCode::Char('r') if ctrl => app.on_mark_read(),
+        // The thread's own cursor: a message at a time, which is what the
+        // actions apply to. Scrolling stays on the arrows.
+        KeyCode::Tab if app.focus == Focus::Thread => app.cursor_older(),
+        KeyCode::BackTab if app.focus == Focus::Thread => app.cursor_newer(),
+        KeyCode::Char('s') if !ctrl && app.focus == Focus::Thread => app.toggle_star(),
         _ => return None,
     };
     Some(outcome)

@@ -1,0 +1,75 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+error[E0433]: cannot find type `Outcome` in this scope
+   --> crates\joney-tui\src\ui.rs:504:13
+    |
+504 |             Outcome::Send(Command::Star {
+    |             ^^^^^^^ use of undeclared type `Outcome`
+    |
+help: consider importing one of these enums
+    |
+375 +     use crate::Outcome;
+    |
+375 +     use crate::picker::Outcome;
+    |
+
+error[E0433]: cannot find type `Outcome` in this scope
+   --> crates\joney-tui\src\ui.rs:521:13
+    |
+521 |             Outcome::Send(Command::Star { on, .. }) => assert!(!on),
+    |             ^^^^^^^ use of undeclared type `Outcome`
+    |
+help: consider importing one of these enums
+    |
+375 +     use crate::Outcome;
+    |
+375 +     use crate::picker::Outcome;
+    |
+
+error[E0277]: `app::Outcome` doesn't implement `Debug`
+   --> crates\joney-tui\src\ui.rs:513:30
+    |
+513 |             other => panic!("{other:?}"),
+    |                              ^^^^^^^^^ `app::Outcome` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+    |
+    = help: the trait `Debug` is not implemented for `app::Outcome`
+help: consider annotating `app::Outcome` with `#[derive(Debug)]`
+   --> crates\joney-tui\src\app.rs:172:1
+    |
+172 + #[derive(Debug)]
+173 | pub enum Outcome {
+    |
+
+error[E0277]: `app::Outcome` doesn't implement `Debug`
+   --> crates\joney-tui\src\ui.rs:522:30
+    |
+522 |             other => panic!("{other:?}"),
+    |                              ^^^^^^^^^ `app::Outcome` cannot be formatted using `{:?}` because it doesn't implement `Debug`
+    |
+    = help: the trait `Debug` is not implemented for `app::Outcome`
+help: consider annotating `app::Outcome` with `#[derive(Debug)]`
+   --> crates\joney-tui\src\app.rs:172:1
+    |
+172 + #[derive(Debug)]
+173 | pub enum Outcome {
+    |
+
+Some errors have detailed explanations: E0277, E0433.
+For more information about an error, try `rustc --explain E0277`.
+error: could not compile `joney-tui` (lib test) due to 4 previous errors
+warning: build failed, waiting for other jobs to finish...

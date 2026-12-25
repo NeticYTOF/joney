@@ -102,6 +102,10 @@ pub struct App {
     pub group: Option<crate::group::GroupCard>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// The message the thread's actions apply to: starring, replying, info.
+    /// The thread scrolls by line, so this is a second, coarser position that
+    /// moves a whole message at a time.
+    pub cursor: Option<String>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -158,6 +162,7 @@ impl Default for App {
             picker: None,
             group: None,
             starred: None,
+            cursor: None,
             thread_width: std::cell::Cell::new(0),
         }
     }
@@ -322,6 +327,80 @@ impl App {
         });
     }
 
+    /// Keep the message cursor somewhere real: the newest message when there is
+    /// none, and the nearest message when the one it pointed at is gone.
+    fn sync_cursor(&mut self) {
+        let Some(open) = &self.open else {
+            self.cursor = None;
+            return;
+        };
+        let alive = self
+            .cursor
+            .as_ref()
+            .map(|id| open.messages.iter().any(|m| &m.id == id))
+            .unwrap_or(false);
+        if !alive {
+            self.cursor = open.messages.last().map(|m| m.id.clone());
+        }
+    }
+
+    /// Tab: one message older. The cursor stays put at the oldest message.
+    pub fn cursor_older(&mut self) -> Outcome {
+        self.move_cursor(-1)
+    }
+
+    /// Shift-Tab: one message newer.
+    pub fn cursor_newer(&mut self) -> Outcome {
+        self.move_cursor(1)
+    }
+
+    fn move_cursor(&mut self, delta: isize) -> Outcome {
+        let Some(open) = &self.open else {
+            return Outcome::None;
+        };
+        if open.messages.is_empty() {
+            return Outcome::None;
+        }
+        let current = self
+            .cursor
+            .as_ref()
+            .and_then(|id| open.messages.iter().position(|m| &m.id == id))
+            .unwrap_or(open.messages.len() - 1);
+        let next = (current as isize + delta).clamp(0, open.messages.len() as isize - 1) as usize;
+        self.cursor = Some(open.messages[next].id.clone());
+        Outcome::None
+    }
+
+    /// The message the cursor is on, if the thread has one.
+    pub fn cursor_message(&self) -> Option<&joney_protocol::Message> {
+        let open = self.open.as_ref()?;
+        let id = self.cursor.as_ref()?;
+        open.messages.iter().find(|m| &m.id == id)
+    }
+
+    /// `s` in a thread: star the message under the cursor, or clear its star.
+    pub fn toggle_star(&mut self) -> Outcome {
+        let Some(open) = &self.open else {
+            return Outcome::None;
+        };
+        let chat_jid = open.jid.clone();
+        let Some(message) = self.cursor_message() else {
+            self.status = String::from("no message under the cursor");
+            return Outcome::None;
+        };
+        let (message_id, starred) = (message.id.clone(), message.starred);
+        self.status = if starred {
+            String::from("unstarring…")
+        } else {
+            String::from("starring…")
+        };
+        Outcome::Send(Command::Star {
+            chat_jid,
+            message_id,
+            on: !starred,
+        })
+    }
+
     /// Ask for the pixels of every image in the open thread whose bytes are on
     /// disk and that has not been asked for yet.
     fn ask_for_tiles(&mut self) {
@@ -398,6 +477,7 @@ impl App {
     /// actually be drawn.
     pub fn after_draw(&mut self) {
         self.ask_for_tiles();
+        self.sync_cursor();
     }
 
     /// Hand over the commands this state wants sent, and forget them.
