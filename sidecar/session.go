@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -62,6 +63,8 @@ type Frame struct {
 	Channel *ChannelInfo `json:"channel,omitempty"`
 	// The channels this account follows.
 	Channels []ChannelInfo `json:"channels,omitempty"`
+	// The posts a channel backfill found, oldest first as the server sent them.
+	Posts []ChannelPost `json:"posts,omitempty"`
 	// Who the account's statuses go to.
 	StatusRule    string `json:"status_rule,omitempty"`
 	StatusListed  int    `json:"status_listed,omitempty"`
@@ -78,6 +81,15 @@ type ChannelInfo struct {
 	Subscribers int    `json:"subscribers,omitempty"`
 	Verified    bool   `json:"verified,omitempty"`
 	Invite      string `json:"invite,omitempty"`
+}
+
+// ChannelPost is one post of a channel, reduced to what the backend stores: an
+// id to key it by, the text, and when it was posted. Media on a post is not
+// carried here; the card and the thread read the channel's own frames for that.
+type ChannelPost struct {
+	ID   string `json:"id"`
+	Text string `json:"text,omitempty"`
+	TS   int64  `json:"ts,omitempty"`
 }
 
 // Privacy is the account's own privacy settings, kept in the transport's words
@@ -485,6 +497,55 @@ func channelOf(jid string, meta *types.NewsletterMetadata) *ChannelInfo {
 		Verified:    meta.ThreadMeta.VerificationState == types.NewsletterVerificationStateVerified,
 		Invite:      meta.ThreadMeta.InviteCode,
 	}
+}
+
+// channelMessages answers the last few posts of a channel. They come back in
+// the answer frame rather than as `message` frames on purpose: a backfill is a
+// batch a caller asked for, and the request that asked for it is holding the
+// pipe, so frames it does not expect would be dropped.
+func (s *session) channelMessages(ctx context.Context, jid string, before string, count int) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "channel_messages", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "channel_messages", Why: "that is not a jid: " + err.Error()})
+		return
+	}
+	if parsed.Server != types.NewsletterServer {
+		s.out.send(Frame{T: "unsupported", What: "channel_messages", Why: "that jid is not a channel"})
+		return
+	}
+	params := &whatsmeow.GetNewsletterMessagesParams{Count: count}
+	if before != "" {
+		older, err := strconv.ParseInt(before, 10, 64)
+		if err != nil {
+			s.out.send(Frame{T: "error", What: "channel_messages", Why: "before must be a post id"})
+			return
+		}
+		params.Before = types.MessageServerID(older)
+	}
+	list, err := s.client.GetNewsletterMessages(ctx, parsed, params)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "channel_messages", Why: err.Error()})
+		return
+	}
+	posts := make([]ChannelPost, 0, len(list))
+	for _, post := range list {
+		text := post.Message.GetConversation()
+		if text == "" {
+			if ext := post.Message.GetExtendedTextMessage(); ext != nil {
+				text = ext.GetText()
+			}
+		}
+		posts = append(posts, ChannelPost{
+			ID:   strconv.FormatInt(int64(post.MessageServerID), 10),
+			Text: text,
+			TS:   post.Timestamp.UnixMilli(),
+		})
+	}
+	s.out.send(Frame{T: "channel_messages", ID: jid, Posts: posts})
 }
 
 // channels answers the channels this account follows. Following none is an

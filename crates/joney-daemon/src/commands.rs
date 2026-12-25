@@ -1038,11 +1038,48 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         | Command::ChannelCreate { .. }
         | Command::ChannelUpdate { .. }
         | Command::ChannelFollow { .. }
-        | Command::ChannelMute { .. }
-        | Command::ChannelMessages { .. } => Reply::err(
+        | Command::ChannelMute { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "following, muting and reading a channel's messages are declared and not built; reading one channel's info and listing the ones this account follows are",
+            "following and muting a channel are declared and not built; reading one, listing the ones this account follows and loading a channel's posts are",
+        ),
+
+        // A channel's posts are a batch the session answers with, not a stream:
+        // each one is stored and announced like any other message, so the thread
+        // draws them without knowing channels exist.
+        Command::ChannelMessages { id: channel, before, count }
+            if daemon.session.name() == "sidecar" =>
+        {
+            let count = count.unwrap_or(30).clamp(1, 100);
+            match daemon
+                .session
+                .channel_messages(&channel, before.as_deref(), count)
+                .await
+            {
+                Ok(posts) => {
+                    let mut stored = 0usize;
+                    for post in posts {
+                        let mut message = crate::session_link::message_from_session(&post);
+                        if message.sender_name.is_empty()
+                            && let Ok(Some(name)) = daemon.store.contact_name(&message.sender_jid)
+                        {
+                            message.sender_name = name;
+                        }
+                        if daemon.store.upsert_message(&message).is_ok() {
+                            daemon.emit(Event::MessageNew { message });
+                            stored += 1;
+                        }
+                    }
+                    Reply::ok(id, serde_json::json!({ "stored": stored }))
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ChannelMessages { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "a bridge session cannot load a channel's posts; the sidecar can",
         ),
 
         // The directory is the subscribed list for now. Searching all of

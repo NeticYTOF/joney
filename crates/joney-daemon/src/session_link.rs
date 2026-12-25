@@ -408,6 +408,20 @@ mod stream_tests {
             })
         }
 
+        fn channel_messages(
+            &self,
+            _id: &str,
+            _before: Option<&str>,
+            _count: u32,
+        ) -> SessionFuture<'_, Vec<joney_session::SessionMessage>> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "channel posts",
+                    "the scripted host has none",
+                ))
+            })
+        }
+
         fn group_info(&self, _jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(

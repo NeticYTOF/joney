@@ -61,6 +61,18 @@ pub struct ChannelFrame {
     pub invite: Option<String>,
 }
 
+/// One post of a channel as the sidecar sends it: an id to key it by, the text,
+/// and when it was posted. Media on a post is not carried here.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelPostFrame {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub ts: i64,
+}
+
 /// Privacy settings as the transport spells them: "all", "contacts",
 /// "contact_blacklist" and so on. They are passed through rather than mapped to
 /// names of ours, because a wrong mapping sets the wrong thing.
@@ -157,6 +169,15 @@ pub enum Frame {
     Channels {
         #[serde(default)]
         channels: Vec<ChannelFrame>,
+    },
+    /// The posts a channel backfill found. `id` is the channel the answer is
+    /// for, because a batch has to say which question it answers.
+    #[serde(rename = "channel_messages")]
+    ChannelMessages {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        posts: Vec<ChannelPostFrame>,
     },
     /// A group as the group itself describes it.
     #[serde(rename = "group")]
@@ -357,6 +378,14 @@ pub enum Request {
     ChannelInfo { id: String },
     /// Ask which channels this account follows.
     Channels,
+    /// Ask a channel for its last few posts.
+    ChannelMessages {
+        id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        before: Option<String>,
+        #[serde(default)]
+        count: u32,
+    },
     /// Ask the server what a group says about itself.
     GroupInfo { jid: String },
     /// Decode an image file the sidecar wrote into a small RGB grid.
@@ -822,6 +851,41 @@ impl Sidecar {
         }
     }
 
+    /// A channel's last few posts, oldest first as the server sent them.
+    pub fn channel_messages(
+        &mut self,
+        id: &str,
+        before: Option<&str>,
+        count: u32,
+        timeout: Duration,
+    ) -> Result<Vec<ChannelPostFrame>, SidecarError> {
+        self.send(&Request::ChannelMessages {
+            id: id.to_string(),
+            before: before.map(str::to_string),
+            count,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("channel_messages".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                // A batch answers the question it was asked; a batch for another
+                // channel is not this caller's.
+                Frame::ChannelMessages { id: answered, posts } => {
+                    if answered == id {
+                        return Ok(posts);
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Read the account's privacy settings.
     pub fn privacy(&mut self, timeout: Duration) -> Result<PrivacyFrame, SidecarError> {
         self.send(&Request::PrivacyGet)?;
@@ -1023,6 +1087,24 @@ mod tests {
         );
         assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
         assert_eq!(
+            Request::ChannelMessages {
+                id: "1203630@newsletter".into(),
+                before: None,
+                count: 30,
+            }
+            .to_line(),
+            "{\"t\":\"channel_messages\",\"id\":\"1203630@newsletter\",\"count\":30}\n"
+        );
+        assert_eq!(
+            Request::ChannelMessages {
+                id: "1203630@newsletter".into(),
+                before: Some("99".into()),
+                count: 10,
+            }
+            .to_line(),
+            "{\"t\":\"channel_messages\",\"id\":\"1203630@newsletter\",\"before\":\"99\",\"count\":10}\n"
+        );
+        assert_eq!(
             Request::MediaTile {
                 path: "a.jpg".into(),
                 cols: 40,
@@ -1078,6 +1160,10 @@ mod tests {
                 r#"{"t":"channels","channels":[{"id":"1203630@newsletter","name":"one"},{"id":"1203631@newsletter","name":"two"}]}"#,
                 "channels",
             ),
+            (
+                r#"{"t":"channel_messages","id":"1203630@newsletter","posts":[{"id":"101","text":"hello","ts":1700000000000}]}"#,
+                "channel_messages",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -1105,6 +1191,7 @@ mod tests {
                 | (Frame::StatusPrivacy { .. }, "status_privacy")
                 | (Frame::Channel { .. }, "channel")
                 | (Frame::Channels { .. }, "channels")
+                | (Frame::ChannelMessages { .. }, "channel_messages")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -1132,6 +1219,25 @@ mod tests {
                 assert_eq!(status_rule, "blacklist");
                 assert_eq!(status_listed, 3);
                 assert!(!status_default, "the field is absent, so it is false");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_channel_backfill_keeps_its_posts_and_says_which_channel_they_are_for() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"channel_messages","id":"1203630@newsletter","posts":[{"id":"101","text":"hello","ts":1700000000000},{"id":"100","text":"older"}]}"#,
+        )
+        .expect("a channel backfill");
+        match frame {
+            Frame::ChannelMessages { id, posts } => {
+                assert_eq!(id, "1203630@newsletter");
+                assert_eq!(posts.len(), 2);
+                assert_eq!(posts[0].id, "101");
+                assert_eq!(posts[0].text, "hello");
+                assert_eq!(posts[0].ts, 1_700_000_000_000);
+                assert_eq!(posts[1].ts, 0, "a post with no time says zero, not now");
             }
             other => panic!("{other:?}"),
         }

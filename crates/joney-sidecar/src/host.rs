@@ -220,6 +220,27 @@ impl SidecarHost {
         .await
     }
 
+    /// A channel's last few posts.
+    pub async fn channel_messages(
+        &self,
+        id: &str,
+        before: Option<&str>,
+        count: u32,
+    ) -> Result<Vec<crate::ChannelPostFrame>, SessionError> {
+        let id = id.to_string();
+        let before = before.map(str::to_string);
+        self.with("channel_messages", move |sidecar| {
+            sidecar
+                .channel_messages(&id, before.as_deref(), count, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Decode a media file the sidecar wrote into a small RGB grid.
     ///
     /// Also not on the trait yet, for the same reason as `send_text`: the draw
@@ -361,6 +382,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::StatusPrivacy { .. }
         | Frame::Channel { .. }
         | Frame::Channels { .. }
+        | Frame::ChannelMessages { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }
@@ -501,6 +523,32 @@ impl SessionHost for SidecarHost {
                     subscribers: frame.subscribers,
                     verified: frame.verified,
                     invite: frame.invite,
+                })
+                .collect())
+        })
+    }
+
+    fn channel_messages(
+        &self,
+        id: &str,
+        before: Option<&str>,
+        count: u32,
+    ) -> SessionFuture<'_, Vec<joney_session::SessionMessage>> {
+        let id = id.to_string();
+        let before = before.map(str::to_string);
+        Box::pin(async move {
+            let posts = SidecarHost::channel_messages(self, &id, before.as_deref(), count).await?;
+            Ok(posts
+                .into_iter()
+                .map(|post| joney_session::SessionMessage {
+                    chat: id.clone(),
+                    id: post.id,
+                    // A post is written by the channel itself.
+                    from: id.clone(),
+                    from_me: false,
+                    text: post.text,
+                    ts: post.ts,
+                    push_name: String::new(),
                 })
                 .collect())
         })

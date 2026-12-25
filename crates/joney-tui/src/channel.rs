@@ -113,6 +113,12 @@ impl ChannelCard {
             }
         }
 
+        // The one action the card offers, said where it can be seen.
+        out.push(Line::from(Span::styled(
+            " enter  load the last posts",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
+
         match info.invite.as_deref().filter(|code| !code.trim().is_empty()) {
             Some(code) => out.push(Line::from(Span::styled(
                 format!(" invite {}", truncate(code, width.saturating_sub(9))),
@@ -341,6 +347,10 @@ mod tests {
         assert!(drawn.contains("verified by WhatsApp"), "{drawn}");
         assert!(drawn.contains("notes on what I am building"), "{drawn}");
         assert!(drawn.contains("invite AABBCC"), "{drawn}");
+        assert!(
+            drawn.contains("load the last posts"),
+            "the card says what enter does: {drawn}"
+        );
     }
 
     #[test]

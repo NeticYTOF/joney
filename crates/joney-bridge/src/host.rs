@@ -261,6 +261,21 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// The bridge has no channel route, and the daemon does not call one.
+    fn channel_messages(
+        &self,
+        _id: &str,
+        _before: Option<&str>,
+        _count: u32,
+    ) -> SessionFuture<'_, Vec<joney_session::SessionMessage>> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "channel posts",
+                "the bridge has no channel route; the sidecar asks the server directly",
+            ))
+        })
+    }
+
     /// The bridge's status routes are the daemon's own calls.
     fn status_privacy(&self) -> SessionFuture<'_, joney_session::SessionStatusAudience> {
         Box::pin(async {

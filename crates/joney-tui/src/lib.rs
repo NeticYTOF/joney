@@ -306,12 +306,26 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
-    // The channel card is read-only: escape or k closes it.
-    if app.channel.is_some() {
-        if matches!(code, KeyCode::Esc | KeyCode::Char('k')) {
-            app.channel = None;
+    // The channel card is read-only about the channel, but enter asks for its
+    // last posts, which is the one thing a reader wants from it.
+    if let Some(card) = &app.channel {
+        let id = card.id.clone();
+        match code {
+            KeyCode::Esc | KeyCode::Char('k') => {
+                app.channel = None;
+                return Some(Outcome::None);
+            }
+            KeyCode::Enter => {
+                app.channel = None;
+                app.status = String::from("loading the last posts…");
+                return Some(Outcome::Send(Command::ChannelMessages {
+                    id,
+                    before: None,
+                    count: Some(30),
+                }));
+            }
+            _ => return Some(Outcome::None),
         }
-        return Some(Outcome::None);
     }
 
     // The group card owns the keyboard while it is up: it is read-only, so the

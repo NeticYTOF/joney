@@ -296,6 +296,18 @@ pub trait SessionHost: Send + Sync {
     /// reason, so an empty list is never a stand-in for "not built".
     fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>>;
 
+    /// The last few posts of a channel, oldest first. They are ordinary
+    /// `SessionMessage`s in the channel's own chat, so the backend stores and
+    /// draws them like any other message. A host that cannot ask answers
+    /// `Unsupported` with the reason rather than an empty list, which would read
+    /// as a channel with no posts.
+    fn channel_messages(
+        &self,
+        id: &str,
+        before: Option<&str>,
+        count: u32,
+    ) -> SessionFuture<'_, Vec<SessionMessage>>;
+
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
     ///
@@ -413,6 +425,17 @@ mod tests {
         fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>> {
             Box::pin(async {
                 Err(SessionError::unsupported("channels", "the fixture follows none"))
+            })
+        }
+
+        fn channel_messages(
+            &self,
+            _id: &str,
+            _before: Option<&str>,
+            _count: u32,
+        ) -> SessionFuture<'_, Vec<SessionMessage>> {
+            Box::pin(async {
+                Err(SessionError::unsupported("channel posts", "the fixture has none"))
             })
         }
 
