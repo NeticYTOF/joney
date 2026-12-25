@@ -52,7 +52,7 @@ async fn sidecar_group_info(daemon: &Daemon, jid: &str) -> Result<GroupInfo, Str
     Ok(GroupInfo {
         jid: group.jid,
         name: group.subject,
-        topic: None,
+        topic: Some(group.topic.clone()).filter(|topic| !topic.trim().is_empty()),
         participant_count: participants.len() as u32,
         admin_count: admins as u32,
         is_locked: group.locked,

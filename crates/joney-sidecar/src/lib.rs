@@ -92,6 +92,17 @@ pub struct PrivacyFrame {
     pub group_add: String,
 }
 
+/// One group as the sidecar reports it: what it says about itself, and who is
+/// in it. A tuple was enough until the topic arrived; four things are clearer
+/// named.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct GroupFacts {
+    pub subject: String,
+    pub topic: String,
+    pub participants: Vec<GroupParticipant>,
+    pub rules: GroupRules,
+}
+
 /// A group's own rules, as the sidecar reports them. False or empty means the
 /// server did not say, which for a WhatsApp group means the rule is off.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -263,6 +274,8 @@ pub enum Frame {
         join_approval: bool,
         #[serde(default)]
         member_add_mode: String,
+        #[serde(default)]
+        topic: String,
     },
     /// An image decoded to a grid small enough to draw. `rgb` is row major,
     /// three bytes a pixel, and `width` x `height` pixels.
@@ -1416,7 +1429,7 @@ impl Sidecar {
         &mut self,
         jid: &str,
         timeout: Duration,
-    ) -> Result<(String, Vec<GroupParticipant>, GroupRules), SidecarError> {
+    ) -> Result<GroupFacts, SidecarError> {
         self.send(&Request::GroupInfo {
             jid: jid.to_string(),
         })?;
@@ -1435,6 +1448,7 @@ impl Sidecar {
                     announce,
                     join_approval,
                     member_add_mode,
+                    topic,
                 } => {
                     if answered != jid {
                         continue;
@@ -1445,7 +1459,12 @@ impl Sidecar {
                         join_approval,
                         member_add_mode,
                     };
-                    return Ok((subject, participants, rules));
+                    return Ok(GroupFacts {
+                        subject,
+                        topic,
+                        participants,
+                        rules,
+                    });
                 }
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
@@ -2024,6 +2043,7 @@ mod tests {
                 announce,
                 join_approval,
                 member_add_mode,
+                topic,
             } => {
                 assert_eq!(jid, "1@g.us");
                 assert_eq!(subject, "the group");
@@ -2033,6 +2053,7 @@ mod tests {
                 assert!(locked, "the frame says the group is locked");
                 assert!(!announce, "a field the sidecar leaves out is not a yes");
                 assert!(!join_approval, "nor is an absent approval flag");
+                assert_eq!(topic, "", "a group that says nothing has no topic");
                 assert_eq!(member_add_mode, "", "nor is an absent add mode a value");
             }
             other => panic!("{other:?}"),

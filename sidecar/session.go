@@ -65,6 +65,8 @@ type Frame struct {
 	Announce       bool   `json:"announce,omitempty"`
 	JoinApproval   bool   `json:"join_approval,omitempty"`
 	MemberAddMode  string `json:"member_add_mode,omitempty"`
+	// What the group says it is for. Absent when it says nothing.
+	Topic string `json:"topic,omitempty"`
 	Participants []Participant `json:"participants,omitempty"`
 	// The account's privacy settings, in WhatsApp's own words.
 	Privacy *Privacy `json:"privacy,omitempty"`
@@ -1171,6 +1173,7 @@ func (s *session) groupInfo(ctx context.Context, jid string) {
 		Announce:     group.IsAnnounce,
 		JoinApproval: group.IsJoinApprovalRequired,
 		MemberAddMode: string(group.MemberAddMode),
+		Topic:         group.Topic,
 	})
 }
 

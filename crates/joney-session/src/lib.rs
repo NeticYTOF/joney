@@ -199,6 +199,8 @@ pub struct SessionParticipant {
 pub struct SessionGroup {
     pub jid: String,
     pub subject: String,
+    /// What the group says it is for, empty when it says nothing.
+    pub topic: String,
     pub participants: Vec<SessionParticipant>,
     /// Only admins may change the group's info.
     pub locked: bool,
