@@ -25,6 +25,28 @@ pub struct ChannelCard {
     pub info: Option<ChannelInfo>,
     /// Why it did not answer, when it did not.
     pub error: Option<String>,
+    /// An action waiting for a second press. Following a channel changes the
+    /// account, so one key must not do it.
+    pub pending: Option<Pending>,
+}
+
+/// A channel action the card is about to take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pending {
+    Follow,
+    Unfollow,
+    Mute,
+}
+
+impl Pending {
+    /// The key that asks for it, and what it does, in the card's own words.
+    pub fn words(self) -> (&'static str, &'static str) {
+        match self {
+            Pending::Follow => ("f", "follow this channel"),
+            Pending::Unfollow => ("u", "unfollow this channel"),
+            Pending::Mute => ("m", "mute this channel"),
+        }
+    }
 }
 
 impl ChannelCard {
@@ -43,6 +65,19 @@ impl ChannelCard {
     pub fn set_error(&mut self, error: String) {
         self.error = Some(error);
         self.info = None;
+        self.pending = None;
+    }
+
+    /// Ask for an action. The first press only asks; the same press again
+    /// answers yes, and a different one replaces the question rather than
+    /// adding to it. Nothing is sent until this returns the action.
+    pub fn ask(&mut self, pending: Pending) -> Option<Pending> {
+        if self.pending == Some(pending) {
+            self.pending = None;
+            return Some(pending);
+        }
+        self.pending = Some(pending);
+        None
     }
 
     /// How many people follow it. A count the server did not send is not zero
@@ -113,11 +148,23 @@ impl ChannelCard {
             }
         }
 
-        // The one action the card offers, said where it can be seen.
+        // The actions the card offers, said where they can be seen, and the
+        // question when one is waiting for its second press.
         out.push(Line::from(Span::styled(
             " enter  load the last posts",
             Style::default().fg(palette::ACCENT_DIM),
         )));
+        out.push(Line::from(Span::styled(
+            " f follow · u unfollow · m mute",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
+        if let Some(pending) = self.pending {
+            let (key, what) = pending.words();
+            out.push(Line::from(Span::styled(
+                format!(" press {key} again to {what}"),
+                Style::default().fg(palette::DANGER),
+            )));
+        }
 
         match info.invite.as_deref().filter(|code| !code.trim().is_empty()) {
             Some(code) => out.push(Line::from(Span::styled(
@@ -361,6 +408,37 @@ mod tests {
             "the server gave no follower count",
             "zero is a number the server did not send, not a real count"
         );
+    }
+
+    #[test]
+    fn a_follow_asks_once_and_only_the_second_press_says_yes() {
+        let mut card = ChannelCard::loading("1203630@newsletter".into());
+        card.set_info(info());
+        assert_eq!(card.ask(Pending::Follow), None, "the first press only asks");
+        assert_eq!(card.pending, Some(Pending::Follow));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(
+            drawn.contains("press f again to follow this channel"),
+            "the card asks before it acts: {drawn}"
+        );
+        assert_eq!(card.ask(Pending::Follow), Some(Pending::Follow));
+        assert_eq!(card.pending, None, "the question is answered");
+    }
+
+    #[test]
+    fn a_different_key_replaces_the_question_instead_of_adding_one() {
+        let mut card = ChannelCard::loading("1203630@newsletter".into());
+        assert_eq!(card.ask(Pending::Follow), None);
+        assert_eq!(card.ask(Pending::Mute), None, "mute is now the question");
+        assert_eq!(card.pending, Some(Pending::Mute));
+        assert_eq!(
+            card.ask(Pending::Follow),
+            None,
+            "the follow that was never answered does not fire later"
+        );
+        assert_eq!(card.pending, Some(Pending::Follow));
     }
 
     #[test]

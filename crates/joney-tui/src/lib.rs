@@ -306,26 +306,60 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
-    // The channel card is read-only about the channel, but enter asks for its
-    // last posts, which is the one thing a reader wants from it.
-    if let Some(card) = &app.channel {
-        let id = card.id.clone();
-        match code {
-            KeyCode::Esc | KeyCode::Char('k') => {
-                app.channel = None;
-                return Some(Outcome::None);
+    // The channel card owns the keyboard. Enter asks for the last posts; follow,
+    // unfollow and mute ask first and act on the second press, because they
+    // change the account.
+    if app.channel.is_some() {
+        let mut send: Option<Command> = None;
+        let mut close = false;
+        let mut status: Option<String> = None;
+        if let Some(card) = &mut app.channel {
+            let id = card.id.clone();
+            match code {
+                KeyCode::Esc | KeyCode::Char('k') => close = true,
+                KeyCode::Enter => {
+                    close = true;
+                    status = Some(String::from("loading the last posts…"));
+                    send = Some(Command::ChannelMessages {
+                        id,
+                        before: None,
+                        count: Some(30),
+                    });
+                }
+                KeyCode::Char('f') => match card.ask(crate::channel::Pending::Follow) {
+                    Some(_) => {
+                        status = Some(String::from("following…"));
+                        send = Some(Command::ChannelFollow { id, on: true });
+                    }
+                    None => status = Some(String::from("press f again to follow")),
+                },
+                KeyCode::Char('u') => match card.ask(crate::channel::Pending::Unfollow) {
+                    Some(_) => {
+                        status = Some(String::from("unfollowing…"));
+                        send = Some(Command::ChannelFollow { id, on: false });
+                    }
+                    None => status = Some(String::from("press u again to unfollow")),
+                },
+                KeyCode::Char('m') => match card.ask(crate::channel::Pending::Mute) {
+                    Some(_) => {
+                        status = Some(String::from("muting…"));
+                        send = Some(Command::ChannelMute { id, on: true });
+                    }
+                    None => status = Some(String::from("press m again to mute")),
+                },
+                _ => {}
             }
-            KeyCode::Enter => {
-                app.channel = None;
-                app.status = String::from("loading the last posts…");
-                return Some(Outcome::Send(Command::ChannelMessages {
-                    id,
-                    before: None,
-                    count: Some(30),
-                }));
-            }
-            _ => return Some(Outcome::None),
         }
+        if close {
+            app.channel = None;
+        }
+        if let Some(text) = status {
+            app.status = text;
+        }
+        return Some(match send {
+            Some(command) => Outcome::Send(command),
+            None => Outcome::None,
+        });
     }
 
     // The group card owns the keyboard while it is up: it is read-only, so the
