@@ -1105,6 +1105,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('e') if !ctrl && app.focus == Focus::List => {
             app.on_chat_change(crate::app::ChatChange::Archive)
         }
+        KeyCode::Char('m') if !ctrl && app.focus == Focus::List => {
+            app.on_chat_change(crate::app::ChatChange::MuteForNow)
+        }
+        KeyCode::Char('M') if !ctrl && app.focus == Focus::List => {
+            app.on_chat_change(crate::app::ChatChange::MuteAlways)
+        }
         KeyCode::Char(c) if !ctrl => app.on_char(c),
         KeyCode::Backspace => app.on_backspace(),
         KeyCode::Enter => app.on_enter(),

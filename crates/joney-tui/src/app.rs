@@ -267,7 +267,15 @@ impl Default for App {
 pub enum ChatChange {
     Pin,
     Archive,
+    /// Mute for the working day, which is what most mutes are.
+    MuteForNow,
+    /// Mute until someone unmutes it.
+    MuteAlways,
 }
+
+/// How long "mute for now" lasts: eight hours, the shortest of the three
+/// choices WhatsApp Web offers, and the one people pick.
+pub const MUTE_FOR_MS: i64 = 8 * 60 * 60 * 1000;
 
 impl ChatChange {
     /// The key that asks for it.
@@ -275,7 +283,14 @@ impl ChatChange {
         match self {
             ChatChange::Pin => 'p',
             ChatChange::Archive => 'e',
+            ChatChange::MuteForNow => 'm',
+            ChatChange::MuteAlways => 'M',
         }
+    }
+
+    /// Whether this change is one of the two mute choices.
+    pub fn is_mute(self) -> bool {
+        matches!(self, ChatChange::MuteForNow | ChatChange::MuteAlways)
     }
 
     /// What the second press would do, in the list's own words, given what the
@@ -286,6 +301,10 @@ impl ChatChange {
             (ChatChange::Pin, false) => format!("unpin {name}"),
             (ChatChange::Archive, true) => format!("archive {name}"),
             (ChatChange::Archive, false) => format!("unarchive {name}"),
+            (ChatChange::MuteForNow, true) => format!("mute {name} for 8 hours"),
+            (ChatChange::MuteForNow, false) => format!("unmute {name}"),
+            (ChatChange::MuteAlways, true) => format!("mute {name} until you unmute it"),
+            (ChatChange::MuteAlways, false) => format!("unmute {name}"),
         }
     }
 }
@@ -1301,21 +1320,40 @@ impl App {
         };
         let jid = chat.jid.clone();
         let name = chat.name.clone();
+        // A mute key on a chat that is already muted is the way out of it: the
+        // same key cannot both mute and unmute without saying which it will do.
+        let muted = chat.muted_until.is_some();
+        let now = chrono::Utc::now().timestamp_millis();
+        // `on` is the state the press would leave the chat in, not the one it
+        // is in now: the sentence and the command both read it that way.
         let on = match change {
-            ChatChange::Pin => chat.pinned,
-            ChatChange::Archive => chat.archived,
+            ChatChange::Pin => !chat.pinned,
+            ChatChange::Archive => !chat.archived,
+            ChatChange::MuteForNow | ChatChange::MuteAlways => !muted,
         };
         if self.chat_ask.as_ref() == Some(&(change, jid.clone())) {
             self.chat_ask = None;
-            self.status = format!("{}…", change.sentence(!on, &name));
+            self.status = format!("{}…", change.sentence(on, &name));
             return Outcome::Send(match change {
                 ChatChange::Pin => Command::Pin {
                     chat_jid: jid,
-                    on: !on,
+                    on,
                 },
                 ChatChange::Archive => Command::Archive {
                     chat_jid: jid,
-                    on: !on,
+                    on,
+                },
+                ChatChange::MuteForNow | ChatChange::MuteAlways => Command::Mute {
+                    chat_jid: jid,
+                    until: if !on {
+                        None
+                    } else if change == ChatChange::MuteAlways {
+                        // Far enough out that it is a mute with no end anyone
+                        // will reach, which is what "always" means to the server.
+                        Some(now + 100 * 365 * 24 * 60 * 60 * 1000)
+                    } else {
+                        Some(now + MUTE_FOR_MS)
+                    },
                 },
             });
         }
@@ -1323,7 +1361,7 @@ impl App {
         self.danger_ask = None;
         self.block_ask = None;
         self.chat_ask = Some((change, jid));
-        self.status = format!("press {} again to {}", change.key(), change.sentence(!on, &name));
+        self.status = format!("press {} again to {}", change.key(), change.sentence(on, &name));
         Outcome::None
     }
 
@@ -2092,6 +2130,55 @@ mod tests {
         match app.on_chat_change(ChatChange::Archive) {
             Outcome::Send(Command::Archive { on, .. }) => assert!(on),
             _ => panic!("expected an archive"),
+        }
+    }
+
+    #[test]
+    fn muting_asks_first_and_names_how_long() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 0);
+        row.name = "Meera".into();
+        app.chats = vec![row];
+        app.selected = 0;
+        let before = chrono::Utc::now().timestamp_millis();
+        assert!(matches!(
+            app.on_chat_change(ChatChange::MuteForNow),
+            Outcome::None
+        ));
+        assert!(
+            app.status.contains("press m again to mute Meera for 8 hours"),
+            "{}",
+            app.status
+        );
+        match app.on_chat_change(ChatChange::MuteForNow) {
+            Outcome::Send(Command::Mute { until, .. }) => {
+                let until = until.expect("a mute for now has an end");
+                assert!(
+                    until >= before + MUTE_FOR_MS && until <= before + MUTE_FOR_MS + 5_000,
+                    "eight hours from now: {until}"
+                );
+            }
+            _ => panic!("expected a mute"),
+        }
+    }
+
+    #[test]
+    fn muting_always_has_no_reachable_end_and_a_muted_chat_offers_the_way_out() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 0);
+        row.name = "Meera".into();
+        row.muted_until = Some(i64::MAX / 2);
+        app.chats = vec![row];
+        app.selected = 0;
+        app.on_chat_change(ChatChange::MuteAlways);
+        assert!(
+            app.status.contains("press M again to unmute Meera"),
+            "a muted chat is offered the way out: {}",
+            app.status
+        );
+        match app.on_chat_change(ChatChange::MuteAlways) {
+            Outcome::Send(Command::Mute { until, .. }) => assert_eq!(until, None),
+            _ => panic!("expected a mute"),
         }
     }
 
