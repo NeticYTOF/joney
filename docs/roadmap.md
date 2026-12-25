@@ -1,4 +1,3 @@
-
 The build order is the UI spec's (`docs/ui-spec.md` section 11). This file says
 where joney is in it, and what is deliberately not done.
 
@@ -65,20 +64,29 @@ side decodes it; that mismatch was found by running the real binary, which is
 why the codec test now asserts the bytes the Go side actually emits.
 
 **Overlays and the cards.** One overlay host with confirm dialogs (unlinking asks
-first) and a help list of the keys that work. Group info (ctrl-g), message info
-(ctrl-i, with sent and delivered kept apart), starred messages (ctrl-s, star with
-`s`), the label chooser (ctrl-b), the settings card (ctrl-p, read-only privacy in
-English), diagnostics (ctrl-d) and a channel card (ctrl-k). Every card says
-"asking the server" until an answer arrives and says the refusal in a sentence
-when one comes back, rather than drawing an empty version of itself. Each card
-was checked by drawing the real frame into a buffer and asserting the text on
-it.
+first) and a two-column help list of the keys that work. Group info (ctrl-g),
+message info (ctrl-i, with sent and delivered kept apart), starred messages
+(ctrl-s, star with `s`), the label chooser (ctrl-b), the settings card (ctrl-p),
+diagnostics (ctrl-d), the channel card (ctrl-k), the channels this account
+follows, the blocklist (ctrl-x), the status composer (ctrl-t), the new-group card
+(ctrl-g with nothing open) and the date box (ctrl-j). Every card says "asking the
+server" until an answer arrives and says the refusal in a sentence when one comes
+back, rather than drawing an empty version of itself. Each card was checked by
+drawing the real frame into a buffer and asserting the text on it.
 
 **Reads the daemon answers today**: labels as a filter over the list, unread
 counts with mark-read on open and on arrival, polls (question, options, votes,
-who voted, the answer limit), the status audience and the privacy settings for a
-sidecar session, what a group says about itself, and what a channel says about
-itself.
+who voted, the answer limit), the status audience, the privacy settings and the
+blocklist for a sidecar session, what a group says about itself, what a channel
+says about itself (including whether it is muted), and a channel's posts.
+
+**Writes the daemon answers today, for a sidecar session**: sending text and
+files, following, unfollowing, muting and unmuting a channel, creating a channel,
+creating a group, leaving a group, blocking and unblocking a number, changing a
+privacy setting, posting a text status, and posting a photo or video status. Each
+of these answers with what the server returned rather than with what the key
+asked for, so a screen cannot show a change that did not happen. Every write that
+changes the account asks for a second press first.
 
 **Sending files** (10.9): a picker that walks the filesystem and a `send_file`
 path that names the media kind, proven through the sidecar's upload.
@@ -86,37 +94,52 @@ path that names the media kind, proven through the sidecar's upload.
 **Search** (10.6): the store's full-text index, in the open chat first and across
 chats second, with the count of what was searched shown rather than implied.
 
-**Channels** (10.17): what a channel says about itself (ctrl-k), the channels
-this account follows, a channel's last posts loaded into the store as ordinary
-messages so the thread draws them, older posts paged from the server past the
-oldest one loaded, and follow, unfollow and mute, each asking for a second press
-before it changes the account. A channel post is a message in a chat whose jid is
-the channel, so nothing about the store had to change.
+**Channels** (10.17): what a channel says about itself, the channels this account
+follows, a channel's last posts loaded into the store as ordinary messages so the
+thread draws them, older posts paged from the server past the oldest one loaded,
+follow, unfollow and mute (the mute key reads the account's own state, so it says
+unmute when the channel is muted), and creating a channel from the list. A
+channel post is a message in a chat whose jid is the channel, so nothing about
+the store had to change. Renaming is refused with the real reason: whatsmeow has
+no route for it.
 
-**Status posting** (10.18), text only: ctrl-t opens a composer, the post goes to
-`status@broadcast` and whatsmeow fills the audience from the account's own status
-privacy, which this client reads and never sets. A photo or video status and a
-status font are refused with a sentence rather than sent as something else.
+**Status posting** (10.18): ctrl-t opens a composer; text posts go to
+`status@broadcast` with an optional background colour, and a photo or video
+status goes out through the same upload path a file send uses. The audience is
+the account's own status privacy, which this client reads and never sets, and
+the composer says so. A status font is refused rather than silently ignored.
+
+**Drafts** (3.4): a draft is saved with the chat it was written in when the
+thread is left or another chat is opened, comes back when that chat is opened,
+and is cleared when the message is sent. Nothing about a draft goes to WhatsApp.
+
+**Jump to date** (ctrl-j): the store answers the window that ends with the last
+message of a chosen day, and the thread draws it like any other page. Day-first
+dates are refused rather than read as something else.
+
+**Group management**: reading a group (ctrl-g), making one (ctrl-g with nothing
+open: a name and the people to add, with WhatsApp's 25-character name limit
+enforced here), and leaving one (l in the card, after a second press).
+
+**Blocking**: b in the list blocks the chat under the cursor and ctrl-x lists the
+numbers this account has blocked, with u to unblock one. Both cards redraw from
+the server's own list.
 
 ## Next, in order
 
-1. **Photo and video statuses** (10.18): the upload path exists for sending a
-   file, and a status needs the same upload with the message pointed at
-   `status@broadcast`. Text statuses work today.
-2. **Channel creation and renaming, and the directory's search** (10.17): the
-   subscribed list, one channel's info, its posts and follow/mute all work; the
-   search across all of WhatsApp's channels needs its cursor and is refused.
-3. **Group management** (10.15): create, participant export, group photo, and the
-   fields that change a group. Reading a group works today; nothing that writes
-   does, and every write needs its own confirm.
-4. **Privacy writes and the blocklist**: whatsmeow can set privacy, so the
-   settings card becomes editable once that path exists. Until then it is
-   read-only and says so.
-5. **Jump to date** (ctrl-j, `LoadAround`): the store pages by timestamp already;
-   the screen for it is not built.
-6. **Communities** (10.16), the business profile card (10.11), and the account
-   profile read.
-7. **Calls** (10.19). whatsmeow parses incoming call events and can reject a
+1. **The rest of group management** (10.15): participant export, group photo,
+   adding and removing people, promote and demote, invite links and join
+   requests, and the fields that change a group. Reading, creating and leaving
+   work today.
+2. **The account profile** (10.11): reading it, and changing the name, about and
+   photo.
+3. **Label editing**: creating, renaming and deleting labels. Filtering by a
+   label and listing them work today.
+4. **Communities** (10.16), if whatsmeow exposes reading one: the spec says a
+   linked device can read a community and not create one.
+5. **Channel directory search**: needs a cursor the sidecar has no route for, so
+   it stays refused until whatsmeow grows one.
+6. **Calls** (10.19). whatsmeow parses incoming call events and can reject a
    call; real 1:1 audio needs WhatsApp call signalling plus SRTP and DTLS, which
    is weeks to months of work and carries account risk. Declared `unsupported`
    with a sentence until someone decides it is worth that.
@@ -139,6 +162,12 @@ proven is the machinery around that: the pipe carries real frames from the real
 sidecar, and everything above the frame boundary is covered by tests against a
 fake host and a fake bridge, and by drawing real frames into buffers and reading
 the pixels back.
+
+A test also drives every channel command, and the status post, through the
+daemon's own handler and requires the answer to come from the session host. That
+test exists because a command arm placed behind a catch-all answered
+`unsupported` for two commits while the route underneath it was built and the
+compiler's only sign was an unreachable-pattern warning.
 
 The one thing that must never happen in a test is a write to a real account.
 Any live check runs against a bridge instance with a throwaway slot, and a send
