@@ -102,6 +102,12 @@ pub struct App {
     pub group: Option<crate::group::GroupCard>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// The account's labels, as the store knows them.
+    pub labels: Vec<joney_protocol::Label>,
+    /// The label the chat list is narrowed to, if any.
+    pub label_filter: Option<String>,
+    /// The label chooser, when one is up.
+    pub label_picker: Option<crate::labels::LabelPicker>,
     /// The message info card, when one is up. It is read-only and owns the
     /// keyboard while it is.
     pub info: Option<crate::info::InfoCard>,
@@ -165,6 +171,9 @@ impl Default for App {
             picker: None,
             group: None,
             starred: None,
+            labels: Vec::new(),
+            label_filter: None,
+            label_picker: None,
             info: None,
             cursor: None,
             thread_width: std::cell::Cell::new(0),
@@ -190,6 +199,7 @@ impl App {
             Command::AccountList,
             Command::ChatsList { archived: false },
             Command::DaemonStatus,
+            Command::LabelsList,
         ]
     }
 
@@ -209,6 +219,16 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // The label list. It is asked for once at startup and kept: labels
+        // change rarely, and a filter that vanished mid-use would be worse than
+        // a stale one.
+        if let Ok(labels) = serde_json::from_value::<Vec<joney_protocol::Label>>(result.clone())
+            && labels.iter().all(|label| !label.id.is_empty())
+        {
+            self.labels = labels;
+            return;
+        }
+
         // A message-info answer belongs to the card that asked for it.
         if let Some(card) = &mut self.info
             && let Ok(info) = serde_json::from_value::<joney_protocol::MessageInfo>(result.clone())
@@ -733,8 +753,41 @@ impl App {
         self.status = text.to_string();
     }
 
+    /// The chats the list is showing: all of them, or the ones in the chosen
+    /// label. The selection indexes this, not `chats`, so a filter can never
+    /// leave the cursor on a row that is not on screen.
+    pub fn visible_chats(&self) -> Vec<&Chat> {
+        match &self.label_filter {
+            None => self.chats.iter().collect(),
+            Some(label) => self
+                .chats
+                .iter()
+                .filter(|chat| chat.labels.iter().any(|id| id == label))
+                .collect(),
+        }
+    }
+
+    /// The label's own name, for the line above the list.
+    pub fn label_name(&self) -> Option<String> {
+        let filter = self.label_filter.as_ref()?;
+        self.labels
+            .iter()
+            .find(|label| &label.id == filter)
+            .map(|label| label.name.clone())
+    }
+
+    /// Narrow the list to a label, or clear the filter with an empty id.
+    pub fn set_label_filter(&mut self, filter: Option<String>) {
+        self.label_filter = filter.filter(|id| !id.is_empty());
+        self.selected = 0;
+        self.status = match self.label_name() {
+            Some(name) => format!("showing {name}"),
+            None => "showing every chat".to_string(),
+        };
+    }
+
     pub fn selected_chat(&self) -> Option<&Chat> {
-        self.chats.get(self.selected)
+        self.visible_chats().get(self.selected).copied()
     }
 
     // -- keys -----------------------------------------------------------

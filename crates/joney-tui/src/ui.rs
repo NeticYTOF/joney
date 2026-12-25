@@ -104,6 +104,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 
     // The picker and the search box, then the overlay: the overlay is the most
     // modal of the three, and all of them sit on the frame already laid out.
+    if let Some(picker) = &app.label_picker {
+        picker.draw(frame.buffer_mut(), area);
+    }
     if let Some(info) = &app.info {
         info.draw(frame.buffer_mut(), area);
     }
@@ -163,24 +166,32 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let mut lines: Vec<Line> = Vec::new();
     let now = chrono::Utc::now().timestamp_millis();
 
-    if app.chats.is_empty() {
+    let visible = app.visible_chats();
+    if visible.is_empty() {
         // Centred in the pane, per the spec's empty-state rule, and with the
         // one hint that fixes it.
         let pad = area.height.saturating_sub(2) / 2;
         for _ in 0..pad {
             lines.push(Line::from(""));
         }
+        // A filtered list that is empty is not an account with no chats, and
+        // saying so is the difference between "nothing here" and "nothing at
+        // all".
+        let (title, hint) = match app.label_name() {
+            Some(name) => (format!("nothing in {name}"), "Ctrl-B for every chat".to_string()),
+            None => ("no chats yet".to_string(), "Ctrl-N to start one".to_string()),
+        };
         lines.push(Line::from(Span::styled(
-            centre("no chats yet", area.width),
+            centre(&title, area.width),
             Style::default().fg(palette::DIM),
         )));
         lines.push(Line::from(Span::styled(
-            centre("Ctrl-N to start one", area.width),
+            centre(&hint, area.width),
             Style::default().fg(palette::FAINT),
         )));
     }
 
-    for (i, chat) in app.chats.iter().enumerate() {
+    for (i, chat) in visible.into_iter().enumerate() {
         let selected = i == app.selected;
         let base = if selected {
             Style::default().bg(palette::RAISED).fg(palette::TEXT)
@@ -377,6 +388,7 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
 mod anchor_tests {
     use super::*;
     use crate::app::{App, OpenChat, Outcome};
+    use joney_protocol::Reply;
     use joney_protocol::Command;
     use ratatui::Terminal;
     use ratatui::backend::TestBackend;
@@ -502,6 +514,64 @@ mod anchor_tests {
             my_votes: mine.into_iter().map(|v| v.into()).collect(),
         });
         message
+    }
+
+    #[test]
+    fn a_label_filter_narrows_the_list_and_says_so_when_it_empties_it() {
+        use joney_protocol::{Chat, ChatKind, Label};
+        let mut app = App::default();
+        let mut work = Chat {
+            jid: "a@s.whatsapp.net".into(),
+            kind: ChatKind::Dm,
+            name: "work chat".into(),
+            last_message_at: 20,
+            ..Default::default()
+        };
+        work.labels = vec!["1".into()];
+        let family = Chat {
+            jid: "b@s.whatsapp.net".into(),
+            kind: ChatKind::Dm,
+            name: "family chat".into(),
+            last_message_at: 10,
+            ..Default::default()
+        };
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![work, family],
+            },
+        ));
+        app.labels = vec![Label {
+            id: "1".into(),
+            name: "work".into(),
+            color: None,
+        }];
+
+        assert_eq!(app.visible_chats().len(), 2);
+        let both = rows(&app, 90, 24).join("\n");
+        assert!(both.contains("work chat") && both.contains("family chat"), "{both}");
+
+        app.set_label_filter(Some("1".into()));
+        assert_eq!(app.visible_chats().len(), 1);
+        assert_eq!(
+            app.selected_chat().map(|c| c.jid.as_str()),
+            Some("a@s.whatsapp.net"),
+            "the selection follows the filtered list"
+        );
+        let narrowed = rows(&app, 90, 24).join("\n");
+        assert!(narrowed.contains("work chat"), "{narrowed}");
+        assert!(!narrowed.contains("family chat"), "{narrowed}");
+
+        app.set_label_filter(Some("nobody".into()));
+        assert!(app.visible_chats().is_empty());
+        let empty = rows(&app, 90, 24).join("\n");
+        assert!(
+            empty.contains("nothing in") || empty.contains("no chats yet"),
+            "an empty filter is not an empty account: {empty}"
+        );
+
+        app.set_label_filter(None);
+        assert_eq!(app.visible_chats().len(), 2, "and clearing it brings them back");
     }
 
     #[test]

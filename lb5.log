@@ -1,0 +1,32 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+error[E0433]: cannot find type `Reply` in this scope
+   --> crates\joney-tui\src\ui.rs:537:22
+    |
+537 |         app.on_reply(Reply::ok(
+    |                      ^^^^^ use of undeclared type `Reply`
+    |
+help: there is an enum variant `crate::Incoming::Reply`; try using the variant's enum
+    |
+537 -         app.on_reply(Reply::ok(
+537 +         app.on_reply(crate::Incoming::ok(
+    |
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `joney-tui` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...

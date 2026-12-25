@@ -234,6 +234,29 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The label chooser owns the keyboard while it is up.
+    if let Some(picker) = &mut app.label_picker {
+        let mut chosen: Option<Option<String>> = None;
+        let mut close = false;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Up => picker.up(),
+            KeyCode::Down => picker.down(),
+            KeyCode::Enter => {
+                chosen = Some(picker.chosen());
+                close = true;
+            }
+            _ => {}
+        }
+        if close {
+            app.label_picker = None;
+        }
+        if let Some(filter) = chosen {
+            app.set_label_filter(filter);
+        }
+        return Some(Outcome::None);
+    }
+
     // The info card is read-only: escape or i closes it.
     if app.info.is_some() {
         if matches!(code, KeyCode::Esc | KeyCode::Char('i')) {
@@ -372,6 +395,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.starred = Some(crate::starred::Starred::loading());
             Outcome::Send(Command::StarredList { limit: 100 })
         }
+        KeyCode::Char('b') if ctrl => {
+            let mut picker = crate::labels::LabelPicker::new(app.labels.clone());
+            picker.select_filter(app.label_filter.as_deref());
+            app.label_picker = Some(picker);
+            Outcome::None
+        }
         KeyCode::Char('i') if ctrl => {
             // Info is about one message, so it needs the thread's cursor.
             match (app.open.as_ref().map(|open| open.jid.clone()), app.cursor.clone()) {
@@ -440,6 +469,7 @@ pub mod index;
 pub mod pairing;
 pub mod group;
 pub mod info;
+pub mod labels;
 pub mod overlay;
 pub mod picker;
 pub mod search;
