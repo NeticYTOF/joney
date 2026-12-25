@@ -911,6 +911,58 @@ func (s *session) privacyInfo(ctx context.Context) {
 	}})
 }
 
+// privacySet changes one privacy setting and answers every setting the server
+// returned, so a screen shows the account's state rather than the value the key
+// asked for. whatsmeow's own words travel: a mapping done here would be a second
+// place to get "contact_blacklist" wrong.
+func (s *session) privacySet(ctx context.Context, field, value string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "privacy_set", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "privacy_set", Why: "this store is not paired"})
+		return
+	}
+	var name types.PrivacySettingType
+	switch field {
+	case "last_seen":
+		name = types.PrivacySettingTypeLastSeen
+	case "profile_photo":
+		name = types.PrivacySettingTypeProfile
+	case "status":
+		name = types.PrivacySettingTypeStatus
+	case "read_receipts":
+		name = types.PrivacySettingTypeReadReceipts
+	case "group_add":
+		name = types.PrivacySettingTypeGroupAdd
+	default:
+		fail("that is not a privacy setting this client changes: " + field)
+		return
+	}
+	// The value has to be one of the words the setting accepts. Sending
+	// something else would either be ignored or set something unexpected.
+	allowed := map[string]bool{
+		"all": true, "contacts": true, "contact_blacklist": true, "contact_allowlist": true,
+		"none": true, "match_last_seen": true, "known": true, "on_standard": true, "off": true,
+	}
+	if !allowed[value] {
+		fail("that is not a value WhatsApp uses: " + value)
+		return
+	}
+	settings, err := s.client.SetPrivacySetting(ctx, name, types.PrivacySetting(value))
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "privacy", Privacy: &Privacy{
+		LastSeen:     string(settings.LastSeen),
+		ProfilePhoto: string(settings.Profile),
+		Status:       string(settings.Status),
+		ReadReceipts: string(settings.ReadReceipts),
+		GroupAdd:     string(settings.GroupAdd),
+	}})
+}
+
 // groupInfo asks the server what a group says about itself. whatsmeow keeps no
 // copy of this, so it is a request every time, and a failure is reported as one
 // rather than as an empty group.

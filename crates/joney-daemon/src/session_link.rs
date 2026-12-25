@@ -394,6 +394,19 @@ mod stream_tests {
             })
         }
 
+        fn privacy_set(
+            &self,
+            _field: &str,
+            _value: &str,
+        ) -> SessionFuture<'_, joney_session::SessionPrivacy> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "privacy",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn privacy(&self) -> SessionFuture<'_, joney_session::SessionPrivacy> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(

@@ -375,6 +375,21 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// Writing privacy is the sidecar's route: the bridge reads it through the
+    /// daemon's own client and cannot set it.
+    fn privacy_set(
+        &self,
+        _field: &str,
+        _value: &str,
+    ) -> SessionFuture<'_, joney_session::SessionPrivacy> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "privacy",
+                "only the sidecar can change a privacy setting",
+            ))
+        })
+    }
+
     /// The bridge's status routes are the daemon's own calls.
     fn status_privacy(&self) -> SessionFuture<'_, joney_session::SessionStatusAudience> {
         Box::pin(async {

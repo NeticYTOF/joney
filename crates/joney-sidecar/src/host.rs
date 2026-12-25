@@ -167,6 +167,26 @@ impl SidecarHost {
         .await
     }
 
+    /// Change one privacy setting.
+    pub async fn privacy_set(
+        &self,
+        field: &str,
+        value: &str,
+    ) -> Result<crate::PrivacyFrame, SessionError> {
+        let field = field.to_string();
+        let value = value.to_string();
+        self.with("privacy_set", move |sidecar| {
+            sidecar
+                .privacy_set(&field, &value, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Read the account's privacy settings.
     pub async fn privacy(&self) -> Result<crate::PrivacyFrame, SessionError> {
         self.with("privacy_get", |sidecar| {
@@ -800,6 +820,25 @@ impl SessionHost for SidecarHost {
     fn channel_mute(&self, id: &str, on: bool) -> SessionFuture<'_, ()> {
         let id = id.to_string();
         Box::pin(async move { SidecarHost::channel_mute(self, &id, on).await })
+    }
+
+    fn privacy_set(
+        &self,
+        field: &str,
+        value: &str,
+    ) -> SessionFuture<'_, joney_session::SessionPrivacy> {
+        let field = field.to_string();
+        let value = value.to_string();
+        Box::pin(async move {
+            let frame = SidecarHost::privacy_set(self, &field, &value).await?;
+            Ok(joney_session::SessionPrivacy {
+                last_seen: frame.last_seen,
+                profile_photo: frame.profile_photo,
+                status: frame.status,
+                read_receipts: frame.read_receipts,
+                group_add: frame.group_add,
+            })
+        })
     }
 
     fn group_info(&self, jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {

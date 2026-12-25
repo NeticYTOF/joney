@@ -270,6 +270,16 @@ func main() {
 			go sess.channelInfo(ctx, body.ID)
 		case "status_privacy":
 			go sess.statusPrivacy(ctx)
+		case "privacy_set":
+			var body struct {
+				Field string `json:"field"`
+				Value string `json:"value"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "privacy_set", Why: err.Error()})
+				continue
+			}
+			go sess.privacySet(ctx, body.Field, body.Value)
 		case "privacy_get":
 			go sess.privacyInfo(ctx)
 		case "group_info":

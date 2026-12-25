@@ -414,6 +414,8 @@ pub enum Request {
     PrivacyGet,
     /// Read who the account's statuses go to.
     StatusPrivacy,
+    /// Change one privacy setting.
+    PrivacySet { field: String, value: String },
     /// Ask the server what a channel says about itself.
     ChannelInfo { id: String },
     /// Ask which channels this account follows.
@@ -1199,6 +1201,33 @@ impl Sidecar {
         }
     }
 
+    /// Change one privacy setting, and read back what the server took.
+    pub fn privacy_set(
+        &mut self,
+        field: &str,
+        value: &str,
+        timeout: Duration,
+    ) -> Result<PrivacyFrame, SidecarError> {
+        self.send(&Request::PrivacySet {
+            field: field.to_string(),
+            value: value.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("privacy_set".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Privacy { privacy } => return Ok(privacy),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Read the account's privacy settings.
     pub fn privacy(&mut self, timeout: Duration) -> Result<PrivacyFrame, SidecarError> {
         self.send(&Request::PrivacyGet)?;
@@ -1380,6 +1409,14 @@ mod tests {
             "{\"t\":\"send_media\",\"to\":\"9199@s.whatsapp.net\",\"path\":\"a.jpg\",\"kind\":\"image\",\"caption\":\"hi\",\"client_id\":\"c1\"}\n"
         );
         assert_eq!(Request::PrivacyGet.to_line(), "{\"t\":\"privacy_get\"}\n");
+        assert_eq!(
+            Request::PrivacySet {
+                field: "last_seen".into(),
+                value: "contacts".into(),
+            }
+            .to_line(),
+            "{\"t\":\"privacy_set\",\"field\":\"last_seen\",\"value\":\"contacts\"}\n"
+        );
         assert_eq!(
             Request::StatusPrivacy.to_line(),
             "{\"t\":\"status_privacy\"}\n"

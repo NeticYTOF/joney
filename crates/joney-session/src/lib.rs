@@ -284,6 +284,11 @@ pub trait SessionHost: Send + Sync {
     /// looking at the screen.
     fn privacy(&self) -> SessionFuture<'_, SessionPrivacy>;
 
+    /// Change one privacy setting, and answer every setting the server returned
+    /// so a screen shows the account's state rather than the value a key asked
+    /// for.
+    fn privacy_set(&self, field: &str, value: &str) -> SessionFuture<'_, SessionPrivacy>;
+
     /// Who this account's statuses go to. A host that cannot read it says so
     /// rather than answering "everyone", which would be a privacy claim.
     fn status_privacy(&self) -> SessionFuture<'_, SessionStatusAudience>;
@@ -459,6 +464,16 @@ mod tests {
         fn privacy(&self) -> SessionFuture<'_, SessionPrivacy> {
             Box::pin(async {
                 Err(SessionError::unsupported("privacy", "the fixture has none"))
+            })
+        }
+
+        fn privacy_set(
+            &self,
+            _field: &str,
+            _value: &str,
+        ) -> SessionFuture<'_, SessionPrivacy> {
+            Box::pin(async {
+                Err(SessionError::unsupported("privacy", "the fixture writes nothing"))
             })
         }
 

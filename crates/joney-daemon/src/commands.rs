@@ -1360,6 +1360,26 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        // A sidecar session changes a privacy setting and answers every setting
+        // the server returned, so the card shows what is true now.
+        Command::PrivacySet { field, value } if daemon.session.name() == "sidecar" => {
+            match daemon.session.privacy_set(&field, &value).await {
+                Ok(privacy) => Reply::ok(
+                    id,
+                    joney_protocol::PrivacySettings {
+                        last_seen: privacy.last_seen,
+                        profile_photo: privacy.profile_photo,
+                        about: String::new(),
+                        status: privacy.status,
+                        read_receipts: privacy.read_receipts,
+                        group_add: privacy.group_add,
+                        writable: true,
+                    },
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::PrivacyGet | Command::PrivacySet { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
