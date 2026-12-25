@@ -204,6 +204,11 @@ pub struct SessionGroup {
     pub locked: bool,
     /// Only admins may post.
     pub announce: bool,
+    /// People have to be approved before they are in the group.
+    pub join_approval: bool,
+    /// Who may add people: whatsmeow's own words, empty when the server did not
+    /// say.
+    pub member_add_mode: String,
 }
 
 /// The account's privacy settings, in the transport's own words.

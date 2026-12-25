@@ -53,6 +53,8 @@ pub struct GroupCard {
 pub enum Rule {
     Locked,
     Announce,
+    JoinApproval,
+    MemberAdd,
 }
 
 impl Rule {
@@ -61,6 +63,8 @@ impl Rule {
         match self {
             Rule::Locked => "L",
             Rule::Announce => "A",
+            Rule::JoinApproval => "J",
+            Rule::MemberAdd => "M",
         }
     }
 
@@ -72,14 +76,37 @@ impl Rule {
             (Rule::Locked, true) => "let everyone change the group's info",
             (Rule::Announce, false) => "let only admins post",
             (Rule::Announce, true) => "let everyone post",
+            (Rule::JoinApproval, false) => "make joining need approval",
+            (Rule::JoinApproval, true) => "let anyone join",
+            (Rule::MemberAdd, false) => "let only admins add people",
+            (Rule::MemberAdd, true) => "let everyone add people",
         }
     }
 
-    /// The value the server takes for this rule, when it is being turned on.
+    /// The field the daemon takes for this rule.
     pub fn field(self) -> joney_protocol::GroupField {
         match self {
             Rule::Locked => joney_protocol::GroupField::Locked,
             Rule::Announce => joney_protocol::GroupField::Announce,
+            Rule::JoinApproval => joney_protocol::GroupField::JoinApproval,
+            Rule::MemberAdd => joney_protocol::GroupField::MemberAddMode,
+        }
+    }
+
+    /// The value the server takes for this rule. Three of them are a bool; who
+    /// may add people is one of whatsmeow's own two words, so the card says the
+    /// word rather than translating it into a flag the daemon would have to
+    /// translate back.
+    pub fn value(self, on: bool) -> String {
+        match self {
+            Rule::MemberAdd => {
+                if on {
+                    String::from("admin_add")
+                } else {
+                    String::from("all_member_add")
+                }
+            }
+            _ => on.to_string(),
         }
     }
 }
@@ -243,6 +270,10 @@ impl GroupCard {
         match (&self.info, rule) {
             (Some(info), Rule::Locked) => info.is_locked,
             (Some(info), Rule::Announce) => info.is_announce,
+            (Some(info), Rule::JoinApproval) => info.is_join_approval_required,
+            (Some(info), Rule::MemberAdd) => {
+                info.member_add_mode.as_deref() == Some("admin_add")
+            }
             _ => false,
         }
     }
@@ -325,6 +356,12 @@ impl GroupCard {
             }
             if info.is_announce {
                 rules.push("only admins can post");
+            }
+            if info.is_join_approval_required {
+                rules.push("joining needs approval");
+            }
+            if info.member_add_mode.as_deref() == Some("admin_add") {
+                rules.push("only admins can add people");
             }
             // One rule a line: joined with a dot they would be cut off at the
             // card's width, and a half-said rule is worse than two short ones.
@@ -417,6 +454,10 @@ impl GroupCard {
             )));
             out.push(Line::from(Span::styled(
                 " L lock the info · A who may post",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            out.push(Line::from(Span::styled(
+                " J joining needs approval · M who may add",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }

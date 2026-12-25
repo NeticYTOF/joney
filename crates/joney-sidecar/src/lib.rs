@@ -92,6 +92,16 @@ pub struct PrivacyFrame {
     pub group_add: String,
 }
 
+/// A group's own rules, as the sidecar reports them. False or empty means the
+/// server did not say, which for a WhatsApp group means the rule is off.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GroupRules {
+    pub locked: bool,
+    pub announce: bool,
+    pub join_approval: bool,
+    pub member_add_mode: String,
+}
+
 /// One member of a group. `admin` covers admin and super admin both: what the
 /// UI draws is a mark next to a name, not a hierarchy.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -243,12 +253,16 @@ pub enum Frame {
         subject: String,
         #[serde(default)]
         participants: Vec<GroupParticipant>,
-        /// Only admins may change the group's info.
+        /// The group's own rules. A field the sidecar leaves out is off, which is
+        /// what the server means by absent.
         #[serde(default)]
         locked: bool,
-        /// Only admins may post.
         #[serde(default)]
         announce: bool,
+        #[serde(default)]
+        join_approval: bool,
+        #[serde(default)]
+        member_add_mode: String,
     },
     /// An image decoded to a grid small enough to draw. `rgb` is row major,
     /// three bytes a pixel, and `width` x `height` pixels.
@@ -1402,7 +1416,7 @@ impl Sidecar {
         &mut self,
         jid: &str,
         timeout: Duration,
-    ) -> Result<(String, Vec<GroupParticipant>, bool, bool), SidecarError> {
+    ) -> Result<(String, Vec<GroupParticipant>, GroupRules), SidecarError> {
         self.send(&Request::GroupInfo {
             jid: jid.to_string(),
         })?;
@@ -1419,11 +1433,19 @@ impl Sidecar {
                     participants,
                     locked,
                     announce,
+                    join_approval,
+                    member_add_mode,
                 } => {
                     if answered != jid {
                         continue;
                     }
-                    return Ok((subject, participants, locked, announce));
+                    let rules = GroupRules {
+                        locked,
+                        announce,
+                        join_approval,
+                        member_add_mode,
+                    };
+                    return Ok((subject, participants, rules));
                 }
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
@@ -2000,6 +2022,8 @@ mod tests {
                 participants,
                 locked,
                 announce,
+                join_approval,
+                member_add_mode,
             } => {
                 assert_eq!(jid, "1@g.us");
                 assert_eq!(subject, "the group");
@@ -2008,6 +2032,8 @@ mod tests {
                 assert!(!participants[1].admin, "a plain member is not an admin");
                 assert!(locked, "the frame says the group is locked");
                 assert!(!announce, "a field the sidecar leaves out is not a yes");
+                assert!(!join_approval, "nor is an absent approval flag");
+                assert_eq!(member_add_mode, "", "nor is an absent add mode a value");
             }
             other => panic!("{other:?}"),
         }

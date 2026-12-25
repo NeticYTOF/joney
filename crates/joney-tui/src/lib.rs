@@ -670,7 +670,27 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                         change = Some(Command::GroupSet {
                             jid: card.jid.clone(),
                             field: rule.field(),
-                            value: (!card.rule_is_on(rule)).to_string(),
+                            value: rule.value(!card.rule_is_on(rule)),
+                        });
+                    }
+                }
+                KeyCode::Char('J') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::JoinApproval) {
+                        status = Some(String::from("changing the group's rules…"));
+                        change = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: rule.value(!card.rule_is_on(rule)),
+                        });
+                    }
+                }
+                KeyCode::Char('M') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::MemberAdd) {
+                        status = Some(String::from("changing the group's rules…"));
+                        change = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: rule.value(!card.rule_is_on(rule)),
                         });
                     }
                 }
@@ -680,7 +700,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                         change = Some(Command::GroupSet {
                             jid: card.jid.clone(),
                             field: rule.field(),
-                            value: (!card.rule_is_on(rule)).to_string(),
+                            value: rule.value(!card.rule_is_on(rule)),
                         });
                     }
                 }

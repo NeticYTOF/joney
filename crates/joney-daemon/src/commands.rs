@@ -57,10 +57,11 @@ async fn sidecar_group_info(daemon: &Daemon, jid: &str) -> Result<GroupInfo, Str
         admin_count: admins as u32,
         is_locked: group.locked,
         is_announce: group.announce,
+        is_join_approval_required: group.join_approval,
+        member_add_mode: Some(group.member_add_mode.clone())
+            .filter(|mode| !mode.is_empty()),
         is_ephemeral: false,
         disappearing_secs: 0,
-        is_join_approval_required: false,
-        member_add_mode: None,
         is_parent: false,
         linked_parent_jid: None,
         participants,
@@ -929,11 +930,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 joney_protocol::GroupField::Name => "name",
                 joney_protocol::GroupField::Locked => "locked",
                 joney_protocol::GroupField::Announce => "announce",
+                joney_protocol::GroupField::JoinApproval => "join_approval",
+                joney_protocol::GroupField::MemberAddMode => "member_add_mode",
                 _ => {
                     return Reply::err(
                         id,
                         ErrorCode::Unsupported,
-                        "this host changes a group's name, its lock and who may post, and nothing else about it yet",
+                        "this host changes a group's name, its rules about posting and joining, and nothing else about it yet",
                     );
                 }
             };

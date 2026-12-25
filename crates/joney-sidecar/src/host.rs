@@ -203,7 +203,7 @@ impl SidecarHost {
     pub async fn group_info(
         &self,
         jid: &str,
-    ) -> Result<(String, Vec<crate::GroupParticipant>, bool, bool), SessionError> {
+    ) -> Result<(String, Vec<crate::GroupParticipant>, crate::GroupRules), SessionError> {
         let jid = jid.to_string();
         self.with("group_info", move |sidecar| {
             sidecar.group_info(&jid, CALL_TIMEOUT).map_err(|e| match e {
@@ -760,9 +760,11 @@ impl SessionHost for SidecarHost {
                 participants: Vec::new(),
                 // A group that was just made has no rules set on it, and the card
                 // asks for the group itself straight after this, so nothing is
-                // decided from these two.
+                // decided from these four.
                 locked: false,
                 announce: false,
+                join_approval: false,
+                member_add_mode: String::new(),
             })
         })
     }
@@ -937,12 +939,14 @@ impl SessionHost for SidecarHost {
     fn group_info(&self, jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
         let jid = jid.to_string();
         Box::pin(async move {
-            let (subject, people, locked, announce) = SidecarHost::group_info(self, &jid).await?;
+            let (subject, people, rules) = SidecarHost::group_info(self, &jid).await?;
             Ok(joney_session::SessionGroup {
                 jid,
                 subject,
-                locked,
-                announce,
+                locked: rules.locked,
+                announce: rules.announce,
+                join_approval: rules.join_approval,
+                member_add_mode: rules.member_add_mode,
                 participants: people
                     .into_iter()
                     .map(|p| joney_session::SessionParticipant {

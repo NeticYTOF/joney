@@ -59,9 +59,12 @@ type Frame struct {
 	Subject string `json:"subject,omitempty"`
 	// A group's invite link, or the new one after a reset.
 	Link string `json:"link,omitempty"`
-	// A group's own rules: who may change it, and who may post.
-	Locked       bool          `json:"locked,omitempty"`
-	Announce     bool          `json:"announce,omitempty"`
+	// A group's own rules: who may change it, who may post, whether joining
+	// needs approval, and who may add people.
+	Locked         bool   `json:"locked,omitempty"`
+	Announce       bool   `json:"announce,omitempty"`
+	JoinApproval   bool   `json:"join_approval,omitempty"`
+	MemberAddMode  string `json:"member_add_mode,omitempty"`
 	Participants []Participant `json:"participants,omitempty"`
 	// The account's privacy settings, in WhatsApp's own words.
 	Privacy *Privacy `json:"privacy,omitempty"`
@@ -913,8 +916,25 @@ func (s *session) groupSet(ctx context.Context, jid, field, value string) {
 			return
 		}
 		s.out.send(Frame{T: "group_set", JID: jid})
+	case "join_approval":
+		if err := s.client.SetGroupJoinApprovalMode(ctx, parsed, value == "true"); err != nil {
+			fail(err.Error())
+			return
+		}
+		s.out.send(Frame{T: "group_set", JID: jid})
+	case "member_add_mode":
+		mode := types.GroupMemberAddMode(value)
+		if mode != types.GroupMemberAddModeAdmin && mode != types.GroupMemberAddModeAllMember {
+			fail("that is not a way to add people: " + value)
+			return
+		}
+		if err := s.client.SetGroupMemberAddMode(ctx, parsed, mode); err != nil {
+			fail(err.Error())
+			return
+		}
+		s.out.send(Frame{T: "group_set", JID: jid})
 	default:
-		fail("this route changes a group's name, its lock and who may post, and nothing else about it yet: " + field)
+		fail("this route changes a group's name, its lock, who may post, whether joining needs approval and who may add people, and nothing else about it yet: " + field)
 	}
 }
 
@@ -1149,6 +1169,8 @@ func (s *session) groupInfo(ctx context.Context, jid string) {
 		Participants: people,
 		Locked:       group.IsLocked,
 		Announce:     group.IsAnnounce,
+		JoinApproval: group.IsJoinApprovalRequired,
+		MemberAddMode: string(group.MemberAddMode),
 	})
 }
 
