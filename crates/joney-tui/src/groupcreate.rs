@@ -23,6 +23,17 @@ pub enum Field {
     People,
 }
 
+/// Split what a person typed into the numbers to add: on commas and spaces, with
+/// empty entries dropped, so a trailing comma is not a person. One place does
+/// this, because the new-group card and the group card's add prompt both need it.
+pub fn split_people(text: &str) -> Vec<String> {
+    text.split([',', ' '])
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
 /// The card, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct GroupCreate {
@@ -71,12 +82,7 @@ impl GroupCreate {
     /// The people to add, split on commas and spaces. Empty entries are dropped,
     /// so a trailing comma is not a person.
     pub fn participants(&self) -> Vec<String> {
-        self.people
-            .split([',', ' '])
-            .map(str::trim)
-            .filter(|part| !part.is_empty())
-            .map(str::to_string)
-            .collect()
+        split_people(&self.people)
     }
 
     /// Whether there is enough to make a group: a name and at least one person.

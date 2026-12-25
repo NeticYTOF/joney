@@ -611,20 +611,88 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         });
     }
 
-    // The group card owns the keyboard while it is up: it is read-only, so the
-    // only things to do are scroll it and close it.
+    // The group card owns the keyboard while it is up. It scrolls the members,
+    // and every change to the group asks for a second press first.
     if let Some(card) = &mut app.group {
         let mut leave: Option<String> = None;
-        match code {
-            KeyCode::Esc | KeyCode::Char('g') => app.group = None,
-            KeyCode::Up => card.up(),
-            KeyCode::Down => card.down(),
-            KeyCode::Char('l') => {
-                if card.ask_leave() {
-                    leave = Some(card.jid.clone());
+        let mut change: Option<Command> = None;
+        let mut status: Option<String> = None;
+        if card.adding.is_some() {
+            // While numbers are being typed, the keys belong to the prompt.
+            match code {
+                KeyCode::Esc => card.adding = None,
+                KeyCode::Enter => {
+                    if let Some(people) = card.numbers_to_add() {
+                        let jid = card.jid.clone();
+                        card.adding = None;
+                        status = Some(String::from("adding…"));
+                        change = Some(Command::GroupAdd {
+                            jid,
+                            participants: people,
+                            send_invite: false,
+                        });
+                    }
                 }
+                KeyCode::Backspace => card.backspace_digit(),
+                KeyCode::Char(c) => card.type_digit(c),
+                _ => {}
             }
-            _ => {}
+        } else {
+            match code {
+                KeyCode::Esc | KeyCode::Char('g') => app.group = None,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                KeyCode::Char('a') => card.start_adding(),
+                KeyCode::Char('l') => {
+                    if card.ask_leave() {
+                        leave = Some(card.jid.clone());
+                    }
+                }
+                KeyCode::Char('r') => {
+                    if let Some((_, who)) = card.ask(crate::group::Change::Remove) {
+                        status = Some(String::from("removing…"));
+                        change = Some(Command::GroupRemove {
+                            jid: card.jid.clone(),
+                            participants: vec![who],
+                        });
+                    }
+                }
+                KeyCode::Char('p') => {
+                    // The card knows whether this member is an admin, so one key
+                    // goes both ways and the line above says which it will do.
+                    let admin = card
+                        .chosen()
+                        .map(|p| p.is_admin || p.is_super_admin)
+                        .unwrap_or(false);
+                    let asked = if admin {
+                        crate::group::Change::Demote
+                    } else {
+                        crate::group::Change::Promote
+                    };
+                    if let Some((_, who)) = card.ask(asked) {
+                        let jid = card.jid.clone();
+                        status = Some(String::from(if admin { "demoting…" } else { "promoting…" }));
+                        change = Some(if admin {
+                            Command::GroupDemote {
+                                jid,
+                                participants: vec![who],
+                            }
+                        } else {
+                            Command::GroupPromote {
+                                jid,
+                                participants: vec![who],
+                            }
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(text) = status {
+            app.status = text;
+        }
+        if let Some(command) = change {
+            return Some(Outcome::Send(command));
         }
         return Some(match leave {
             Some(jid) => {

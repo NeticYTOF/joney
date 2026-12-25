@@ -6,7 +6,7 @@
 //! action with its own confirm, and this screen exists so a person can see who
 //! they are about to talk to before any of that.
 
-use joney_protocol::GroupInfo;
+use joney_protocol::{GroupInfo, GroupParticipant};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -31,6 +31,40 @@ pub struct GroupCard {
     pub selected: usize,
     /// Whether leaving has been asked for and is waiting for a second press.
     pub leaving: bool,
+    /// A change to a member that is waiting for a second press, and the member it
+    /// is for. Changing who is in a group changes the account, so one key must
+    /// not do it.
+    pub asking: Option<(Change, String)>,
+    /// The numbers being typed to add, while they are being typed.
+    pub adding: Option<String>,
+}
+
+/// A change to who is in the group, as the card is about to make it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    Remove,
+    Promote,
+    Demote,
+}
+
+impl Change {
+    /// The key that asks for it.
+    pub fn key(self) -> &'static str {
+        match self {
+            Change::Remove => "r",
+            Change::Promote | Change::Demote => "p",
+        }
+    }
+
+    /// What the second press would do, in the card's own words, so the sentence
+    /// names the member rather than a verb the person has to map onto a row.
+    pub fn sentence(self, name: &str) -> String {
+        match self {
+            Change::Remove => format!("remove {name}"),
+            Change::Promote => format!("make {name} an admin"),
+            Change::Demote => format!("stop {name} being an admin"),
+        }
+    }
 }
 
 impl GroupCard {
@@ -45,11 +79,16 @@ impl GroupCard {
         self.selected = self.selected.min(info.participants.len().saturating_sub(1));
         self.info = Some(info);
         self.error = None;
+        // The answer is the group as it is now, so a question asked before it
+        // arrived was about a list that has been replaced.
+        self.asking = None;
     }
 
     pub fn set_error(&mut self, error: String) {
         self.error = Some(error);
         self.info = None;
+        // Nothing can be asked about members the card could not read.
+        self.asking = None;
     }
 
     /// Ask to leave. The first press only asks: leaving a group is not
@@ -59,8 +98,70 @@ impl GroupCard {
             self.leaving = false;
             return true;
         }
+        // Leaving replaces any member question: only one thing waits at a time.
+        self.asking = None;
         self.leaving = true;
         false
+    }
+
+    /// The member under the cursor, if there is one.
+    pub fn chosen(&self) -> Option<&GroupParticipant> {
+        self.info.as_ref()?.participants.get(self.selected)
+    }
+
+    /// A member's name, or its jid when the address book has no name for it.
+    fn name_of(&self, jid: &str) -> String {
+        self.info
+            .as_ref()
+            .and_then(|info| info.participants.iter().find(|p| p.jid == jid))
+            .map(|p| {
+                if p.name.trim().is_empty() {
+                    p.jid.clone()
+                } else {
+                    p.name.clone()
+                }
+            })
+            .unwrap_or_else(|| jid.to_string())
+    }
+
+    /// Ask for a change to the member under the cursor. The first press only
+    /// asks; the same press again answers yes, and a different one replaces the
+    /// question rather than adding to it. Nothing is sent until this returns the
+    /// change and the member it is for.
+    pub fn ask(&mut self, change: Change) -> Option<(Change, String)> {
+        let jid = self.chosen()?.jid.clone();
+        if matches!(&self.asking, Some((asked, who)) if *asked == change && *who == jid) {
+            self.asking = None;
+            return Some((change, jid));
+        }
+        self.asking = Some((change, jid));
+        None
+    }
+
+    /// Start typing the numbers to add. The prompt replaces any question, so two
+    /// presses cannot leave two things waiting.
+    pub fn start_adding(&mut self) {
+        self.asking = None;
+        self.adding = Some(String::new());
+    }
+
+    pub fn type_digit(&mut self, c: char) {
+        if let Some(numbers) = &mut self.adding {
+            numbers.push(c);
+        }
+    }
+
+    pub fn backspace_digit(&mut self) {
+        if let Some(numbers) = &mut self.adding {
+            numbers.pop();
+        }
+    }
+
+    /// The numbers to add, split the way the new-group card splits them. Nothing
+    /// typed is nothing to send.
+    pub fn numbers_to_add(&self) -> Option<Vec<String>> {
+        let people = crate::groupcreate::split_people(self.adding.as_deref()?);
+        if people.is_empty() { None } else { Some(people) }
     }
 
     pub fn down(&mut self) {
@@ -122,15 +223,35 @@ impl GroupCard {
             Style::default().fg(palette::LINE),
         )));
 
-        // The one action the card offers, and the question while it waits.
+        // The actions the card offers, and the question while one waits. Only one
+        // question is shown at a time, because only one thing can be waiting.
         if self.leaving {
             out.push(Line::from(Span::styled(
                 " press l again to leave this group",
                 Style::default().fg(palette::DANGER),
             )));
+        } else if let Some(numbers) = &self.adding {
+            let room = width.saturating_sub(8);
+            out.push(Line::from(Span::styled(
+                format!(" add {}", truncate(numbers, room)),
+                Style::default().fg(palette::TEXT),
+            )));
+            out.push(Line::from(Span::styled(
+                " enter adds them · esc cancels",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+        } else if let Some((change, who)) = &self.asking {
+            out.push(Line::from(Span::styled(
+                format!(
+                    " press {} again to {}",
+                    change.key(),
+                    change.sentence(&self.name_of(who))
+                ),
+                Style::default().fg(palette::DANGER),
+            )));
         } else {
             out.push(Line::from(Span::styled(
-                " l leave this group",
+                " r remove · p promote or demote · a add · l leave",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }
@@ -331,7 +452,11 @@ mod tests {
         card.set_info(info());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
         card.draw(&mut buf, Rect::new(0, 0, 70, 24));
-        assert!(text(&buf, 70, 24).contains("l leave this group"));
+        assert!(
+            text(&buf, 70, 24).contains("l leave"),
+            "the card offers leaving: {}",
+            text(&buf, 70, 24)
+        );
 
         assert!(!card.ask_leave(), "the first press only asks");
         assert!(card.leaving);
@@ -343,6 +468,74 @@ mod tests {
         );
         assert!(card.ask_leave(), "the second press says yes");
         assert!(!card.leaving);
+    }
+
+    #[test]
+    fn a_member_change_is_asked_for_and_the_second_press_says_yes() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        assert_eq!(card.ask(Change::Remove), None, "the first press only asks");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(
+            text(&buf, 70, 24).contains("press r again to remove Aarav"),
+            "the card names the member it would remove: {}",
+            text(&buf, 70, 24)
+        );
+        assert_eq!(
+            card.ask(Change::Remove),
+            Some((Change::Remove, "9@s.whatsapp.net".to_string())),
+            "the second press says yes, for the member under the cursor"
+        );
+        assert!(!card.leaving, "a member change is not a leave");
+    }
+
+    #[test]
+    fn a_different_press_replaces_the_question() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        assert_eq!(card.ask(Change::Remove), None);
+        assert_eq!(
+            card.ask(Change::Promote),
+            None,
+            "promote now waits, not remove"
+        );
+        assert_eq!(
+            card.ask(Change::Remove),
+            None,
+            "asking for remove again starts over"
+        );
+        assert_eq!(
+            card.ask(Change::Remove),
+            Some((Change::Remove, "9@s.whatsapp.net".to_string()))
+        );
+    }
+
+    #[test]
+    fn the_numbers_to_add_are_split_and_empties_are_dropped() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.start_adding();
+        assert_eq!(card.numbers_to_add(), None, "an empty prompt adds nobody");
+        for c in "919812345678, 919800000000,".chars() {
+            card.type_digit(c);
+        }
+        assert_eq!(
+            card.numbers_to_add(),
+            Some(vec![
+                "919812345678".to_string(),
+                "919800000000".to_string()
+            ])
+        );
+        card.backspace_digit();
+        assert_eq!(
+            card.numbers_to_add(),
+            Some(vec![
+                "919812345678".to_string(),
+                "919800000000".to_string()
+            ]),
+            "backspacing a comma changes nothing that matters"
+        );
     }
 
     #[test]
