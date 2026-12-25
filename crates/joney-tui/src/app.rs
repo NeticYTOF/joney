@@ -402,6 +402,20 @@ impl App {
             return;
         }
 
+        // An invite link belongs to the group card that asked for it, and it is
+        // shown rather than announced: a link in a status line is a link nobody
+        // can copy.
+        if let serde_json::Value::Object(answer) = &result
+            && answer.len() == 1
+            && let Some(link) = answer.get("link").and_then(|v| v.as_str())
+            && let Some(card) = &mut self.group
+            && !link.is_empty()
+        {
+            card.set_invite(link.to_string());
+            self.status = String::from("invite link shown");
+            return;
+        }
+
         // An exported member list answers with the file and how many rows are
         // in it, so the sentence says where the file is rather than that
         // something happened.

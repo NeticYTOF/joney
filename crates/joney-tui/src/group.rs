@@ -37,6 +37,9 @@ pub struct GroupCard {
     pub asking: Option<(Change, String)>,
     /// The numbers being typed to add, while they are being typed.
     pub adding: Option<String>,
+    /// The group's invite link, once the server has answered with one. Asking
+    /// for it changes nothing, so no second press is involved.
+    pub invite: Option<String>,
 }
 
 /// A change to who is in the group, as the card is about to make it.
@@ -82,6 +85,10 @@ impl GroupCard {
         // The answer is the group as it is now, so a question asked before it
         // arrived was about a list that has been replaced.
         self.asking = None;
+    }
+
+    pub fn set_invite(&mut self, link: String) {
+        self.invite = Some(link);
     }
 
     pub fn set_error(&mut self, error: String) {
@@ -218,6 +225,12 @@ impl GroupCard {
                 Style::default().fg(palette::FAINT),
             )));
         }
+        if let Some(link) = &self.invite {
+            out.push(Line::from(Span::styled(
+                format!(" invite {}", truncate(link, width.saturating_sub(8))),
+                Style::default().fg(palette::TEXT),
+            )));
+        }
         out.push(Line::from(Span::styled(
             "─".repeat(width),
             Style::default().fg(palette::LINE),
@@ -251,11 +264,15 @@ impl GroupCard {
             )));
         } else {
             out.push(Line::from(Span::styled(
-                " r remove · p promote or demote · a add",
+                " r remove · p promote or demote",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(
-                " l leave · e save the members to a file",
+                " a add · e save the members",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            out.push(Line::from(Span::styled(
+                " i invite link · l leave",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }
@@ -472,6 +489,26 @@ mod tests {
         );
         assert!(card.ask_leave(), "the second press says yes");
         assert!(!card.leaving);
+    }
+
+    #[test]
+    fn an_invite_link_is_drawn_once_the_server_answers() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        let mut before = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut before, Rect::new(0, 0, 70, 24));
+        assert!(
+            !text(&before, 70, 24).contains("chat.whatsapp.com"),
+            "no link is invented before the server answers"
+        );
+        card.set_invite("https://chat.whatsapp.com/ABC123".into());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(
+            drawn.contains("invite https://chat.whatsapp.com/ABC123"),
+            "the link is shown: {drawn}"
+        );
     }
 
     #[test]
