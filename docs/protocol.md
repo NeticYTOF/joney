@@ -86,21 +86,34 @@ Built and tested (answer with real data):
 `account_login_code`, `account_logout`, `account_reconnect`, `profile_set`
 (pushname, about, photo), `daemon_status`, `chat_delete`, `chat_clear`,
 `draft_set`, `block`, `contact_check`, `business_profile`, `message_info`,
-`starred_list`, `search_in_chat`, `storage_info`.
+`starred_list`, `search_in_chat`, `search_all`, `load_around`, `storage_info`.
+
+Built for a sidecar session, and answering `unsupported` with a sentence for a
+bridge session (their arms say which route the bridge uses instead):
+
+`privacy_get`, `privacy_set`, `status_privacy`, `send_status`, `block`,
+`blocklist_list`, `group_create`, `group_leave`, `channel_info`,
+`channel_create`, `channel_follow`, `channel_mute`, `channel_messages`,
+`channel_directory` (the subscribed view only; the search across all channels
+needs a cursor whatsmeow does not expose).
+
+A session-host switch is the only difference between those two groups: the
+daemon picks a route by the host's name, so a command built for one host answers
+for that host and says why for the other, rather than pretending or failing
+silently.
 
 Declared, answering `unsupported` with a sentence:
 
-`channel_info`, `channel_create`, `channel_update`, `channel_follow`,
-`channel_mute`, `channel_messages`, `channel_directory`, `send_status`,
-`delete_status`, `label_create`, `label_rename`, `label_delete`, `group_create`,
-`group_export_participants`, `group_photo`, `profile_get`, `privacy_get`,
-`privacy_set`, `blocklist_list`, `community_info`, `community_link`,
-`community_unlink`, `search_all`, `load_around`, `clear_cache`, `call_start`,
-`call_answer`, `call_reject`, `call_hangup`, `call_state`.
+`channel_update`, `delete_status`, `label_create`, `label_rename`,
+`label_delete`, `group_export_participants`, `group_photo`, `profile_get`,
+`community_info`, `community_link`, `community_unlink`, `clear_cache`,
+`call_start`, `call_answer`, `call_reject`, `call_hangup`, `call_state`.
 
-Two of those can never be built on a linked device and say so in their sentence:
-`status_list` and `status_privacy` (other people's statuses are delivered to the
-phone, not to a linked device).
+One of those can never be built and says so in its sentence: `status_list`
+(other people's statuses are delivered to the phone, not to a linked device).
+`channel_update` is the other kind of never: whatsmeow has no route to rename a
+channel or change its description, so a linked device cannot do it and the
+sentence says that rather than "not built yet".
 
 **Calls** carry one shared sentence, `CALLS_NOT_BUILT` in
 `crates/joney-daemon/src/commands.rs`, because a real call needs WhatsApp's call
