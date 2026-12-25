@@ -137,11 +137,20 @@ the server's own list.
 
    The shape that step takes, decided while reading the card: the members list
    already has a cursor, so `r` removes and `p` promotes the member under it (both
-   after a second press, like every other change to an account), `a` opens a
-   one-field prompt for the numbers to add, and the answer to any of them carries
-   the members the server returned, which replaces the card's list rather than
-   patching it. The prompt is the new-group card's people field with the name
-   field dropped, so there is one place that splits numbers on commas.
+   after a second press, like every other change to an account), and `a` opens a
+   one-field prompt for the numbers to add. The prompt is the new-group card's
+   people field with the name field dropped, so there is one place that splits
+   numbers on commas.
+
+   The answer to a member change should be a whole `GroupInfo`, not the bare
+   member list the daemon sends today: the card already knows how to draw one,
+   the `group_info` arm already fills member names in from the address book, and
+   a bare list would need a second branch in the UI that patches a card in place.
+   So the daemon's `group_members` helper should re-ask the group and answer
+   through the same reply path as `group_info`, which means lifting that arm's
+   body into a helper both arms call. One extra round trip, one code path.
+   Until then the reply is ignored by the UI, which is why the card does not
+   redraw after a change: it is a gap, not a bug that shows wrong data.
 2. **The account profile** (10.11), as far as the library allows: whatsmeow can
    read it (`GetUserInfo` on the account's own jid) and set the about text
    (`SetStatusMessage`). It has no way to set the push name or the account photo,
