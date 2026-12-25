@@ -1523,6 +1523,14 @@ mod tests {
             "{\"t\":\"group_info\",\"jid\":\"1@g.us\"}\n"
         );
         assert_eq!(
+            Request::GroupInvite {
+                jid: "1@g.us".into(),
+                reset: false,
+            }
+            .to_line(),
+            "{\"t\":\"group_invite\",\"jid\":\"1@g.us\",\"reset\":false}\n"
+        );
+        assert_eq!(
             Request::ChannelInfo {
                 id: "1203630@newsletter".into()
             }
@@ -1700,6 +1708,10 @@ mod tests {
             (
                 r#"{"t":"blocklist","ids":["9199@s.whatsapp.net"]}"#,
                 "blocklist",
+            ),
+            (
+                r#"{"t":"group_invite","jid":"1@g.us","link":"https://chat.whatsapp.com/ABC"}"#,
+                "group_invite",
             ),
             (
                 r#"{"t":"channel_follow","id":"1203630@newsletter","on":true}"#,
