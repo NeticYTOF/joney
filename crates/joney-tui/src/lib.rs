@@ -1226,6 +1226,272 @@ mod tests {
         TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE))
     }
 
+    fn a_group_card() -> App {
+        let mut app = App::default();
+        app.group = Some(crate::group::GroupCard::loading("1@g.us".into()));
+        app
+    }
+
+    #[test]
+    fn every_group_card_key_reaches_the_daemon() {
+        // R: the people waiting to join.
+        let mut app = a_group_card();
+        match handle_key(&mut app, key(KeyCode::Char('R'))) {
+            Some(Outcome::Send(Command::GroupRequests { jid })) => assert_eq!(jid, "1@g.us"),
+            _ => panic!("R asks for the waiting list"),
+        }
+
+        // i: the invite link.
+        let mut app = a_group_card();
+        match handle_key(&mut app, key(KeyCode::Char('i'))) {
+            Some(Outcome::Send(Command::GroupInvite { jid })) => assert_eq!(jid, "1@g.us"),
+            _ => panic!("i asks for the invite link"),
+        }
+
+        // e: the member list, written to a file.
+        let mut app = a_group_card();
+        match handle_key(&mut app, key(KeyCode::Char('e'))) {
+            Some(Outcome::Send(Command::GroupExportParticipants { jid })) => {
+                assert_eq!(jid, "1@g.us")
+            }
+            _ => panic!("e writes the member list"),
+        }
+
+        // L twice: the lock, after asking once.
+        let mut app = a_group_card();
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('L'))),
+            Some(Outcome::None)
+        ));
+        match handle_key(&mut app, key(KeyCode::Char('L'))) {
+            Some(Outcome::Send(Command::GroupSet { field, .. })) => {
+                assert_eq!(field, joney_protocol::GroupField::Locked)
+            }
+            _ => panic!("the second L changes the lock"),
+        }
+
+        // v while numbers are being typed: the invite instead of the add.
+        let mut app = a_group_card();
+        if let Some(card) = &mut app.group {
+            card.start_adding();
+        }
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('v'))),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.group.as_ref().map(|card| card.add_with_invite).unwrap_or(false),
+            "v switches the add to an invite"
+        );
+    }
+
+    #[test]
+    fn the_rest_of_the_group_card_keys_reach_the_daemon() {
+        // J, M and A are the other three rules, and each asks once first.
+        for (letter, field) in [
+            ('J', joney_protocol::GroupField::JoinApproval),
+            ('M', joney_protocol::GroupField::MemberAddMode),
+            ('A', joney_protocol::GroupField::Announce),
+        ] {
+            let mut app = a_group_card();
+            assert!(
+                matches!(
+                    handle_key(&mut app, key(KeyCode::Char(letter))),
+                    Some(Outcome::None)
+                ),
+                "{letter} asks first"
+            );
+            match handle_key(&mut app, key(KeyCode::Char(letter))) {
+                Some(Outcome::Send(Command::GroupSet { field: sent, .. })) => {
+                    assert_eq!(sent, field, "{letter} changes its own rule")
+                }
+                _ => panic!("{letter} sends a rule change"),
+            }
+        }
+
+        // r and p act on the member under the cursor, after asking once.
+        let mut app = App::default();
+        let mut card = crate::group::GroupCard::loading("1@g.us".into());
+        let mut info = joney_protocol::GroupInfo {
+            jid: "1@g.us".into(),
+            name: "the group".into(),
+            ..Default::default()
+        };
+        info.participants = vec![joney_protocol::GroupParticipant {
+            jid: "9@s.whatsapp.net".into(),
+            name: "Ravi".into(),
+            is_admin: false,
+            is_super_admin: false,
+        }];
+        info.participant_count = 1;
+        card.set_info(info);
+        app.group = Some(card);
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('r'))),
+            Some(Outcome::None)
+        ));
+        match handle_key(&mut app, key(KeyCode::Char('r'))) {
+            Some(Outcome::Send(Command::GroupRemove { participants, .. })) => {
+                assert_eq!(participants, vec!["9@s.whatsapp.net".to_string()])
+            }
+            _ => panic!("the second r removes the member"),
+        }
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('p'))),
+            Some(Outcome::None)
+        ));
+        match handle_key(&mut app, key(KeyCode::Char('p'))) {
+            Some(Outcome::Send(Command::GroupPromote { participants, .. })) => {
+                assert_eq!(participants, vec!["9@s.whatsapp.net".to_string()])
+            }
+            _ => panic!("the second p promotes the member"),
+        }
+
+        // l twice leaves the group.
+        let mut app = a_group_card();
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('l'))),
+            Some(Outcome::None)
+        ));
+        match handle_key(&mut app, key(KeyCode::Char('l'))) {
+            Some(Outcome::Send(Command::GroupLeave { jid })) => assert_eq!(jid, "1@g.us"),
+            _ => panic!("the second l leaves the group"),
+        }
+
+        // a, n and t open a prompt rather than sending anything.
+        let mut app = a_group_card();
+        handle_key(&mut app, key(KeyCode::Char('a')));
+        assert!(
+            app.group.as_ref().and_then(|card| card.adding.clone()).is_some(),
+            "a opens the numbers box"
+        );
+        let mut app = a_group_card();
+        handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(
+            app.group.as_ref().and_then(|card| card.naming.clone()).is_some(),
+            "n opens the name box"
+        );
+        let mut app = a_group_card();
+        handle_key(&mut app, key(KeyCode::Char('t')));
+        assert!(
+            app.group
+                .as_ref()
+                .and_then(|card| card.topic_edit.clone())
+                .is_some(),
+            "t opens the topic box"
+        );
+    }
+
+    #[test]
+    fn the_join_request_keys_reach_the_daemon() {
+        let mut app = App::default();
+        let mut card = crate::group::GroupCard::loading("1@g.us".into());
+        card.set_requests(vec![joney_protocol::GroupParticipant {
+            jid: "9@s.whatsapp.net".into(),
+            name: "Ravi".into(),
+            is_admin: false,
+            is_super_admin: false,
+        }]);
+        app.group = Some(card);
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('y'))),
+            Some(Outcome::None)
+        ));
+        match handle_key(&mut app, key(KeyCode::Char('y'))) {
+            Some(Outcome::Send(Command::GroupRequest {
+                participant,
+                approve,
+                ..
+            })) => {
+                assert_eq!(participant, "9@s.whatsapp.net");
+                assert!(approve, "y lets them in");
+            }
+            _ => panic!("the second y lets them in"),
+        }
+    }
+
+    #[test]
+    fn every_list_key_for_a_chat_flag_reaches_the_daemon() {
+        fn app_with_one_chat() -> App {
+            let mut app = App::default();
+            app.chats = vec![joney_protocol::Chat {
+                jid: "c@s.whatsapp.net".into(),
+                name: "Meera".into(),
+                ..Default::default()
+            }];
+            app.selected = 0;
+            app.focus = Focus::List;
+            app
+        }
+        for (letter, expected) in [
+            ('p', "pin"),
+            ('e', "archive"),
+            ('m', "mute"),
+            ('M', "mute"),
+        ] {
+            let mut app = app_with_one_chat();
+            assert!(
+                matches!(
+                    handle_key(&mut app, key(KeyCode::Char(letter))),
+                    Some(Outcome::None)
+                ),
+                "{letter} asks first"
+            );
+            let sent = handle_key(&mut app, key(KeyCode::Char(letter)));
+            let named = match sent {
+                Some(Outcome::Send(Command::Pin { .. })) => "pin",
+                Some(Outcome::Send(Command::Archive { .. })) => "archive",
+                Some(Outcome::Send(Command::Mute { .. })) => "mute",
+                _ => panic!("{letter} sent something other than a chat flag"),
+            };
+            assert_eq!(named, expected, "{letter} sends the flag it names");
+        }
+    }
+
+    #[test]
+    fn every_thread_key_reaches_the_app() {
+        fn app_in_a_thread() -> App {
+            let mut app = App::default();
+            let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+            message.text = Some("the thing I said".into());
+            app.open = Some(crate::app::OpenChat {
+                jid: "c@s.whatsapp.net".into(),
+                name: "Meera".into(),
+                messages: vec![message],
+                ..Default::default()
+            });
+            app.cursor = Some("m1".into());
+            app.focus = Focus::Thread;
+            app
+        }
+
+        // s: the star, which is a command about the message under the cursor.
+        let mut app = app_in_a_thread();
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Char('s'))),
+                Some(Outcome::Send(_))
+            ),
+            "s asks the daemon to star the message"
+        );
+
+        // R: a reply waiting in the box.
+        let mut app = app_in_a_thread();
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('R'))),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.reply_to.as_deref(), Some("m1"), "R quotes the message");
+
+        // f: the chooser for where it goes.
+        let mut app = app_in_a_thread();
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('f'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.forward.is_some(), "f opens the chooser");
+    }
+
     #[test]
     fn f_opens_the_forward_chooser_and_enter_sends_the_message_on() {
         let mut app = App::default();
