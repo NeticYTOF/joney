@@ -1043,7 +1043,32 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         | Command::ChannelDirectory { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "channels are declared and not built: the sidecar will serve them, and until it does this answers unsupported rather than pretending",
+            "following, muting, reading a channel's messages and browsing the directory are declared and not built; reading one channel's info is",
+        ),
+
+        // A sidecar session asks the server what a channel says about itself.
+        // The bridge has no such route, and says so below rather than guessing.
+        Command::ChannelInfo { id: channel } if daemon.session.name() == "sidecar" => {
+            match daemon.session.channel_info(&channel).await {
+                Ok(info) => Reply::ok(
+                    id,
+                    joney_protocol::ChannelInfo {
+                        id: info.id,
+                        name: info.name,
+                        description: info.description,
+                        subscribers: info.subscribers,
+                        verified: info.verified,
+                        invite: info.invite,
+                    },
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::ChannelInfo { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "a bridge session cannot ask a channel what it says about itself; the sidecar can",
         ),
 
         Command::SendStatus { .. } | Command::DeleteStatus { .. } => Reply::err(

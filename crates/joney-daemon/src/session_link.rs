@@ -390,6 +390,15 @@ mod stream_tests {
             })
         }
 
+        fn channel_info(&self, _id: &str) -> SessionFuture<'_, joney_session::SessionChannel> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "channels",
+                    "the scripted host has none",
+                ))
+            })
+        }
+
         fn group_info(&self, _jid: &str) -> SessionFuture<'_, joney_session::SessionGroup> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(

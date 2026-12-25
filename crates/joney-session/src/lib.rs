@@ -220,6 +220,19 @@ pub struct SessionStatusAudience {
     pub is_default: bool,
 }
 
+/// A channel, as the channel describes itself. `subscribers` is the server's
+/// count, not one this client keeps; `invite` is the code from its link, when
+/// the server gives one.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SessionChannel {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub subscribers: u64,
+    pub verified: bool,
+    pub invite: Option<String>,
+}
+
 pub trait SessionHost: Send + Sync {
     /// Which host this is, for diagnostics: "bridge" or "sidecar".
     fn name(&self) -> &'static str;
@@ -271,6 +284,12 @@ pub trait SessionHost: Send + Sync {
     /// Who this account's statuses go to. A host that cannot read it says so
     /// rather than answering "everyone", which would be a privacy claim.
     fn status_privacy(&self) -> SessionFuture<'_, SessionStatusAudience>;
+
+    /// What a channel says about itself: its name, what it is for, how many
+    /// people follow it. A host that cannot ask answers `Unsupported` with the
+    /// reason rather than an empty channel, which would look like a channel
+    /// with no name and no followers.
+    fn channel_info(&self, id: &str) -> SessionFuture<'_, SessionChannel>;
 
     /// The next thing the session says without being asked, waiting at most
     /// `timeout`. `None` means nothing arrived in time, which is not an error.
@@ -377,6 +396,12 @@ mod tests {
         fn status_privacy(&self) -> SessionFuture<'_, SessionStatusAudience> {
             Box::pin(async {
                 Err(SessionError::unsupported("status privacy", "the fixture has none"))
+            })
+        }
+
+        fn channel_info(&self, _id: &str) -> SessionFuture<'_, SessionChannel> {
+            Box::pin(async {
+                Err(SessionError::unsupported("channels", "the fixture has none"))
             })
         }
 

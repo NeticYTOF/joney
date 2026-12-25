@@ -58,10 +58,24 @@ type Frame struct {
 	Participants []Participant `json:"participants,omitempty"`
 	// The account's privacy settings, in WhatsApp's own words.
 	Privacy *Privacy `json:"privacy,omitempty"`
+	// A channel, as the channel describes itself.
+	Channel *ChannelInfo `json:"channel,omitempty"`
 	// Who the account's statuses go to.
 	StatusRule    string `json:"status_rule,omitempty"`
 	StatusListed  int    `json:"status_listed,omitempty"`
 	StatusDefault bool   `json:"status_default,omitempty"`
+}
+
+// ChannelInfo is what a channel says about itself: its name, what it is for, how
+// many people follow it, and whether WhatsApp has verified it. Subscribers is
+// what the server reports; it is not a number this client keeps.
+type ChannelInfo struct {
+	JID         string `json:"jid"`
+	Name        string `json:"name,omitempty"`
+	Description string `json:"description,omitempty"`
+	Subscribers int    `json:"subscribers,omitempty"`
+	Verified    bool   `json:"verified,omitempty"`
+	Invite      string `json:"invite,omitempty"`
 }
 
 // Privacy is the account's own privacy settings, kept in the transport's words
@@ -431,6 +445,38 @@ func (s *session) listChats() {
 	}
 	sort.Slice(chats, func(i, j int) bool { return chats[i].LastTS > chats[j].LastTS })
 	s.out.send(Frame{T: "chats", Chats: chats})
+}
+
+// channelInfo asks the server what a channel says about itself. A jid that is
+// not a channel is refused with that sentence rather than answered as an empty
+// one, which would look like a channel nobody follows.
+func (s *session) channelInfo(ctx context.Context, jid string) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "channel_info", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "channel_info", Why: "that is not a jid: " + err.Error()})
+		return
+	}
+	if parsed.Server != types.NewsletterServer {
+		s.out.send(Frame{T: "unsupported", What: "channel_info", Why: "that jid is not a channel"})
+		return
+	}
+	meta, err := s.client.GetNewsletterInfo(ctx, parsed)
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "channel_info", Why: err.Error()})
+		return
+	}
+	s.out.send(Frame{T: "channel", Channel: &ChannelInfo{
+		JID:         jid,
+		Name:        meta.ThreadMeta.Name.Text,
+		Description: meta.ThreadMeta.Description.Text,
+		Subscribers: meta.ThreadMeta.SubscriberCount,
+		Verified:    meta.ThreadMeta.VerificationState == types.NewsletterVerificationStateVerified,
+		Invite:      meta.ThreadMeta.InviteCode,
+	}})
 }
 
 // statusPrivacy answers who this account's statuses go to. whatsmeow returns the

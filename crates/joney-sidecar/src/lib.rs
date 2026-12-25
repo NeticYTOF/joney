@@ -43,6 +43,24 @@ pub struct StatusAudience {
     pub is_default: bool,
 }
 
+/// A channel as the server describes it. `subscribers` is the server's own
+/// count, which it sends as a number; `verified` is WhatsApp's check mark.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelFrame {
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub subscribers: u64,
+    #[serde(default)]
+    pub verified: bool,
+    #[serde(default)]
+    pub invite: Option<String>,
+}
+
 /// Privacy settings as the transport spells them: "all", "contacts",
 /// "contact_blacklist" and so on. They are passed through rather than mapped to
 /// names of ours, because a wrong mapping sets the wrong thing.
@@ -131,6 +149,9 @@ pub enum Frame {
         #[serde(default)]
         status_default: bool,
     },
+    /// A channel, as the channel describes itself.
+    #[serde(rename = "channel")]
+    Channel { channel: ChannelFrame },
     /// A group as the group itself describes it.
     #[serde(rename = "group")]
     Group {
@@ -326,6 +347,8 @@ pub enum Request {
     PrivacyGet,
     /// Read who the account's statuses go to.
     StatusPrivacy,
+    /// Ask the server what a channel says about itself.
+    ChannelInfo { id: String },
     /// Ask the server what a group says about itself.
     GroupInfo { jid: String },
     /// Decode an image file the sidecar wrote into a small RGB grid.
@@ -749,6 +772,28 @@ impl Sidecar {
         }
     }
 
+    /// Ask the server what a channel says about itself. A jid that is not a
+    /// channel comes back as a refusal with the sidecar's own sentence.
+    pub fn channel_info(&mut self, id: &str, timeout: Duration) -> Result<ChannelFrame, SidecarError> {
+        self.send(&Request::ChannelInfo {
+            id: id.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("channel_info".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Channel { channel } => return Ok(channel),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Read the account's privacy settings.
     pub fn privacy(&mut self, timeout: Duration) -> Result<PrivacyFrame, SidecarError> {
         self.send(&Request::PrivacyGet)?;
@@ -942,6 +987,13 @@ mod tests {
             "{\"t\":\"group_info\",\"jid\":\"1@g.us\"}\n"
         );
         assert_eq!(
+            Request::ChannelInfo {
+                id: "1203630@newsletter".into()
+            }
+            .to_line(),
+            "{\"t\":\"channel_info\",\"id\":\"1203630@newsletter\"}\n"
+        );
+        assert_eq!(
             Request::MediaTile {
                 path: "a.jpg".into(),
                 cols: 40,
@@ -989,6 +1041,10 @@ mod tests {
                 r#"{"t":"status_privacy","status_rule":"blacklist","status_listed":3}"#,
                 "status_privacy",
             ),
+            (
+                r#"{"t":"channel","channel":{"id":"1203630@newsletter","name":"Aarav's channel","description":"notes","subscribers":4200,"verified":true,"invite":"AABBCC"}}"#,
+                "channel",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -1014,6 +1070,7 @@ mod tests {
                 | (Frame::Group { .. }, "group")
                 | (Frame::Privacy { .. }, "privacy")
                 | (Frame::StatusPrivacy { .. }, "status_privacy")
+                | (Frame::Channel { .. }, "channel")
                 | (Frame::Media { .. }, "media")
                 | (Frame::MediaFile { .. }, "media_file")
                 | (Frame::HistoryMessage { .. }, "history_message")
@@ -1041,6 +1098,40 @@ mod tests {
                 assert_eq!(status_rule, "blacklist");
                 assert_eq!(status_listed, 3);
                 assert!(!status_default, "the field is absent, so it is false");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_channel_frame_keeps_the_name_the_count_and_the_check_mark() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"channel","channel":{"id":"1203630@newsletter","name":"Aarav's channel","description":"notes","subscribers":4200,"verified":true,"invite":"AABBCC"}}"#,
+        )
+        .expect("a channel frame");
+        match frame {
+            Frame::Channel { channel } => {
+                assert_eq!(channel.id, "1203630@newsletter");
+                assert_eq!(channel.name, "Aarav's channel");
+                assert_eq!(channel.subscribers, 4200);
+                assert!(channel.verified);
+                assert_eq!(channel.invite.as_deref(), Some("AABBCC"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_channel_frame_with_no_invite_is_still_a_channel() {
+        // The sidecar omits empty fields, so a channel nobody gave a link for
+        // arrives without them. Missing must not be an error.
+        let frame: Frame = serde_json::from_str(r#"{"t":"channel","channel":{"id":"1@newsletter"}}"#)
+            .expect("a bare channel frame");
+        match frame {
+            Frame::Channel { channel } => {
+                assert_eq!(channel.name, "");
+                assert_eq!(channel.subscribers, 0);
+                assert_eq!(channel.invite, None);
             }
             other => panic!("{other:?}"),
         }

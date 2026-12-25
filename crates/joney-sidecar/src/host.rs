@@ -195,6 +195,19 @@ impl SidecarHost {
         .await
     }
 
+    /// Ask the server what a channel says about itself.
+    pub async fn channel_info(&self, id: &str) -> Result<crate::ChannelFrame, SessionError> {
+        let id = id.to_string();
+        self.with("channel_info", move |sidecar| {
+            sidecar.channel_info(&id, CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Decode a media file the sidecar wrote into a small RGB grid.
     ///
     /// Also not on the trait yet, for the same reason as `send_text`: the draw
@@ -334,6 +347,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Group { .. }
         | Frame::Privacy { .. }
         | Frame::StatusPrivacy { .. }
+        | Frame::Channel { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
     }
@@ -443,6 +457,21 @@ impl SessionHost for SidecarHost {
                 status: frame.status,
                 read_receipts: frame.read_receipts,
                 group_add: frame.group_add,
+            })
+        })
+    }
+
+    fn channel_info(&self, id: &str) -> SessionFuture<'_, joney_session::SessionChannel> {
+        let id = id.to_string();
+        Box::pin(async move {
+            let frame = SidecarHost::channel_info(self, &id).await?;
+            Ok(joney_session::SessionChannel {
+                id: frame.id,
+                name: frame.name,
+                description: frame.description,
+                subscribers: frame.subscribers,
+                verified: frame.verified,
+                invite: frame.invite,
             })
         })
     }

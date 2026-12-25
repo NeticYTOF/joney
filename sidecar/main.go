@@ -174,6 +174,15 @@ func main() {
 				continue
 			}
 			outw.send(Frame{T: "tile", Path: body.Path, Width: w, Height: h, RGB: rgb})
+		case "channel_info":
+			var body struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "channel_info", Why: err.Error()})
+				continue
+			}
+			go sess.channelInfo(ctx, body.ID)
 		case "status_privacy":
 			go sess.statusPrivacy(ctx)
 		case "privacy_get":
