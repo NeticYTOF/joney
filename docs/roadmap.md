@@ -1,4 +1,3 @@
-# Roadmap
 
 The build order is the UI spec's (`docs/ui-spec.md` section 11). This file says
 where joney is in it, and what is deliberately not done.
@@ -9,10 +8,10 @@ was checked.
 ## Done
 
 **The workspace.** Six crates plus the sidecar, `cargo test` green on Windows
-with rustc 1.98.1 (80 tests). Unit tests cover the protocol's wire shapes, the
-store's paging and flag rules, the bridge's event parsing (including the four
-payload shapes that are easy to get wrong), the sidecar's frame codec, the
-config's defaults, and the UI's sorting, window cap and key handling.
+with rustc 1.98.1. Unit tests cover the protocol's wire shapes, the store's
+paging and flag rules, the bridge's event parsing (including the four payload
+shapes that are easy to get wrong), the sidecar's frame codec, the config's
+defaults, and the UI's sorting, window cap and key handling.
 
 **The bridge client.** REST and websocket against the real v10.9.0 API surface,
 read from its own `openapi.yaml` and `webhook-payload.md`. Basic auth,
@@ -56,49 +55,66 @@ a composer that sends optimistically.
 
 **Pairing.** QR (fetched as a PNG from the bridge's statics, or as a raw string
 from the sidecar) and pairing code, through `account_login_qr` /
-`account_login_code`. The QR is not drawn in the terminal yet — that is the first
-item below.
+`account_login_code`.
+
+**Media tiles** (ui-spec 9.1). The sidecar decodes an image to a grid at display
+size and the thread draws it in half blocks in rows reserved before the message
+is laid out; the width follows the pane in buckets of eight, so a resize asks
+again and a scroll does not. The tile frame is base64 on the wire and the Rust
+side decodes it; that mismatch was found by running the real binary, which is
+why the codec test now asserts the bytes the Go side actually emits.
+
+**Overlays and the cards.** One overlay host with confirm dialogs (unlinking asks
+first) and a help list of the keys that work. Group info (ctrl-g), message info
+(ctrl-i, with sent and delivered kept apart), starred messages (ctrl-s, star with
+`s`), the label chooser (ctrl-b), the settings card (ctrl-p, read-only privacy in
+English), diagnostics (ctrl-d) and a channel card (ctrl-k). Every card says
+"asking the server" until an answer arrives and says the refusal in a sentence
+when one comes back, rather than drawing an empty version of itself. Each card
+was checked by drawing the real frame into a buffer and asserting the text on
+it.
+
+**Reads the daemon answers today**: labels as a filter over the list, unread
+counts with mark-read on open and on arrival, polls (question, options, votes,
+who voted, the answer limit), the status audience and the privacy settings for a
+sidecar session, what a group says about itself, and what a channel says about
+itself.
+
+**Sending files** (10.9): a picker that walks the filesystem and a `send_file`
+path that names the media kind, proven through the sidecar's upload.
+
+**Search** (10.6): the store's full-text index, in the open chat first and across
+chats second, with the count of what was searched shown rather than implied.
 
 ## Next, in order
 
-1. **Pairing screen** (`ui-spec` 10.2): draw the QR in half blocks at 2 cells per
-   module, with the countdown and the `p` for a pairing code. The sidecar already
-   hands over the raw string, so this is a drawing job, not a transport job.
-2. ~~**The line index** (9.1)~~ done: measured once per width, cached by id,
-   drawn only for the viewport, and anchored so a scrolled view stays put.
-3. **Media tiles**: half-block images decoded at display size, an LRU capped at
-   24 MB / 64 entries, and culling when a tile scrolls away. Shape decided, not
-   yet built: the daemon decodes and the UI only draws, because the TUI crate
-   deliberately links no image stack (`docs/memory.md`). The protocol gains a
-   grid payload of cells, the daemon decodes a tile to at most 40x12 cells
-   (80x24 pixels, ui-spec 9.1 media), the UI holds grids in an LRU keyed by
-   message id and width and drops one once it is more than a screen away.
-4. **Overlays**: the overlay host, confirm dialogs, toasts, and the message
-   action menu (10.12).
-5. **Unread properly**: the built-in Unread label list as membership, the
-   daemon's count as the badge, mark read on open.
-6. **Search**: in-conversation first (10.6), then the bounded global fan-out.
-7. **Attachments out** with the file browser (10.9). The sidecar send path and
-   the upload already work; this is the picker and the progress row.
-8. **Group info and management** (10.15): the bridge has every route, and the
-   sidecar can answer participants and subject from whatsmeow; the daemon's
-   `group_*` commands are declared and waiting.
-9. **Channels** (10.17), including the directory and its opaque cursor.
-10. **Polls, labels, starred** (10.13, 10.21, 10.22).
-11. **Settings** (10.20), including the presence switch and its warning.
-12. **Status posting** (10.18), read-only privacy, and the diagnostics screen
-    (10.23) fed by `daemon_status`.
-13. **Calls** (10.19). whatsmeow parses incoming call events and can reject a
-    call; real 1:1 audio needs WhatsApp call signalling plus SRTP and DTLS, which
-    is weeks to months of work and carries account risk. Declared `unsupported`
-    with a sentence until someone decides it is worth that.
+1. **The channel directory and the rest of channels** (10.17): the subscribed
+   list from the sidecar, reading a channel's messages, following, muting and
+   creating. `channel_info` is the only one built; the others answer
+   `unsupported` with that sentence.
+2. **Group management** (10.15): create, participant export, group photo, and the
+   fields that change a group. Reading a group works today; nothing that writes
+   does, and every write needs its own confirm.
+3. **Privacy writes and the blocklist**: whatsmeow can set privacy, so the
+   settings card becomes editable once that path exists. Until then it is
+   read-only and says so.
+4. **Status posting** (10.18): text and media to `status@broadcast`. Other
+   people's statuses stay refused: a linked device is not given them.
+5. **Jump to date** (ctrl-j, `LoadAround`): the store pages by timestamp already;
+   the screen for it is not built.
+6. **Communities** (10.16), the business profile card (10.11), and the account
+   profile read.
+7. **Calls** (10.19). whatsmeow parses incoming call events and can reject a
+   call; real 1:1 audio needs WhatsApp call signalling plus SRTP and DTLS, which
+   is weeks to months of work and carries account risk. Declared `unsupported`
+   with a sentence until someone decides it is worth that.
 
 ## Not doing
 
 - Video playback in the terminal.
 - Map tiles for locations.
 - WhatsApp's own GIF search: it is not in the bridge.
-- Viewing other people's statuses: not in the bridge.
+- Viewing other people's statuses: a linked device is not given them.
 - Group voice and video calls: not in the bridge.
 - Anything that reads messages with a model.
 - A theme system: one dark palette, and later one light one for accessibility.
@@ -109,7 +125,8 @@ No WhatsApp account has been paired to this repo, ever. So no real chat list, no
 real send, no real receipt and no real history sync has been exercised. What is
 proven is the machinery around that: the pipe carries real frames from the real
 sidecar, and everything above the frame boundary is covered by tests against a
-fake host and a fake bridge.
+fake host and a fake bridge, and by drawing real frames into buffers and reading
+the pixels back.
 
 The one thing that must never happen in a test is a write to a real account.
 Any live check runs against a bridge instance with a throwaway slot, and a send
