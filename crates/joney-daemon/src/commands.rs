@@ -672,6 +672,19 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         // -- chat flags -------------------------------------------------
+        // Pinning, muting and archiving are the account's, and only the bridge
+        // sets them today. A sidecar daemon refuses them with a sentence rather
+        // than writing the local cache and showing a flag the server never took.
+        Command::Pin { .. } | Command::Mute { .. } | Command::Archive { .. }
+            if daemon.session.name() == "sidecar" =>
+        {
+            return Reply::err(
+                id,
+                ErrorCode::Unsupported,
+                "pinning, muting and archiving a chat are not built for the sidecar yet: only the bridge sets them, and this daemon does not run one. Nothing was changed",
+            );
+        }
+
         Command::Pin { chat_jid, on } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);

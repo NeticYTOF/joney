@@ -1099,6 +1099,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('c') if !ctrl && app.focus == Focus::List => app.on_clear(),
         // b in the list blocks the chat under the cursor, after asking once.
         KeyCode::Char('b') if !ctrl && app.focus == Focus::List => app.on_block(),
+        KeyCode::Char('p') if !ctrl && app.focus == Focus::List => {
+            app.on_chat_change(crate::app::ChatChange::Pin)
+        }
+        KeyCode::Char('e') if !ctrl && app.focus == Focus::List => {
+            app.on_chat_change(crate::app::ChatChange::Archive)
+        }
         KeyCode::Char(c) if !ctrl => app.on_char(c),
         KeyCode::Backspace => app.on_backspace(),
         KeyCode::Enter => app.on_enter(),

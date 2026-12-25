@@ -117,6 +117,9 @@ pub struct App {
     pub blocked: Option<crate::blocked::Blocked>,
     /// A destructive list action waiting for a second press.
     pub danger_ask: Option<(String, Danger)>,
+    /// A change to a chat that lives on the account - pinned or archived -
+    /// waiting for a second press, and the chat it is for.
+    pub chat_ask: Option<(ChatChange, String)>,
     /// Why the file picker is open: to send a file to the open chat, or to
     /// attach one to the status being written.
     pub picker_for: PickerFor,
@@ -251,7 +254,38 @@ impl Default for App {
             info: None,
             cursor: None,
             reply_to: None,
+            chat_ask: None,
             thread_width: std::cell::Cell::new(0),
+        }
+    }
+}
+
+/// A change to a chat that lives on the account rather than on this device.
+/// Each asks for a second press, because a stray key must not pin or archive
+/// somebody's chat.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChatChange {
+    Pin,
+    Archive,
+}
+
+impl ChatChange {
+    /// The key that asks for it.
+    pub fn key(self) -> char {
+        match self {
+            ChatChange::Pin => 'p',
+            ChatChange::Archive => 'e',
+        }
+    }
+
+    /// What the second press would do, in the list's own words, given what the
+    /// chat says about itself now.
+    pub fn sentence(self, on: bool, name: &str) -> String {
+        match (self, on) {
+            (ChatChange::Pin, true) => format!("pin {name} to the top"),
+            (ChatChange::Pin, false) => format!("unpin {name}"),
+            (ChatChange::Archive, true) => format!("archive {name}"),
+            (ChatChange::Archive, false) => format!("unarchive {name}"),
         }
     }
 }
@@ -1258,6 +1292,41 @@ impl App {
         Outcome::None
     }
 
+    /// p and e in the list: pin the chat to the top, or archive it. Both live
+    /// on the account rather than on this device, so both ask for a second
+    /// press, and both say which way the press will go.
+    pub fn on_chat_change(&mut self, change: ChatChange) -> Outcome {
+        let Some(chat) = self.selected_chat() else {
+            return Outcome::None;
+        };
+        let jid = chat.jid.clone();
+        let name = chat.name.clone();
+        let on = match change {
+            ChatChange::Pin => chat.pinned,
+            ChatChange::Archive => chat.archived,
+        };
+        if self.chat_ask.as_ref() == Some(&(change, jid.clone())) {
+            self.chat_ask = None;
+            self.status = format!("{}…", change.sentence(!on, &name));
+            return Outcome::Send(match change {
+                ChatChange::Pin => Command::Pin {
+                    chat_jid: jid,
+                    on: !on,
+                },
+                ChatChange::Archive => Command::Archive {
+                    chat_jid: jid,
+                    on: !on,
+                },
+            });
+        }
+        // One question at a time: asking for one of these replaces another.
+        self.danger_ask = None;
+        self.block_ask = None;
+        self.chat_ask = Some((change, jid));
+        self.status = format!("press {} again to {}", change.key(), change.sentence(!on, &name));
+        Outcome::None
+    }
+
     /// b in the list: block the chat under the cursor, after asking once.
     /// Blocking changes the account and stops that person reaching this one, so
     /// a stray key must not do it.
@@ -1958,6 +2027,72 @@ mod tests {
         app.on_event(Event::MessageNew { message: m.clone() });
         app.on_event(Event::MessageNew { message: m });
         assert_eq!(app.open.as_ref().unwrap().messages.len(), 1);
+    }
+
+    #[test]
+    fn pinning_is_asked_for_and_the_second_press_says_which_way() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 0);
+        row.name = "Meera".into();
+        app.chats = vec![row];
+        app.selected = 0;
+        assert!(matches!(
+            app.on_chat_change(ChatChange::Pin),
+            Outcome::None
+        ));
+        assert!(
+            app.status.contains("press p again to pin Meera"),
+            "the question names the way it will go: {}",
+            app.status
+        );
+        match app.on_chat_change(ChatChange::Pin) {
+            Outcome::Send(Command::Pin { chat_jid, on }) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert!(on, "an unpinned chat is pinned");
+            }
+            _ => panic!("expected a pin"),
+        }
+        assert_eq!(app.chat_ask, None);
+    }
+
+    #[test]
+    fn a_chat_that_is_already_pinned_offers_to_unpin_it() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 0);
+        row.name = "Meera".into();
+        row.pinned = true;
+        app.chats = vec![row];
+        app.selected = 0;
+        app.on_chat_change(ChatChange::Pin);
+        assert!(
+            app.status.contains("press p again to unpin Meera"),
+            "{}",
+            app.status
+        );
+        match app.on_chat_change(ChatChange::Pin) {
+            Outcome::Send(Command::Pin { on, .. }) => assert!(!on),
+            _ => panic!("expected a pin"),
+        }
+    }
+
+    #[test]
+    fn archiving_is_a_different_question_from_pinning() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 0);
+        row.name = "Meera".into();
+        app.chats = vec![row];
+        app.selected = 0;
+        app.on_chat_change(ChatChange::Pin);
+        app.on_chat_change(ChatChange::Archive);
+        assert!(
+            app.status.contains("press e again to archive Meera"),
+            "the second question replaced the first: {}",
+            app.status
+        );
+        match app.on_chat_change(ChatChange::Archive) {
+            Outcome::Send(Command::Archive { on, .. }) => assert!(on),
+            _ => panic!("expected an archive"),
+        }
     }
 
     #[test]
