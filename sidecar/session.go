@@ -859,6 +859,49 @@ func (s *session) groupInvite(ctx context.Context, jid string, reset bool) {
 	s.out.send(Frame{T: "group_invite", JID: jid, Link: link})
 }
 
+// groupSet changes one thing about a group. Only the name is routed: the other
+// fields need either a value this frame does not carry (a photo) or a previous
+// value it does not read (a topic's id), and guessing either would be worse than
+// saying so.
+func (s *session) groupSet(ctx context.Context, jid, field, value string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "group_set", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_set", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		fail("that is not a jid: " + err.Error())
+		return
+	}
+	if parsed.Server != types.GroupServer {
+		s.out.send(Frame{T: "unsupported", What: "group_set", Why: "that jid is not a group"})
+		return
+	}
+	if field != "name" {
+		fail("this route changes a group's name and nothing else about it yet: " + field)
+		return
+	}
+	name := strings.TrimSpace(value)
+	if name == "" {
+		fail("a group needs a name")
+		return
+	}
+	if utf8.RuneCountInString(name) > 25 {
+		fail("a group name is at most 25 characters")
+		return
+	}
+	if err := s.client.SetGroupName(ctx, parsed, name); err != nil {
+		fail(err.Error())
+		return
+	}
+	// The answer carries the name the server accepted, so the screen shows that
+	// rather than the words that were typed.
+	s.out.send(Frame{T: "group_set", JID: jid, Subject: name})
+}
+
 // channelFollow follows or unfollows a channel. The answer repeats what was
 // asked for, so a screen shows the state the server accepted rather than the one
 // the key assumed.

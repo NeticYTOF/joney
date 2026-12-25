@@ -40,6 +40,9 @@ pub struct GroupCard {
     /// The group's invite link, once the server has answered with one. Asking
     /// for it changes nothing, so no second press is involved.
     pub invite: Option<String>,
+    /// The new name being typed, while it is being typed. It starts as the name
+    /// the group has, so a small correction is a small edit.
+    pub naming: Option<String>,
 }
 
 /// A change to who is in the group, as the card is about to make it.
@@ -85,10 +88,44 @@ impl GroupCard {
         // The answer is the group as it is now, so a question asked before it
         // arrived was about a list that has been replaced.
         self.asking = None;
+        // A rename that has been answered is done, and the card now carries the
+        // name the server accepted.
+        self.naming = None;
     }
 
     pub fn set_invite(&mut self, link: String) {
         self.invite = Some(link);
+    }
+
+    /// Start renaming the group, with the name it has already in the box.
+    pub fn start_naming(&mut self) {
+        self.asking = None;
+        self.naming = Some(
+            self.info
+                .as_ref()
+                .map(|info| info.name.clone())
+                .unwrap_or_default(),
+        );
+    }
+
+    pub fn type_name_char(&mut self, c: char) {
+        if let Some(name) = &mut self.naming {
+            name.push(c);
+        }
+    }
+
+    pub fn backspace_name(&mut self) {
+        if let Some(name) = &mut self.naming {
+            name.pop();
+        }
+    }
+
+    /// The name to send, if there is one worth sending.
+    pub fn name_to_set(&self) -> Option<String> {
+        self.naming
+            .as_ref()
+            .map(|name| name.trim().to_string())
+            .filter(|name| !name.is_empty())
     }
 
     pub fn set_error(&mut self, error: String) {
@@ -243,6 +280,16 @@ impl GroupCard {
                 " press l again to leave this group",
                 Style::default().fg(palette::DANGER),
             )));
+        } else if let Some(name) = &self.naming {
+            let room = width.saturating_sub(8);
+            out.push(Line::from(Span::styled(
+                format!(" name {}", truncate(name, room)),
+                Style::default().fg(palette::TEXT),
+            )));
+            out.push(Line::from(Span::styled(
+                " enter renames the group · esc cancels",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
         } else if let Some(numbers) = &self.adding {
             let room = width.saturating_sub(8);
             out.push(Line::from(Span::styled(
@@ -272,7 +319,7 @@ impl GroupCard {
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(
-                " i invite link · l leave",
+                " i invite link · n rename · l leave",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }
@@ -489,6 +536,36 @@ mod tests {
         );
         assert!(card.ask_leave(), "the second press says yes");
         assert!(!card.leaving);
+    }
+
+    #[test]
+    fn a_rename_starts_from_the_name_the_group_has() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.start_naming();
+        assert_eq!(card.name_to_set().as_deref(), Some("the group"));
+        card.type_name_char('!');
+        assert_eq!(card.name_to_set().as_deref(), Some("the group!"));
+        card.backspace_name();
+        assert_eq!(card.name_to_set().as_deref(), Some("the group"));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(
+            text(&buf, 70, 24).contains("enter renames the group"),
+            "the prompt says what enter does: {}",
+            text(&buf, 70, 24)
+        );
+    }
+
+    #[test]
+    fn an_empty_name_is_not_sent() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.start_naming();
+        for _ in 0.."the group".len() {
+            card.backspace_name();
+        }
+        assert_eq!(card.name_to_set(), None, "a group cannot have no name");
     }
 
     #[test]

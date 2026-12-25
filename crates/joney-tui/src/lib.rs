@@ -617,7 +617,27 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         let mut leave: Option<String> = None;
         let mut change: Option<Command> = None;
         let mut status: Option<String> = None;
-        if card.adding.is_some() {
+        if card.naming.is_some() {
+            // While a name is being typed, the keys belong to it.
+            match code {
+                KeyCode::Esc => card.naming = None,
+                KeyCode::Enter => {
+                    if let Some(name) = card.name_to_set() {
+                        let jid = card.jid.clone();
+                        card.naming = None;
+                        status = Some(String::from("renaming the group…"));
+                        change = Some(Command::GroupSet {
+                            jid,
+                            field: joney_protocol::GroupField::Name,
+                            value: name,
+                        });
+                    }
+                }
+                KeyCode::Backspace => card.backspace_name(),
+                KeyCode::Char(c) => card.type_name_char(c),
+                _ => {}
+            }
+        } else if card.adding.is_some() {
             // While numbers are being typed, the keys belong to the prompt.
             match code {
                 KeyCode::Esc => card.adding = None,
@@ -643,6 +663,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 KeyCode::Up => card.up(),
                 KeyCode::Down => card.down(),
                 KeyCode::Char('a') => card.start_adding(),
+                KeyCode::Char('n') => card.start_naming(),
                 KeyCode::Char('i') => {
                     status = Some(String::from("asking for the invite link…"));
                     change = Some(Command::GroupInvite { jid: card.jid.clone() });

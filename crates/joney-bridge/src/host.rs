@@ -64,6 +64,25 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {
+        let client = self.client.clone();
+        let jid = jid.to_string();
+        let field = field.to_string();
+        let value = value.to_string();
+        Box::pin(async move {
+            if field != "name" {
+                return Err(SessionError::Refused {
+                    what: "group_set".into(),
+                    why: format!("this route changes a group's name and nothing else about it yet: {field}"),
+                });
+            }
+            client
+                .set_group_name(&jid, &value)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))
+        })
+    }
+
     fn pair_start(&self) -> SessionFuture<'_, Pairing> {
         let client = self.client.clone();
         let device_id = self.device_id.clone();

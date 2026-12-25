@@ -920,11 +920,27 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        // A sidecar session renames a group through whatsmeow. The other fields
+        // are not routed yet: a photo is a file and a topic needs the id of the
+        // topic it replaces, so neither is a value a key can carry.
+        Command::GroupSet { jid, field, value } if daemon.session.name() == "sidecar" => {
+            if !matches!(field, joney_protocol::GroupField::Name) {
+                return Reply::err(
+                    id,
+                    ErrorCode::Unsupported,
+                    "this host changes a group's name and nothing else about it yet",
+                );
+            }
+            match daemon.session.group_set(&jid, "name", &value).await {
+                Ok(()) => Reply::ok(id, serde_json::json!({ "name": value })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::GroupParticipants { .. }
         | Command::GroupJoin { .. }
         | Command::GroupRequests { .. }
         | Command::GroupRequest { .. }
-        | Command::GroupSet { .. }
             if daemon.session.name() == "sidecar" =>
         {
             Reply::err(

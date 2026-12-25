@@ -497,6 +497,15 @@ mod stream_tests {
             })
         }
 
+        fn group_set(&self, _jid: &str, _field: &str, _value: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "group settings",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn channel_create(
             &self,
             _name: &str,

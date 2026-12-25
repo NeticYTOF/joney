@@ -402,6 +402,20 @@ impl App {
             return;
         }
 
+        // A rename answers with the name the server accepted. The card asks for
+        // the group again, so its title is the server's answer rather than the
+        // words that were typed.
+        if let serde_json::Value::Object(answer) = &result
+            && answer.len() == 1
+            && let Some(name) = answer.get("name").and_then(|v| v.as_str())
+            && let Some(card) = &self.group
+        {
+            let jid = card.jid.clone();
+            self.status = format!("renamed to {name}");
+            self.outbox.push(Command::GroupInfo { jid });
+            return;
+        }
+
         // An invite link belongs to the group card that asked for it, and it is
         // shown rather than announced: a link in a status line is a link nobody
         // can copy.

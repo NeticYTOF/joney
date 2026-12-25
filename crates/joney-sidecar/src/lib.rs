@@ -192,6 +192,14 @@ pub enum Frame {
         #[serde(default)]
         link: String,
     },
+    /// A group change the server accepted, and the value it now has.
+    #[serde(rename = "group_set")]
+    GroupSet {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        subject: String,
+    },
     /// A status the server accepted.
     #[serde(rename = "status_posted")]
     StatusPosted {
@@ -463,6 +471,12 @@ pub enum Request {
         jid: String,
         #[serde(default)]
         reset: bool,
+    },
+    /// Change one thing about a group.
+    GroupSet {
+        jid: String,
+        field: String,
+        value: String,
     },
     /// Add, remove, promote or demote people in a group.
     GroupMembers {
@@ -1235,6 +1249,41 @@ impl Sidecar {
         }
     }
 
+    /// Change one thing about a group, and wait for the server to accept it.
+    pub fn group_set(
+        &mut self,
+        jid: &str,
+        field: &str,
+        value: &str,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::GroupSet {
+            jid: jid.to_string(),
+            field: field.to_string(),
+            value: value.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_set".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::GroupSet {
+                    jid: answered, ..
+                } => {
+                    if answered == jid {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Follow or unfollow a channel, and wait for the server to accept it.
     pub fn channel_follow(
         &mut self,
@@ -1531,6 +1580,15 @@ mod tests {
             "{\"t\":\"group_invite\",\"jid\":\"1@g.us\",\"reset\":false}\n"
         );
         assert_eq!(
+            Request::GroupSet {
+                jid: "1@g.us".into(),
+                field: "name".into(),
+                value: "the group".into(),
+            }
+            .to_line(),
+            "{\"t\":\"group_set\",\"jid\":\"1@g.us\",\"field\":\"name\",\"value\":\"the group\"}\n"
+        );
+        assert_eq!(
             Request::ChannelInfo {
                 id: "1203630@newsletter".into()
             }
@@ -1714,6 +1772,10 @@ mod tests {
                 "group_invite",
             ),
             (
+                r#"{"t":"group_set","jid":"1@g.us","subject":"the group"}"#,
+                "group_set",
+            ),
+            (
                 r#"{"t":"channel_follow","id":"1203630@newsletter","on":true}"#,
                 "channel_follow",
             ),
@@ -1752,6 +1814,7 @@ mod tests {
                 | (Frame::StatusPosted { .. }, "status_posted")
                 | (Frame::GroupLeft { .. }, "group_left")
                 | (Frame::GroupInvite { .. }, "group_invite")
+                | (Frame::GroupSet { .. }, "group_set")
                 | (Frame::Blocklist { .. }, "blocklist")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")

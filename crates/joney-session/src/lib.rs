@@ -328,6 +328,11 @@ pub trait SessionHost: Send + Sync {
     /// it.
     fn group_invite(&self, jid: &str, reset: bool) -> SessionFuture<'_, String>;
 
+    /// Change one thing about a group, and answer nothing: the caller reads the
+    /// group again, so a screen shows what the server says rather than what was
+    /// typed.
+    fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()>;
+
     /// Add, remove, promote or demote people in a group, and answer the members
     /// the server returned so a screen shows who is in it now.
     fn group_members(
@@ -551,6 +556,15 @@ mod tests {
             Box::pin(async {
                 Err(SessionError::unsupported(
                     "invite links",
+                    "the fixture writes nothing",
+                ))
+            })
+        }
+
+        fn group_set(&self, _jid: &str, _field: &str, _value: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "group settings",
                     "the fixture writes nothing",
                 ))
             })
