@@ -899,6 +899,27 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        // A sidecar session has no route for any of these: it is asked for the
+        // group, for its members, and for nothing else about it. Saying so is
+        // better than sending a sidecar session to a bridge that is not running,
+        // which fails with a connection error that reads like a broken install
+        // rather than like a missing feature.
+        Command::GroupParticipants { .. }
+        | Command::GroupInvite { .. }
+        | Command::GroupRevokeInvite { .. }
+        | Command::GroupJoin { .. }
+        | Command::GroupRequests { .. }
+        | Command::GroupRequest { .. }
+        | Command::GroupSet { .. }
+            if daemon.session.name() == "sidecar" =>
+        {
+            Reply::err(
+                id,
+                ErrorCode::Unsupported,
+                "this host cannot do that: the sidecar can read a group, make one, leave one and change who is in it, and nothing else about a group yet",
+            )
+        }
+
         Command::GroupParticipants { jid } => {
             let client = daemon.bridge_client();
             match client.group_participants(&jid).await {
