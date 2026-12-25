@@ -151,6 +151,15 @@ the server's own list.
    body into a helper both arms call. One extra round trip, one code path.
    Until then the reply is ignored by the UI, which is why the card does not
    redraw after a change: it is a gap, not a bug that shows wrong data.
+
+   Two details settled by reading the code since that note. `p` is one key: it
+   promotes a member who is not an admin and demotes one who is, because the card
+   already knows each member's admin flag and the line under the list can say which
+   it will do, so there is no fourth key to learn. And the numbers typed into `a`
+   go to the sidecar as typed, because `normaliseJID` already appends
+   `@s.whatsapp.net` to a bare number: the UI builds no jid, and a string that is
+   not a number comes back with the sidecar's own sentence, the same posture as the
+   new-group card.
 2. **The account profile** (10.11), as far as the library allows: whatsmeow can
    read it (`GetUserInfo` on the account's own jid) and set the about text
    (`SetStatusMessage`). It has no way to set the push name or the account photo,
