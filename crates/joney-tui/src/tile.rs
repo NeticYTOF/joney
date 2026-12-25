@@ -143,6 +143,62 @@ pub fn half_blocks(pixels: &[[u8; 3]], width: usize, height: usize) -> Option<Ti
     Tile::new(width as u16, rows as u16, cells)
 }
 
+/// A cell's colours as ANSI truecolour escapes, for drawing outside ratatui.
+fn ansi_colours(cell: &TileCell) -> String {
+    let mut out = String::new();
+    if let Color::Rgb(r, g, b) = cell.fg {
+        out.push_str(&format!("\u{1b}[38;2;{r};{g};{b}m"));
+    }
+    match cell.bg {
+        Color::Rgb(r, g, b) => out.push_str(&format!("\u{1b}[48;2;{r};{g};{b}m")),
+        _ => out.push_str("\u{1b}[49m"),
+    }
+    out
+}
+
+/// The tile as ANSI truecolour text, one line a row, reset at the end of every
+/// line. For a terminal that is not the TUI: it is how a decoded tile is checked
+/// by eye, and how the tile command prints one.
+pub fn to_ansi(tile: &Tile) -> String {
+    let mut out = String::new();
+    for row in tile.rows() {
+        for cell in row {
+            out.push_str(&ansi_colours(cell));
+            out.push(cell.ch);
+        }
+        out.push_str("\u{1b}[0m\n");
+    }
+    out
+}
+
+/// The tile as one character a cell, by brightness. The shape of a picture
+/// survives this, which is what makes it a check: a transposed or stretched
+/// decode is visible here when colour cannot be.
+pub fn to_plain(tile: &Tile) -> String {
+    const RAMP: &[u8] = b" .:-=+*#%@";
+    let mut out = String::new();
+    for row in tile.rows() {
+        for cell in row {
+            let luma = |color: Color| match color {
+                Color::Rgb(r, g, b) => {
+                    (299 * r as u32 + 587 * g as u32 + 114 * b as u32) / 1000
+                }
+                _ => 0,
+            };
+            let top = luma(cell.fg);
+            let bottom = if matches!(cell.bg, Color::Reset) {
+                top
+            } else {
+                luma(cell.bg)
+            };
+            let level = ((top + bottom) / 2) as usize * (RAMP.len() - 1) / 255;
+            out.push(RAMP[level.min(RAMP.len() - 1)] as char);
+        }
+        out.push('\n');
+    }
+    out
+}
+
 /// Draw a tile into a buffer at the top left of `area`, clipped to it.
 ///
 /// The tile is written cell by cell rather than through a `Widget` because the
@@ -370,6 +426,26 @@ mod tests {
             Tile::new(0, 0, Vec::new()).is_some(),
             "an empty tile is fine"
         );
+    }
+
+    #[test]
+    fn ansi_output_carries_both_colours_and_the_half_block() {
+        let pixels = vec![pixel(10, 20, 30), pixel(70, 80, 90)];
+        let t = half_blocks(&pixels, 1, 2).expect("1x2 pixels");
+        let ansi = to_ansi(&t);
+        assert!(ansi.contains("\u{1b}[38;2;10;20;30m"), "{ansi:?}");
+        assert!(ansi.contains("\u{1b}[48;2;70;80;90m"), "{ansi:?}");
+        assert!(ansi.contains('\u{2580}'), "{ansi:?}");
+        assert!(ansi.ends_with("\u{1b}[0m\n"), "{ansi:?}");
+    }
+
+    #[test]
+    fn plain_output_shows_a_bright_pixel_darker_than_a_dark_one() {
+        let bright = half_blocks(&vec![pixel(255, 255, 255)], 1, 1).expect("one pixel");
+        let dark = half_blocks(&vec![pixel(0, 0, 0)], 1, 1).expect("one pixel");
+        assert_eq!(to_plain(&bright), "@\n", "white is the top of the ramp");
+        assert_eq!(to_plain(&dark), " \n", "black is the bottom of the ramp");
+        assert_eq!(to_plain(&bright).lines().count(), 1);
     }
 
     #[test]

@@ -1172,6 +1172,7 @@ dependencies = [
  "clap",
  "joney-daemon",
  "joney-protocol",
+ "joney-sidecar",
  "joney-tui",
  "tokio",
  "tracing",
@@ -1240,6 +1241,7 @@ dependencies = [
 name = "joney-sidecar"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "joney-protocol",
  "joney-session",
  "qrcode 0.15.0",

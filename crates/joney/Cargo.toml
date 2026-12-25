@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 joney-daemon.workspace = true
 joney-protocol.workspace = true
+joney-sidecar.workspace = true
 joney-tui.workspace = true
 anyhow.workspace = true
 clap.workspace = true

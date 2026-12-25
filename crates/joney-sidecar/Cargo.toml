@@ -7,6 +7,8 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+# The tile frame's pixels arrive base64 encoded, because the sidecar is Go.
+base64.workspace = true
 joney-protocol = { workspace = true }
 joney-session = { workspace = true }
 qrcode = { workspace = true }

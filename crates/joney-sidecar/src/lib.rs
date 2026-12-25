@@ -35,6 +35,25 @@ pub enum Transport {
     Pipe(String),
 }
 
+/// Image bytes on the wire are base64, because the sidecar is Go and Go
+/// marshals a []byte that way. A JSON array of three thousand numbers would
+/// cost more to build and to parse than the string does.
+mod base64_bytes {
+    use base64::Engine;
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(&base64::engine::general_purpose::STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(d)?;
+        base64::engine::general_purpose::STANDARD
+            .decode(text.as_bytes())
+            .map_err(serde::de::Error::custom)
+    }
+}
+
 /// A frame the sidecar sends to the backend.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t")]
@@ -71,6 +90,7 @@ pub enum Frame {
         path: String,
         width: u16,
         height: u16,
+        #[serde(with = "base64_bytes")]
         rgb: Vec<u8>,
     },
     /// The chat list the session has been told about.
@@ -795,7 +815,10 @@ mod tests {
             (r#"{"t":"media","chat":"9199@s.whatsapp.net","id":"3EB3","kind":"image","mime":"image/jpeg","caption":"look","size":1234,"ts":22}"#, "media"),
             (r#"{"t":"media_file","chat":"9199@s.whatsapp.net","id":"3EB3","path":"a.jpg","size":1234}"#, "media_file"),
             (r#"{"t":"contact","jid":"9199@s.whatsapp.net","name":"Aarav"}"#, "contact"),
-            (r#"{"t":"tile","path":"a.jpg","width":2,"height":1,"rgb":[1,2,3,4,5,6]}"#, "tile"),
+            (
+                r#"{"t":"tile","path":"a.jpg","width":2,"height":1,"rgb":"AQIDBAUG"}"#,
+                "tile",
+            ),
             (r#"{"t":"conversation","chat":"9199@s.whatsapp.net","name":"Aarav","unread":2,"ts":20}"#, "conversation"),
             (r#"{"t":"history_message","chat":"9199@s.whatsapp.net","id":"3EB2","from":"9199@s.whatsapp.net","from_me":false,"text":"old","ts":21}"#, "history_message"),
             (r#"{"t":"receipt","chat":"9199@s.whatsapp.net","from":"9199@s.whatsapp.net","ids":["3EB1"],"kind":"read","ts":19}"#, "receipt"),
@@ -832,8 +855,10 @@ mod tests {
 
     #[test]
     fn a_tile_frame_keeps_its_pixels_in_row_order() {
+        // Base64, exactly as the sidecar sends it. The array form this test used
+        // to assume is the shape the first real end-to-end run proved wrong.
         let frame: Frame = serde_json::from_str(
-            r#"{"t":"tile","path":"a.jpg","width":2,"height":2,"rgb":[0,0,0,255,255,255,9,9,9,1,2,3]}"#,
+            r#"{"t":"tile","path":"a.jpg","width":2,"height":2,"rgb":"AAAA////CQkJAQID"}"#,
         )
         .unwrap();
         match frame {
