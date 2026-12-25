@@ -145,8 +145,14 @@ the server's own list.
    photo.
 3. **Label editing**: creating, renaming and deleting labels. Filtering by a
    label and listing them work today.
-4. **Communities** (10.16), if whatsmeow exposes reading one: the spec says a
-   linked device can read a community and not create one.
+4. **Communities** (10.16), as far as the library allows: whatsmeow has no
+   community API at all, so a community can only be recognised from a group's
+   own info, which says whether the group is a parent, the default sub-group, or
+   linked to a parent (`IsParent`, `IsDefaultSubGroup`, `LinkedParentJID`).
+   `community_info` can therefore answer those facts and the name, and say
+   plainly that the member list and the sub-groups are not something a linked
+   device is given. `community_link` and `community_unlink` cannot be built on
+   this library at all and should say that rather than "not built yet".
 5. **Channel directory search**: needs a cursor the sidecar has no route for, so
    it stays refused until whatsmeow grows one.
 6. **Calls** (10.19). whatsmeow parses incoming call events and can reject a
