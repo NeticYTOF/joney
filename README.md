@@ -51,17 +51,27 @@ and the session survives restarts. `joney doctor` then prints
 
 ## what works today
 
-through either host: the frame, the chat list, one conversation, sending and
-receiving text, ticks, typing, read receipts, reactions, edits, deletes, media
-download, pin, mute, archive, and pairing by qr or by code.
+the frame, the chat list with previews and badges, a thread with grouping,
+ticks, reactions, edited and revoked markers, and a composer that sends
+optimistically. pairing by qr or by code. inline pictures as half-block tiles.
+search in the open chat and across chats. drafts that stay with their chat.
+jump to the last message of a day (ctrl-j). starred messages, the message info
+overlay, labels as a filter, polls drawn with their votes.
 
-through the sidecar as well: pairing by qr over the pipe, history sync streamed
-into the store conversation by conversation, oldest first, the address book as
-contacts, media up and down, receipts, and contact info from the address book.
+through the sidecar as well: history sync streamed into the store conversation
+by conversation, oldest first, the address book as contacts, media up and down,
+receipts, groups (read one, make one, leave one, add/remove/promote/demote
+members), channels (what one says about itself, the ones you follow, their last
+posts, follow/unfollow/mute, create one), text and photo/video statuses, privacy
+settings you can change, the blocklist, and blocking a number from the list.
+
+keys: `?` lists them all, and every card says what its own keys do. anything
+that changes your account asks for a second press first.
 
 what does not work yet is in `docs/roadmap.md`, in the order it will be built.
 nothing there pretends to work: a command that is declared but not built answers
-with `unsupported` and a sentence saying so.
+with `unsupported` and a sentence saying so, and where whatsapp or the library
+makes something impossible rather than unbuilt, the sentence says that instead.
 
 ## the shape
 
