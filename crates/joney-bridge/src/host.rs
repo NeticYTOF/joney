@@ -101,6 +101,17 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn react_message(&self, _jid: &str, _id: &str, _emoji: &str) -> SessionFuture<'_, ()> {
+        // The daemon reacts through the bridge client directly, so this route
+        // never carries one.
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "reacting to a message",
+                "the bridge reacts through the daemon's own client",
+            ))
+        })
+    }
+
     fn edit_message(&self, _jid: &str, _id: &str, _text: &str) -> SessionFuture<'_, ()> {
         // The bridge has no edit call, and an edit that went out as a new
         // message would be a different thing entirely.

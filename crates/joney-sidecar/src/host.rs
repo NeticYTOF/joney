@@ -15,7 +15,8 @@ use std::time::Duration;
 
 use joney_session::{
     Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
-    SessionContact, SessionMedia, SessionMediaFile, SessionMessage, SessionReceipt, SessionState,
+    SessionContact, SessionMedia, SessionMediaFile, SessionMessage, SessionReaction,
+    SessionReceipt, SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -423,6 +424,24 @@ impl SidecarHost {
         .await
     }
 
+    /// Put an emoji on a message, or take this account's own off with an empty
+    /// one.
+    pub async fn react_message(&self, jid: &str, id: &str, emoji: &str) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let emoji = emoji.to_string();
+        self.with("react_message", move |sidecar| {
+            sidecar
+                .react_message(&jid, &id, &emoji, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Change the text of a message this account sent.
     pub async fn edit_message(&self, jid: &str, id: &str, text: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -665,6 +684,19 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             kind,
             ts,
         })),
+        Frame::Reaction {
+            chat,
+            id,
+            from,
+            emoji,
+            ts,
+        } => Some(SessionEvent::Reaction(SessionReaction {
+            chat,
+            id,
+            from,
+            emoji,
+            ts,
+        })),
         Frame::Conversation {
             chat,
             name,
@@ -753,7 +785,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::GroupRequests { .. }
         | Frame::ChatFlag { .. }
         | Frame::Edited { .. }
-        | Frame::Revoked { .. } => None,
+        | Frame::Revoked { .. }
+        | Frame::Reacted { .. } => None,
     }
 }
 
@@ -980,6 +1013,13 @@ impl SessionHost for SidecarHost {
         let jid = jid.to_string();
         let id = id.to_string();
         Box::pin(async move { SidecarHost::revoke_message(self, &jid, &id).await })
+    }
+
+    fn react_message(&self, jid: &str, id: &str, emoji: &str) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let emoji = emoji.to_string();
+        Box::pin(async move { SidecarHost::react_message(self, &jid, &id, &emoji).await })
     }
 
     fn edit_message(&self, jid: &str, id: &str, text: &str) -> SessionFuture<'_, ()> {

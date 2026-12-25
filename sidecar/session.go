@@ -50,6 +50,8 @@ type Frame struct {
 	Caption   string   `json:"caption,omitempty"`
 	Size      int64    `json:"size,omitempty"`
 	Path      string   `json:"path,omitempty"`
+	// The emoji on a reaction.
+	Emoji string `json:"emoji,omitempty"`
 	// A tile: the small RGB grid a chat row draws instead of the image itself.
 	Width  int     `json:"width,omitempty"`
 	Height int     `json:"height,omitempty"`
@@ -1022,6 +1024,36 @@ func (s *session) editMessage(ctx context.Context, jid, id, text string) {
 	s.out.send(Frame{T: "edited", JID: jid, ID: id, TS: resp.Timestamp.UnixMilli()})
 }
 
+// reactMessage puts one emoji on a message, or takes this account's own off
+// when the emoji is empty. WhatsApp keeps one reaction per person per message,
+// so sending a new one replaces the old.
+func (s *session) reactMessage(ctx context.Context, jid, id, emoji string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "react_message", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "react_message", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	if strings.TrimSpace(id) == "" {
+		fail("a reaction needs the message it goes on")
+		return
+	}
+	me := s.client.Store.ID.ToNonAD()
+	react := s.client.BuildReaction(chat, me, types.MessageID(id), emoji)
+	resp, err := s.client.SendMessage(ctx, chat, react)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "reacted", JID: jid, ID: id, Emoji: emoji, TS: resp.Timestamp.UnixMilli()})
+}
+
 // setChatFlag pins a chat, archives it, or mutes it. These are app-state
 // patches rather than messages: WhatsApp keeps them on the account, so a second
 // device sees the same pin, and whatsmeow builds the patch.
@@ -1489,6 +1521,18 @@ func (s *session) emitMessage(v *events.Message) {
 		TS:       v.Info.Timestamp.UnixMilli(),
 		PushName: v.Info.PushName,
 	})
+	// A reaction is not a message of its own: it names the message it is on.
+	if react := v.Message.GetReactionMessage(); react != nil {
+		s.out.send(Frame{
+			T:     "reaction",
+			Chat:  v.Info.Chat.String(),
+			ID:    react.GetKey().GetID(),
+			From:  v.Info.Sender.String(),
+			Emoji: react.GetText(),
+			TS:    v.Info.Timestamp.UnixMilli(),
+		})
+		return
+	}
 	// The descriptor comes after the message, because the backend writes the
 	// media onto a row that has to exist already.
 	if kind, mime, caption, size, ok := describeMedia(v.Message); ok {

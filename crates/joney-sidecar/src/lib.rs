@@ -237,6 +237,32 @@ pub enum Frame {
         #[serde(default)]
         id: String,
     },
+    /// A reaction this account put on a message, or took off when the emoji
+    /// is empty.
+    #[serde(rename = "reacted")]
+    Reacted {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        emoji: String,
+    },
+    /// A reaction that arrived on a message, from anyone including this
+    /// account. An empty emoji means it was taken off.
+    #[serde(rename = "reaction")]
+    Reaction {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        emoji: String,
+        #[serde(default)]
+        ts: i64,
+    },
     /// A chat flag the account took: which chat, which flag, and whether it is
     /// now on.
     #[serde(rename = "chat_flag")]
@@ -577,6 +603,13 @@ pub enum Request {
         jid: String,
         id: String,
         text: String,
+    },
+    /// Put an emoji on a message, or take this account's own off when the
+    /// emoji is empty.
+    ReactMessage {
+        jid: String,
+        id: String,
+        emoji: String,
     },
     /// Pin a chat, archive it, or mute it. These are app-state patches, so the
     /// account keeps them and a second device sees the same pin.
@@ -1523,6 +1556,40 @@ impl Sidecar {
             }
             match self.next_frame(left)? {
                 Frame::Revoked { id: answered, .. } => {
+                    if answered == id {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Put an emoji on a message, and wait for the sidecar to say the server
+    /// took it.
+    pub fn react_message(
+        &mut self,
+        jid: &str,
+        id: &str,
+        emoji: &str,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::ReactMessage {
+            jid: jid.to_string(),
+            id: id.to_string(),
+            emoji: emoji.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("react_message".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Reacted { id: answered, .. } => {
                     if answered == id {
                         return Ok(());
                     }

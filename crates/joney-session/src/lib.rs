@@ -103,6 +103,17 @@ pub struct SessionContact {
     pub name: String,
 }
 
+/// One emoji on one message, from one person. An empty emoji means the
+/// reaction was taken off.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionReaction {
+    pub chat: String,
+    pub id: String,
+    pub from: String,
+    pub emoji: String,
+    pub ts: i64,
+}
+
 /// Something the session says without being asked.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
@@ -114,6 +125,7 @@ pub enum SessionEvent {
     Media(SessionMedia),
     MediaFile(SessionMediaFile),
     Receipt(SessionReceipt),
+    Reaction(SessionReaction),
     State(SessionState),
     Paired { jid: String },
     Qr { code: String, expires_in: u32 },
@@ -356,6 +368,11 @@ pub trait SessionHost: Send + Sync {
     /// Take a message back from everyone. WhatsApp replaces it with a tombstone
     /// for every recipient, which is what "delete for everyone" does.
     fn revoke_message(&self, jid: &str, id: &str) -> SessionFuture<'_, ()>;
+
+    /// Put an emoji on a message, or take this account's own off when the
+    /// emoji is empty. A reaction is per person per message, so a new one
+    /// replaces the old.
+    fn react_message(&self, jid: &str, id: &str, emoji: &str) -> SessionFuture<'_, ()>;
 
     /// Change the text of a message this account sent. WhatsApp keeps the
     /// original and marks the new one as an edit.
@@ -715,6 +732,15 @@ mod tests {
             Box::pin(async {
                 Err(SessionError::unsupported(
                     "taking a message back",
+                    "this host is a fixture",
+                ))
+            })
+        }
+
+        fn react_message(&self, _jid: &str, _id: &str, _emoji: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "reacting to a message",
                     "this host is a fixture",
                 ))
             })

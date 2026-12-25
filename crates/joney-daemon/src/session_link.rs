@@ -12,7 +12,8 @@ use joney_protocol::{
     Ack, Chat, ChatKind, Event, Media, MediaKind, MediaState, Message, MessageKind, NoticeLevel,
 };
 use joney_session::{
-    SessionChat, SessionEvent, SessionMedia, SessionMediaFile, SessionMessage, SessionReceipt,
+    SessionChat, SessionEvent, SessionMedia, SessionMediaFile, SessionMessage, SessionReaction,
+    SessionReceipt,
 };
 
 use crate::state::{Daemon, now_ms};
@@ -68,6 +69,38 @@ pub fn apply_receipt(daemon: &Arc<Daemon>, receipt: &SessionReceipt) {
         kind: ack,
         from_jid: receipt.from.clone(),
     });
+}
+
+/// Apply one reaction: write it on the message, then tell the UI. An empty
+/// emoji takes the person's reaction off, which is what WhatsApp sends when it
+/// is removed.
+pub fn apply_reaction(daemon: &Arc<Daemon>, reaction: &SessionReaction) {
+    let name = daemon
+        .store
+        .contact_name(&reaction.from)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    if daemon
+        .store
+        .set_reaction(
+            &reaction.id,
+            &reaction.from,
+            &name,
+            &reaction.emoji,
+            reaction.ts,
+        )
+        .is_err()
+    {
+        return;
+    }
+    if let Ok(reactions) = daemon.store.reactions(&reaction.id) {
+        daemon.emit(Event::ReactionChanged {
+            message_id: reaction.id.clone(),
+            chat_jid: reaction.chat.clone(),
+            reactions,
+        });
+    }
 }
 
 /// Turn a reported conversation into the protocol's shape.
@@ -174,6 +207,7 @@ pub async fn run(daemon: Arc<Daemon>) {
                 }
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
+            Ok(Some(SessionEvent::Reaction(reaction))) => apply_reaction(&daemon, &reaction),
             Ok(Some(SessionEvent::Media(reported))) => apply_media(&daemon, &reported),
             Ok(Some(SessionEvent::MediaFile(file))) => apply_media_file(&daemon, &file),
             Ok(Some(SessionEvent::Contact(contact))) => {
@@ -579,6 +613,15 @@ mod stream_tests {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(
                     "taking a message back",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
+        fn react_message(&self, _jid: &str, _id: &str, _emoji: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "reacting to a message",
                     "the scripted host writes nothing",
                 ))
             })

@@ -398,11 +398,25 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
             emoji,
         } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            match client.message_react(&message_id, &target, &emoji).await {
+            // A reaction goes through whichever host holds the session: the
+            // sidecar builds it with whatsmeow, the bridge has its own call.
+            let result = if daemon.session.name() == "sidecar" {
+                daemon
+                    .session
+                    .react_message(&chat_jid, &message_id, &emoji)
+                    .await
+                    .map_err(|e| e.to_string())
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                client
+                    .message_react(&message_id, &target, &emoji)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            match result {
                 Ok(()) => {
-                    // Reflect it locally at once; the bridge's own event will
+                    // Reflect it locally at once; the host's own event will
                     // arrive later and overwrite the same row.
                     let me = daemon
                         .accounts()
@@ -421,7 +435,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e),
             }
         }
 
@@ -429,9 +443,22 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            match client.message_react(&message_id, &target, "").await {
+            // Taking a reaction off is the same call with no emoji.
+            let result = if daemon.session.name() == "sidecar" {
+                daemon
+                    .session
+                    .react_message(&chat_jid, &message_id, "")
+                    .await
+                    .map_err(|e| e.to_string())
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                client
+                    .message_react(&message_id, &target, "")
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            match result {
                 Ok(()) => {
                     let me = daemon
                         .accounts()
