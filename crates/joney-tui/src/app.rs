@@ -139,6 +139,9 @@ pub struct App {
     /// The chooser for where a forwarded message goes, when one is up. It owns
     /// the keyboard while it is.
     pub forward: Option<crate::forward::ForwardPicker>,
+    /// The message-actions menu, when one is up. It owns the keyboard while it
+    /// is, and every action it offers is about the message it was opened on.
+    pub actions: Option<crate::actions::ActionsMenu>,
     /// The settings card, when one is up. It is read-only for now.
     pub settings: Option<crate::settings::Settings>,
     /// The diagnostics card, when one is up. It is read-only.
@@ -250,6 +253,7 @@ impl Default for App {
         pending_requests: false,
             starred: None,
             forward: None,
+            actions: None,
             settings: None,
             diagnostics: None,
             labels: Vec::new(),
@@ -321,6 +325,9 @@ pub enum Outcome {
     Send(Command),
     /// Quit.
     Quit,
+    /// Put this text on the terminal's own clipboard. The event loop writes it
+    /// out, because only it holds the terminal.
+    Copy(String),
 }
 
 impl App {
@@ -766,6 +773,18 @@ impl App {
         self.focus = Focus::Composer;
         self.status = String::from("replying · esc cancels");
         Outcome::None
+    }
+
+    /// The text of a message in the open thread, for copying. A message with no
+    /// text of its own has nothing to copy, which is different from copying an
+    /// empty string.
+    pub fn copied_text(&self, id: &str) -> Option<String> {
+        let open = self.open.as_ref()?;
+        let message = open.messages.iter().find(|message| message.id == id)?;
+        message
+            .text
+            .clone()
+            .filter(|text| !text.trim().is_empty())
     }
 
     /// The message being quoted, for the line above the box.

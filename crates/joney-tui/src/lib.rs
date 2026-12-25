@@ -80,6 +80,16 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
                 if let Some(outcome) = handle_key(&mut app, key) {
                     match outcome {
                         Outcome::Send(command) => { client.send(command).await; }
+                        Outcome::Copy(text) => {
+                            // OSC 52: the terminal copies it, this program never
+                            // sees the clipboard, and nothing leaves the machine.
+                            use std::io::Write;
+                            let mut out = std::io::stdout();
+                            let _ = out.write_all(
+                                crate::actions::clipboard_sequence(&text).as_bytes(),
+                            );
+                            let _ = out.flush();
+                        }
                         Outcome::Quit => break Ok(()),
                         Outcome::None => {}
                     }
@@ -268,6 +278,78 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.diagnostics = None;
         }
         return Some(Outcome::None);
+    }
+
+    // The message-actions menu owns the keyboard while it is up. Every action is
+    // about the message it was opened on, so the menu carries the id and the
+    // actions look nothing up themselves.
+    if let Some(menu) = &mut app.actions {
+        let mut chosen: Option<crate::actions::Action> = None;
+        let mut close = false;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Up => menu.up(),
+            KeyCode::Down => menu.down(),
+            KeyCode::Enter => {
+                chosen = Some(menu.chosen());
+                close = true;
+            }
+            KeyCode::Char(c) => chosen = crate::actions::Action::from_key(c),
+            _ => {}
+        }
+        let message_id = menu.message_id.clone();
+        let preview = menu.preview.clone();
+        if chosen.is_some() || close {
+            app.actions = None;
+        }
+        return match chosen {
+            Some(crate::actions::Action::Reply) => {
+                // The same thing R does: the box takes the focus, because the
+                // next thing to type is the answer.
+                app.reply_to = Some(message_id);
+                app.focus = Focus::Composer;
+                app.status = String::from("replying · esc cancels");
+                Some(Outcome::None)
+            }
+            Some(crate::actions::Action::Star) => Some(app.toggle_star()),
+            Some(crate::actions::Action::Forward) => {
+                app.forward = Some(crate::forward::ForwardPicker::new(
+                    app.chats.clone(),
+                    message_id,
+                    preview,
+                ));
+                Some(Outcome::None)
+            }
+            Some(crate::actions::Action::Copy) => match app.copied_text(&message_id) {
+                Some(text) => {
+                    let count = text.chars().count();
+                    app.status = format!("copied {count} characters");
+                    Some(Outcome::Copy(text))
+                }
+                None => {
+                    app.status = String::from("that message has no text to copy");
+                    Some(Outcome::None)
+                }
+            },
+            Some(crate::actions::Action::Info) => {
+                // The same thing ctrl-i does: the card asks and shows what comes
+                // back.
+                match app.open.as_ref().map(|open| open.jid.clone()) {
+                    Some(chat_jid) => {
+                        app.info = Some(crate::info::InfoCard::loading(message_id.clone()));
+                        Some(Outcome::Send(Command::MessageInfo {
+                            chat_jid,
+                            message_id,
+                        }))
+                    }
+                    None => {
+                        app.status = String::from("open a chat first");
+                        Some(Outcome::None)
+                    }
+                }
+            }
+            None => Some(Outcome::None),
+        };
     }
 
     // The forward chooser owns the keyboard while it is up: it walks the chat
@@ -1171,6 +1253,26 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
         }
+        // Enter on a message is the one key that puts what a person can do to
+        // it in one place. In the box, Enter still sends.
+        KeyCode::Enter if app.focus == Focus::Thread => match app.cursor_message() {
+            Some(message) => {
+                let preview = message
+                    .text
+                    .clone()
+                    .unwrap_or_else(|| String::from("this message"));
+                app.actions = Some(crate::actions::ActionsMenu::new(
+                    message.id.clone(),
+                    preview,
+                    message.starred,
+                ));
+                Outcome::None
+            }
+            None => {
+                app.status = String::from("no message under the cursor");
+                Outcome::None
+            }
+        },
         KeyCode::Char(c) if !ctrl => app.on_char(c),
         KeyCode::Backspace => app.on_backspace(),
         KeyCode::Enter => app.on_enter(),
@@ -1202,6 +1304,7 @@ pub mod index;
 pub mod jump;
 pub mod pairing;
 pub mod diagnostics;
+pub mod actions;
 pub mod forward;
 pub mod group;
 pub mod groupcreate;
@@ -1490,6 +1593,80 @@ mod tests {
             Some(Outcome::None)
         ));
         assert!(app.forward.is_some(), "f opens the chooser");
+    }
+
+    #[test]
+    fn enter_on_a_message_opens_the_menu_and_its_keys_act() {
+        fn app_in_a_thread() -> App {
+            let mut app = App::default();
+            let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+            message.text = Some("the thing I said".into());
+            app.open = Some(crate::app::OpenChat {
+                jid: "c@s.whatsapp.net".into(),
+                name: "Meera".into(),
+                messages: vec![message],
+                ..Default::default()
+            });
+            app.cursor = Some("m1".into());
+            app.focus = Focus::Thread;
+            app
+        }
+
+        // Enter opens it on the message under the cursor.
+        let mut app = app_in_a_thread();
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Some(Outcome::None)
+        ));
+        let menu = app.actions.as_ref().expect("the menu is up");
+        assert_eq!(menu.message_id, "m1");
+        assert_eq!(menu.preview, "the thing I said");
+
+        // c hands the text to the terminal's clipboard.
+        match handle_key(&mut app, key(KeyCode::Char('c'))) {
+            Some(Outcome::Copy(text)) => assert_eq!(text, "the thing I said"),
+            _ => panic!("c copies the message's own text"),
+        }
+        assert!(app.actions.is_none(), "the menu closes on the choice");
+
+        // r is the same thing the thread's R does.
+        let mut app = app_in_a_thread();
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('r'))),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.reply_to.as_deref(), Some("m1"));
+        assert_eq!(app.focus, Focus::Composer);
+
+        // i asks the daemon for the message's info.
+        let mut app = app_in_a_thread();
+        handle_key(&mut app, key(KeyCode::Enter));
+        match handle_key(&mut app, key(KeyCode::Char('i'))) {
+            Some(Outcome::Send(Command::MessageInfo { message_id, .. })) => {
+                assert_eq!(message_id, "m1")
+            }
+            _ => panic!("i asks for the message info"),
+        }
+
+        // f opens the forward chooser, and escape closes the menu without doing
+        // anything.
+        let mut app = app_in_a_thread();
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('f'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.forward.is_some(), "f opens the chooser");
+
+        let mut app = app_in_a_thread();
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Esc)),
+            Some(Outcome::None)
+        ));
+        assert!(app.actions.is_none(), "escape closes the menu");
+        assert_eq!(app.reply_to, None, "and does nothing else");
     }
 
     #[test]

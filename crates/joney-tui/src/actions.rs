@@ -1,0 +1,272 @@
+//! The message-actions menu.
+//!
+//! One key puts what a person does to a message in one place, so nothing has to
+//! be remembered: reply, star, forward, copy, info. The menu knows what the
+//! message is, so the star row says which way it will go.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+
+use crate::tile::centred;
+use crate::ui::{overlay_block, palette, truncate};
+
+/// What can be done to the message under the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Reply,
+    Star,
+    Forward,
+    Copy,
+    Info,
+}
+
+impl Action {
+    /// Every action, in the order the menu lists them.
+    pub const ALL: [Action; 5] = [
+        Action::Reply,
+        Action::Star,
+        Action::Forward,
+        Action::Copy,
+        Action::Info,
+    ];
+
+    /// The key that chooses it, both from the menu and from the thread.
+    pub fn key(self) -> char {
+        match self {
+            Action::Reply => 'r',
+            Action::Star => 's',
+            Action::Forward => 'f',
+            Action::Copy => 'c',
+            Action::Info => 'i',
+        }
+    }
+
+    /// The line the menu draws. The star says which way it will go, because the
+    /// menu knows what the message is now.
+    pub fn label(self, starred: bool) -> String {
+        match self {
+            Action::Reply => String::from("reply"),
+            Action::Star if starred => String::from("remove the star"),
+            Action::Star => String::from("star"),
+            Action::Forward => String::from("forward"),
+            Action::Copy => String::from("copy the text"),
+            Action::Info => String::from("info"),
+        }
+    }
+
+    /// The action a letter stands for, if it stands for one.
+    pub fn from_key(c: char) -> Option<Action> {
+        Action::ALL.into_iter().find(|action| action.key() == c)
+    }
+}
+
+/// The menu, as the screen holds it.
+#[derive(Debug, Clone, Default)]
+pub struct ActionsMenu {
+    /// The message every action is about.
+    pub message_id: String,
+    /// What it says, one line, so the menu says what it is acting on.
+    pub preview: String,
+    /// Whether it is starred now, which the star row reads.
+    pub starred: bool,
+    /// Which row is chosen.
+    pub selected: usize,
+}
+
+impl ActionsMenu {
+    pub fn new(message_id: String, preview: String, starred: bool) -> ActionsMenu {
+        ActionsMenu {
+            message_id,
+            preview,
+            starred,
+            selected: 0,
+        }
+    }
+
+    pub fn down(&mut self) {
+        if self.selected + 1 < Action::ALL.len() {
+            self.selected += 1;
+        }
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    /// The action the cursor is on.
+    pub fn chosen(&self) -> Action {
+        Action::ALL[self.selected.min(Action::ALL.len() - 1)]
+    }
+
+    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        out.push(Line::from(Span::styled(
+            format!(
+                " “{}”",
+                truncate(&self.preview.replace('\n', " "), width.saturating_sub(4))
+            ),
+            Style::default().fg(palette::DIM),
+        )));
+        out.push(Line::from(Span::styled(
+            "─".repeat(width),
+            Style::default().fg(palette::LINE),
+        )));
+        for (index, action) in Action::ALL.iter().enumerate() {
+            let chosen = index == self.selected;
+            let style = if chosen {
+                Style::default()
+                    .fg(palette::GROUND)
+                    .bg(palette::ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(palette::TEXT)
+            };
+            out.push(Line::from(vec![
+                Span::styled(format!(" {}", action.key()), style),
+                Span::styled(
+                    format!(
+                        "  {}",
+                        truncate(&action.label(self.starred), width.saturating_sub(4))
+                    ),
+                    style,
+                ),
+            ]));
+        }
+        out
+    }
+
+    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+        let width = 44.min(area.width);
+        let lines = self.lines(width.saturating_sub(2) as usize);
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let rect = centred(area, width, height);
+
+        for y in rect.y..rect.y.saturating_add(rect.height) {
+            for x in rect.x..rect.x.saturating_add(rect.width) {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_symbol(" ");
+                    cell.set_fg(palette::TEXT);
+                    cell.set_bg(palette::RAISED);
+                }
+            }
+        }
+
+        let block = overlay_block("message");
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        Paragraph::new(lines).render(inner, buf);
+    }
+}
+
+/// The OSC 52 sequence that hands text to the terminal's own clipboard. It is
+/// the only clipboard a program that does not own the display can reach, and
+/// the text never leaves this machine.
+pub fn clipboard_sequence(text: &str) -> String {
+    format!("\x1b]52;c;{}\x07", base64(text.as_bytes()))
+}
+
+/// Base64, because OSC 52 carries the text that way and this crate has no
+/// encoder of its own.
+fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] =
+        b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::new();
+    for chunk in bytes.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = *chunk.get(1).unwrap_or(&0) as u32;
+        let b2 = *chunk.get(2).unwrap_or(&0) as u32;
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+        out.push(ALPHABET[(triple >> 18) as usize & 63] as char);
+        out.push(ALPHABET[(triple >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            ALPHABET[(triple >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            ALPHABET[triple as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drawn(menu: &ActionsMenu, width: u16, height: u16) -> String {
+        let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
+        menu.draw(&mut buf, Rect::new(0, 0, width, height));
+        let mut out = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn every_action_is_on_the_menu_with_its_key() {
+        let menu = ActionsMenu::new("m1".into(), "the thing I said".into(), false);
+        let drawn = drawn(&menu, 60, 20);
+        for (key, label) in [
+            ('r', "reply"),
+            ('s', "star"),
+            ('f', "forward"),
+            ('c', "copy the text"),
+            ('i', "info"),
+        ] {
+            assert!(drawn.contains(&format!("{key}  {label}")), "{key}: {drawn}");
+        }
+        assert!(
+            drawn.contains("the thing I said"),
+            "the message is named: {drawn}"
+        );
+    }
+
+    #[test]
+    fn a_starred_message_offers_to_remove_the_star() {
+        let menu = ActionsMenu::new("m1".into(), "hello".into(), true);
+        let drawn = drawn(&menu, 60, 20);
+        assert!(drawn.contains("remove the star"), "{drawn}");
+    }
+
+    #[test]
+    fn the_cursor_moves_and_stops_at_the_ends() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        assert_eq!(menu.chosen(), Action::Reply);
+        menu.up();
+        assert_eq!(menu.chosen(), Action::Reply, "nothing above the first row");
+        for _ in 0..10 {
+            menu.down();
+        }
+        assert_eq!(menu.chosen(), Action::Info, "the last row is the last");
+    }
+
+    #[test]
+    fn a_letter_stands_for_its_action_and_nothing_else_does() {
+        assert_eq!(Action::from_key('r'), Some(Action::Reply));
+        assert_eq!(Action::from_key('c'), Some(Action::Copy));
+        assert_eq!(Action::from_key('z'), None);
+    }
+
+    #[test]
+    fn the_clipboard_sequence_carries_the_text_encoded() {
+        assert_eq!(
+            clipboard_sequence("hello"),
+            "\u{1b}]52;c;aGVsbG8=\u{7}",
+            "OSC 52 with the text in base64"
+        );
+        assert_eq!(clipboard_sequence(""), "\u{1b}]52;c;\u{7}");
+        // Two bytes pad with one '=' and one with two.
+        assert_eq!(base64(b"hi"), "aGk=");
+        assert_eq!(base64(b"h"), "aA==");
+    }
+}
