@@ -617,7 +617,27 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         let mut leave: Option<String> = None;
         let mut change: Option<Command> = None;
         let mut status: Option<String> = None;
-        if card.naming.is_some() {
+        if card.topic_edit.is_some() {
+            // While a topic is being typed, the keys belong to it.
+            match code {
+                KeyCode::Esc => card.topic_edit = None,
+                KeyCode::Enter => {
+                    if let Some(topic) = card.topic_to_set() {
+                        let jid = card.jid.clone();
+                        card.topic_edit = None;
+                        status = Some(String::from("changing the group's topic…"));
+                        change = Some(Command::GroupSet {
+                            jid,
+                            field: joney_protocol::GroupField::Topic,
+                            value: topic,
+                        });
+                    }
+                }
+                KeyCode::Backspace => card.backspace_topic(),
+                KeyCode::Char(c) => card.type_topic_char(c),
+                _ => {}
+            }
+        } else if card.naming.is_some() {
             // While a name is being typed, the keys belong to it.
             match code {
                 KeyCode::Esc => card.naming = None,
@@ -664,6 +684,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 KeyCode::Down => card.down(),
                 KeyCode::Char('a') => card.start_adding(),
                 KeyCode::Char('n') => card.start_naming(),
+                KeyCode::Char('t') => card.start_topic(),
                 KeyCode::Char('L') => {
                     if let Some(rule) = card.ask_rule(crate::group::Rule::Locked) {
                         status = Some(String::from("changing the group's rules…"));

@@ -867,10 +867,9 @@ func (s *session) groupInvite(ctx context.Context, jid string, reset bool) {
 	s.out.send(Frame{T: "group_invite", JID: jid, Link: link})
 }
 
-// groupSet changes one thing about a group. The name, the lock and who may post
-// are routed; the rest need either a value this frame does not carry (a photo) or
-// a previous value it does not read (a topic's id), and guessing either would be
-// worse than saying so.
+// groupSet changes one thing about a group. The name, the topic and the four
+// rules are routed; a photo is a file rather than a value, so it is not a field
+// this frame can carry.
 func (s *session) groupSet(ctx context.Context, jid, field, value string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "group_set", Why: why})
@@ -914,6 +913,15 @@ func (s *session) groupSet(ctx context.Context, jid, field, value string) {
 		s.out.send(Frame{T: "group_set", JID: jid})
 	case "announce":
 		if err := s.client.SetGroupAnnounce(ctx, parsed, value == "true"); err != nil {
+			fail(err.Error())
+			return
+		}
+		s.out.send(Frame{T: "group_set", JID: jid})
+	case "topic":
+		// whatsmeow reads the id of the topic being replaced itself when it is
+		// not given one, and an empty topic deletes the description, which is
+		// what a person who cleared the box asked for.
+		if err := s.client.SetGroupTopic(ctx, parsed, "", "", value); err != nil {
 			fail(err.Error())
 			return
 		}

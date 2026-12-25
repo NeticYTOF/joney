@@ -46,6 +46,9 @@ pub struct GroupCard {
     /// A rule change waiting for a second press. A group's rules are the
     /// account's, not this device's, so one key must not change them.
     pub pending_rule: Option<Rule>,
+    /// The topic being typed, while it is being typed. It starts as the topic
+    /// the group has, and an empty box deletes the description.
+    pub topic_edit: Option<String>,
 }
 
 /// One of the group's own rules, as the card is about to change it.
@@ -160,6 +163,8 @@ impl GroupCard {
         // A rule that has been answered is done too: the answer is the group as
         // the server reports it, which is what the question was about.
         self.pending_rule = None;
+        // And a topic edit is done once the group answers with its own topic.
+        self.topic_edit = None;
     }
 
     pub fn set_invite(&mut self, link: String) {
@@ -175,6 +180,36 @@ impl GroupCard {
                 .map(|info| info.name.clone())
                 .unwrap_or_default(),
         );
+    }
+
+    /// Start editing the topic, with what the group says already in the box.
+    pub fn start_topic(&mut self) {
+        self.asking = None;
+        self.pending_rule = None;
+        self.topic_edit = Some(
+            self.info
+                .as_ref()
+                .and_then(|info| info.topic.clone())
+                .unwrap_or_default(),
+        );
+    }
+
+    pub fn type_topic_char(&mut self, c: char) {
+        if let Some(topic) = &mut self.topic_edit {
+            topic.push(c);
+        }
+    }
+
+    pub fn backspace_topic(&mut self) {
+        if let Some(topic) = &mut self.topic_edit {
+            topic.pop();
+        }
+    }
+
+    /// The topic to send. Empty is a real answer here: it removes the
+    /// description, which is a thing people do.
+    pub fn topic_to_set(&self) -> Option<String> {
+        self.topic_edit.as_ref().map(|topic| topic.trim().to_string())
     }
 
     pub fn type_name_char(&mut self, c: char) {
@@ -401,6 +436,16 @@ impl GroupCard {
                 " press l again to leave this group",
                 Style::default().fg(palette::DANGER),
             )));
+        } else if let Some(topic) = &self.topic_edit {
+            let room = width.saturating_sub(9);
+            out.push(Line::from(Span::styled(
+                format!(" topic {}", truncate(topic, room)),
+                Style::default().fg(palette::TEXT),
+            )));
+            out.push(Line::from(Span::styled(
+                " enter saves · an empty box removes it · esc cancels",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
         } else if let Some(name) = &self.naming {
             let room = width.saturating_sub(8);
             out.push(Line::from(Span::styled(
@@ -449,7 +494,7 @@ impl GroupCard {
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(
-                " i invite link · n rename · l leave",
+                " i invite link · n rename · t topic",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(
@@ -458,6 +503,10 @@ impl GroupCard {
             )));
             out.push(Line::from(Span::styled(
                 " J joining needs approval · M who may add",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            out.push(Line::from(Span::styled(
+                " l leave the group",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }
@@ -745,6 +794,33 @@ mod tests {
         assert!(
             !drawn.contains("only admins"),
             "an open group does not claim a rule it does not have: {drawn}"
+        );
+    }
+
+    #[test]
+    fn a_topic_starts_from_what_the_group_says_and_can_be_cleared() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.start_topic();
+        assert_eq!(
+            card.topic_to_set().as_deref(),
+            Some("what this is for"),
+            "the box starts with the topic the group has"
+        );
+        for _ in 0.."what this is for".len() {
+            card.backspace_topic();
+        }
+        assert_eq!(
+            card.topic_to_set(),
+            Some(String::new()),
+            "an emptied box is a real answer: it removes the description"
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(
+            text(&buf, 70, 24).contains("an empty box removes it"),
+            "the prompt says what an empty box does: {}",
+            text(&buf, 70, 24)
         );
     }
 
