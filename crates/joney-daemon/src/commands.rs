@@ -1066,10 +1066,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             "communities are declared and read-only by nature (spec 3.2); reading them is not built",
         ),
         Command::CallState => Reply::err(id, ErrorCode::Unsupported, CALLS_NOT_BUILT),
-        Command::SearchAll { .. } | Command::LoadAround { .. } => Reply::err(
+        Command::LoadAround { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "search over the local index and jump-to-date are declared and not built",
+            "jump to date is declared and not built",
         ),
         Command::ClearCache { .. } => Reply::err(
             id,
@@ -1184,18 +1184,34 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
         },
 
+        // Search is over what this device holds, so the store answers it. The
+        // bridge's own search only exists for a bridge session that has never
+        // synced anything, and even there the store is the honest answer.
+        Command::SearchAll { query, chats } => match daemon.store.search(None, &query, chats) {
+            Ok(rows) => {
+                let hits: Vec<joney_protocol::SearchHit> = rows
+                    .into_iter()
+                    .map(|(chat, message)| joney_protocol::SearchHit {
+                        chat_jid: chat.jid.clone(),
+                        chat_name: chat.name.clone(),
+                        message,
+                    })
+                    .collect();
+                Reply::ok(id, hits)
+            }
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
         Command::SearchInChat { chat_jid, query, limit } => {
-            let client = daemon.bridge_client();
-            match client
-                .messages(&chat_jid, limit.clamp(1, 200), 0, Some(&query))
-                .await
-            {
-                Ok(page) => {
-                    let messages: Vec<joney_protocol::Message> =
-                        page.data.iter().map(wire_to_message).collect();
+            match daemon.store.search(Some(&chat_jid), &query, limit) {
+                Ok(rows) => {
+                    let messages: Vec<joney_protocol::Message> = rows
+                        .into_iter()
+                        .map(|(_, message)| message)
+                        .collect();
                     Reply::ok(id, messages)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
             }
         }
 

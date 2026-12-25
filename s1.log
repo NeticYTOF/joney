@@ -1,0 +1,25 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-daemon v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-daemon)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.71s
+     Running unittests src\lib.rs (target\debug\build\joney-daemon/812916d84c14d0c4\out\joney_daemon-812916d84c14d0c4.exe)
+
+running 1 test
+test store::tests::search_finds_a_message_by_a_piece_of_its_text ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 34 filtered out; finished in 0.00s
+

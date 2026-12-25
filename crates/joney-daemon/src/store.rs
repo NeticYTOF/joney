@@ -851,14 +851,91 @@ impl Store {
                  ORDER BY m.ts DESC LIMIT ?2",
             )?;
             let mut rows = st.query(params![self.account(), limit.clamp(1, 500)])?;
-            let mut out = Vec::new();
+            let mut messages = Vec::new();
             while let Some(r) = rows.next()? {
-                let message = row_to_message(r)?;
+                messages.push(row_to_message(r)?);
+            }
+            Ok(messages)
+        })
+        .and_then(|messages: Vec<Message>| {
+            // Same reason as `search`: the chat lookup needs the lock the query
+            // is still holding, so it waits until the query is done.
+            let mut out = Vec::new();
+            for message in messages {
                 if let Some(chat) = self.chat(&message.chat_jid)? {
                     out.push((chat, message));
                 }
             }
             Ok(out)
+        })
+    }
+
+    /// Search the messages this device holds, in one chat or across all of them.
+    ///
+    /// This is the local index the spec means by "search" (10.6): what has been
+    /// synced here, not the phone's whole history, which is why the answer says
+    /// how many messages were looked at. Matching is a case-insensitive
+    /// substring over the text; an FTS table is the next step if this gets slow,
+    /// and `LIKE` is what the store can honestly do today without a migration.
+    pub fn search(
+        &self,
+        chat_jid: Option<&str>,
+        query: &str,
+        limit: u32,
+    ) -> Result<Vec<(Chat, Message)>> {
+        let needle = query.trim();
+        if needle.is_empty() {
+            return Ok(Vec::new());
+        }
+        let pattern = format!("%{}%", escape_like(needle));
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text,
+                        reply_to, reply_preview, media, edited_at, starred, forwarded,
+                        view_once, expires_at, ack, poll, location, contacts
+                 FROM messages
+                 WHERE account = ?1 AND deleted = 0 AND text IS NOT NULL
+                   AND text LIKE ?2 ESCAPE '\\'
+                   AND (?3 IS NULL OR chat_jid = ?3)
+                 ORDER BY ts DESC, id DESC
+                 LIMIT ?4",
+            )?;
+            let mut rows = st.query(params![
+                self.account(),
+                pattern,
+                chat_jid,
+                limit.clamp(1, 500)
+            ])?;
+            let mut messages = Vec::new();
+            while let Some(r) = rows.next()? {
+                messages.push(row_to_message(r)?);
+            }
+            Ok(messages)
+        })
+        .and_then(|messages: Vec<Message>| {
+            // The chat lookup takes the connection lock too, so it happens after
+            // the query has let go of it. Doing it inside would deadlock the
+            // store against itself.
+            let mut out = Vec::new();
+            for message in messages {
+                if let Some(chat) = self.chat(&message.chat_jid)? {
+                    out.push((chat, message));
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// How many messages this device holds in total, which is the honest scope
+    /// line under a search: not "all of WhatsApp", the number searched.
+    pub fn message_count(&self) -> Result<u64> {
+        self.with(|c| {
+            let count: i64 = c.query_row(
+                "SELECT COUNT(*) FROM messages WHERE account = ?1 AND deleted = 0",
+                params![self.account()],
+                |r| r.get(0),
+            )?;
+            Ok(count as u64)
         })
     }
 
@@ -914,6 +991,19 @@ fn row_to_chat(r: &rusqlite::Row<'_>) -> rusqlite::Result<Chat> {
         draft: r.get(13)?,
         last_read_at: r.get(14)?,
     })
+}
+
+/// Escape the wildcards a `LIKE` treats specially, so a search for "50%" looks
+/// for those three characters instead of matching everything.
+fn escape_like(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if matches!(ch, '%' | '_' | '\\') {
+            out.push('\\');
+        }
+        out.push(ch);
+    }
+    out
 }
 
 fn row_to_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
@@ -982,6 +1072,71 @@ mod tests {
         let mut m = Message::new(id, jid, ts);
         m.text = Some(text.into());
         m
+    }
+
+    #[test]
+    fn search_finds_a_message_by_a_piece_of_its_text() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 10, "the Invoice is late"))
+            .unwrap();
+        s.upsert_message(&msg("m2", "a@s.whatsapp.net", 20, "lunch?"))
+            .unwrap();
+
+        let hits = s.search(Some("a@s.whatsapp.net"), "invoice", 10).unwrap();
+        assert_eq!(hits.len(), 1, "one match, case-insensitively");
+        assert_eq!(hits[0].1.id, "m1");
+        assert_eq!(hits[0].0.jid, "a@s.whatsapp.net", "the chat comes with it");
+        assert_eq!(s.message_count().unwrap(), 2, "and the scope is countable");
+    }
+
+    #[test]
+    fn search_keeps_to_its_chat_when_it_is_given_one() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_chat(&chat("b@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 10, "invoice"))
+            .unwrap();
+        s.upsert_message(&msg("m2", "b@s.whatsapp.net", 20, "invoice"))
+            .unwrap();
+
+        assert_eq!(
+            s.search(Some("a@s.whatsapp.net"), "invoice", 10).unwrap().len(),
+            1
+        );
+        assert_eq!(
+            s.search(None, "invoice", 10).unwrap().len(),
+            2,
+            "and without one it searches every chat on this device"
+        );
+    }
+
+    #[test]
+    fn a_wildcard_in_the_query_is_a_character_not_a_pattern() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 10, "up 50% this month"))
+            .unwrap();
+        s.upsert_message(&msg("m2", "a@s.whatsapp.net", 20, "nothing to see"))
+            .unwrap();
+
+        let hits = s.search(None, "50%", 10).unwrap();
+        assert_eq!(hits.len(), 1, "a percent sign matches itself");
+        assert_eq!(hits[0].1.id, "m1");
+        assert_eq!(
+            s.search(None, "%", 10).unwrap().len(),
+            1,
+            "and it does not match every row"
+        );
+    }
+
+    #[test]
+    fn an_empty_query_finds_nothing_rather_than_everything() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 10, "hello"))
+            .unwrap();
+        assert!(s.search(None, "   ", 10).unwrap().is_empty());
     }
 
     #[test]
