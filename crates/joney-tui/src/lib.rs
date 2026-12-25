@@ -281,6 +281,14 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The channel card is read-only: escape or k closes it.
+    if app.channel.is_some() {
+        if matches!(code, KeyCode::Esc | KeyCode::Char('k')) {
+            app.channel = None;
+        }
+        return Some(Outcome::None);
+    }
+
     // The group card owns the keyboard while it is up: it is read-only, so the
     // only things to do are scroll it and close it.
     if let Some(card) = &mut app.group {
@@ -444,6 +452,25 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
         }
+        KeyCode::Char('k') if ctrl => {
+            // A channel card is about the channel that is open, and a channel is
+            // the only thing it can describe: a person's jid has no name or
+            // follower count to ask for, and asking would be a made-up answer.
+            match app.open.as_ref().map(|open| open.jid.clone()) {
+                Some(jid) if jid.ends_with("@newsletter") => {
+                    app.channel = Some(crate::channel::ChannelCard::loading(jid.clone()));
+                    Outcome::Send(Command::ChannelInfo { id: jid })
+                }
+                Some(_) => {
+                    app.status = String::from("this chat is not a channel");
+                    Outcome::None
+                }
+                None => {
+                    app.status = String::from("open a channel first");
+                    Outcome::None
+                }
+            }
+        }
         KeyCode::Char('g') if ctrl => {
             // The card asks the daemon and shows what comes back; it never
             // claims a group before the server has described it.
@@ -492,6 +519,7 @@ pub fn subscribe() -> Command {
 /// Re-export so the binary can name the event type without another import.
 pub use joney_protocol::Event as DaemonEvent;
 
+pub mod channel;
 pub mod index;
 pub mod pairing;
 pub mod diagnostics;

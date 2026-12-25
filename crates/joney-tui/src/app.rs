@@ -100,6 +100,9 @@ pub struct App {
     pub picker: Option<crate::picker::Picker>,
     /// The group card, when one is up. It owns the keyboard while it is.
     pub group: Option<crate::group::GroupCard>,
+    /// The channel card, when one is up. It is read-only and owns the keyboard
+    /// while it is.
+    pub channel: Option<crate::channel::ChannelCard>,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
     /// The settings card, when one is up. It is read-only for now.
@@ -174,6 +177,7 @@ impl Default for App {
             search: None,
             picker: None,
             group: None,
+        channel: None,
             starred: None,
             settings: None,
             diagnostics: None,
@@ -282,6 +286,15 @@ impl App {
         if let Some(card) = &mut self.group
             && let Ok(info) = serde_json::from_value::<joney_protocol::GroupInfo>(result.clone())
             && info.jid == card.jid
+        {
+            card.set_info(info);
+            return;
+        }
+
+        // A channel answer belongs to the card that asked for it.
+        if let Some(card) = &mut self.channel
+            && let Ok(info) = serde_json::from_value::<joney_protocol::ChannelInfo>(result.clone())
+            && info.id == card.id
         {
             card.set_info(info);
             return;

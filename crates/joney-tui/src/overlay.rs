@@ -118,7 +118,18 @@ impl Overlay {
                 ("enter", "open the chat under the cursor"),
                 ("esc", "leave the thread, or clear the box"),
                 ("pgup", "older messages"),
+                ("tab", "move the message cursor in the thread"),
+                ("s", "star the message under the cursor"),
                 ("ctrl-r", "mark the open chat read"),
+                ("ctrl-f", "search"),
+                ("ctrl-b", "filter the list by label"),
+                ("ctrl-s", "starred messages"),
+                ("ctrl-g", "what this group says about itself"),
+                ("ctrl-k", "what this channel says about itself"),
+                ("ctrl-i", "who received the message under the cursor"),
+                ("ctrl-o", "send a file"),
+                ("ctrl-p", "privacy settings"),
+                ("ctrl-d", "diagnostics"),
                 ("ctrl-n", "pair a device"),
                 ("ctrl-l", "unlink this device"),
                 ("?", "this list"),
@@ -206,7 +217,7 @@ impl Overlay {
 /// Break a sentence into lines of at most `width` characters, on spaces. A word
 /// longer than the line is kept whole and clipped by the box rather than cut
 /// mid-word, which reads worse than an overflow.
-fn wrap(text: &str, width: usize) -> Vec<String> {
+pub(crate) fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut line = String::new();
     for word in text.split_whitespace() {

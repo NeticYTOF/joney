@@ -1,0 +1,47 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-protocol v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-protocol)
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 48.73s
+     Running unittests src\lib.rs (target\debug\build\joney-tui/3ba5a8080059aebf\out\joney_tui-3ba5a8080059aebf.exe)
+
+running 1 test
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+       ┌Aarav's channel───────────────────────────────────────┐       
+       │ 4200 followers, verified by WhatsApp                 │       
+       │──────────────────────────────────────────────────────│       
+       │ notes on what I am building                          │       
+       │ invite AABBCC                                        │       
+       └──────────────────────────────────────────────────────┘       
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+                                                                      
+
+test channel::tests::an_answered_card_names_the_channel_and_its_followers ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 113 filtered out; finished in 0.00s
+
