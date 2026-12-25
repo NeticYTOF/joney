@@ -231,6 +231,9 @@ pub struct SessionChannel {
     pub subscribers: u64,
     pub verified: bool,
     pub invite: Option<String>,
+    /// The account's own mute state, when the server said. `None` is "not
+    /// known", which is not the same as "not muted".
+    pub muted: Option<bool>,
 }
 
 pub trait SessionHost: Send + Sync {

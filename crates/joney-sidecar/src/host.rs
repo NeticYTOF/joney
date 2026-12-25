@@ -570,6 +570,7 @@ impl SessionHost for SidecarHost {
                 subscribers: frame.subscribers,
                 verified: frame.verified,
                 invite: frame.invite,
+                muted: frame.muted,
             })
         })
     }
@@ -586,6 +587,7 @@ impl SessionHost for SidecarHost {
                     subscribers: frame.subscribers,
                     verified: frame.verified,
                     invite: frame.invite,
+                    muted: frame.muted,
                 })
                 .collect())
         })

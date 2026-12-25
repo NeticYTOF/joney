@@ -929,6 +929,9 @@ pub struct ChannelInfo {
     pub subscribers: u64,
     pub verified: bool,
     pub invite: Option<String>,
+    /// The account's own mute state, when it is known.
+    #[serde(default)]
+    pub muted: Option<bool>,
 }
 
 /// The channels this account follows, in the order the server sent them.

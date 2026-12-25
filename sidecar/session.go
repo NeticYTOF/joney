@@ -85,6 +85,10 @@ type ChannelInfo struct {
 	Subscribers int    `json:"subscribers,omitempty"`
 	Verified    bool   `json:"verified,omitempty"`
 	Invite      string `json:"invite,omitempty"`
+	// Muted is the account's own mute state for this channel. It is absent when
+	// the server did not send viewer metadata, because false would then be a
+	// claim about the account rather than a fact.
+	Muted *bool `json:"muted,omitempty"`
 }
 
 // ChannelPost is one post of a channel, reduced to what the backend stores: an
@@ -559,7 +563,7 @@ func (s *session) channelInfo(ctx context.Context, jid string) {
 // channelOf turns the server's metadata into this client's shape once, so the
 // one channel card and the list of followed channels cannot disagree.
 func channelOf(jid string, meta *types.NewsletterMetadata) *ChannelInfo {
-	return &ChannelInfo{
+	info := &ChannelInfo{
 		JID:         jid,
 		Name:        meta.ThreadMeta.Name.Text,
 		Description: meta.ThreadMeta.Description.Text,
@@ -567,6 +571,15 @@ func channelOf(jid string, meta *types.NewsletterMetadata) *ChannelInfo {
 		Verified:    meta.ThreadMeta.VerificationState == types.NewsletterVerificationStateVerified,
 		Invite:      meta.ThreadMeta.InviteCode,
 	}
+	switch meta.ViewerMeta.Mute {
+	case types.NewsletterMuteOn:
+		muted := true
+		info.Muted = &muted
+	case types.NewsletterMuteOff:
+		muted := false
+		info.Muted = &muted
+	}
+	return info
 }
 
 // channelMessages answers the last few posts of a channel. They come back in

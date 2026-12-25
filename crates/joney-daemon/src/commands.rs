@@ -1124,6 +1124,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                                     subscribers: channel.subscribers,
                                     verified: channel.verified,
                                     invite: channel.invite,
+                                    muted: channel.muted,
                                 })
                                 .collect(),
                         },
@@ -1158,6 +1159,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         subscribers: info.subscribers,
                         verified: info.verified,
                         invite: info.invite,
+                        muted: info.muted,
                     },
                 ),
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),

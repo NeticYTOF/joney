@@ -390,13 +390,37 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     }
                     None => status = Some(String::from("press u again to unfollow")),
                 },
-                KeyCode::Char('m') => match card.ask(crate::channel::Pending::Mute) {
-                    Some(_) => {
-                        status = Some(String::from("muting…"));
-                        send = Some(Command::ChannelMute { id, on: true });
+                KeyCode::Char('m') => {
+                    // The server's own mute state decides which way the key
+                    // goes; when it is unknown, the safe half is muting.
+                    let muted = card
+                        .info
+                        .as_ref()
+                        .and_then(|info| info.muted)
+                        .unwrap_or(false);
+                    let (pending, on, asking, doing) = if muted {
+                        (
+                            crate::channel::Pending::Unmute,
+                            false,
+                            "press m again to unmute",
+                            "unmuting…",
+                        )
+                    } else {
+                        (
+                            crate::channel::Pending::Mute,
+                            true,
+                            "press m again to mute",
+                            "muting…",
+                        )
+                    };
+                    match card.ask(pending) {
+                        Some(_) => {
+                            status = Some(String::from(doing));
+                            send = Some(Command::ChannelMute { id, on });
+                        }
+                        None => status = Some(String::from(asking)),
                     }
-                    None => status = Some(String::from("press m again to mute")),
-                },
+                }
                 _ => {}
             }
         }

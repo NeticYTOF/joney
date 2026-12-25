@@ -59,6 +59,8 @@ pub struct ChannelFrame {
     pub verified: bool,
     #[serde(default)]
     pub invite: Option<String>,
+    #[serde(default)]
+    pub muted: Option<bool>,
 }
 
 /// One post of a channel as the sidecar sends it: an id to key it by, the text,

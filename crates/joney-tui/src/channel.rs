@@ -36,6 +36,7 @@ pub enum Pending {
     Follow,
     Unfollow,
     Mute,
+    Unmute,
 }
 
 impl Pending {
@@ -45,6 +46,7 @@ impl Pending {
             Pending::Follow => ("f", "follow this channel"),
             Pending::Unfollow => ("u", "unfollow this channel"),
             Pending::Mute => ("m", "mute this channel"),
+            Pending::Unmute => ("m", "unmute this channel"),
         }
     }
 }
@@ -97,6 +99,11 @@ impl ChannelCard {
                 let mut line = Self::followers(info.subscribers);
                 if info.verified {
                     line.push_str(", verified by WhatsApp");
+                }
+                // Only when the server said: a mute state nobody reported is
+                // not the same as "not muted".
+                if info.muted == Some(true) {
+                    line.push_str(", muted");
                 }
                 line
             }
@@ -154,8 +161,15 @@ impl ChannelCard {
             " enter  load the last posts",
             Style::default().fg(palette::ACCENT_DIM),
         )));
+        // The mute key says what it will do to this channel, because a key that
+        // sometimes mutes and sometimes unmutes has to name which.
+        let mute = if self.info.as_ref().and_then(|info| info.muted) == Some(true) {
+            "m unmute"
+        } else {
+            "m mute"
+        };
         out.push(Line::from(Span::styled(
-            " f follow · u unfollow · m mute",
+            format!(" f follow · u unfollow · {mute}"),
             Style::default().fg(palette::ACCENT_DIM),
         )));
         if let Some(pending) = self.pending {
@@ -356,6 +370,7 @@ mod tests {
             subscribers: 4200,
             verified: true,
             invite: Some("AABBCC".into()),
+            muted: None,
         }
     }
 
@@ -398,6 +413,33 @@ mod tests {
             drawn.contains("load the last posts"),
             "the card says what enter does: {drawn}"
         );
+    }
+
+    #[test]
+    fn a_muted_channel_says_so_and_the_mute_key_says_unmute() {
+        let mut card = ChannelCard::loading("1203630@newsletter".into());
+        let mut muted = info();
+        muted.muted = Some(true);
+        card.set_info(muted);
+        assert!(card.summary().contains("muted"));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(drawn.contains("m unmute"), "{drawn}");
+    }
+
+    #[test]
+    fn an_unknown_mute_state_claims_nothing() {
+        let mut card = ChannelCard::loading("1203630@newsletter".into());
+        card.set_info(info());
+        assert!(
+            !card.summary().contains("muted"),
+            "no state was reported, so none is claimed: {}",
+            card.summary()
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        assert!(text(&buf, 70, 24).contains("m mute"));
     }
 
     #[test]
@@ -483,6 +525,7 @@ mod list_tests {
             subscribers,
             verified,
             invite: None,
+            muted: None,
         }
     }
 
