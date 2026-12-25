@@ -61,7 +61,8 @@ overlay, labels as a filter, polls drawn with their votes.
 through the sidecar as well: history sync streamed into the store conversation
 by conversation, oldest first, the address book as contacts, media up and down,
 receipts, groups (read one, make one, leave one, add/remove/promote/demote
-members), channels (what one says about itself, the ones you follow, their last
+members, rename one, ask for its invite link, save its member list to a file),
+channels (what one says about itself, the ones you follow, their last
 posts, follow/unfollow/mute, create one), text and photo/video statuses, privacy
 settings you can change, the blocklist, and blocking a number from the list.
 

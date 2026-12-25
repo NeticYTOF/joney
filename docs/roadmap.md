@@ -1,3 +1,5 @@
+
+
 The build order is the UI spec's (`docs/ui-spec.md` section 11). This file says
 where joney is in it, and what is deliberately not done.
 
@@ -5,6 +7,14 @@ Nothing on the "done" list is claimed because it compiles. Each line says how it
 was checked.
 
 ## Done
+
+**Group management, end to end.** The card reads a group, leaves it, changes who
+is in it (add, remove, promote, demote, each after a second press), renames it,
+asks for its invite link, and writes its member list to a csv beside the media.
+A member change answers the group as the server now reports it, so the card
+redraws from the server rather than from what was asked for. On the sidecar the
+invite link and the rename are whatsmeow calls; the group's other settings and
+its photo are refused with a sentence saying which are missing and why.
 
 **The workspace.** Six crates plus the sidecar, `cargo test` green on Windows
 with rustc 1.98.1. Unit tests cover the protocol's wire shapes, the store's
@@ -129,55 +139,19 @@ the server's own list.
 
 ## Next, in order
 
-1. **The rest of group management** (10.15): participant export, group photo
+1. **The rest of group management** (10.15): join requests, the group's other
+   settings (locked, announce, member-add mode, join approval, disappearing, and
+   the topic, which needs the id of the topic it replaces), and the group photo
    (buildable: whatsmeow has `SetGroupPhoto`, so this one is a route rather than a
-   gap), invite links and join requests, and the fields that change a group. Reading,
-   creating, leaving and the four member changes work today; the card does not
-   yet redraw from a member change's answer, which is the next small step.
+   gap). Reading, creating, leaving, the four member changes, the rename, the
+   invite link and the member-list export work today.
 
-   The shape that step takes, decided while reading the card: the members list
-   already has a cursor, so `r` removes and `p` promotes the member under it (both
-   after a second press, like every other change to an account), and `a` opens a
-   one-field prompt for the numbers to add. The prompt is the new-group card's
-   people field with the name field dropped, so there is one place that splits
-   numbers on commas.
-
-   The answer to a member change should be a whole `GroupInfo`, not the bare
-   member list the daemon sends today: the card already knows how to draw one,
-   the `group_info` arm already fills member names in from the address book, and
-   a bare list would need a second branch in the UI that patches a card in place.
-   So the daemon's `group_members` helper should re-ask the group and answer
-   through the same reply path as `group_info`, which means lifting that arm's
-   body into a helper both arms call. One extra round trip, one code path.
-   Until then the reply is ignored by the UI, which is why the card does not
-   redraw after a change: it is a gap, not a bug that shows wrong data.
-
-   Two details settled by reading the code since that note. `p` is one key: it
-   promotes a member who is not an admin and demotes one who is, because the card
-   already knows each member's admin flag and the line under the list can say which
-   it will do, so there is no fourth key to learn. And the numbers typed into `a`
-   go to the sidecar as typed, because `normaliseJID` already appends
-   `@s.whatsapp.net` to a bare number: the UI builds no jid, and a string that is
-   not a number comes back with the sidecar's own sentence, the same posture as the
-   new-group card.
-
-   The library routes for the rest of it, read from the module rather than
-   remembered, so the next steps are known to be buildable: `GetGroupInviteLink(ctx,
-   jid, reset)` answers the link and `reset` revokes it, so one frame
-   covers both invite commands; `JoinGroupWithLink(ctx, code)`;
-   `GetGroupRequestParticipants` and `UpdateGroupRequestParticipants(ctx, jid,
-   participants, action)` for the join requests; `SetGroupName`, `SetGroupLocked`,
-   `SetGroupAnnounce`, `SetGroupJoinApprovalMode(ctx, jid, bool)`,
-   `SetGroupMemberAddMode(ctx, jid, types.GroupMemberAddMode)` and
-   `SetGroupPhoto(ctx, jid, []byte)`, which answers the new photo's id.
-   `SetGroupTopic` takes the previous topic id as well as the new one, so a topic
-   change reads the group first and passes what it read: one extra round trip the
-   daemon does, not a value the UI guesses.
-
-   Participant export needs no wire at all: the members arrive with the group
-   itself, so the daemon can write them from the same answer the card draws, and
-   the reply carries the path and the count so the card's status line can say
-   where the file went.
+   The routes for the rest of it are in the library and were read from it
+   rather than recalled: `JoinGroupWithLink`, `GetGroupRequestParticipants`,
+   `UpdateGroupRequestParticipants`, `SetGroupLocked`, `SetGroupAnnounce`,
+   `SetGroupJoinApprovalMode`, `SetGroupMemberAddMode`, `SetGroupPhoto` and
+   `SetGroupTopic`, which needs the id of the topic it replaces and so reads the
+   group first. The invite link, the rename and the member-list export are built.
 2. **The account profile** (10.11), as far as the library allows: whatsmeow can
    read it (`GetUserInfo` on the account's own jid) and set the about text
    (`SetStatusMessage`). It has no way to set the push name or the account photo,
@@ -199,6 +173,15 @@ the server's own list.
    call; real 1:1 audio needs WhatsApp call signalling plus SRTP and DTLS, which
    is weeks to months of work and carries account risk. Declared `unsupported`
    with a sentence until someone decides it is worth that.
+7. **Message actions on the sidecar.** Reacting, unreacting, editing, revoking,
+   forwarding, polls and voting, pinning, muting and archiving a chat, contact
+   checks, avatars, the account profile. None of these has a sidecar frame
+   today, so on the sidecar host each one reaches a bridge client that is not
+   running. Pinning and muting already do their store work first, so the row
+   still moves; archiving and applying a label only do theirs when the bridge
+   says yes, which is worth fixing before the routes exist. None of these
+   actions has a key in the terminal either, so the gap is not visible to a
+   person yet: the route and the key should land together, one action at a time.
 
 ## Not doing
 
