@@ -208,6 +208,31 @@ impl SidecarHost {
         .await
     }
 
+    /// The numbers this account has blocked.
+    pub async fn blocklist(&self) -> Result<Vec<String>, SessionError> {
+        self.with("blocklist", |sidecar| {
+            sidecar.blocklist(CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
+    /// Block or unblock one number.
+    pub async fn block(&self, jid: &str, on: bool) -> Result<Vec<String>, SessionError> {
+        let jid = jid.to_string();
+        self.with("block", move |sidecar| {
+            sidecar.block(&jid, on, CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Make a group.
     pub async fn group_create(
         &self,
@@ -504,6 +529,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::ChannelMessages { .. }
         | Frame::StatusPosted { .. }
         | Frame::GroupLeft { .. }
+        | Frame::Blocklist { .. }
         | Frame::ChannelFollow { .. }
         | Frame::ChannelMute { .. }
         | Frame::Error { .. }
@@ -633,6 +659,15 @@ impl SessionHost for SidecarHost {
                 muted: frame.muted,
             })
         })
+    }
+
+    fn blocklist(&self) -> SessionFuture<'_, Vec<String>> {
+        Box::pin(async move { SidecarHost::blocklist(self).await })
+    }
+
+    fn block(&self, jid: &str, on: bool) -> SessionFuture<'_, Vec<String>> {
+        let jid = jid.to_string();
+        Box::pin(async move { SidecarHost::block(self, &jid, on).await })
     }
 
     fn group_create(

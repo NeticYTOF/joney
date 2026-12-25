@@ -641,6 +641,66 @@ func (s *session) channelMessages(ctx context.Context, jid string, before string
 	s.out.send(Frame{T: "channel_messages", ID: jid, Posts: posts})
 }
 
+// blocklist answers the numbers this account has blocked, as the server holds
+// them. The hash is left empty, which asks for the whole list rather than a
+// delta: this client keeps no copy to diff against.
+func (s *session) blocklist(ctx context.Context) {
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "blocklist", Why: "this store is not paired"})
+		return
+	}
+	list, err := s.client.GetBlocklist(ctx, "")
+	if err != nil {
+		s.out.send(Frame{T: "error", What: "blocklist", Why: err.Error()})
+		return
+	}
+	s.out.send(Frame{T: "blocklist", Ids: blockedIDs(list)})
+}
+
+// block blocks or unblocks one number and answers the list the server returned,
+// so a screen shows the account's state rather than what the key assumed.
+func (s *session) block(ctx context.Context, jid string, on bool) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "block", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "block", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + err.Error())
+		return
+	}
+	action := events.BlocklistChangeActionUnblock
+	if on {
+		action = events.BlocklistChangeActionBlock
+	}
+	list, err := s.client.UpdateBlocklist(ctx, parsed, action, "")
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "blocklist", Ids: blockedIDs(list), On: on})
+}
+
+// blockedIDs turns the server's blocklist into the strings the pipe carries.
+func blockedIDs(list *types.Blocklist) []string {
+	if list == nil {
+		return nil
+	}
+	ids := make([]string, 0, len(list.Items))
+	for _, item := range list.Items {
+		// The phone number is what a person recognises; the LID is the server's
+		// own id for the same account and would mean nothing on screen. An entry
+		// that is no longer active is history, not a block.
+		if !item.PN.IsEmpty() && item.Active {
+			ids = append(ids, item.PN.String())
+		}
+	}
+	return ids
+}
+
 // groupCreate makes a group with a name and the people in it, and answers with
 // the group itself so a screen can open it. WhatsApp limits a group name to 25
 // characters, so a longer one is refused here with that sentence rather than

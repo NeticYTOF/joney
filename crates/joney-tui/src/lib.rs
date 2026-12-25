@@ -802,6 +802,8 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.open_overlay(crate::overlay::Overlay::confirm_logout());
             Outcome::None
         }
+        // b in the list blocks the chat under the cursor, after asking once.
+        KeyCode::Char('b') if !ctrl && app.focus == Focus::List => app.on_block(),
         KeyCode::Char(c) if !ctrl => app.on_char(c),
         KeyCode::Backspace => app.on_backspace(),
         KeyCode::Enter => app.on_enter(),

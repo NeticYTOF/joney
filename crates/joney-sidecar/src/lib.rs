@@ -172,6 +172,12 @@ pub enum Frame {
         #[serde(default)]
         channels: Vec<ChannelFrame>,
     },
+    /// The numbers this account has blocked.
+    #[serde(rename = "blocklist")]
+    Blocklist {
+        #[serde(default)]
+        ids: Vec<String>,
+    },
     /// A group this account is no longer in.
     #[serde(rename = "group_left")]
     GroupLeft {
@@ -430,6 +436,10 @@ pub enum Request {
     ChannelFollow { id: String, on: bool },
     /// Mute or unmute a channel.
     ChannelMute { id: String, on: bool },
+    /// Read the blocklist.
+    Blocklist,
+    /// Block or unblock one number.
+    Block { jid: String, on: bool },
     /// Make a group.
     GroupCreate {
         name: String,
@@ -897,6 +907,49 @@ impl Sidecar {
         }
     }
 
+    /// The numbers this account has blocked.
+    pub fn blocklist(&mut self, timeout: Duration) -> Result<Vec<String>, SidecarError> {
+        self.send(&Request::Blocklist)?;
+        self.await_blocklist("blocklist", timeout)
+    }
+
+    /// Block or unblock one number, and answer the list the server returned.
+    pub fn block(
+        &mut self,
+        jid: &str,
+        on: bool,
+        timeout: Duration,
+    ) -> Result<Vec<String>, SidecarError> {
+        self.send(&Request::Block {
+            jid: jid.to_string(),
+            on,
+        })?;
+        self.await_blocklist("block", timeout)
+    }
+
+    /// Wait for a blocklist answer. Both routes answer with the whole list, so
+    /// there is one thing to wait for.
+    fn await_blocklist(
+        &mut self,
+        what: &'static str,
+        timeout: Duration,
+    ) -> Result<Vec<String>, SidecarError> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout(what.into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Blocklist { ids } => return Ok(ids),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Make a group. The answer is the group that was made.
     pub fn group_create(
         &mut self,
@@ -1347,6 +1400,18 @@ mod tests {
         );
         assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
         assert_eq!(
+            Request::Blocklist.to_line(),
+            "{\"t\":\"blocklist\"}\n"
+        );
+        assert_eq!(
+            Request::Block {
+                jid: "9199@s.whatsapp.net".into(),
+                on: true,
+            }
+            .to_line(),
+            "{\"t\":\"block\",\"jid\":\"9199@s.whatsapp.net\",\"on\":true}\n"
+        );
+        assert_eq!(
             Request::GroupCreate {
                 name: "the group".into(),
                 participants: vec!["9199@s.whatsapp.net".into()],
@@ -1493,6 +1558,10 @@ mod tests {
             ),
             (r#"{"t":"group_left","jid":"1@g.us"}"#, "group_left"),
             (
+                r#"{"t":"blocklist","ids":["9199@s.whatsapp.net"]}"#,
+                "blocklist",
+            ),
+            (
                 r#"{"t":"channel_follow","id":"1203630@newsletter","on":true}"#,
                 "channel_follow",
             ),
@@ -1530,6 +1599,7 @@ mod tests {
                 | (Frame::ChannelMessages { .. }, "channel_messages")
                 | (Frame::StatusPosted { .. }, "status_posted")
                 | (Frame::GroupLeft { .. }, "group_left")
+                | (Frame::Blocklist { .. }, "blocklist")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")
                 | (Frame::Media { .. }, "media")

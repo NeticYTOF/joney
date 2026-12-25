@@ -299,6 +299,13 @@ pub trait SessionHost: Send + Sync {
     /// reason, so an empty list is never a stand-in for "not built".
     fn channels(&self) -> SessionFuture<'_, Vec<SessionChannel>>;
 
+    /// The numbers this account has blocked, as the server holds them.
+    fn blocklist(&self) -> SessionFuture<'_, Vec<String>>;
+
+    /// Block or unblock one number, and answer the list the server returned, so
+    /// a screen shows the account's state rather than what the key assumed.
+    fn block(&self, jid: &str, on: bool) -> SessionFuture<'_, Vec<String>>;
+
     /// Make a group with a name and the people in it, and answer the group that
     /// was made so the caller has its jid rather than a guess.
     fn group_create(
@@ -480,6 +487,18 @@ mod tests {
         ) -> SessionFuture<'_, SessionChannel> {
             Box::pin(async {
                 Err(SessionError::unsupported("creating", "the fixture writes nothing"))
+            })
+        }
+
+        fn blocklist(&self) -> SessionFuture<'_, Vec<String>> {
+            Box::pin(async {
+                Err(SessionError::unsupported("the blocklist", "the fixture has none"))
+            })
+        }
+
+        fn block(&self, _jid: &str, _on: bool) -> SessionFuture<'_, Vec<String>> {
+            Box::pin(async {
+                Err(SessionError::unsupported("blocking", "the fixture writes nothing"))
             })
         }
 

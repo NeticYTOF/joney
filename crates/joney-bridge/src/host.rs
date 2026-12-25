@@ -219,6 +219,27 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// A bridge session reads and changes the blocklist through its own client,
+    /// which the daemon still calls directly; this host says so.
+    fn blocklist(&self) -> SessionFuture<'_, Vec<String>> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "the blocklist",
+                "the bridge reads it through the daemon's own client",
+            ))
+        })
+    }
+
+    /// A bridge session blocks and unblocks through its own client.
+    fn block(&self, _jid: &str, _on: bool) -> SessionFuture<'_, Vec<String>> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "blocking",
+                "the bridge blocks through the daemon's own client",
+            ))
+        })
+    }
+
     /// A bridge session makes and leaves groups through its own client, which the
     /// daemon still calls directly; this host says so rather than inventing it.
     fn group_create(

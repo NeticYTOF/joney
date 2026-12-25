@@ -216,6 +216,18 @@ func main() {
 			} else {
 				go sess.channelMute(ctx, body.ID, body.On)
 			}
+		case "blocklist":
+			go sess.blocklist(ctx)
+		case "block":
+			var body struct {
+				JID string `json:"jid"`
+				On  bool   `json:"on"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "block", Why: err.Error()})
+				continue
+			}
+			go sess.block(ctx, body.JID, body.On)
 		case "group_create":
 			var body struct {
 				Name         string   `json:"name"`

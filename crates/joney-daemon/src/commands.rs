@@ -1365,10 +1365,33 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "privacy is declared and not built: the bridge can only read it, the sidecar will write it",
         ),
-        Command::BlocklistList => Reply::err(
+        // The blocklist and blocking go through whichever host holds the
+        // session. The answer is the list the server returned, so the reply says
+        // whether the number is blocked now rather than what the key asked for.
+        Command::BlocklistList if daemon.session.name() == "sidecar" => {
+            match daemon.session.blocklist().await {
+                Ok(ids) => Reply::ok(id, serde_json::json!({ "blocked": ids })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::Block { jid, on } if daemon.session.name() == "sidecar" => {
+            match daemon.session.block(&jid, on).await {
+                Ok(ids) => {
+                    let blocked = ids.iter().any(|id| id == &jid);
+                    Reply::ok(
+                        id,
+                        serde_json::json!({ "blocked_now": blocked, "count": ids.len() }),
+                    )
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
+        Command::BlocklistList | Command::Block { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "the blocklist is declared and not built",
+            "a bridge session reads and changes the blocklist through the daemon's own client, which is not wired here",
         ),
         Command::CommunityInfo { .. }
         | Command::CommunityLink { .. }

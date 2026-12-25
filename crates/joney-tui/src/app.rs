@@ -111,6 +111,8 @@ pub struct App {
     pub jump: Option<crate::jump::JumpToDate>,
     /// The new-group card, when one is up. It owns the keyboard while it is.
     pub group_create: Option<crate::groupcreate::GroupCreate>,
+    /// The chat a block was asked for, waiting for a second press.
+    pub block_ask: Option<String>,
     /// Why the file picker is open: to send a file to the open chat, or to
     /// attach one to the status being written.
     pub picker_for: PickerFor,
@@ -205,6 +207,7 @@ impl Default for App {
         status_composer: None,
         jump: None,
         group_create: None,
+        block_ask: None,
         picker_for: PickerFor::Send,
         pending_status: None,
             starred: None,
@@ -330,6 +333,19 @@ impl App {
         {
             self.pending_status = None;
             self.status = String::from("status posted");
+            return;
+        }
+
+        // A block answers with the server's own list, so the sentence says what
+        // is true now rather than what the key asked for.
+        if let serde_json::Value::Object(answer) = &result
+            && let Some(blocked) = answer.get("blocked_now").and_then(|v| v.as_bool())
+        {
+            self.status = if blocked {
+                String::from("blocked")
+            } else {
+                String::from("not blocked")
+            };
             return;
         }
 
@@ -1022,6 +1038,25 @@ impl App {
         })
     }
 
+    /// b in the list: block the chat under the cursor, after asking once.
+    /// Blocking changes the account and stops that person reaching this one, so
+    /// a stray key must not do it.
+    pub fn on_block(&mut self) -> Outcome {
+        let Some(chat) = self.selected_chat() else {
+            return Outcome::None;
+        };
+        let jid = chat.jid.clone();
+        let name = chat.name.clone();
+        if self.block_ask.as_deref() == Some(jid.as_str()) {
+            self.block_ask = None;
+            self.status = format!("blocking {name}…");
+            return Outcome::Send(Command::Block { jid, on: true });
+        }
+        self.block_ask = Some(jid);
+        self.status = String::from("press b again to block this chat");
+        Outcome::None
+    }
+
     /// Keep what is in the composer with the chat it was written in. A draft is
     /// this device's own (spec 3.4), so nothing about it goes to WhatsApp.
     pub fn save_draft(&mut self) {
@@ -1442,6 +1477,36 @@ mod tests {
             ),
             "a person's chat pages from the store, not the server"
         );
+    }
+
+    #[test]
+    fn blocking_a_chat_asks_first_and_says_what_the_server_took() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![chat("a@s.whatsapp.net", 10)],
+            },
+        ));
+        app.selected = 0;
+        assert!(matches!(app.on_block(), Outcome::None), "the first press asks");
+        assert_eq!(app.block_ask.as_deref(), Some("a@s.whatsapp.net"));
+        assert!(app.status.contains("press b again"), "{}", app.status);
+
+        match app.on_block() {
+            Outcome::Send(Command::Block { jid, on }) => {
+                assert_eq!(jid, "a@s.whatsapp.net");
+                assert!(on);
+            }
+            other => panic!("expected a block, got {}", matches!(other, Outcome::None)),
+        }
+        assert_eq!(app.block_ask, None, "the question is answered");
+
+        app.on_reply(Reply::ok(
+            "2",
+            serde_json::json!({ "blocked_now": true, "count": 1 }),
+        ));
+        assert_eq!(app.status, "blocked");
     }
 
     #[test]

@@ -1,0 +1,3 @@
+# joney/sidecar
+.\session.go:696:12: item.JID undefined (type "go.mau.fi/whatsmeow/types".BlocklistItem has no field or method JID)
+.\session.go:697:27: item.JID undefined (type "go.mau.fi/whatsmeow/types".BlocklistItem has no field or method JID)

@@ -421,6 +421,24 @@ mod stream_tests {
             })
         }
 
+        fn blocklist(&self) -> SessionFuture<'_, Vec<String>> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "the blocklist",
+                    "the scripted host has none",
+                ))
+            })
+        }
+
+        fn block(&self, _jid: &str, _on: bool) -> SessionFuture<'_, Vec<String>> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "blocking",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn group_create(
             &self,
             _name: &str,
