@@ -31,3 +31,4 @@ sidecar/joney-sidecar.exe
 *.db
 *.db-wal
 *.db-shm
+*.log 
