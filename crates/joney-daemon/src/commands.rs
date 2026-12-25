@@ -958,9 +958,36 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::GroupRequests { jid } if daemon.session.name() == "sidecar" => {
+            match daemon.session.group_requests(&jid).await {
+                Ok(people) => {
+                    let parts: Vec<GroupParticipant> = people
+                        .into_iter()
+                        .map(|p| {
+                            // The name is looked up before the jid is moved: the
+                            // address book is keyed by the jid.
+                            let name = daemon
+                                .store
+                                .contact_name(&p.jid)
+                                .ok()
+                                .flatten()
+                                .unwrap_or_default();
+                            GroupParticipant {
+                                jid: p.jid,
+                                name,
+                                is_admin: p.admin,
+                                is_super_admin: false,
+                            }
+                        })
+                        .collect();
+                    Reply::ok(id, parts)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::GroupParticipants { .. }
         | Command::GroupJoin { .. }
-        | Command::GroupRequests { .. }
         | Command::GroupRequest { .. }
             if daemon.session.name() == "sidecar" =>
         {

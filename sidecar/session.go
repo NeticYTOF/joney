@@ -839,6 +839,38 @@ func (s *session) groupLeave(ctx context.Context, jid string) {
 	s.out.send(Frame{T: "group_left", JID: jid, GroupLeft: true})
 }
 
+// groupRequests lists the people waiting to be let into a group. Only an admin
+// sees any, and a linked device is given them by the server rather than keeping
+// a copy.
+func (s *session) groupRequests(ctx context.Context, jid string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "group_requests", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_requests", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		fail("that is not a jid: " + err.Error())
+		return
+	}
+	if parsed.Server != types.GroupServer {
+		s.out.send(Frame{T: "unsupported", What: "group_requests", Why: "that jid is not a group"})
+		return
+	}
+	waiting, err := s.client.GetGroupRequestParticipants(ctx, parsed)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	people := make([]Participant, 0, len(waiting))
+	for _, person := range waiting {
+		people = append(people, Participant{JID: person.JID.String()})
+	}
+	s.out.send(Frame{T: "group_requests", JID: jid, Participants: people})
+}
+
 // groupInvite asks for a group's invite link, or for a new one when reset is
 // set. Revoking is the same call: WhatsApp replaces the link rather than
 // deleting it, so the old one stops working and the answer is the new one.

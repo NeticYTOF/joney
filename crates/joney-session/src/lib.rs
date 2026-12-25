@@ -339,6 +339,11 @@ pub trait SessionHost: Send + Sync {
     /// it.
     fn group_invite(&self, jid: &str, reset: bool) -> SessionFuture<'_, String>;
 
+    /// The people waiting to be let into a group. Only an admin sees any, and a
+    /// host that cannot ask says so rather than answering an empty list, which
+    /// would read as nobody waiting.
+    fn group_requests(&self, jid: &str) -> SessionFuture<'_, Vec<SessionParticipant>>;
+
     /// Change one thing about a group, and answer nothing: the caller reads the
     /// group again, so a screen shows what the server says rather than what was
     /// typed.
@@ -568,6 +573,18 @@ mod tests {
                 Err(SessionError::unsupported(
                     "invite links",
                     "the fixture writes nothing",
+                ))
+            })
+        }
+
+        fn group_requests(
+            &self,
+            _jid: &str,
+        ) -> SessionFuture<'_, Vec<SessionParticipant>> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "join requests",
+                    "the fixture reads nothing",
                 ))
             })
         }

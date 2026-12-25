@@ -64,6 +64,18 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn group_requests(
+        &self,
+        _jid: &str,
+    ) -> SessionFuture<'_, Vec<joney_session::SessionParticipant>> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "join requests",
+                "the bridge answers join requests through the daemon's own client",
+            ))
+        })
+    }
+
     fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {
         let client = self.client.clone();
         let jid = jid.to_string();

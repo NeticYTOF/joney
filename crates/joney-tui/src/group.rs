@@ -40,6 +40,9 @@ pub struct GroupCard {
     /// The group's invite link, once the server has answered with one. Asking
     /// for it changes nothing, so no second press is involved.
     pub invite: Option<String>,
+    /// Who is waiting to be let in, once the server has answered. Asking for
+    /// the list changes nothing either, so it needs no second press.
+    pub requests: Option<Vec<GroupParticipant>>,
     /// The new name being typed, while it is being typed. It starts as the name
     /// the group has, so a small correction is a small edit.
     pub naming: Option<String>,
@@ -169,6 +172,12 @@ impl GroupCard {
 
     pub fn set_invite(&mut self, link: String) {
         self.invite = Some(link);
+    }
+
+    /// The people waiting to be let in. An empty list is a real answer: it says
+    /// nobody is waiting, which is not the same as not having asked.
+    pub fn set_requests(&mut self, people: Vec<GroupParticipant>) {
+        self.requests = Some(people);
     }
 
     /// Start renaming the group, with the name it has already in the box.
@@ -424,6 +433,37 @@ impl GroupCard {
                 Style::default().fg(palette::TEXT),
             )));
         }
+        // Who is waiting to be let in. The count is the fact; the first few
+        // names are there so a person can tell whether it is who they expect
+        // without opening anything else.
+        if let Some(people) = &self.requests {
+            let said = match people.len() {
+                0 => String::from(" nobody is waiting to join"),
+                1 => String::from(" 1 person is waiting to join"),
+                n => format!(" {n} people are waiting to join"),
+            };
+            out.push(Line::from(Span::styled(
+                truncate(&said, width),
+                Style::default().fg(palette::TEXT),
+            )));
+            for person in people.iter().take(4) {
+                let name = if person.name.trim().is_empty() {
+                    person.jid.clone()
+                } else {
+                    person.name.clone()
+                };
+                out.push(Line::from(Span::styled(
+                    format!("   {}", truncate(&name, width.saturating_sub(4))),
+                    Style::default().fg(palette::FAINT),
+                )));
+            }
+            if people.len() > 4 {
+                out.push(Line::from(Span::styled(
+                    format!("   and {} more", people.len() - 4),
+                    Style::default().fg(palette::FAINT),
+                )));
+            }
+        }
         out.push(Line::from(Span::styled(
             "─".repeat(width),
             Style::default().fg(palette::LINE),
@@ -506,7 +546,11 @@ impl GroupCard {
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(
-                " P photo · l leave the group",
+                " P photo · R who is waiting to join",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
+            out.push(Line::from(Span::styled(
+                " l leave the group",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
         }
@@ -953,5 +997,65 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
         card.draw(&mut buf, Rect::new(0, 0, 70, 20));
         assert!(text(&buf, 70, 20).contains("no members"));
+    }
+
+    #[test]
+    fn who_is_waiting_to_join_is_named_once_the_server_answers() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(vec![
+            person("919000000001@s.whatsapp.net", "Ravi", false),
+            person("919000000002@s.whatsapp.net", "", false),
+        ]);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(
+            drawn.contains("2 people are waiting to join"),
+            "the count: {drawn}"
+        );
+        assert!(drawn.contains("Ravi"), "a name: {drawn}");
+        assert!(
+            drawn.contains("919000000002"),
+            "a person with no name is shown by their number, not as a blank row: {drawn}"
+        );
+    }
+
+    #[test]
+    fn a_group_with_nobody_waiting_says_so_rather_than_nothing() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(Vec::new());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(drawn.contains("nobody is waiting to join"), "{drawn}");
+    }
+
+    #[test]
+    fn one_person_waiting_is_not_said_as_people() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(vec![person("919000000001@s.whatsapp.net", "Ravi", false)]);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(drawn.contains("1 person is waiting to join"), "{drawn}");
+    }
+
+    #[test]
+    fn a_long_waiting_list_says_how_many_are_not_shown() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.set_requests(
+            (0..6)
+                .map(|i| person(&format!("91900000000{i}@s.whatsapp.net"), "", false))
+                .collect(),
+        );
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 26));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 26));
+        let drawn = text(&buf, 70, 26);
+        assert!(drawn.contains("6 people are waiting to join"), "{drawn}");
+        assert!(drawn.contains("and 2 more"), "{drawn}");
     }
 }

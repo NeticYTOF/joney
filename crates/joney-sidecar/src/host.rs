@@ -321,6 +321,22 @@ impl SidecarHost {
         .await
     }
 
+    /// List the people waiting to be let into a group.
+    pub async fn group_requests(
+        &self,
+        jid: &str,
+    ) -> Result<Vec<crate::GroupParticipant>, SessionError> {
+        let jid = jid.to_string();
+        self.with("group_requests", move |sidecar| {
+            sidecar.group_requests(&jid, CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Change one thing about a group.
     pub async fn group_set(&self, jid: &str, field: &str, value: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -609,6 +625,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         // An invite link and a group change answer commands, not events.
         | Frame::GroupInvite { .. } => None,
         | Frame::GroupSet { .. } => None,
+        | Frame::GroupRequests { .. } => None,
     }
 }
 
@@ -799,6 +816,23 @@ impl SessionHost for SidecarHost {
     fn group_invite(&self, jid: &str, reset: bool) -> SessionFuture<'_, String> {
         let jid = jid.to_string();
         Box::pin(async move { SidecarHost::group_invite(self, &jid, reset).await })
+    }
+
+    fn group_requests(
+        &self,
+        jid: &str,
+    ) -> SessionFuture<'_, Vec<joney_session::SessionParticipant>> {
+        let jid = jid.to_string();
+        Box::pin(async move {
+            let people = SidecarHost::group_requests(self, &jid).await?;
+            Ok(people
+                .into_iter()
+                .map(|p| joney_session::SessionParticipant {
+                    jid: p.jid,
+                    admin: p.admin,
+                })
+                .collect())
+        })
     }
 
     fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {

@@ -268,6 +268,15 @@ func main() {
 				continue
 			}
 			go sess.groupInvite(ctx, body.JID, body.Reset)
+		case "group_requests":
+			var body struct {
+				JID string `json:"jid"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "group_requests", Why: err.Error()})
+				continue
+			}
+			go sess.groupRequests(ctx, body.JID)
 		case "group_set":
 			var body struct {
 				JID   string `json:"jid"`

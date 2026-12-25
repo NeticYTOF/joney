@@ -128,6 +128,9 @@ pub struct App {
     pub pending_group_create: bool,
     /// Whether a group photo is on its way, so its answer can say so.
     pub pending_photo: bool,
+    /// Whether the people waiting to join a group have been asked for, so a
+    /// list of people is not mistaken for the labels or the member list.
+    pub pending_requests: bool,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
     /// The settings card, when one is up. It is read-only for now.
@@ -234,6 +237,7 @@ impl Default for App {
         pending_status: None,
         pending_group_create: false,
         pending_photo: false,
+        pending_requests: false,
             starred: None,
             settings: None,
             diagnostics: None,
@@ -283,6 +287,9 @@ impl App {
             // A create that failed is no longer waiting for an answer that would
             // open its card.
             self.pending_group_create = false;
+            // A list that could not be read is no longer being waited for; the
+            // sentence in the status line says why.
+            self.pending_requests = false;
             return;
         }
         let Some(result) = reply.result else {
@@ -311,6 +318,19 @@ impl App {
                 card.set_storage(storage);
                 return;
             }
+        }
+
+        // Who is waiting to join a group belongs to the group card that asked
+        // for it. It is a list of people, so it is told apart from the other
+        // answers by the card having asked, not by its shape alone.
+        if self.pending_requests
+            && let Some(card) = &mut self.group
+            && let Ok(people) =
+                serde_json::from_value::<Vec<joney_protocol::GroupParticipant>>(result.clone())
+        {
+            self.pending_requests = false;
+            card.set_requests(people);
+            return;
         }
 
         // The label list. It is asked for once at startup and kept: labels

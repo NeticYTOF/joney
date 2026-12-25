@@ -213,6 +213,14 @@ pub enum Frame {
         #[serde(default)]
         link: String,
     },
+    /// The people waiting to be let into a group.
+    #[serde(rename = "group_requests")]
+    GroupRequests {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        participants: Vec<GroupParticipant>,
+    },
     /// A group change the server accepted, and the value it now has.
     #[serde(rename = "group_set")]
     GroupSet {
@@ -505,6 +513,8 @@ pub enum Request {
         #[serde(default)]
         reset: bool,
     },
+    /// List the people waiting to be let into a group.
+    GroupRequests { jid: String },
     /// Change one thing about a group.
     GroupSet {
         jid: String,
@@ -1282,6 +1292,39 @@ impl Sidecar {
         }
     }
 
+    /// List the people waiting to be let into a group, and wait for the server
+    /// to answer with them.
+    pub fn group_requests(
+        &mut self,
+        jid: &str,
+        timeout: Duration,
+    ) -> Result<Vec<GroupParticipant>, SidecarError> {
+        self.send(&Request::GroupRequests {
+            jid: jid.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_requests".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::GroupRequests {
+                    jid: answered,
+                    participants,
+                } => {
+                    if answered == jid {
+                        return Ok(participants);
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Change one thing about a group, and wait for the server to accept it.
     pub fn group_set(
         &mut self,
@@ -1629,6 +1672,13 @@ mod tests {
             "{\"t\":\"group_invite\",\"jid\":\"1@g.us\",\"reset\":false}\n"
         );
         assert_eq!(
+            Request::GroupRequests {
+                jid: "1@g.us".into(),
+            }
+            .to_line(),
+            "{\"t\":\"group_requests\",\"jid\":\"1@g.us\"}\n"
+        );
+        assert_eq!(
             Request::GroupSet {
                 jid: "1@g.us".into(),
                 field: "name".into(),
@@ -1825,6 +1875,10 @@ mod tests {
                 "group_set",
             ),
             (
+                r#"{"t":"group_requests","jid":"1@g.us","participants":[{"jid":"9@s.whatsapp.net"}]}"#,
+                "group_requests",
+            ),
+            (
                 r#"{"t":"channel_follow","id":"1203630@newsletter","on":true}"#,
                 "channel_follow",
             ),
@@ -1864,6 +1918,7 @@ mod tests {
                 | (Frame::GroupLeft { .. }, "group_left")
                 | (Frame::GroupInvite { .. }, "group_invite")
                 | (Frame::GroupSet { .. }, "group_set")
+                | (Frame::GroupRequests { .. }, "group_requests")
                 | (Frame::Blocklist { .. }, "blocklist")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")

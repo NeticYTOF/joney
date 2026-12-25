@@ -740,6 +740,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     status = Some(String::from("asking for the invite link…"));
                     change = Some(Command::GroupInvite { jid: card.jid.clone() });
                 }
+                KeyCode::Char('R') => {
+                    // Reading the list changes nothing, so one press is enough.
+                    app.pending_requests = true;
+                    status = Some(String::from("asking who is waiting to join…"));
+                    change = Some(Command::GroupRequests { jid: card.jid.clone() });
+                }
                 KeyCode::Char('e') => {
                     status = Some(String::from("writing the member list…"));
                     change = Some(Command::GroupExportParticipants { jid: card.jid.clone() });

@@ -502,6 +502,18 @@ mod stream_tests {
             })
         }
 
+        fn group_requests(
+            &self,
+            _jid: &str,
+        ) -> SessionFuture<'_, Vec<joney_session::SessionParticipant>> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "join requests",
+                    "the scripted host reads nothing",
+                ))
+            })
+        }
+
         fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {
             self.asks.lock().expect("asks").push((
                 jid.to_string(),
