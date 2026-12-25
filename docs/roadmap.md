@@ -160,6 +160,24 @@ the server's own list.
    `@s.whatsapp.net` to a bare number: the UI builds no jid, and a string that is
    not a number comes back with the sidecar's own sentence, the same posture as the
    new-group card.
+
+   The library routes for the rest of it, read from the module rather than
+   remembered, so the next steps are known to be buildable: `GetGroupInviteLink(ctx,
+   jid, reset)` answers the link and `reset` revokes it, so one frame
+   covers both invite commands; `JoinGroupWithLink(ctx, code)`;
+   `GetGroupRequestParticipants` and `UpdateGroupRequestParticipants(ctx, jid,
+   participants, action)` for the join requests; `SetGroupName`, `SetGroupLocked`,
+   `SetGroupAnnounce`, `SetGroupJoinApprovalMode(ctx, jid, bool)`,
+   `SetGroupMemberAddMode(ctx, jid, types.GroupMemberAddMode)` and
+   `SetGroupPhoto(ctx, jid, []byte)`, which answers the new photo's id.
+   `SetGroupTopic` takes the previous topic id as well as the new one, so a topic
+   change reads the group first and passes what it read: one extra round trip the
+   daemon does, not a value the UI guesses.
+
+   Participant export needs no wire at all: the members arrive with the group
+   itself, so the daemon can write them from the same answer the card draws, and
+   the reply carries the path and the count so the card's status line can say
+   where the file went.
 2. **The account profile** (10.11), as far as the library allows: whatsmeow can
    read it (`GetUserInfo` on the account's own jid) and set the about text
    (`SetStatusMessage`). It has no way to set the push name or the account photo,
