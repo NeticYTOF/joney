@@ -1142,18 +1142,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('M') if !ctrl && app.focus == Focus::List => {
             app.on_chat_change(crate::app::ChatChange::MuteAlways)
         }
-        KeyCode::Char(c) if !ctrl => app.on_char(c),
-        KeyCode::Backspace => app.on_backspace(),
-        KeyCode::Enter => app.on_enter(),
-        KeyCode::Esc => app.on_escape(),
-        KeyCode::Down => app.on_down(),
-        KeyCode::Up => app.on_up(),
-        KeyCode::PageUp => app.on_load_older(),
-        KeyCode::Char('r') if ctrl => app.on_mark_read(),
-        // The thread's own cursor: a message at a time, which is what the
-        // actions apply to. Scrolling stays on the arrows.
-        KeyCode::Tab if app.focus == Focus::Thread => app.cursor_older(),
-        KeyCode::BackTab if app.focus == Focus::Thread => app.cursor_newer(),
+        // The thread's own keys come before the catch-all: a printable
+        // character only goes to the box when nothing else claims it, and these
+        // are the thread's. (s, R and f sat after the catch-all once, which made
+        // them keys nobody could press.)
         KeyCode::Char('s') if !ctrl && app.focus == Focus::Thread => app.toggle_star(),
         KeyCode::Char('R') if !ctrl && app.focus == Focus::Thread => app.reply_to_cursor(),
         KeyCode::Char('f') if !ctrl && app.focus == Focus::Thread => {
@@ -1179,6 +1171,18 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
         }
+        KeyCode::Char(c) if !ctrl => app.on_char(c),
+        KeyCode::Backspace => app.on_backspace(),
+        KeyCode::Enter => app.on_enter(),
+        KeyCode::Esc => app.on_escape(),
+        KeyCode::Down => app.on_down(),
+        KeyCode::Up => app.on_up(),
+        KeyCode::PageUp => app.on_load_older(),
+        KeyCode::Char('r') if ctrl => app.on_mark_read(),
+        // The thread's own cursor: a message at a time, which is what the
+        // actions apply to. Scrolling stays on the arrows.
+        KeyCode::Tab if app.focus == Focus::Thread => app.cursor_older(),
+        KeyCode::BackTab if app.focus == Focus::Thread => app.cursor_newer(),
         _ => return None,
     };
     Some(outcome)
@@ -1220,6 +1224,84 @@ mod tests {
 
     fn key(code: KeyCode) -> TermEvent {
         TermEvent::Key(KeyEvent::new(code, KeyModifiers::NONE))
+    }
+
+    #[test]
+    fn f_opens_the_forward_chooser_and_enter_sends_the_message_on() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.text = Some("the thing I said".into());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.chats = vec![
+            joney_protocol::Chat {
+                jid: "a@s.whatsapp.net".into(),
+                name: "Ravi".into(),
+                ..Default::default()
+            },
+            joney_protocol::Chat {
+                jid: "b@s.whatsapp.net".into(),
+                name: "Sana".into(),
+                ..Default::default()
+            },
+        ];
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('f'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.forward.is_some(), "f opens the chooser");
+        assert_eq!(
+            app.forward.as_ref().map(|picker| picker.chats.len()),
+            Some(2),
+            "every chat the list knows is offered"
+        );
+
+        // Down to the second chat, then enter, as a person would.
+        handle_key(&mut app, key(KeyCode::Down));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::Forward {
+                chat_jid,
+                message_id,
+                to_jid,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net", "the message's own chat");
+                assert_eq!(message_id, "m1", "the message under the cursor");
+                assert_eq!(to_jid, vec!["b@s.whatsapp.net".to_string()]);
+            }
+            _ => panic!("expected a forward"),
+        }
+        assert!(app.forward.is_none(), "the chooser closes on the choice");
+    }
+
+    #[test]
+    fn escape_closes_the_forward_chooser_without_sending() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+        app.forward = Some(crate::forward::ForwardPicker::new(
+            vec![joney_protocol::Chat {
+                jid: "a@s.whatsapp.net".into(),
+                name: "Ravi".into(),
+                ..Default::default()
+            }],
+            "m1".into(),
+            "hello".into(),
+        ));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Esc)),
+            Some(Outcome::None)
+        ));
+        assert!(app.forward.is_none());
     }
 
     #[test]
