@@ -90,6 +90,41 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn set_chat_flag(
+        &self,
+        jid: &str,
+        what: &str,
+        on: bool,
+        until: Option<i64>,
+    ) -> SessionFuture<'_, ()> {
+        let client = self.client.clone();
+        let target = crate::as_send_target(jid);
+        let what = what.to_string();
+        Box::pin(async move {
+            let done = match what.as_str() {
+                "pin" => client.chat_pin(&target, on).await,
+                "archive" => client.chat_archive(&target, on).await,
+                "mute" => {
+                    // The bridge takes a duration in seconds; the caller names
+                    // the end of the mute in milliseconds.
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    let duration = until.map(|t| ((t - now).max(0)) / 1000);
+                    client.chat_mute(&target, on, duration).await
+                }
+                other => {
+                    return Err(SessionError::Refused {
+                        what: "chat_flag".into(),
+                        why: format!("that is not a chat flag the bridge sets: {other}"),
+                    });
+                }
+            };
+            done.map_err(|e| SessionError::Transport(e.to_string()))
+        })
+    }
+
     fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {
         let client = self.client.clone();
         let jid = jid.to_string();

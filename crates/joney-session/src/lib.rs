@@ -353,6 +353,17 @@ pub trait SessionHost: Send + Sync {
         approve: bool,
     ) -> SessionFuture<'_, ()>;
 
+    /// Pin a chat, archive it, or mute it. These live on the account, not on
+    /// this device, so a second device sees the same pin. `until` is the end of
+    /// a mute in milliseconds; absent means muted until someone unmutes it.
+    fn set_chat_flag(
+        &self,
+        jid: &str,
+        what: &str,
+        on: bool,
+        until: Option<i64>,
+    ) -> SessionFuture<'_, ()>;
+
     /// Change one thing about a group, and answer nothing: the caller reads the
     /// group again, so a screen shows what the server says rather than what was
     /// typed.
@@ -638,6 +649,21 @@ mod tests {
                 Err(SessionError::unsupported(
                     "join requests",
                     "the fixture writes nothing",
+                ))
+            })
+        }
+
+        fn set_chat_flag(
+            &self,
+            _jid: &str,
+            _what: &str,
+            _on: bool,
+            _until: Option<i64>,
+        ) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "chat flags",
+                    "this host is a fixture",
                 ))
             })
         }

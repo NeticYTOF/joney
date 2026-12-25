@@ -221,6 +221,17 @@ pub enum Frame {
         #[serde(default)]
         participants: Vec<GroupParticipant>,
     },
+    /// A chat flag the account took: which chat, which flag, and whether it is
+    /// now on.
+    #[serde(rename = "chat_flag")]
+    ChatFlag {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        what: String,
+        #[serde(default)]
+        on: bool,
+    },
     /// A group change the server accepted, and the value it now has.
     #[serde(rename = "group_set")]
     GroupSet {
@@ -536,6 +547,15 @@ pub enum Request {
         jid: String,
         field: String,
         value: String,
+    },
+    /// Pin a chat, archive it, or mute it. These are app-state patches, so the
+    /// account keeps them and a second device sees the same pin.
+    SetChatFlag {
+        jid: String,
+        what: String,
+        on: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        until: Option<i64>,
     },
     /// Add, remove, promote or demote people in a group.
     GroupMembers {
@@ -1404,6 +1424,43 @@ impl Sidecar {
         }
     }
 
+    /// Pin, archive or mute a chat, and wait for the sidecar to say the account
+    /// took it. `until` is the end of a mute in milliseconds; absent means the
+    /// chat stays muted until someone unmutes it.
+    pub fn set_chat_flag(
+        &mut self,
+        jid: &str,
+        what: &str,
+        on: bool,
+        until: Option<i64>,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::SetChatFlag {
+            jid: jid.to_string(),
+            what: what.to_string(),
+            on,
+            until,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("chat_flag".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::ChatFlag { jid: answered, .. } => {
+                    if answered == jid {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Change one thing about a group, and wait for the server to accept it.
     pub fn group_set(
         &mut self,
@@ -1776,6 +1833,26 @@ mod tests {
             "{\"t\":\"group_request\",\"jid\":\"1@g.us\",\"participant\":\"9199@s.whatsapp.net\",\"approve\":false}\n"
         );
         assert_eq!(
+            Request::SetChatFlag {
+                jid: "9199@s.whatsapp.net".into(),
+                what: "pin".into(),
+                on: true,
+                until: None,
+            }
+            .to_line(),
+            "{\"t\":\"set_chat_flag\",\"jid\":\"9199@s.whatsapp.net\",\"what\":\"pin\",\"on\":true}\n"
+        );
+        assert_eq!(
+            Request::SetChatFlag {
+                jid: "9199@s.whatsapp.net".into(),
+                what: "mute".into(),
+                on: true,
+                until: Some(1_700_000_000_000),
+            }
+            .to_line(),
+            "{\"t\":\"set_chat_flag\",\"jid\":\"9199@s.whatsapp.net\",\"what\":\"mute\",\"on\":true,\"until\":1700000000000}\n"
+        );
+        assert_eq!(
             Request::GroupSet {
                 jid: "1@g.us".into(),
                 field: "name".into(),
@@ -2005,6 +2082,10 @@ mod tests {
             (r#"{"t":"message","chat":"9199@s.whatsapp.net","id":"3EB1","from":"9199@s.whatsapp.net","from_me":false,"text":"hello","ts":18,"push_name":"Aarav"}"#, "message"),
             (r#"{"t":"unsupported","what":"list_chats","why":"not paired"}"#, "unsupported"),
             (r#"{"t":"error","what":"send_text","why":"no route","client_id":"c1"}"#, "error"),
+            (
+                r#"{"t":"chat_flag","jid":"9199@s.whatsapp.net","what":"pin","on":true}"#,
+                "chat_flag",
+            ),
             (r#"{"t":"bye"}"#, "bye"),
         ];
         for (json, tag) in cases {
@@ -2032,6 +2113,7 @@ mod tests {
                 | (Frame::GroupInvite { .. }, "group_invite")
                 | (Frame::GroupSet { .. }, "group_set")
                 | (Frame::GroupRequests { .. }, "group_requests")
+                | (Frame::ChatFlag { .. }, "chat_flag")
                 | (Frame::Blocklist { .. }, "blocklist")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")

@@ -271,6 +271,18 @@ func main() {
 				continue
 			}
 			go sess.groupInvite(ctx, body.JID, body.Reset)
+		case "chat_flag":
+			var body struct {
+				JID   string `json:"jid"`
+				What  string `json:"what"`
+				On    bool   `json:"on"`
+				Until int64  `json:"until"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "chat_flag", Why: err.Error()})
+				continue
+			}
+			go sess.setChatFlag(ctx, body.JID, body.What, body.On, body.Until)
 		case "group_requests":
 			var body struct {
 				JID string `json:"jid"`

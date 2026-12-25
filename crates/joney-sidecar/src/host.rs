@@ -358,6 +358,28 @@ impl SidecarHost {
         .await
     }
 
+    /// Pin, archive or mute a chat.
+    pub async fn set_chat_flag(
+        &self,
+        jid: &str,
+        what: &str,
+        on: bool,
+        until: Option<i64>,
+    ) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let what = what.to_string();
+        self.with("chat_flag", move |sidecar| {
+            sidecar
+                .set_chat_flag(&jid, &what, on, until, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Change one thing about a group.
     pub async fn group_set(&self, jid: &str, field: &str, value: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -646,7 +668,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         // An invite link and a group change answer commands, not events.
         | Frame::GroupInvite { .. } => None,
         | Frame::GroupSet { .. } => None,
-        | Frame::GroupRequests { .. } => None,
+        | Frame::GroupRequests { .. }
+        | Frame::ChatFlag { .. } => None,
     }
 }
 
@@ -867,6 +890,18 @@ impl SessionHost for SidecarHost {
         Box::pin(async move {
             SidecarHost::group_request(self, &jid, &participant, approve).await
         })
+    }
+
+    fn set_chat_flag(
+        &self,
+        jid: &str,
+        what: &str,
+        on: bool,
+        until: Option<i64>,
+    ) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let what = what.to_string();
+        Box::pin(async move { SidecarHost::set_chat_flag(self, &jid, &what, on, until).await })
     }
 
     fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {

@@ -545,6 +545,21 @@ mod stream_tests {
             })
         }
 
+        fn set_chat_flag(
+            &self,
+            _jid: &str,
+            _what: &str,
+            _on: bool,
+            _until: Option<i64>,
+        ) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "chat flags",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn group_set(&self, jid: &str, field: &str, value: &str) -> SessionFuture<'_, ()> {
             self.asks.lock().expect("asks").push((
                 jid.to_string(),

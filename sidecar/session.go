@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/appstate"
 	"go.mau.fi/whatsmeow/proto/waE2E"
 	"go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -934,6 +935,48 @@ func (s *session) groupRequest(ctx context.Context, jid string, participant stri
 		people = append(people, Participant{JID: person.JID.String()})
 	}
 	s.out.send(Frame{T: "group_requests", JID: jid, Participants: people})
+}
+
+// setChatFlag pins a chat, archives it, or mutes it. These are app-state
+// patches rather than messages: WhatsApp keeps them on the account, so a second
+// device sees the same pin, and whatsmeow builds the patch.
+func (s *session) setChatFlag(ctx context.Context, jid, what string, on bool, until int64) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "chat_flag", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "chat_flag", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	var patch appstate.PatchInfo
+	switch what {
+	case "pin":
+		patch = appstate.BuildPin(parsed, on)
+	case "archive":
+		// The server wants the last message's time with an archive, and this
+		// client does not keep one per chat here, so it sends now: the chat is
+		// archived either way, and a chat with newer messages unarchives itself.
+		patch = appstate.BuildArchive(parsed, on, time.Now(), nil)
+	case "mute":
+		var end *int64
+		if on && until > 0 {
+			end = &until
+		}
+		patch = appstate.BuildMuteAbs(parsed, on, end)
+	default:
+		fail("that is not a chat flag this client sets: " + what)
+		return
+	}
+	if err := s.client.SendAppState(ctx, patch); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "chat_flag", JID: jid, What: what, On: on})
 }
 
 // groupInvite asks for a group's invite link, or for a new one when reset is

@@ -672,23 +672,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         // -- chat flags -------------------------------------------------
-        // Pinning, muting and archiving are the account's, and only the bridge
-        // sets them today. A sidecar daemon refuses them with a sentence rather
-        // than writing the local cache and showing a flag the server never took.
-        Command::Pin { .. } | Command::Mute { .. } | Command::Archive { .. }
-            if daemon.session.name() == "sidecar" =>
-        {
-            return Reply::err(
-                id,
-                ErrorCode::Unsupported,
-                "pinning, muting and archiving a chat are not built for the sidecar yet: only the bridge sets them, and this daemon does not run one. Nothing was changed",
-            );
-        }
-
         Command::Pin { chat_jid, on } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            let _ = client.chat_pin(&target, on).await;
+            // A pin lives on the account, so it goes to the host that has the
+            // session and the local row follows the answer rather than leading it.
+            if let Err(e) = daemon.session.set_chat_flag(&chat_jid, "pin", on, None).await {
+                return Reply::err(id, ErrorCode::BridgeError, e.to_string());
+            }
             let _ = daemon
                 .store
                 .set_chat_flags(&chat_jid, None, Some(on), None, None, None, None);
@@ -704,11 +693,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::Mute { chat_jid, until } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
             let muted = until.is_some();
-            let duration = until.map(|t| ((t - now_ms()).max(0)) / 1000);
-            let _ = client.chat_mute(&target, muted, duration).await;
+            if let Err(e) = daemon
+                .session
+                .set_chat_flag(&chat_jid, "mute", muted, until)
+                .await
+            {
+                return Reply::err(id, ErrorCode::BridgeError, e.to_string());
+            }
             let _ = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,
@@ -730,9 +722,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::Archive { chat_jid, on } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            match client.chat_archive(&target, on).await {
+            match daemon.session.set_chat_flag(&chat_jid, "archive", on, None).await {
                 Ok(()) => {
                     let _ = daemon.store.set_chat_flags(
                         &chat_jid,
