@@ -545,6 +545,16 @@ impl App {
         self.sort_chats();
 
         if self.open.as_ref().map(|o| o.jid.as_str()) == Some(message.chat_jid.as_str()) {
+            // It arrived in the chat that is on screen, so it has been read.
+            // The badge is cleared and the receipt goes out; one command a
+            // message is what every other client does here.
+            if !message.from_me {
+                self.clear_unread(&message.chat_jid);
+                self.outbox.push(Command::MarkRead {
+                    chat_jid: message.chat_jid.clone(),
+                    up_to_message_id: Some(message.id.clone()),
+                });
+            }
             let open = self.open.as_mut().expect("checked");
             if !open.messages.iter().any(|m| m.id == message.id) {
                 open.messages.push(message);
@@ -552,6 +562,15 @@ impl App {
                     open.messages.drain(..open.messages.len() - WINDOW);
                 }
             }
+        }
+    }
+
+    /// Drop a chat's unread badge. Both halves of it: WhatsApp's Unread label
+    /// membership, and the count the daemon sent.
+    fn clear_unread(&mut self, jid: &str) {
+        if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == jid) {
+            chat.unread = false;
+            chat.unread_count = None;
         }
     }
 
@@ -622,6 +641,14 @@ impl App {
                     *self.view.borrow_mut() = View::default();
                     self.index.borrow_mut().clear();
                     self.status = "loading messages…".into();
+                    // Opening a chat is reading it. The badge goes now rather
+                    // than waiting for WhatsApp to agree, and the read receipt
+                    // goes out with it; a server that disagrees puts it back.
+                    self.clear_unread(&jid);
+                    self.outbox.push(Command::MarkRead {
+                        chat_jid: jid.clone(),
+                        up_to_message_id: None,
+                    });
                     return Outcome::Send(Command::LoadMessages {
                         chat_jid: jid.clone(),
                         before: None,
@@ -915,6 +942,89 @@ mod tests {
             unread_count: None,
         });
         assert_eq!(app.chats[0].jid, "a@s.whatsapp.net");
+    }
+
+    #[test]
+    fn opening_a_chat_clears_its_badge_and_queues_a_read_receipt() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![chat("a@s.whatsapp.net", 10)],
+            },
+        ));
+        app.chats[0].unread = true;
+        app.chats[0].unread_count = Some(4);
+
+        let outcome = app.on_enter();
+        assert!(
+            matches!(outcome, Outcome::Send(Command::LoadMessages { .. })),
+            "opening still asks for the messages"
+        );
+        assert!(!app.chats[0].unread, "the badge goes the moment it is opened");
+        assert_eq!(app.chats[0].unread_count, None);
+        let queued = app.drain_pending();
+        assert_eq!(queued.len(), 1, "{queued:?}");
+        match &queued[0] {
+            Command::MarkRead {
+                chat_jid,
+                up_to_message_id,
+            } => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net");
+                assert_eq!(*up_to_message_id, None, "read up to now");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_message_is_read_in_the_open_chat_and_left_alone_elsewhere() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 5)],
+            },
+        ));
+        app.open = Some(OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        for c in &mut app.chats {
+            c.unread = true;
+        }
+
+        let mut elsewhere = Message::new("m1", "b@s.whatsapp.net", 20);
+        elsewhere.text = Some("hi".into());
+        app.on_event(Event::MessageNew {
+            message: elsewhere,
+        });
+        assert!(
+            app.drain_pending().is_empty(),
+            "a message in a chat nobody is looking at is not read"
+        );
+
+        let mut here = Message::new("m2", "a@s.whatsapp.net", 21);
+        here.text = Some("hello".into());
+        app.on_event(Event::MessageNew { message: here });
+        let queued = app.drain_pending();
+        assert_eq!(queued.len(), 1, "{queued:?}");
+        match &queued[0] {
+            Command::MarkRead {
+                chat_jid,
+                up_to_message_id,
+            } => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net");
+                assert_eq!(up_to_message_id.as_deref(), Some("m2"));
+            }
+            other => panic!("{other:?}"),
+        }
+        let open_chat = app
+            .chats
+            .iter()
+            .find(|c| c.jid == "a@s.whatsapp.net")
+            .expect("the chat");
+        assert!(!open_chat.unread, "and its badge goes with it");
     }
 
     #[test]
