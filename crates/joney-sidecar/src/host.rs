@@ -308,6 +308,19 @@ impl SidecarHost {
         .await
     }
 
+    /// Ask for a group's invite link, or for a new one.
+    pub async fn group_invite(&self, jid: &str, reset: bool) -> Result<String, SessionError> {
+        let jid = jid.to_string();
+        self.with("group_invite", move |sidecar| {
+            sidecar.group_invite(&jid, reset, CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+    }
+
     /// Create a channel.
     pub async fn channel_create(
         &self,
@@ -576,6 +589,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::ChannelMute { .. }
         | Frame::Error { .. }
         | Frame::Bye => None,
+        // An invite link answers a command, not an event.
+        | Frame::GroupInvite { .. } => None,
     }
 }
 
@@ -753,6 +768,11 @@ impl SessionHost for SidecarHost {
     fn group_leave(&self, jid: &str) -> SessionFuture<'_, ()> {
         let jid = jid.to_string();
         Box::pin(async move { SidecarHost::group_leave(self, &jid).await })
+    }
+
+    fn group_invite(&self, jid: &str, reset: bool) -> SessionFuture<'_, String> {
+        let jid = jid.to_string();
+        Box::pin(async move { SidecarHost::group_invite(self, &jid, reset).await })
     }
 
     fn channel_create(

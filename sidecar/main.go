@@ -258,6 +258,16 @@ func main() {
 				continue
 			}
 			go sess.groupLeave(ctx, body.JID)
+		case "group_invite":
+			var body struct {
+				JID   string `json:"jid"`
+				Reset bool   `json:"reset"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "group_invite", Why: err.Error()})
+				continue
+			}
+			go sess.groupInvite(ctx, body.JID, body.Reset)
 		case "channel_create":
 			var body struct {
 				Name        string `json:"name"`

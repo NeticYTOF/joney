@@ -53,6 +53,17 @@ impl SessionHost for BridgeHost {
         "bridge"
     }
 
+    fn group_invite(&self, jid: &str, reset: bool) -> SessionFuture<'_, String> {
+        let client = self.client.clone();
+        let jid = jid.to_string();
+        Box::pin(async move {
+            client
+                .group_invite_link(&jid, reset)
+                .await
+                .map_err(|e| SessionError::Transport(e.to_string()))
+        })
+    }
+
     fn pair_start(&self) -> SessionFuture<'_, Pairing> {
         let client = self.client.clone();
         let device_id = self.device_id.clone();

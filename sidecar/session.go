@@ -56,7 +56,9 @@ type Frame struct {
 	ID        string `json:"id,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
 	// A group, as the group itself describes it.
-	Subject      string        `json:"subject,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	// A group's invite link, or the new one after a reset.
+	Link         string        `json:"link,omitempty"`
 	Participants []Participant `json:"participants,omitempty"`
 	// The account's privacy settings, in WhatsApp's own words.
 	Privacy *Privacy `json:"privacy,omitempty"`
@@ -827,6 +829,34 @@ func (s *session) groupLeave(ctx context.Context, jid string) {
 		return
 	}
 	s.out.send(Frame{T: "group_left", JID: jid, GroupLeft: true})
+}
+
+// groupInvite asks for a group's invite link, or for a new one when reset is
+// set. Revoking is the same call: WhatsApp replaces the link rather than
+// deleting it, so the old one stops working and the answer is the new one.
+func (s *session) groupInvite(ctx context.Context, jid string, reset bool) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "group_invite", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "group_invite", Why: "this store is not paired"})
+		return
+	}
+	parsed, err := types.ParseJID(jid)
+	if err != nil {
+		fail("that is not a jid: " + err.Error())
+		return
+	}
+	if parsed.Server != types.GroupServer {
+		s.out.send(Frame{T: "unsupported", What: "group_invite", Why: "that jid is not a group"})
+		return
+	}
+	link, err := s.client.GetGroupInviteLink(ctx, parsed, reset)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "group_invite", JID: jid, Link: link})
 }
 
 // channelFollow follows or unfollows a channel. The answer repeats what was

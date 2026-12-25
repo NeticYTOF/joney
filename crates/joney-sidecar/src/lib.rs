@@ -184,6 +184,14 @@ pub enum Frame {
         #[serde(default)]
         jid: String,
     },
+    /// A group's invite link, or the new one after a reset.
+    #[serde(rename = "group_invite")]
+    GroupInvite {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        link: String,
+    },
     /// A status the server accepted.
     #[serde(rename = "status_posted")]
     StatusPosted {
@@ -450,6 +458,12 @@ pub enum Request {
     },
     /// Leave a group.
     GroupLeave { jid: String },
+    /// Ask for a group's invite link, or for a new one.
+    GroupInvite {
+        jid: String,
+        #[serde(default)]
+        reset: bool,
+    },
     /// Add, remove, promote or demote people in a group.
     GroupMembers {
         jid: String,
@@ -1186,6 +1200,41 @@ impl Sidecar {
         }
     }
 
+    /// Ask for a group's invite link, or for a new one, and wait for the server
+    /// to answer with it.
+    pub fn group_invite(
+        &mut self,
+        jid: &str,
+        reset: bool,
+        timeout: Duration,
+    ) -> Result<String, SidecarError> {
+        self.send(&Request::GroupInvite {
+            jid: jid.to_string(),
+            reset,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("group_invite".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::GroupInvite {
+                    jid: answered,
+                    link,
+                } => {
+                    if answered == jid {
+                        return Ok(link);
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Follow or unfollow a channel, and wait for the server to accept it.
     pub fn channel_follow(
         &mut self,
@@ -1690,6 +1739,7 @@ mod tests {
                 | (Frame::ChannelMessages { .. }, "channel_messages")
                 | (Frame::StatusPosted { .. }, "status_posted")
                 | (Frame::GroupLeft { .. }, "group_left")
+                | (Frame::GroupInvite { .. }, "group_invite")
                 | (Frame::Blocklist { .. }, "blocklist")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")

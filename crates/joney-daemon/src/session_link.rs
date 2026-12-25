@@ -488,6 +488,15 @@ mod stream_tests {
             })
         }
 
+        fn group_invite(&self, _jid: &str, _reset: bool) -> SessionFuture<'_, String> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "invite links",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn channel_create(
             &self,
             _name: &str,

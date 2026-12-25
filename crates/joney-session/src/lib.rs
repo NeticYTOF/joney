@@ -323,6 +323,11 @@ pub trait SessionHost: Send + Sync {
     /// it, which is why a screen asks first.
     fn group_leave(&self, jid: &str) -> SessionFuture<'_, ()>;
 
+    /// A group's invite link, or a new one when `reset` is set, which is what
+    /// revoking an invite is: the old link stops working and this one replaces
+    /// it.
+    fn group_invite(&self, jid: &str, reset: bool) -> SessionFuture<'_, String>;
+
     /// Add, remove, promote or demote people in a group, and answer the members
     /// the server returned so a screen shows who is in it now.
     fn group_members(
@@ -539,6 +544,15 @@ mod tests {
         fn group_leave(&self, _jid: &str) -> SessionFuture<'_, ()> {
             Box::pin(async {
                 Err(SessionError::unsupported("leaving", "the fixture writes nothing"))
+            })
+        }
+
+        fn group_invite(&self, _jid: &str, _reset: bool) -> SessionFuture<'_, String> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "invite links",
+                    "the fixture writes nothing",
+                ))
             })
         }
 

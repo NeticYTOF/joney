@@ -904,9 +904,23 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         // better than sending a sidecar session to a bridge that is not running,
         // which fails with a connection error that reads like a broken install
         // rather than like a missing feature.
+        Command::GroupInvite { jid } if daemon.session.name() == "sidecar" => {
+            match daemon.session.group_invite(&jid, false).await {
+                Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+        // Revoking is the same call with reset set: WhatsApp replaces the link
+        // rather than deleting it, so the old one stops working and the answer
+        // is the new one.
+        Command::GroupRevokeInvite { jid } if daemon.session.name() == "sidecar" => {
+            match daemon.session.group_invite(&jid, true).await {
+                Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::GroupParticipants { .. }
-        | Command::GroupInvite { .. }
-        | Command::GroupRevokeInvite { .. }
         | Command::GroupJoin { .. }
         | Command::GroupRequests { .. }
         | Command::GroupRequest { .. }
@@ -916,7 +930,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             Reply::err(
                 id,
                 ErrorCode::Unsupported,
-                "this host cannot do that: the sidecar can read a group, make one, leave one and change who is in it, and nothing else about a group yet",
+                "this host cannot do that: the sidecar can read a group, make one, leave one, change who is in it and ask for its invite link, and nothing else about a group yet",
             )
         }
 
