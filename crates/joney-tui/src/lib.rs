@@ -281,6 +281,46 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The date box owns the keyboard while it is up: type a day, enter jumps.
+    if app.jump.is_some() {
+        let mut jump: Option<i64> = None;
+        let mut close = false;
+        if let Some(box_) = &mut app.jump {
+            match code {
+                KeyCode::Esc => close = true,
+                KeyCode::Backspace => box_.backspace(),
+                KeyCode::Enter => match box_.day_end_ms() {
+                    Ok(ts) => jump = Some(ts),
+                    Err(why) => box_.set_error(why),
+                },
+                KeyCode::Char(c) => box_.type_char(c),
+                _ => {}
+            }
+        }
+        if let Some(ts) = jump {
+            let chat = app.open.as_ref().map(|open| open.jid.clone());
+            app.jump = None;
+            return Some(match chat {
+                Some(chat_jid) => {
+                    app.status = String::from("jumping…");
+                    Outcome::Send(Command::LoadAround {
+                        chat_jid,
+                        ts,
+                        limit: 50,
+                    })
+                }
+                None => {
+                    app.status = String::from("open a chat first");
+                    Outcome::None
+                }
+            });
+        }
+        if close {
+            app.jump = None;
+        }
+        return Some(Outcome::None);
+    }
+
     // The status composer owns the keyboard: typing goes into it, enter posts.
     // The picker is modal over the composer: while it is up its keys are its own.
     if app.status_composer.is_some() && app.picker.is_none() {
@@ -662,6 +702,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
         }
+        KeyCode::Char('j') if ctrl && app.focus != Focus::Composer => {
+            app.jump = Some(crate::jump::JumpToDate::new());
+            Outcome::None
+        }
         KeyCode::Char('t') if ctrl => {
             app.status_composer = Some(crate::status::StatusComposer::new());
             Outcome::None
@@ -738,6 +782,7 @@ pub use joney_protocol::Event as DaemonEvent;
 
 pub mod channel;
 pub mod index;
+pub mod jump;
 pub mod pairing;
 pub mod diagnostics;
 pub mod group;

@@ -1,0 +1,41 @@
+warning: unused workspace dependency `unicode-segmentation`
+  --> Cargo.toml:52:1
+   |
+52 | unicode-segmentation = "1"
+   | ^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `unicode-segmentation`
+warning: unused workspace dependency `zeroize`
+  --> Cargo.toml:55:1
+   |
+55 | zeroize = "1"
+   | ^^^^^^^
+   |
+help: consider removing the workspace dependency `zeroize`
+warning: workspace (manifest) generated 2 warnings
+   Compiling joney-tui v0.1.0 (C:\Github Code etc v2\joney-agent\crates\joney-tui)
+error[E0425]: cannot find function `truncate` in this scope
+   --> crates\joney-tui\src\overlay.rs:165:50
+    |
+165 | ...                   format!("{:<room$}", truncate(what, room), room = room),
+    |                                            ^^^^^^^^ not found in this scope
+    |
+help: consider importing this function
+    |
+ 10 + use crate::ui::truncate;
+    |
+
+For more information about this error, try `rustc --explain E0425`.
+error: could not compile `joney-tui` (lib) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+error: could not compile `joney-tui` (lib test) due to 1 previous error
+warning: unused dependency `serde`
+  --> crates\joney-session\Cargo.toml:10:1
+   |
+10 | serde = { workspace = true }
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `serde`
+warning: `joney-session` (manifest) generated 1 warning

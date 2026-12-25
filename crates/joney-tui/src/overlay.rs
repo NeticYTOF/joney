@@ -14,7 +14,7 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette};
+use crate::ui::{overlay_block, palette, truncate};
 
 /// The overlays that exist. One enum rather than a trait object: there are few,
 /// and a match is what makes the key handling say something about each of them.
@@ -114,40 +114,62 @@ impl Overlay {
     fn lines(&self, width: u16) -> Vec<Line<'static>> {
         let inner = width.saturating_sub(4).max(8) as usize;
         match self {
-            Overlay::Help => [
-                ("enter", "open the chat under the cursor"),
-                ("esc", "leave the thread, or clear the box"),
-                ("pgup", "older messages"),
-                ("tab", "move the message cursor in the thread"),
-                ("s", "star the message under the cursor"),
-                ("ctrl-r", "mark the open chat read"),
-                ("ctrl-f", "search"),
-                ("ctrl-b", "filter the list by label"),
-                ("ctrl-s", "starred messages"),
-                ("ctrl-g", "what this group says about itself"),
-                ("ctrl-k", "a channel's info, or the channels you follow"),
-                ("ctrl-i", "who received the message under the cursor"),
-                ("ctrl-o", "send a file"),
-                ("ctrl-p", "privacy settings"),
-                ("ctrl-t", "post a text status"),
-                ("ctrl-d", "diagnostics"),
-                ("ctrl-n", "pair a device"),
-                ("ctrl-l", "unlink this device"),
-                ("?", "this list"),
-            ]
-            .into_iter()
-            .map(|(key, what)| {
-                Line::from(vec![
-                    Span::styled(
-                        format!(" {key:<8}"),
-                        Style::default()
-                            .fg(palette::ACCENT)
-                            .add_modifier(Modifier::BOLD),
-                    ),
-                    Span::styled(what.to_string(), Style::default().fg(palette::TEXT)),
-                ])
-            })
-            .collect(),
+            Overlay::Help => {
+                let entries: [(&str, &str); 20] = [
+                    ("enter", "open the chat under the cursor"),
+                    ("esc", "leave the thread, or clear the box"),
+                    ("pgup", "older messages"),
+                    ("tab", "move the message cursor in the thread"),
+                    ("s", "star the message under the cursor"),
+                    ("ctrl-r", "mark the open chat read"),
+                    ("ctrl-f", "search"),
+                    ("ctrl-b", "filter the list by label"),
+                    ("ctrl-s", "starred messages"),
+                    ("ctrl-g", "what this group says about itself"),
+                    ("ctrl-k", "a channel, or the ones you follow"),
+                    ("ctrl-i", "who received the cursor's message"),
+                    ("ctrl-o", "send a file"),
+                    ("ctrl-p", "privacy settings"),
+                    ("ctrl-t", "post a text status"),
+                    ("ctrl-j", "jump to the last message of a day"),
+                    ("ctrl-d", "diagnostics"),
+                    ("ctrl-n", "pair a device"),
+                    ("ctrl-l", "unlink this device"),
+                    ("?", "this list"),
+                ];
+                // Two columns once the list is taller than a small terminal, so
+                // the last keys are not cut off the bottom of the box. One
+                // column would be twenty-two rows including the border.
+                let two_columns = entries.len() > 12;
+                let rows = if two_columns {
+                    entries.len().div_ceil(2)
+                } else {
+                    entries.len()
+                };
+                let column = if two_columns { inner / 2 } else { inner };
+                let mut lines = Vec::with_capacity(rows);
+                for row in 0..rows {
+                    let mut spans: Vec<Span<'static>> = Vec::new();
+                    for side in 0..if two_columns { 2 } else { 1 } {
+                        let Some((key, what)) = entries.get(row + side * rows) else {
+                            continue;
+                        };
+                        spans.push(Span::styled(
+                            format!(" {key:<8}"),
+                            Style::default()
+                                .fg(palette::ACCENT)
+                                .add_modifier(Modifier::BOLD),
+                        ));
+                        let room = column.saturating_sub(9);
+                        spans.push(Span::styled(
+                            format!("{:<room$}", truncate(what, room), room = room),
+                            Style::default().fg(palette::TEXT),
+                        ));
+                    }
+                    lines.push(Line::from(spans));
+                }
+                lines
+            }
             Overlay::Confirm(confirm) => {
                 let mut lines: Vec<Line<'static>> = wrap(&confirm.body, inner)
                     .into_iter()
@@ -183,7 +205,9 @@ impl Overlay {
     /// How wide the box wants to be, before it is shrunk to fit.
     fn wanted_width(&self) -> u16 {
         match self {
-            Overlay::Help => 44,
+            // Wide enough for two columns of key and description: one column
+            // would be taller than a small terminal and cut the last keys off.
+            Overlay::Help => 76,
             Overlay::Confirm(_) => 56,
         }
     }
