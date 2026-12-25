@@ -282,7 +282,7 @@ func (s *session) sendText(ctx context.Context, to, text, clientID string) {
 //
 // A photo or video status is refused rather than sent as text: a status with no
 // body would be a post nobody can read.
-func (s *session) sendStatus(ctx context.Context, text, background, font, path, clientID string) {
+func (s *session) sendStatus(ctx context.Context, text, background, font, path, kind, clientID string) {
 	fail := func(why string) {
 		s.out.send(Frame{T: "error", What: "send_status", Why: why, ClientID: clientID})
 	}
@@ -291,7 +291,14 @@ func (s *session) sendStatus(ctx context.Context, text, background, font, path, 
 		return
 	}
 	if strings.TrimSpace(path) != "" {
-		fail("posting a photo or video status is not built; a text status is")
+		// A photo or video status is a media message to the broadcast list, and
+		// the upload path is the one a file send already uses, so a photo status
+		// and a photo message cannot disagree about what a photo is.
+		if kind != "image" && kind != "video" {
+			fail("a status is a photo, a video, or text")
+			return
+		}
+		s.sendMedia(ctx, types.StatusBroadcastJID.String(), path, kind, text, clientID)
 		return
 	}
 	if strings.TrimSpace(text) == "" {

@@ -280,7 +280,9 @@ impl SessionHost for BridgeHost {
     /// directly; this host says so rather than inventing one.
     fn send_status(
         &self,
+        _kind: &str,
         _text: &str,
+        _path: Option<&str>,
         _background: Option<&str>,
         _font: Option<&str>,
         _client_id: &str,

@@ -318,12 +318,15 @@ pub trait SessionHost: Send + Sync {
     /// Mute or unmute a channel's notifications.
     fn channel_mute(&self, id: &str, on: bool) -> SessionFuture<'_, ()>;
 
-    /// Post a text status. The audience is the account's own status privacy,
-    /// which this client reads and never sets. A host that cannot post answers
-    /// `Unsupported` with the reason rather than pretending it went out.
+    /// Post a status: text, or one photo or video from a path. The audience is
+    /// the account's own status privacy, which this client reads and never sets.
+    /// A host that cannot post answers `Unsupported` with the reason rather than
+    /// pretending it went out.
     fn send_status(
         &self,
+        kind: &str,
         text: &str,
+        path: Option<&str>,
         background: Option<&str>,
         font: Option<&str>,
         client_id: &str,
@@ -474,7 +477,9 @@ mod tests {
 
         fn send_status(
             &self,
+            _kind: &str,
             _text: &str,
+            _path: Option<&str>,
             _background: Option<&str>,
             _font: Option<&str>,
             _client_id: &str,

@@ -194,13 +194,14 @@ func main() {
 				Background string `json:"background"`
 				Font       string `json:"font"`
 				Path       string `json:"path"`
+				Kind       string `json:"kind"`
 				ClientID   string `json:"client_id"`
 			}
 			if err := json.Unmarshal([]byte(line), &body); err != nil {
 				outw.send(Frame{T: "error", What: "send_status", Why: err.Error()})
 				continue
 			}
-			go sess.sendStatus(ctx, body.Text, body.Background, body.Font, body.Path, body.ClientID)
+			go sess.sendStatus(ctx, body.Text, body.Background, body.Font, body.Path, body.Kind, body.ClientID)
 		case "channel_follow", "channel_mute":
 			var body struct {
 				ID string `json:"id"`

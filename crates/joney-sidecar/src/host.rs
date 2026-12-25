@@ -274,11 +274,15 @@ impl SidecarHost {
     /// Post a text status.
     pub async fn send_status(
         &self,
+        kind: &str,
         text: &str,
+        path: Option<&str>,
         background: Option<&str>,
         font: Option<&str>,
         client_id: &str,
     ) -> Result<crate::Sent, SessionError> {
+        let kind = kind.to_string();
+        let path = path.map(str::to_string);
         let text = text.to_string();
         let background = background.map(str::to_string);
         let font = font.map(str::to_string);
@@ -286,7 +290,9 @@ impl SidecarHost {
         self.with("send_status", move |sidecar| {
             sidecar
                 .send_status(
+                    &kind,
                     &text,
+                    path.as_deref(),
                     background.as_deref(),
                     font.as_deref(),
                     &client_id,
@@ -621,11 +627,15 @@ impl SessionHost for SidecarHost {
 
     fn send_status(
         &self,
+        kind: &str,
         text: &str,
+        path: Option<&str>,
         background: Option<&str>,
         font: Option<&str>,
         client_id: &str,
     ) -> SessionFuture<'_, SentText> {
+        let kind = kind.to_string();
+        let path = path.map(str::to_string);
         let text = text.to_string();
         let background = background.map(str::to_string);
         let font = font.map(str::to_string);
@@ -633,7 +643,9 @@ impl SessionHost for SidecarHost {
         Box::pin(async move {
             let sent = SidecarHost::send_status(
                 self,
+                &kind,
                 &text,
+                path.as_deref(),
                 background.as_deref(),
                 font.as_deref(),
                 &client_id,

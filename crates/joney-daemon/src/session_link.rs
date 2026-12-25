@@ -437,7 +437,9 @@ mod stream_tests {
 
         fn send_status(
             &self,
+            _kind: &str,
             _text: &str,
+            _path: Option<&str>,
             _background: Option<&str>,
             _font: Option<&str>,
             _client_id: &str,

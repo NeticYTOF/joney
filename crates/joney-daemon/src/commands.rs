@@ -1183,17 +1183,35 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             font,
             client_id,
         } if daemon.session.name() == "sidecar" => {
-            if path.is_some() || !matches!(kind, joney_protocol::StatusKind::Text) {
+            let kind_word = match kind {
+                joney_protocol::StatusKind::Text => "text",
+                joney_protocol::StatusKind::Image => "image",
+                joney_protocol::StatusKind::Video => "video",
+            };
+            if matches!(kind, joney_protocol::StatusKind::Text) && path.is_some() {
                 Reply::err(
                     id,
-                    ErrorCode::Unsupported,
-                    "posting a photo or video status is not built; a text status is",
+                    ErrorCode::BadRequest,
+                    "a text status has no file; send the text or a photo, not both",
+                )
+            } else if !matches!(kind, joney_protocol::StatusKind::Text) && path.is_none() {
+                Reply::err(
+                    id,
+                    ErrorCode::BadRequest,
+                    "a photo or video status needs a file to send",
                 )
             } else {
                 let text = text.unwrap_or_default();
                 match daemon
                     .session
-                    .send_status(&text, background.as_deref(), font.as_deref(), &client_id)
+                    .send_status(
+                        kind_word,
+                        &text,
+                        path.as_deref(),
+                        background.as_deref(),
+                        font.as_deref(),
+                        &client_id,
+                    )
                     .await
                 {
                     Ok(sent) => Reply::ok(

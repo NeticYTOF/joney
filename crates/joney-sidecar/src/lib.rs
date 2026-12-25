@@ -406,9 +406,13 @@ pub enum Request {
     ChannelInfo { id: String },
     /// Ask which channels this account follows.
     Channels,
-    /// Post a text status.
+    /// Post a status: text, or one photo or video from a path.
     SendStatus {
+        #[serde(default)]
+        kind: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        path: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         background: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -931,14 +935,18 @@ impl Sidecar {
     /// Post a text status, and wait for WhatsApp to accept it.
     pub fn send_status(
         &mut self,
+        kind: &str,
         text: &str,
+        path: Option<&str>,
         background: Option<&str>,
         font: Option<&str>,
         client_id: &str,
         timeout: Duration,
     ) -> Result<Sent, SidecarError> {
         self.send(&Request::SendStatus {
+            kind: kind.to_string(),
             text: text.to_string(),
+            path: path.map(str::to_string),
             background: background.map(str::to_string),
             font: font.map(str::to_string),
             client_id: client_id.to_string(),
@@ -958,6 +966,17 @@ impl Sidecar {
                         jid: String::new(),
                         ts,
                     });
+                }
+                // A photo or video status goes out through the file-send path,
+                // which answers `sent` like any other upload. The client id it
+                // echoes is what says this one is ours.
+                Frame::Sent {
+                    client_id: answered,
+                    id,
+                    jid,
+                    ts,
+                } if answered == client_id => {
+                    return Ok(Sent { id, jid, ts });
                 }
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
@@ -1229,13 +1248,27 @@ mod tests {
         assert_eq!(Request::Channels.to_line(), "{\"t\":\"channels\"}\n");
         assert_eq!(
             Request::SendStatus {
+                kind: "text".into(),
                 text: "hello".into(),
+                path: None,
                 background: None,
                 font: None,
                 client_id: "c1".into(),
             }
             .to_line(),
-            "{\"t\":\"send_status\",\"text\":\"hello\",\"client_id\":\"c1\"}\n"
+            "{\"t\":\"send_status\",\"kind\":\"text\",\"text\":\"hello\",\"client_id\":\"c1\"}\n"
+        );
+        assert_eq!(
+            Request::SendStatus {
+                kind: "image".into(),
+                text: "".into(),
+                path: Some("C:\\a.jpg".into()),
+                background: None,
+                font: None,
+                client_id: "c2".into(),
+            }
+            .to_line(),
+            "{\"t\":\"send_status\",\"kind\":\"image\",\"text\":\"\",\"path\":\"C:\\\\a.jpg\",\"client_id\":\"c2\"}\n"
         );
         assert_eq!(
             Request::ChannelFollow {
