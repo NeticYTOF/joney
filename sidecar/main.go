@@ -273,6 +273,17 @@ func main() {
 				continue
 			}
 			go sess.groupInvite(ctx, body.JID, body.Reset)
+		case "edit_message":
+			var body struct {
+				JID  string `json:"jid"`
+				ID   string `json:"id"`
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "edit_message", Why: err.Error()})
+				continue
+			}
+			go sess.editMessage(ctx, body.JID, body.ID, body.Text)
 		case "chat_flag":
 			var body struct {
 				JID   string `json:"jid"`

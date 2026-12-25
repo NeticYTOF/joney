@@ -221,6 +221,14 @@ pub enum Frame {
         #[serde(default)]
         participants: Vec<GroupParticipant>,
     },
+    /// A message this account edited, and the id it kept.
+    #[serde(rename = "edited")]
+    Edited {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        id: String,
+    },
     /// A chat flag the account took: which chat, which flag, and whether it is
     /// now on.
     #[serde(rename = "chat_flag")]
@@ -550,6 +558,12 @@ pub enum Request {
         jid: String,
         field: String,
         value: String,
+    },
+    /// Change the text of a message this account sent.
+    EditMessage {
+        jid: String,
+        id: String,
+        text: String,
     },
     /// Pin a chat, archive it, or mute it. These are app-state patches, so the
     /// account keeps them and a second device sees the same pin.
@@ -1476,6 +1490,40 @@ impl Sidecar {
         }
     }
 
+    /// Change the text of a message this account sent, and wait for the sidecar
+    /// to say the server took it.
+    pub fn edit_message(
+        &mut self,
+        jid: &str,
+        id: &str,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::EditMessage {
+            jid: jid.to_string(),
+            id: id.to_string(),
+            text: text.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("edit_message".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Edited { id: answered, .. } => {
+                    if answered == id {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
     /// Pin, archive or mute a chat, and wait for the sidecar to say the account
     /// took it. `until` is the end of a mute in milliseconds; absent means the
     /// chat stays muted until someone unmutes it.
@@ -2166,6 +2214,10 @@ mod tests {
                 r#"{"t":"chat_flag","jid":"9199@s.whatsapp.net","what":"pin","on":true}"#,
                 "chat_flag",
             ),
+            (
+                r#"{"t":"edited","jid":"9199@s.whatsapp.net","id":"ABC"}"#,
+                "edited",
+            ),
             (r#"{"t":"bye"}"#, "bye"),
         ];
         for (json, tag) in cases {
@@ -2194,6 +2246,7 @@ mod tests {
                 | (Frame::GroupSet { .. }, "group_set")
                 | (Frame::GroupRequests { .. }, "group_requests")
                 | (Frame::ChatFlag { .. }, "chat_flag")
+                | (Frame::Edited { .. }, "edited")
                 | (Frame::Blocklist { .. }, "blocklist")
                 | (Frame::ChannelFollow { .. }, "channel_follow")
                 | (Frame::ChannelMute { .. }, "channel_mute")

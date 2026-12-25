@@ -823,6 +823,39 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::MessageEdit {
+            chat_jid,
+            message_id,
+            text,
+        } => {
+            let trimmed = text.trim_end().to_string();
+            if trimmed.trim().is_empty() {
+                return Reply::err(id, ErrorCode::BadRequest, "an edit needs some text");
+            }
+            match daemon
+                .session
+                .edit_message(&chat_jid, &message_id, &trimmed)
+                .await
+            {
+                Ok(()) => {
+                    let edited_at = now_ms();
+                    if let Ok(Some(mut message)) = daemon.store.message(&message_id) {
+                        message.text = Some(trimmed.clone());
+                        message.edited_at = Some(edited_at);
+                        let _ = daemon.store.upsert_message(&message);
+                    }
+                    daemon.emit(Event::MessageEdit {
+                        id: message_id,
+                        chat_jid,
+                        text: trimmed,
+                        edited_at,
+                    });
+                    Reply::ok_empty(id)
+                }
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::MessageDelete {
             chat_jid,
             message_id,

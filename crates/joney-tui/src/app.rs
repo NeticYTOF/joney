@@ -163,6 +163,9 @@ pub struct App {
     /// reply is about one message in one thread, so it is cleared by the send,
     /// by Escape, and by opening another chat.
     pub reply_to: Option<String>,
+    /// The message whose text is in the box, when the box is editing one rather
+    /// than writing a new message.
+    pub editing: Option<String>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -262,6 +265,7 @@ impl Default for App {
             info: None,
             cursor: None,
             reply_to: None,
+            editing: None,
             chat_ask: None,
             thread_width: std::cell::Cell::new(0),
         }
@@ -949,6 +953,20 @@ impl App {
                     m.text = None;
                 }
             }
+            Event::MessageEdit {
+                id,
+                chat_jid,
+                text,
+                edited_at,
+            } => {
+                if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
+                    && let Some(message) = open.messages.iter_mut().find(|m| m.id == id)
+                {
+                    message.text = Some(text);
+                    message.edited_at = Some(edited_at);
+                }
+            }
             Event::MessageDeleted { id, chat_jid } => {
                 // The thread that is open loses the message, and the cursor
                 // moves up to one that is still there.
@@ -1448,6 +1466,18 @@ impl App {
         let Some(open) = &self.open else {
             return Outcome::None;
         };
+        // An edit is not a new message: it goes to the message it came from, and
+        // the box empties either way.
+        if let Some(message_id) = self.editing.take() {
+            let chat_jid = open.jid.clone();
+            self.composer.clear();
+            self.status = String::from("saving the edit…");
+            return Outcome::Send(Command::MessageEdit {
+                chat_jid,
+                message_id,
+                text,
+            });
+        }
         self.next_client_id += 1;
         let client_id = format!("local-{}", self.next_client_id);
         let chat_jid = open.jid.clone();
@@ -1471,8 +1501,16 @@ impl App {
 
     /// Esc: back one level, never quit.
     pub fn on_escape(&mut self) -> Outcome {
-        // A reply waiting to be sent is the first thing Escape lets go of: it is
-        // the most recent thing asked for, and the box keeps what was typed.
+        // An edit in the box is the most recent thing asked for, so Escape lets
+        // it go first and the box goes back to being empty.
+        if self.editing.is_some() {
+            self.editing = None;
+            self.composer.clear();
+            self.status = String::from("edit cancelled");
+            return Outcome::None;
+        }
+        // A reply waiting to be sent is the next thing Escape lets go of: the
+        // box keeps what was typed.
         if self.reply_to.is_some() {
             self.reply_to = None;
             return Outcome::None;

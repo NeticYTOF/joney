@@ -353,6 +353,10 @@ pub trait SessionHost: Send + Sync {
         approve: bool,
     ) -> SessionFuture<'_, ()>;
 
+    /// Change the text of a message this account sent. WhatsApp keeps the
+    /// original and marks the new one as an edit.
+    fn edit_message(&self, jid: &str, id: &str, text: &str) -> SessionFuture<'_, ()>;
+
     /// Pin a chat, archive it, or mute it. These live on the account, not on
     /// this device, so a second device sees the same pin. `until` is the end of
     /// a mute in milliseconds; absent means muted until someone unmutes it.
@@ -699,6 +703,15 @@ mod tests {
                 Err(SessionError::unsupported(
                     "join requests",
                     "the fixture writes nothing",
+                ))
+            })
+        }
+
+        fn edit_message(&self, _jid: &str, _id: &str, _text: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "editing a message",
+                    "this host is a fixture",
                 ))
             })
         }

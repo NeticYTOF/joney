@@ -575,6 +575,15 @@ mod stream_tests {
             })
         }
 
+        fn edit_message(&self, _jid: &str, _id: &str, _text: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "editing a message",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn set_chat_flag(
             &self,
             _jid: &str,

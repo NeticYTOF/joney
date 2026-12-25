@@ -407,6 +407,23 @@ impl SidecarHost {
         .await
     }
 
+    /// Change the text of a message this account sent.
+    pub async fn edit_message(&self, jid: &str, id: &str, text: &str) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let text = text.to_string();
+        self.with("edit_message", move |sidecar| {
+            sidecar
+                .edit_message(&jid, &id, &text, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Pin, archive or mute a chat.
     pub async fn set_chat_flag(
         &self,
@@ -718,7 +735,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::GroupInvite { .. } => None,
         | Frame::GroupSet { .. } => None,
         | Frame::GroupRequests { .. }
-        | Frame::ChatFlag { .. } => None,
+        | Frame::ChatFlag { .. }
+        | Frame::Edited { .. } => None,
     }
 }
 
@@ -939,6 +957,13 @@ impl SessionHost for SidecarHost {
         Box::pin(async move {
             SidecarHost::group_request(self, &jid, &participant, approve).await
         })
+    }
+
+    fn edit_message(&self, jid: &str, id: &str, text: &str) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let text = text.to_string();
+        Box::pin(async move { SidecarHost::edit_message(self, &jid, &id, &text).await })
     }
 
     fn set_chat_flag(

@@ -90,6 +90,17 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn edit_message(&self, _jid: &str, _id: &str, _text: &str) -> SessionFuture<'_, ()> {
+        // The bridge has no edit call, and an edit that went out as a new
+        // message would be a different thing entirely.
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "editing a message",
+                "the bridge cannot edit a message",
+            ))
+        })
+    }
+
     fn set_chat_flag(
         &self,
         jid: &str,

@@ -961,6 +961,38 @@ func (s *session) groupRequest(ctx context.Context, jid string, participant stri
 	s.out.send(Frame{T: "group_requests", JID: jid, Participants: people})
 }
 
+// editMessage changes the text of a message this account sent. WhatsApp keeps
+// the original and marks the new one as an edit, which is what BuildEdit does.
+func (s *session) editMessage(ctx context.Context, jid, id, text string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "edit_message", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "edit_message", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	if strings.TrimSpace(text) == "" {
+		fail("an edit needs some text")
+		return
+	}
+	if strings.TrimSpace(id) == "" {
+		fail("an edit needs the message it changes")
+		return
+	}
+	edit := s.client.BuildEdit(chat, types.MessageID(id), &waE2E.Message{Conversation: proto.String(text)})
+	resp, err := s.client.SendMessage(ctx, chat, edit)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "edited", JID: jid, ID: id, TS: resp.Timestamp.UnixMilli()})
+}
+
 // setChatFlag pins a chat, archives it, or mutes it. These are app-state
 // patches rather than messages: WhatsApp keeps them on the account, so a second
 // device sees the same pin, and whatsmeow builds the patch.

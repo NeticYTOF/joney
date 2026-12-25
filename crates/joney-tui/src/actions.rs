@@ -21,17 +21,19 @@ pub enum Action {
     Forward,
     Copy,
     Info,
+    Edit,
     Delete,
 }
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 6] = [
+    pub const ALL: [Action; 7] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
         Action::Copy,
         Action::Info,
+        Action::Edit,
         Action::Delete,
     ];
 
@@ -43,6 +45,7 @@ impl Action {
             Action::Forward => 'f',
             Action::Copy => 'c',
             Action::Info => 'i',
+            Action::Edit => 'e',
             Action::Delete => 'd',
         }
     }
@@ -57,6 +60,7 @@ impl Action {
             Action::Forward => String::from("forward"),
             Action::Copy => String::from("copy the text"),
             Action::Info => String::from("info"),
+            Action::Edit => String::from("edit the text"),
             Action::Delete => String::from("delete from this device"),
         }
     }
@@ -87,6 +91,9 @@ pub struct ActionsMenu {
     /// Whether the chosen row has been asked for once and is waiting for the
     /// second press.
     pub confirm: bool,
+    /// Whether the message is this account's own. Only its own messages can be
+    /// edited, so the row is not offered for anyone else's.
+    pub mine: bool,
 }
 
 impl ActionsMenu {
@@ -97,11 +104,21 @@ impl ActionsMenu {
             starred,
             selected: 0,
             confirm: false,
+            mine: false,
         }
     }
 
+    /// The rows this message can be offered: its own text can be edited, and
+    /// nothing else can.
+    pub fn rows(&self) -> Vec<Action> {
+        Action::ALL
+            .into_iter()
+            .filter(|action| *action != Action::Edit || self.mine)
+            .collect()
+    }
+
     pub fn down(&mut self) {
-        if self.selected + 1 < Action::ALL.len() {
+        if self.selected + 1 < self.rows().len() {
             self.selected += 1;
         }
     }
@@ -112,7 +129,8 @@ impl ActionsMenu {
 
     /// The action the cursor is on.
     pub fn chosen(&self) -> Action {
-        Action::ALL[self.selected.min(Action::ALL.len() - 1)]
+        let rows = self.rows();
+        rows[self.selected.min(rows.len() - 1)]
     }
 
     fn lines(&self, width: usize) -> Vec<Line<'static>> {
@@ -138,7 +156,7 @@ impl ActionsMenu {
                 Style::default().fg(palette::DANGER),
             )));
         }
-        for (index, action) in Action::ALL.iter().enumerate() {
+        for (index, action) in self.rows().iter().enumerate() {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -273,12 +291,13 @@ mod tests {
             menu.down();
         }
         assert_eq!(menu.chosen(), Action::Delete, "the last row is the last");
+        assert_eq!(menu.rows().len(), 6, "editing is not offered for this one");
     }
 
     #[test]
     fn the_menu_says_when_a_row_is_waiting_for_the_second_press() {
         let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
-        menu.selected = Action::ALL.len() - 1;
+        menu.selected = menu.rows().len() - 1;
         menu.confirm = true;
         let drawn = drawn(&menu, 60, 20);
         assert!(
@@ -295,6 +314,22 @@ mod tests {
                 assert!(!action.asks_first(), "{action:?} should not ask");
             }
         }
+    }
+
+    #[test]
+    fn a_message_of_your_own_offers_an_edit_and_someone_elses_does_not() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        menu.mine = true;
+        let mine = drawn(&menu, 60, 20);
+        assert!(mine.contains("e  edit the text"), "{mine}");
+        assert_eq!(menu.rows().len(), 7);
+
+        menu.mine = false;
+        let theirs = drawn(&menu, 60, 20);
+        assert!(
+            !theirs.contains("edit the text"),
+            "nobody can edit someone else's message: {theirs}"
+        );
     }
 
     #[test]

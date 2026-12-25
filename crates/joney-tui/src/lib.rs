@@ -356,6 +356,21 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     }
                 }
             }
+            Some(crate::actions::Action::Edit) => {
+                // The box takes the text that is there, so a small correction is
+                // a small edit, and Enter sends the new text to the same message.
+                let original = app
+                    .open
+                    .as_ref()
+                    .and_then(|open| open.messages.iter().find(|m| m.id == message_id))
+                    .and_then(|message| message.text.clone())
+                    .unwrap_or_default();
+                app.composer = original;
+                app.editing = Some(message_id);
+                app.focus = Focus::Composer;
+                app.status = String::from("editing · enter saves · esc cancels");
+                Some(Outcome::None)
+            }
             Some(crate::actions::Action::Delete) => {
                 // Deleting here deletes on this device: WhatsApp's own copy
                 // stays, and the daemon keeps the row with a tombstone so a
@@ -1287,11 +1302,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     .text
                     .clone()
                     .unwrap_or_else(|| String::from("this message"));
-                app.actions = Some(crate::actions::ActionsMenu::new(
+                let mut menu = crate::actions::ActionsMenu::new(
                     message.id.clone(),
                     preview,
                     message.starred,
-                ));
+                );
+                menu.mine = message.from_me;
+                app.actions = Some(menu);
                 Outcome::None
             }
             None => {
