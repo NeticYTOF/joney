@@ -1,0 +1,314 @@
+//!
+//! The group card (ui-spec 10.15): what the group says about itself, and who is
+//! in it.
+//!
+//! The card is read-only for now. Everything that changes a group is a separate
+//! action with its own confirm, and this screen exists so a person can see who
+//! they are about to talk to before any of that.
+
+use joney_protocol::GroupInfo;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Paragraph, Widget};
+
+use crate::tile::centred;
+use crate::ui::{overlay_block, palette, truncate};
+
+/// How many members are on screen at once.
+pub const VISIBLE: usize = 14;
+
+/// The card, as the screen holds it.
+#[derive(Debug, Clone, Default)]
+pub struct GroupCard {
+    pub jid: String,
+    /// The group's own description, once it has arrived.
+    pub info: Option<GroupInfo>,
+    /// Why it did not arrive, when it did not.
+    pub error: Option<String>,
+    /// Which member the cursor is on. Only used for scrolling the list.
+    pub selected: usize,
+}
+
+impl GroupCard {
+    pub fn loading(jid: String) -> GroupCard {
+        GroupCard {
+            jid,
+            ..Default::default()
+        }
+    }
+
+    pub fn set_info(&mut self, info: GroupInfo) {
+        self.selected = self.selected.min(info.participants.len().saturating_sub(1));
+        self.info = Some(info);
+        self.error = None;
+    }
+
+    pub fn set_error(&mut self, error: String) {
+        self.error = Some(error);
+        self.info = None;
+    }
+
+    pub fn down(&mut self) {
+        let count = self
+            .info
+            .as_ref()
+            .map(|info| info.participants.len())
+            .unwrap_or(0);
+        if self.selected + 1 < count {
+            self.selected += 1;
+        }
+    }
+
+    pub fn up(&mut self) {
+        self.selected = self.selected.saturating_sub(1);
+    }
+
+    /// The line under the title: the size of the group, said plainly.
+    pub fn summary(&self) -> String {
+        match &self.info {
+            Some(info) => {
+                let members = info.participant_count.max(info.participants.len() as u32);
+                if info.admin_count > 0 {
+                    format!(
+                        "{members} members, {} admin{}",
+                        info.admin_count,
+                        if info.admin_count == 1 { "" } else { "s" }
+                    )
+                } else {
+                    format!("{members} members")
+                }
+            }
+            None => match &self.error {
+                Some(_) => "couldn't read this group".to_string(),
+                None => "asking the server…".to_string(),
+            },
+        }
+    }
+
+    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+        let mut out = Vec::new();
+        out.push(Line::from(Span::styled(
+            format!(" {}", truncate(&self.summary(), width)),
+            Style::default().fg(palette::DIM),
+        )));
+        if let Some(topic) = self
+            .info
+            .as_ref()
+            .and_then(|info| info.topic.as_deref())
+            .filter(|topic| !topic.trim().is_empty())
+        {
+            out.push(Line::from(Span::styled(
+                format!(" {}", truncate(topic, width)),
+                Style::default().fg(palette::FAINT),
+            )));
+        }
+        out.push(Line::from(Span::styled(
+            "─".repeat(width),
+            Style::default().fg(palette::LINE),
+        )));
+
+        if let Some(error) = &self.error {
+            out.push(Line::from(Span::styled(
+                format!(" {error}"),
+                Style::default().fg(palette::DANGER),
+            )));
+            return out;
+        }
+        let Some(info) = &self.info else {
+            out.push(Line::from(Span::styled(
+                " asking the server…",
+                Style::default().fg(palette::FAINT),
+            )));
+            return out;
+        };
+        if info.participants.is_empty() {
+            out.push(Line::from(Span::styled(
+                " the group reports no members",
+                Style::default().fg(palette::FAINT),
+            )));
+            return out;
+        }
+
+        let start = self.selected.saturating_sub(VISIBLE - 1);
+        for (index, person) in info
+            .participants
+            .iter()
+            .enumerate()
+            .skip(start)
+            .take(VISIBLE)
+        {
+            let chosen = index == self.selected;
+            let style = if chosen {
+                Style::default()
+                    .fg(palette::GROUND)
+                    .bg(palette::ACCENT)
+                    .add_modifier(Modifier::BOLD)
+            } else {
+                Style::default().fg(palette::TEXT)
+            };
+            let name = if person.name.trim().is_empty() {
+                person.jid.clone()
+            } else {
+                person.name.clone()
+            };
+            let mark = if person.is_admin || person.is_super_admin {
+                "admin"
+            } else {
+                ""
+            };
+            let room = width.saturating_sub(mark.chars().count() + 3);
+            out.push(Line::from(vec![
+                Span::styled(format!(" {}", truncate(&name, room)), style),
+                Span::styled(
+                    if mark.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  {mark}")
+                    },
+                    if chosen {
+                        style
+                    } else {
+                        Style::default().fg(palette::ACCENT_DIM)
+                    },
+                ),
+            ]));
+        }
+        out
+    }
+
+    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+        let width = 56.min(area.width);
+        let lines = self.lines(width.saturating_sub(2) as usize);
+        let height = (lines.len() as u16 + 2).min(area.height);
+        let rect = centred(area, width, height);
+
+        for y in rect.y..rect.y.saturating_add(rect.height) {
+            for x in rect.x..rect.x.saturating_add(rect.width) {
+                if let Some(cell) = buf.cell_mut((x, y)) {
+                    cell.set_symbol(" ");
+                    cell.set_fg(palette::TEXT);
+                    cell.set_bg(palette::RAISED);
+                }
+            }
+        }
+
+        let title = self
+            .info
+            .as_ref()
+            .map(|info| info.name.clone())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| self.jid.clone());
+        let block = overlay_block(&title);
+        let inner = block.inner(rect);
+        block.render(rect, buf);
+        Paragraph::new(lines).render(inner, buf);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use joney_protocol::GroupParticipant;
+
+    fn person(jid: &str, name: &str, admin: bool) -> GroupParticipant {
+        GroupParticipant {
+            jid: jid.into(),
+            name: name.into(),
+            is_admin: admin,
+            is_super_admin: false,
+        }
+    }
+
+    fn info() -> GroupInfo {
+        GroupInfo {
+            jid: "1@g.us".into(),
+            name: "the group".into(),
+            topic: Some("what this is for".into()),
+            participant_count: 2,
+            admin_count: 1,
+            participants: vec![
+                person("9@s.whatsapp.net", "Aarav", true),
+                person("8@s.whatsapp.net", "", false),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn text(buf: &Buffer, width: u16, height: u16) -> String {
+        let mut out = String::new();
+        for y in 0..height {
+            for x in 0..width {
+                out.push_str(buf[(x, y)].symbol());
+            }
+            out.push('\n');
+        }
+        out
+    }
+
+    #[test]
+    fn a_card_that_has_not_answered_says_it_is_asking() {
+        let card = GroupCard::loading("1@g.us".into());
+        assert_eq!(card.summary(), "asking the server…");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let drawn = text(&buf, 70, 20);
+        assert!(drawn.contains("1@g.us"), "the jid is the title: {drawn}");
+        assert!(drawn.contains("asking the server"), "{drawn}");
+    }
+
+    #[test]
+    fn a_card_with_members_names_them_and_marks_the_admins() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        assert_eq!(card.summary(), "2 members, 1 admin");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        let drawn = text(&buf, 70, 20);
+        assert!(drawn.contains("the group"), "the title: {drawn}");
+        assert!(drawn.contains("Aarav"), "a member: {drawn}");
+        assert!(drawn.contains("admin"), "the mark: {drawn}");
+        assert!(
+            drawn.contains("8@s.whatsapp.net"),
+            "a member with no name is shown by its jid: {drawn}"
+        );
+        assert!(drawn.contains("what this is for"), "the topic: {drawn}");
+    }
+
+    #[test]
+    fn a_failure_is_a_sentence_not_an_empty_group() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_error("this store is not paired".into());
+        assert_eq!(card.summary(), "couldn't read this group");
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        assert!(text(&buf, 70, 20).contains("this store is not paired"));
+    }
+
+    #[test]
+    fn the_cursor_moves_within_the_members_and_stops_at_the_ends() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        card.down();
+        assert_eq!(card.selected, 1);
+        card.down();
+        assert_eq!(card.selected, 1, "there is nobody below the last member");
+        card.up();
+        card.up();
+        assert_eq!(card.selected, 0);
+    }
+
+    #[test]
+    fn a_group_with_no_members_says_so_rather_than_drawing_nothing() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        let mut empty = info();
+        empty.participants.clear();
+        empty.participant_count = 0;
+        empty.admin_count = 0;
+        card.set_info(empty);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        assert!(text(&buf, 70, 20).contains("no members"));
+    }
+}

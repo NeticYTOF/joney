@@ -192,6 +192,18 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         };
         return Some(outcome);
     }
+    // The group card owns the keyboard while it is up: it is read-only, so the
+    // only things to do are scroll it and close it.
+    if let Some(card) = &mut app.group {
+        match code {
+            KeyCode::Esc | KeyCode::Char('g') => app.group = None,
+            KeyCode::Up => card.up(),
+            KeyCode::Down => card.down(),
+            _ => {}
+        }
+        return Some(Outcome::None);
+    }
+
     // The picker owns the keyboard while it is up.
     if let Some(picker) = &mut app.picker {
         let mut chosen: Option<std::path::PathBuf> = None;
@@ -306,6 +318,20 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.search = Some(crate::search::Search::new(in_chat));
             Outcome::None
         }
+        KeyCode::Char('g') if ctrl => {
+            // The card asks the daemon and shows what comes back; it never
+            // claims a group before the server has described it.
+            match app.open.as_ref().map(|open| open.jid.clone()) {
+                Some(jid) => {
+                    app.group = Some(crate::group::GroupCard::loading(jid.clone()));
+                    Outcome::Send(Command::GroupInfo { jid })
+                }
+                None => {
+                    app.status = String::from("open a chat first");
+                    Outcome::None
+                }
+            }
+        }
         KeyCode::Char('o') if ctrl && app.focus != Focus::List => {
             app.picker = Some(crate::picker::Picker::open(crate::picker::Picker::starting_dir()));
             Outcome::None
@@ -337,6 +363,7 @@ pub use joney_protocol::Event as DaemonEvent;
 
 pub mod index;
 pub mod pairing;
+pub mod group;
 pub mod overlay;
 pub mod picker;
 pub mod search;

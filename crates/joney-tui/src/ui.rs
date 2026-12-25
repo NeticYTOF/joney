@@ -104,6 +104,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
 
     // The picker and the search box, then the overlay: the overlay is the most
     // modal of the three, and all of them sit on the frame already laid out.
+    if let Some(group) = &app.group {
+        group.draw(frame.buffer_mut(), area);
+    }
     if let Some(picker) = &app.picker {
         picker.draw(frame.buffer_mut(), area);
     }

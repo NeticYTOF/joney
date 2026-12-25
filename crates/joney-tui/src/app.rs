@@ -98,6 +98,8 @@ pub struct App {
     pub search: Option<crate::search::Search>,
     /// The file picker, when one is up. It owns the keyboard while it is.
     pub picker: Option<crate::picker::Picker>,
+    /// The group card, when one is up. It owns the keyboard while it is.
+    pub group: Option<crate::group::GroupCard>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -152,6 +154,7 @@ impl Default for App {
             overlay: None,
             search: None,
             picker: None,
+            group: None,
             thread_width: std::cell::Cell::new(0),
         }
     }
@@ -194,6 +197,15 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // A group answer belongs to the card that asked for it.
+        if let Some(card) = &mut self.group
+            && let Ok(info) = serde_json::from_value::<joney_protocol::GroupInfo>(result.clone())
+            && info.jid == card.jid
+        {
+            card.set_info(info);
+            return;
+        }
+
         // A search answer is only meaningful while the box is up.
         if let Some(search) = &mut self.search
             && let Ok(results) =
