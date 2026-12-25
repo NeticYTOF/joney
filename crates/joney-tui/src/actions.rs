@@ -22,6 +22,7 @@ pub enum Action {
     Copy,
     Info,
     React,
+    Download,
     Jump,
     Edit,
     Delete,
@@ -30,13 +31,14 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 10] = [
+    pub const ALL: [Action; 11] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
         Action::Copy,
         Action::Info,
         Action::React,
+        Action::Download,
         Action::Jump,
         Action::Edit,
         Action::Delete,
@@ -52,6 +54,7 @@ impl Action {
             Action::Copy => 'c',
             Action::Info => 'i',
             Action::React => '+',
+            Action::Download => 'o',
             Action::Jump => 'j',
             Action::Edit => 'e',
             Action::Delete => 'd',
@@ -70,6 +73,7 @@ impl Action {
             Action::Copy => String::from("copy the text"),
             Action::Info => String::from("info"),
             Action::React => String::from("react"),
+            Action::Download => String::from("download the file"),
             Action::Jump => String::from("jump to the message it replies to"),
             Action::Edit => String::from("edit the text"),
             Action::Delete => String::from("delete from this device"),
@@ -92,6 +96,12 @@ impl Action {
     /// Whether it only makes sense for a message that quotes another one.
     pub fn quoted_only(self) -> bool {
         matches!(self, Action::Jump)
+    }
+
+    /// Whether it only makes sense for a message with a file that is not on
+    /// this device yet.
+    pub fn remote_only(self) -> bool {
+        matches!(self, Action::Download)
     }
 
     /// The action a letter stands for, if it stands for one.
@@ -134,6 +144,8 @@ pub struct ActionsMenu {
     pub quoted: bool,
     /// What copy would take, so the row says which it will be.
     pub copy: CopyTarget,
+    /// Whether the message carries a file that is not here yet.
+    pub remote: bool,
 }
 
 impl ActionsMenu {
@@ -147,6 +159,7 @@ impl ActionsMenu {
             mine: false,
             quoted: false,
             copy: CopyTarget::Text,
+            remote: false,
         }
     }
 
@@ -157,6 +170,7 @@ impl ActionsMenu {
             .into_iter()
             .filter(|action| !action.mine_only() || self.mine)
             .filter(|action| !action.quoted_only() || self.quoted)
+            .filter(|action| !action.remote_only() || self.remote)
             .filter(|action| *action != Action::Copy || self.copy != CopyTarget::Nothing)
             .collect()
     }
@@ -411,6 +425,18 @@ mod tests {
             assert_eq!(Action::from_key(action.key()), Some(action));
         }
         assert_eq!(Action::React.key(), '+');
+    }
+
+    #[test]
+    fn a_download_is_only_offered_while_the_file_is_not_here() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        assert!(
+            !drawn(&menu, 60, 20).contains("download the file"),
+            "a message with no file has nothing to fetch"
+        );
+        menu.remote = true;
+        let drawn = drawn(&menu, 60, 20);
+        assert!(drawn.contains("o  download the file"), "{drawn}");
     }
 
     #[test]

@@ -411,6 +411,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     }
                 }
             }
+            Some(crate::actions::Action::Download) => Some(app.fetch_media_cursor()),
             Some(crate::actions::Action::Jump) => Some(app.jump_to_quote()),
             Some(crate::actions::Action::React) => {
                 // One emoji out of a small set, so the menu hands over to the
@@ -1352,6 +1353,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('s') if !ctrl && app.focus == Focus::Thread => app.toggle_star(),
         KeyCode::Char('R') if !ctrl && app.focus == Focus::Thread => app.reply_to_cursor(),
         KeyCode::Char('J') if !ctrl && app.focus == Focus::Thread => app.jump_to_quote(),
+        KeyCode::Char('o') if !ctrl && app.focus == Focus::Thread => app.fetch_media_cursor(),
         KeyCode::Char('f') if !ctrl && app.focus == Focus::Thread => {
             // Forwarding sends the message itself, so the only choice is where
             // it goes, and the chooser is the chat list.
@@ -1391,6 +1393,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 menu.mine = message.from_me;
                 menu.quoted = message.reply_to.is_some();
                 menu.copy = app.copy_target(&message.id);
+                menu.remote = app.media_is_remote(&message.id);
                 app.actions = Some(menu);
                 Outcome::None
             }
@@ -1882,6 +1885,112 @@ mod tests {
         app.cursor = Some("m1".into());
         app.focus = Focus::Thread;
         app
+    }
+
+    #[test]
+    fn o_fetches_a_photo_that_is_not_on_this_device_yet() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.kind = joney_protocol::MessageKind::Image;
+        message.media = Some(joney_protocol::Media::default());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+
+        match handle_key(&mut app, key(KeyCode::Char('o'))) {
+            Some(Outcome::Send(Command::DownloadMedia {
+                chat_jid,
+                message_id,
+                want,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+                assert_eq!(want, joney_protocol::MediaWant::Full);
+            }
+            _ => panic!("o asks for the full file"),
+        }
+        assert!(app.status.contains("fetching"), "{}", app.status);
+    }
+
+    #[test]
+    fn o_says_so_when_the_file_is_already_here_or_there_is_none() {
+        let mut app = App::default();
+        let mut saved = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        saved.kind = joney_protocol::MessageKind::Image;
+        saved.media = Some(joney_protocol::Media {
+            state: joney_protocol::MediaState::Ready,
+            local_path: Some(String::from("C:/joney/media/photo.jpg")),
+            ..Default::default()
+        });
+        let plain = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![saved, plain],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        app.cursor = Some("m1".into());
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('o'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.status.contains("already on this device"), "{}", app.status);
+
+        app.cursor = Some("m2".into());
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('o'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.status.contains("no file"), "{}", app.status);
+    }
+
+    #[test]
+    fn a_file_that_arrives_for_another_chat_is_not_attached_here() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "a@s.whatsapp.net", 1);
+        message.kind = joney_protocol::MessageKind::Image;
+        message.media = Some(joney_protocol::Media::default());
+        app.open = Some(crate::app::OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+
+        let ready = joney_protocol::Media {
+            state: joney_protocol::MediaState::Ready,
+            local_path: Some(String::from("C:/joney/media/photo.jpg")),
+            ..Default::default()
+        };
+        app.on_event(joney_protocol::Event::MediaReady {
+            message_id: "m1".into(),
+            chat_jid: "b@s.whatsapp.net".into(),
+            media: ready.clone(),
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert!(
+            open.messages[0].media.as_ref().and_then(|m| m.local_path.clone()).is_none(),
+            "a file fetched for another chat is not this message's"
+        );
+
+        app.on_event(joney_protocol::Event::MediaReady {
+            message_id: "m1".into(),
+            chat_jid: "a@s.whatsapp.net".into(),
+            media: ready,
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(
+            open.messages[0].media.as_ref().and_then(|m| m.local_path.clone()),
+            Some(String::from("C:/joney/media/photo.jpg"))
+        );
     }
 
     #[test]

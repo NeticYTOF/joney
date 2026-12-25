@@ -820,6 +820,46 @@ impl App {
             .filter(|text| !text.trim().is_empty())
     }
 
+    /// Whether this message carries media that is not on this device yet, so
+    /// there is something to fetch. A photo the daemon already saved is not one.
+    pub fn media_is_remote(&self, id: &str) -> bool {
+        let Some(open) = &self.open else {
+            return false;
+        };
+        let Some(message) = open.messages.iter().find(|message| message.id == id) else {
+            return false;
+        };
+        let Some(media) = message.media.as_ref() else {
+            return false;
+        };
+        !(media.state == joney_protocol::MediaState::Ready && media.local_path.is_some())
+    }
+
+    /// `o` in a thread: fetch the full file the message under the cursor
+    /// carries. The daemon writes it, and the row learns the path when it
+    /// answers.
+    pub fn fetch_media_cursor(&mut self) -> Outcome {
+        let Some(message) = self.cursor_message() else {
+            self.status = String::from("no message under the cursor");
+            return Outcome::None;
+        };
+        let (chat_jid, message_id) = (message.chat_jid.clone(), message.id.clone());
+        if message.media.is_none() {
+            self.status = String::from("that message carries no file");
+            return Outcome::None;
+        }
+        if !self.media_is_remote(&message_id) {
+            self.status = String::from("the file is already on this device");
+            return Outcome::None;
+        }
+        self.status = String::from("fetching the file…");
+        Outcome::Send(Command::DownloadMedia {
+            chat_jid,
+            message_id,
+            want: joney_protocol::MediaWant::Full,
+        })
+    }
+
     /// The path a message's media was saved to, for copying. A message whose
     /// file was never downloaded has no path yet, which is different from a
     /// path that is empty.
@@ -1105,8 +1145,13 @@ impl App {
                     self.status = format!("loaded {count} messages");
                 }
             }
-            Event::MediaReady { message_id, media, .. } => {
+            Event::MediaReady {
+                message_id,
+                chat_jid,
+                media,
+            } => {
                 if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
                     && let Some(m) = open.messages.iter_mut().find(|m| m.id == message_id)
                 {
                     m.media = Some(media);
