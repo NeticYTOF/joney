@@ -891,7 +891,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::GroupLeave { jid } => {
+        // The bridge path, for a bridge session. A sidecar session has its own
+        // arm below, and an arm above that one would swallow it: leaving a group
+        // would go to the bridge client on a sidecar host and fail there.
+        Command::GroupLeave { jid } if daemon.session.name() != "sidecar" => {
             let client = daemon.bridge_client();
             match client.group_leave(&jid).await {
                 Ok(()) => Reply::ok_empty(id),
@@ -1408,10 +1411,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::BlocklistList | Command::Block { .. } => Reply::err(
+        // Only the read is left here: blocking a number is built for a bridge
+        // session further down, and a catch-all in front of it would answer
+        // unsupported for a command that works.
+        Command::BlocklistList => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "a bridge session reads and changes the blocklist through the daemon's own client, which is not wired here",
+            "a bridge session reads the blocklist through the daemon's own client, which is not wired here",
         ),
         Command::CommunityInfo { .. }
         | Command::CommunityLink { .. }

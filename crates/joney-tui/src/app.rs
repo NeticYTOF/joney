@@ -115,6 +115,8 @@ pub struct App {
     pub block_ask: Option<String>,
     /// The blocklist, when the card is up. It owns the keyboard while it is.
     pub blocked: Option<crate::blocked::Blocked>,
+    /// A destructive list action waiting for a second press.
+    pub danger_ask: Option<(String, Danger)>,
     /// Why the file picker is open: to send a file to the open chat, or to
     /// attach one to the status being written.
     pub picker_for: PickerFor,
@@ -144,6 +146,15 @@ pub struct App {
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
     pub thread_width: std::cell::Cell<u16>,
+}
+
+/// A list action that cannot be taken back by pressing escape.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Danger {
+    /// Remove the chat from this device.
+    Delete,
+    /// Empty the chat's history on this device, keeping the chat.
+    Clear,
 }
 
 /// Why the file picker is open. One picker, two jobs, and the key that opened it
@@ -211,6 +222,7 @@ impl Default for App {
         group_create: None,
         block_ask: None,
         blocked: None,
+        danger_ask: None,
         picker_for: PickerFor::Send,
         pending_status: None,
             starred: None,
@@ -349,6 +361,17 @@ impl App {
                 ids.iter()
                     .filter_map(|id| id.as_str().map(str::to_string))
                     .collect(),
+            );
+            return;
+        }
+
+        // A cleared history answers with how many messages went.
+        if let serde_json::Value::Object(answer) = &result
+            && let Some(cleared) = answer.get("cleared").and_then(|v| v.as_u64())
+        {
+            self.status = format!(
+                "cleared {cleared} {}",
+                if cleared == 1 { "message" } else { "messages" }
             );
             return;
         }
@@ -1055,6 +1078,45 @@ impl App {
         })
     }
 
+    /// d in the list: delete the chat under the cursor, after asking once.
+    pub fn on_delete(&mut self) -> Outcome {
+        self.on_danger(Danger::Delete)
+    }
+
+    /// c in the list: empty the chat's history, keeping the chat.
+    pub fn on_clear(&mut self) -> Outcome {
+        self.on_danger(Danger::Clear)
+    }
+
+    /// The two destructive keys share one question, so pressing d and then c
+    /// asks about clearing rather than deleting something nobody confirmed.
+    fn on_danger(&mut self, kind: Danger) -> Outcome {
+        let Some(chat) = self.selected_chat() else {
+            return Outcome::None;
+        };
+        let jid = chat.jid.clone();
+        let name = chat.name.clone();
+        if self.danger_ask.as_ref() == Some(&(jid.clone(), kind)) {
+            self.danger_ask = None;
+            return match kind {
+                Danger::Delete => {
+                    self.status = format!("deleting {name}…");
+                    Outcome::Send(Command::ChatDelete { chat_jid: jid })
+                }
+                Danger::Clear => {
+                    self.status = format!("clearing {name}…");
+                    Outcome::Send(Command::ChatClear { chat_jid: jid })
+                }
+            };
+        }
+        self.danger_ask = Some((jid, kind));
+        self.status = match kind {
+            Danger::Delete => format!("press d again to delete {name} from this device"),
+            Danger::Clear => format!("press c again to clear {name}'s history on this device"),
+        };
+        Outcome::None
+    }
+
     /// b in the list: block the chat under the cursor, after asking once.
     /// Blocking changes the account and stops that person reaching this one, so
     /// a stray key must not do it.
@@ -1494,6 +1556,55 @@ mod tests {
             ),
             "a person's chat pages from the store, not the server"
         );
+    }
+
+    #[test]
+    fn deleting_and_clearing_each_ask_first_and_do_not_share_an_answer() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![chat("a@s.whatsapp.net", 10)],
+            },
+        ));
+        app.selected = 0;
+
+        assert!(matches!(app.on_delete(), Outcome::None));
+        assert_eq!(
+            app.danger_ask,
+            Some(("a@s.whatsapp.net".to_string(), Danger::Delete))
+        );
+        // Pressing c now asks about clearing, and the delete nobody confirmed
+        // does not fire.
+        assert!(matches!(app.on_clear(), Outcome::None));
+        assert_eq!(
+            app.danger_ask,
+            Some(("a@s.whatsapp.net".to_string(), Danger::Clear))
+        );
+        match app.on_clear() {
+            Outcome::Send(Command::ChatClear { chat_jid }) => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net")
+            }
+            _ => panic!("expected a clear"),
+        }
+        assert_eq!(app.danger_ask, None);
+
+        assert!(matches!(app.on_delete(), Outcome::None));
+        match app.on_delete() {
+            Outcome::Send(Command::ChatDelete { chat_jid }) => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net")
+            }
+            _ => panic!("expected a delete"),
+        }
+    }
+
+    #[test]
+    fn a_cleared_history_says_how_many_messages_went() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok("1", serde_json::json!({ "cleared": 12 })));
+        assert_eq!(app.status, "cleared 12 messages");
+        app.on_reply(Reply::ok("2", serde_json::json!({ "cleared": 1 })));
+        assert_eq!(app.status, "cleared 1 message");
     }
 
     #[test]

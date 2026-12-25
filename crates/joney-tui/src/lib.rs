@@ -851,6 +851,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.open_overlay(crate::overlay::Overlay::confirm_logout());
             Outcome::None
         }
+        // d and c in the list are the destructive ones: both ask once.
+        KeyCode::Char('d') if !ctrl && app.focus == Focus::List => app.on_delete(),
+        KeyCode::Char('c') if !ctrl && app.focus == Focus::List => app.on_clear(),
         // b in the list blocks the chat under the cursor, after asking once.
         KeyCode::Char('b') if !ctrl && app.focus == Focus::List => app.on_block(),
         KeyCode::Char(c) if !ctrl => app.on_char(c),
