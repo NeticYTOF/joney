@@ -313,14 +313,27 @@ mod stream_tests {
     };
     use std::sync::Mutex;
 
-    /// A host that says what it was given, once, and then goes quiet.
+    /// A host that says what it was given, once, and then goes quiet. Its name
+    /// is the switch the daemon reads to pick a route, so a double standing in
+    /// for a sidecar host says "sidecar": that is how a route guarded on the
+    /// host's name gets tested at all.
     struct Scripted {
+        name: &'static str,
         events: Mutex<Vec<SessionEvent>>,
     }
 
     impl Scripted {
         fn new(events: Vec<SessionEvent>) -> Arc<Scripted> {
             Arc::new(Scripted {
+                name: "scripted",
+                events: Mutex::new(events),
+            })
+        }
+
+        /// The same double, standing in for a sidecar session.
+        fn as_sidecar(events: Vec<SessionEvent>) -> Arc<Scripted> {
+            Arc::new(Scripted {
+                name: "sidecar",
                 events: Mutex::new(events),
             })
         }
@@ -328,7 +341,7 @@ mod stream_tests {
 
     impl SessionHost for Scripted {
         fn name(&self) -> &'static str {
-            "scripted"
+            self.name
         }
         fn pair_start(&self) -> SessionFuture<'_, Pairing> {
             Box::pin(async { Err(SessionError::unsupported("pairing", "the script says no")) })
@@ -473,6 +486,53 @@ mod stream_tests {
                 }
                 Ok(next)
             })
+        }
+    }
+
+    /// Every channel command has to reach the host. An arm that sits behind a
+    /// catch-all answers without ever asking, and the compiler's warning about it
+    /// is easy to miss, so each one is driven here and has to come back with the
+    /// host's own refusal rather than a sentence the daemon wrote itself.
+    #[tokio::test]
+    async fn every_channel_command_reaches_the_session_host() {
+        let dir = scratch("channels");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon =
+            Daemon::with_session(config, Scripted::as_sidecar(Vec::new())).expect("daemon");
+
+        let commands = vec![
+            joney_protocol::Command::ChannelInfo {
+                id: "1@newsletter".into(),
+            },
+            joney_protocol::Command::ChannelDirectory {
+                view: Some("subscribed".into()),
+                query: None,
+                cursor: None,
+            },
+            joney_protocol::Command::ChannelMessages {
+                id: "1@newsletter".into(),
+                before: None,
+                count: Some(5),
+            },
+            joney_protocol::Command::ChannelFollow {
+                id: "1@newsletter".into(),
+                on: true,
+            },
+            joney_protocol::Command::ChannelMute {
+                id: "1@newsletter".into(),
+                on: true,
+            },
+        ];
+        for command in commands {
+            let name = command.name();
+            let reply = crate::commands::handle(daemon.clone(), "r1".into(), command).await;
+            let text = serde_json::to_string(&reply).expect("reply json");
+            assert!(
+                text.contains("scripted host"),
+                "{name} never reached the host: {text}"
+            );
         }
     }
 
