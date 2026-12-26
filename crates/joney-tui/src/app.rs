@@ -770,6 +770,13 @@ impl App {
                 }
             } else {
                 open.messages = page_messages;
+                // The newest message is where a thread's actions start. With no
+                // cursor at all, star, reply, info and delete all say there is no
+                // message under it, and the message a person opening a chat is
+                // looking at is the newest one. The view is not moved for it.
+                if self.cursor.is_none() {
+                    self.cursor = open.messages.last().map(|message| message.id.clone());
+                }
                 // Where the unread run starts, taken from what the chat had read
                 // when its page arrived. It is worked out once and kept: a line
                 // that vanished the moment the chat was read would be no use.
@@ -2892,6 +2899,53 @@ mod tests {
             app.chats[0].preview_kind,
             Some(joney_protocol::PreviewKind::Image)
         );
+    }
+
+    #[test]
+    fn opening_a_chat_puts_the_cursor_on_the_newest_message() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 20)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+
+        let mut older = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        older.text = Some("one".into());
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        newest.text = Some("two".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+
+        assert_eq!(
+            app.cursor.as_deref(),
+            Some("m2"),
+            "the cursor starts on the newest message"
+        );
+        assert!(!app.cursor_moved, "and the view is not dragged to it");
+
+        // Which means a thread key works straight away.
+        match app.toggle_star() {
+            Outcome::Send(Command::Star { message_id, .. }) => assert_eq!(message_id, "m2"),
+            _ => panic!("star acts on the newest message without moving first"),
+        }
+
+        // Older history arriving later does not take the cursor back up with it.
+        let mut older_still = joney_protocol::Message::new("m0", "c@s.whatsapp.net", 5);
+        older_still.text = Some("nought".into());
+        app.on_reply(Reply::ok(
+            "10",
+            joney_protocol::MessagePage {
+                messages: vec![older_still],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        assert_eq!(app.cursor.as_deref(), Some("m2"));
     }
 
     #[test]
