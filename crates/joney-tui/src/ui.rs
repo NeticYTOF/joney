@@ -811,6 +811,27 @@ mod anchor_tests {
     }
 
     #[test]
+    fn the_poll_composer_line_reaches_the_status_bar() {
+        let mut app = App::default();
+        let compose = crate::poll_compose::PollCompose::new(
+            String::from("9198@s.whatsapp.net"),
+            String::from("Aarav"),
+            String::from("local-1"),
+        );
+        app.status = compose.line();
+        app.poll_compose = Some(compose);
+        let frame = rows(&app, 90, 24).join("\n");
+        assert!(
+            frame.contains("poll to Aarav"),
+            "the composer says which chat the poll goes to: {frame}"
+        );
+        assert!(
+            frame.contains("question"),
+            "and which step is up: {frame}"
+        );
+    }
+
+    #[test]
     fn a_poll_is_drawn_as_a_question_with_its_options_and_counts() {
         let mut app = App::default();
         app.open = Some(OpenChat {
