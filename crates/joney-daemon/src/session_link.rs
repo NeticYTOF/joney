@@ -480,7 +480,30 @@ pub async fn run(daemon: Arc<Daemon>) {
                 }
             }
             Ok(Some(SessionEvent::Conversation(reported))) => {
-                let chat = chat_from_session(&reported);
+                let mut chat = chat_from_session(&reported);
+                // A sync knows a chat's name and how much of it is unread, and
+                // nothing else about it. The flags this device holds - archived,
+                // pinned, muted, a timer, labels, a draft, where the reading got
+                // to - are not in the frame, and writing the frame's defaults over
+                // them would silently undo what the person set here: an archived
+                // chat would jump back into the inbox on the next sync.
+                if let Ok(Some(existing)) = daemon.store.chat(&chat.jid) {
+                    chat.archived = existing.archived;
+                    chat.pinned = existing.pinned;
+                    chat.muted_until = existing.muted_until;
+                    chat.ephemeral_secs = existing.ephemeral_secs;
+                    chat.labels = existing.labels;
+                    chat.draft = existing.draft;
+                    chat.last_read_at = existing.last_read_at;
+                    chat.preview = existing.preview;
+                    chat.preview_kind = existing.preview_kind;
+                    chat.last_message_at = chat.last_message_at.max(existing.last_message_at);
+                    // An empty name is not a name: it is a frame that did not
+                    // carry one, so the name here is kept.
+                    if chat.name.trim().is_empty() {
+                        chat.name = existing.name;
+                    }
+                }
                 match daemon.store.upsert_chat(&chat) {
                     Ok(()) => daemon.emit(Event::ChatUpsert { chat }),
                     Err(e) => daemon.emit(Event::Notice {
@@ -2567,6 +2590,68 @@ mod stream_tests {
         assert_eq!(
             daemon.store.contact_name(jid).expect("store read").as_deref(),
             Some("Aarav Singh")
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_conversation_from_a_sync_does_not_undo_what_this_device_set() {
+        let dir = scratch("sync-keeps-flags");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "120363000000000000@g.us";
+
+        let host = Scripted::new(vec![SessionEvent::Conversation(SessionChat {
+            jid: jid.into(),
+            name: "Family".into(),
+            unread: Some(2),
+            last_ts: Some(500),
+        })]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        // The flags this device holds: archived, pinned, muted for an hour, on a
+        // seven-day timer, with a label and a half-typed draft.
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: jid.into(),
+                name: String::from("the old name"),
+                archived: true,
+                pinned: true,
+                muted_until: Some(4_000_000_000_000),
+                ephemeral_secs: 604800,
+                labels: vec![String::from("work")],
+                draft: Some(String::from("half a thought")),
+                last_message_at: 900,
+                ..Default::default()
+            })
+            .expect("seed the chat");
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut updated = None;
+        while updated.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event {
+                updated = Some(chat);
+            }
+        }
+        let chat = updated.expect("the chat is updated");
+        assert_eq!(chat.name, "Family", "the sync knows the new name");
+        assert_eq!(chat.unread_count, Some(2), "and how much is unread");
+        assert!(chat.archived, "an archived chat does not jump into the inbox");
+        assert!(chat.pinned, "and a pinned one stays pinned");
+        assert_eq!(chat.muted_until, Some(4_000_000_000_000));
+        assert_eq!(chat.ephemeral_secs, 604800, "the timer is kept");
+        assert_eq!(chat.labels, vec![String::from("work")]);
+        assert_eq!(chat.draft.as_deref(), Some("half a thought"));
+        assert_eq!(
+            chat.last_message_at, 900,
+            "a sync that is older than this device's newest message does not rewind it"
         );
         task.abort();
     }
