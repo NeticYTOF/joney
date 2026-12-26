@@ -679,8 +679,29 @@ impl App {
         }
         if let Ok(page) = serde_json::from_value::<joney_protocol::MessagePage>(result.clone()) {
             let Some(open) = &mut self.open else { return };
-            open.messages = page.messages;
-            open.messages.reverse(); // newest last
+            let mut page_messages = page.messages;
+            page_messages.reverse(); // newest last
+            // A page whose newest message is older than the oldest one already
+            // in the thread is older history: it goes above what is there
+            // rather than replacing it, so asking for older messages does not
+            // throw away the ones being read.
+            let older = !open.messages.is_empty()
+                && page_messages.last().is_some_and(|newest| {
+                    open.messages
+                        .first()
+                        .is_some_and(|oldest| newest.ts < oldest.ts)
+                });
+            if older {
+                let mut merged = page_messages;
+                merged.append(&mut open.messages);
+                if merged.len() > WINDOW {
+                    let drop = merged.len() - WINDOW;
+                    merged.drain(..drop);
+                }
+                open.messages = merged;
+            } else {
+                open.messages = page_messages;
+            }
             open.has_more = page.has_more;
             open.loading = false;
             self.status.clear();
@@ -2056,6 +2077,45 @@ mod tests {
                 .any(|command| matches!(command, Command::PresenceSubscribe { .. })),
             "a group is not a person: {sent:?}"
         );
+    }
+
+    #[test]
+    fn asking_for_older_messages_puts_them_above_the_thread() {
+        let mut app = App::default();
+        let mut newer = joney_protocol::Message::new("m11", "c@s.whatsapp.net", 11);
+        newer.text = Some("the newer one".into());
+        let mut older = joney_protocol::Message::new("m10", "c@s.whatsapp.net", 10);
+        older.text = Some("the older one".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![older, newer],
+            ..Default::default()
+        });
+
+        // The page the daemon answers with: newest first, all older than what is
+        // already in the thread.
+        let mut m9 = joney_protocol::Message::new("m9", "c@s.whatsapp.net", 9);
+        m9.text = Some("older still".into());
+        let mut m8 = joney_protocol::Message::new("m8", "c@s.whatsapp.net", 8);
+        m8.text = Some("oldest".into());
+        app.on_reply(Reply::ok(
+            "12",
+            joney_protocol::MessagePage {
+                messages: vec![m9, m8],
+                has_more: true,
+                from_store: true,
+            },
+        ));
+
+        let open = app.open.as_ref().expect("a chat is open");
+        let ids: Vec<&str> = open.messages.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec!["m8", "m9", "m10", "m11"],
+            "older history goes above what was already read"
+        );
+        assert!(open.has_more, "and there may be more above that");
     }
 
     #[test]
