@@ -1573,6 +1573,75 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_reply_cannot_quote_a_message_from_another_chat() {
+        let dir = scratch("reply-other-chat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let mut quoted = joney_protocol::Message::new("m1", "919800000001@s.whatsapp.net", 10);
+        quoted.sender_jid = "919800000001@s.whatsapp.net".into();
+        quoted.text = Some(String::from("are we still on for eight"));
+        daemon.store.upsert_message(&quoted).expect("message");
+
+        // A reply in another chat naming that message is refused, and it leaves
+        // no half-sent row behind.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::SendText {
+                chat_jid: String::from("919800000002@s.whatsapp.net"),
+                text: String::from("yes"),
+                reply_to: Some(String::from("m1")),
+                mentions: Vec::new(),
+                client_id: String::from("local-1"),
+            },
+        )
+        .await;
+        let why = reply
+            .error
+            .as_ref()
+            .map(|e| e.message.clone())
+            .unwrap_or_default();
+        assert!(
+            why.contains("not in that chat"),
+            "the quote is refused: {why}"
+        );
+        let left = daemon
+            .store
+            .messages("919800000002@s.whatsapp.net", None, 10)
+            .map(|(messages, _)| messages)
+            .unwrap_or_default();
+        assert!(left.is_empty(), "and nothing was stored as if it had been sent");
+
+        // In its own chat the reply goes on to the session, which is where this
+        // scripted host refuses it: the point is that the guard let it through.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::SendText {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+                text: String::from("yes"),
+                reply_to: Some(String::from("m1")),
+                mentions: Vec::new(),
+                client_id: String::from("local-2"),
+            },
+        )
+        .await;
+        let why = reply
+            .error
+            .as_ref()
+            .map(|e| e.message.clone())
+            .unwrap_or_default();
+        assert!(
+            !why.contains("not in that chat"),
+            "its own chat is not refused for the quote: {why}"
+        );
+    }
+
+    #[tokio::test]
     async fn message_info_is_about_the_message_in_the_chat_that_was_asked_about() {
         let dir = scratch("info-other-chat");
         let mut config = crate::config::Config::default();

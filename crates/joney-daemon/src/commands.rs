@@ -203,6 +203,18 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             mentions,
             client_id,
         } => {
+            // A reply quotes a message in the conversation it answers. An id
+            // names a message only inside its own chat, so a quote from another
+            // one would draw that message's sender and words above this message
+            // in a conversation they never belonged to. Refused before anything
+            // is stored, so no optimistic row is left waiting for a send that
+            // never happened.
+            if let Some(quoted_id) = reply_to.as_deref()
+                && let Ok(Some(quoted)) = daemon.store.message(quoted_id)
+                && quoted.chat_jid != chat_jid
+            {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             let ts = now_ms();
             let mut optimistic = Message::new(client_id.clone(), chat_jid.clone(), ts);
             optimistic.from_me = true;
