@@ -487,6 +487,24 @@ impl SidecarHost {
         .await
     }
 
+    /// What this account says about itself.
+    pub async fn profile(&self) -> Result<joney_session::SessionProfile, SessionError> {
+        self.with("profile_get", |sidecar| {
+            sidecar.profile(CALL_TIMEOUT).map_err(|e| match e {
+                crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                other => SessionError::Transport(other.to_string()),
+            })
+        })
+        .await
+        .map(|answer| joney_session::SessionProfile {
+            jid: answer.jid,
+            push_name: answer.push_name,
+            about: answer.about,
+            devices: answer.devices,
+        })
+    }
+
     /// Say whether this account is typing in a chat.
     pub async fn typing(&self, jid: &str, state: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -915,6 +933,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::PollVoted { .. }
         | Frame::ReadMarked { .. }
         | Frame::PlayedMarked { .. }
+        | Frame::Profile { .. }
         | Frame::TypingSet { .. }
         | Frame::PresenceSubscribed { .. } => None,
     }
@@ -1161,6 +1180,10 @@ impl SessionHost for SidecarHost {
         let ids = ids.to_vec();
         let sender = sender.to_string();
         Box::pin(async move { SidecarHost::mark_read(self, &jid, &ids, &sender, ts).await })
+    }
+
+    fn profile(&self) -> SessionFuture<'_, joney_session::SessionProfile> {
+        Box::pin(async move { SidecarHost::profile(self).await })
     }
 
     fn mark_played(&self, jid: &str, id: &str, sender: &str, ts: i64) -> SessionFuture<'_, ()> {

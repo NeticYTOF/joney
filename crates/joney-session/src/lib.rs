@@ -180,6 +180,16 @@ pub struct SentText {
     pub ts: Option<i64>,
 }
 
+/// What this account says about itself, as the session reports it: its number,
+/// the name it goes by, its about text, and how many devices are linked.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SessionProfile {
+    pub jid: String,
+    pub push_name: String,
+    pub about: String,
+    pub devices: usize,
+}
+
 /// One conversation, as the session sees it.
 ///
 /// Deliberately thin. `unread` and `last_ts` are options because the bridge
@@ -439,6 +449,17 @@ pub trait SessionHost: Send + Sync {
             Err(SessionError::unsupported(
                 "a played voice note",
                 "this session has no way to say a voice note was played",
+            ))
+        })
+    }
+
+    /// What this account says about itself: its number, the name it goes by,
+    /// its about text, and how many devices are linked.
+    fn profile(&self) -> SessionFuture<'_, SessionProfile> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "this account's profile",
+                "this session has no way to read the account's own profile",
             ))
         })
     }

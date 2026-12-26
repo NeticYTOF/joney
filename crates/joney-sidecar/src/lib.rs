@@ -336,6 +336,18 @@ pub enum Frame {
         #[serde(default)]
         ids: Vec<String>,
     },
+    /// What this account says about itself.
+    #[serde(rename = "profile")]
+    Profile {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        pushname: String,
+        #[serde(default)]
+        about: String,
+        #[serde(default)]
+        devices: usize,
+    },
     /// The account's typing state in a chat was sent.
     #[serde(rename = "typing_set")]
     TypingSet {
@@ -584,6 +596,15 @@ pub struct Chat {
     pub last_ts: i64,
 }
 
+/// What this account says about itself, as the sidecar answered.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProfileAnswer {
+    pub jid: String,
+    pub push_name: String,
+    pub about: String,
+    pub devices: usize,
+}
+
 /// A request the backend sends to the sidecar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "snake_case")]
@@ -709,6 +730,8 @@ pub enum Request {
         #[serde(default)]
         ts: i64,
     },
+    /// Ask what this account says about itself.
+    ProfileGet,
     /// Say whether this account is typing in a chat.
     Typing {
         jid: String,
@@ -1776,6 +1799,37 @@ impl Sidecar {
                     if answered == jid {
                         return Ok(());
                     }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Ask what this account says about itself, and wait for the answer.
+    pub fn profile(&mut self, timeout: Duration) -> Result<ProfileAnswer, SidecarError> {
+        self.send(&Request::ProfileGet)?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("profile_get".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::Profile {
+                    jid,
+                    pushname,
+                    about,
+                    devices,
+                } => {
+                    return Ok(ProfileAnswer {
+                        jid,
+                        push_name: pushname,
+                        about,
+                        devices,
+                    });
                 }
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),

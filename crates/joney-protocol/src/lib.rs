@@ -992,6 +992,16 @@ pub enum StatusKind {
     Video,
 }
 
+/// What this account says about itself. `devices` is what the server reports,
+/// not something this client keeps.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct AccountProfile {
+    pub jid: String,
+    pub push_name: String,
+    pub about: String,
+    pub devices: usize,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProfileField {

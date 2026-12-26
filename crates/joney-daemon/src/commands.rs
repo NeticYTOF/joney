@@ -1933,10 +1933,25 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::ProfileGet if daemon.session.name() == "sidecar" => {
+            match daemon.session.profile().await {
+                Ok(profile) => Reply::ok(
+                    id,
+                    joney_protocol::AccountProfile {
+                        jid: profile.jid,
+                        push_name: profile.push_name,
+                        about: profile.about,
+                        devices: profile.devices,
+                    },
+                ),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+
         Command::ProfileGet => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "reading the account profile is declared and not built",
+            "reading the account profile needs a sidecar session; the bridge has no route for it",
         ),
         // A sidecar session reads privacy from the server itself; writing is
         // still declared and not built, and says so.

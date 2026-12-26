@@ -894,6 +894,17 @@ mod stream_tests {
             Box::pin(async { Ok(()) })
         }
 
+        fn profile(&self) -> SessionFuture<'_, joney_session::SessionProfile> {
+            Box::pin(async {
+                Ok(joney_session::SessionProfile {
+                    jid: String::from("919800000001@s.whatsapp.net"),
+                    push_name: String::from("Aarav"),
+                    about: String::from("on the terminal"),
+                    devices: 2,
+                })
+            })
+        }
+
         fn mark_played(
             &self,
             jid: &str,
@@ -1570,6 +1581,45 @@ mod stream_tests {
             ],
             "every unread message is named, and one receipt per sender"
         );
+    }
+
+    #[tokio::test]
+    async fn the_account_profile_is_read_from_the_session() {
+        let dir = scratch("account-profile");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ProfileGet,
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar answers it");
+        let profile: joney_protocol::AccountProfile =
+            serde_json::from_value(reply.result.expect("a result")).expect("an account profile");
+        assert_eq!(profile.jid, "919800000001@s.whatsapp.net");
+        assert_eq!(profile.push_name, "Aarav");
+        assert_eq!(profile.about, "on the terminal");
+        assert_eq!(profile.devices, 2, "and the device count is the server's");
+
+        // A bridge session has no route for it, and says so rather than
+        // answering with an empty profile.
+        let dir = scratch("account-profile-bridge");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::ProfileGet,
+        )
+        .await;
+        assert!(reply.error.is_some(), "a bridge session says it cannot");
     }
 
     #[tokio::test]
