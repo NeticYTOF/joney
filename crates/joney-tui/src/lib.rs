@@ -1398,6 +1398,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.blocked = Some(crate::blocked::Blocked::loading());
             Outcome::Send(Command::BlocklistList)
         }
+        KeyCode::Char('j') if ctrl && app.focus == Focus::List => {
+            // The jump lands in a thread, and from the list the thread that
+            // would move is the last one opened rather than the row under the
+            // cursor: the day box would move something off screen.
+            app.status = String::from("open the chat to jump to a day");
+            Outcome::None
+        }
         KeyCode::Char('j') if ctrl && app.focus != Focus::Composer => {
             app.jump = Some(crate::jump::JumpToDate::new());
             Outcome::None
@@ -1839,6 +1846,42 @@ mod tests {
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
         }
+    }
+
+    #[test]
+    fn the_day_box_waits_for_a_thread_to_jump_in() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+        app.focus = Focus::List;
+
+        assert!(matches!(
+            handle_key(
+                &mut app,
+                TermEvent::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)),
+            ),
+            Some(Outcome::None)
+        ));
+        assert!(app.jump.is_none(), "no box for a thread that is not on screen");
+        assert!(
+            app.status.contains("open the chat"),
+            "and the line says what it needs: {}",
+            app.status
+        );
+
+        // In the thread it opens the box.
+        app.focus = Focus::Thread;
+        assert!(matches!(
+            handle_key(
+                &mut app,
+                TermEvent::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::CONTROL)),
+            ),
+            Some(Outcome::None)
+        ));
+        assert!(app.jump.is_some(), "the box is up in the thread");
     }
 
     #[test]
