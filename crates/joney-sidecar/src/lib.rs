@@ -3037,8 +3037,13 @@ mod tests {
                 join_approval,
                 member_add_mode,
                 topic,
+                disappearing,
             } => {
                 assert_eq!(jid, "1@g.us");
+                assert_eq!(
+                    disappearing, 0,
+                    "a group frame that says nothing about a timer is off"
+                );
                 assert_eq!(subject, "the group");
                 assert_eq!(participants.len(), 2);
                 assert!(participants[0].admin);
