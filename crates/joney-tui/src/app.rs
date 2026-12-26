@@ -458,6 +458,15 @@ impl App {
         let Some(result) = reply.result else {
             return;
         };
+        // The account's own profile belongs to the settings card as well, and
+        // it is a different answer from the privacy rules.
+        if let Some(card) = &mut self.settings
+            && let Ok(profile) =
+                serde_json::from_value::<joney_protocol::AccountProfile>(result.clone())
+        {
+            card.set_profile(profile);
+            return;
+        }
         // The privacy answer belongs to the settings card.
         if let Some(card) = &mut self.settings
             && let Ok(privacy) =

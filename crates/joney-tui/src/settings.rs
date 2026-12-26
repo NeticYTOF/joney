@@ -7,7 +7,7 @@
 //! done earlier would be a mapping done twice, and the second one is where a
 //! wrong setting gets set.
 
-use joney_protocol::PrivacySettings;
+use joney_protocol::{AccountProfile, PrivacySettings};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
@@ -32,6 +32,9 @@ pub const CHANGES: [(&str, &str); 5] = [
 #[derive(Debug, Clone, Default)]
 pub struct Settings {
     pub privacy: Option<PrivacySettings>,
+    /// What this account says about itself. A separate answer from the privacy
+    /// rules, so the card draws what has arrived and says the rest is coming.
+    pub profile: Option<AccountProfile>,
     pub error: Option<String>,
     /// Which rule the arrows are on.
     pub selected: usize,
@@ -44,6 +47,11 @@ impl Settings {
 
     pub fn set_privacy(&mut self, privacy: PrivacySettings) {
         self.privacy = Some(privacy);
+        self.error = None;
+    }
+
+    pub fn set_profile(&mut self, profile: AccountProfile) {
+        self.profile = Some(profile);
         self.error = None;
     }
 
@@ -123,6 +131,53 @@ impl Settings {
 
     fn lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
+        // The account first: whose settings these are, and what this device is
+        // linked as. A row whose answer has not arrived says so rather than
+        // showing an empty name that looks like an account with no name.
+        match &self.profile {
+            Some(profile) => {
+                let number = profile
+                    .jid
+                    .split('@')
+                    .next()
+                    .unwrap_or(&profile.jid)
+                    .to_string();
+                for (label, value) in [
+                    ("number", number),
+                    ("name", profile.push_name.clone()),
+                    ("about", profile.about.clone()),
+                    (
+                        "devices",
+                        match profile.devices {
+                            0 => String::from("unknown"),
+                            1 => String::from("1 linked"),
+                            n => format!("{n} linked"),
+                        },
+                    ),
+                ] {
+                    out.push(Line::from(vec![
+                        Span::styled(
+                            format!(" {label:<14}"),
+                            Style::default().fg(palette::DIM),
+                        ),
+                        Span::styled(value, Style::default().fg(palette::TEXT)),
+                    ]));
+                }
+            }
+            None if self.error.is_none() => {
+                out.push(Line::from(Span::styled(
+                    " asking the server who this account is\u{2026}",
+                    Style::default().fg(palette::FAINT),
+                )));
+            }
+            None => {}
+        }
+        if self.profile.is_some() {
+            out.push(Line::from(Span::styled(
+                "\u{2500}".repeat(width),
+                Style::default().fg(palette::LINE),
+            )));
+        }
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {error}"),
@@ -160,17 +215,9 @@ impl Settings {
                 Span::styled(value, value_style),
             ]));
         }
-        // The profile text is shown but not changed here: it is not a rule.
-        out.push(Line::from(vec![
-            Span::styled(
-                format!(" {:<14}", "about"),
-                Style::default().fg(palette::DIM),
-            ),
-            Span::styled(
-                Self::word(&privacy.about).to_string(),
-                Style::default().fg(palette::TEXT),
-            ),
-        ]));
+        // The profile text is shown above, from the profile answer. The privacy
+        // answer carries no about text of its own, so drawing one here would be
+        // a row that always says "unknown".
 
         out.push(Line::from(Span::styled(
             "─".repeat(width),
@@ -222,6 +269,40 @@ mod tests {
             group_add: "contact_blacklist".into(),
             writable: true,
         }
+    }
+
+    fn text_of(lines: &[ratatui::text::Line<'static>]) -> String {
+        lines
+            .iter()
+            .flat_map(|line| line.spans.iter().map(|span| span.content.clone()))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_card_names_the_account_and_says_when_it_is_still_asking() {
+        let mut card = Settings::loading();
+        let before = text_of(&card.lines(50));
+        assert!(
+            before.contains("who this account is"),
+            "before the answer the card says it is asking: {before}"
+        );
+
+        card.set_profile(joney_protocol::AccountProfile {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            push_name: String::from("Aarav"),
+            about: String::from("on the terminal"),
+            devices: 2,
+        });
+        let after = text_of(&card.lines(50));
+        assert!(after.contains("919800000001"), "the number: {after}");
+        assert!(after.contains("Aarav"), "the name: {after}");
+        assert!(after.contains("on the terminal"), "the about text: {after}");
+        assert!(after.contains("2 linked"), "the device count: {after}");
+        assert!(
+            !after.contains("who this account is"),
+            "and it stops asking once the answer is in: {after}"
+        );
     }
 
     #[test]

@@ -1360,6 +1360,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         KeyCode::Char('p') if ctrl => {
             app.settings = Some(crate::settings::Settings::loading());
+            // Two answers: what this account says about itself, and its privacy
+            // rules. The card draws each as it arrives.
+            app.outbox.push(Command::ProfileGet);
             Outcome::Send(Command::PrivacyGet)
         }
         KeyCode::Char('d') if ctrl => {
@@ -2880,6 +2883,28 @@ mod tests {
             app.status.contains("older than this window"),
             "and the line says why: {}",
             app.status
+        );
+    }
+
+    #[test]
+    fn ctrl_p_asks_who_this_account_is_as_well_as_its_privacy() {
+        let mut app = App::default();
+        let outcome = handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
+        );
+        assert!(
+            app.settings.is_some(),
+            "the settings card opens"
+        );
+        assert!(
+            matches!(outcome, Some(Outcome::Send(Command::PrivacyGet))),
+            "and asks for the privacy rules"
+        );
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(command, Command::ProfileGet)),
+            "while the profile is asked for beside it: {queued:?}"
         );
     }
 
