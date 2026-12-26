@@ -1133,6 +1133,38 @@ impl App {
         })
     }
 
+    /// `p` in a thread: say that a voice note has been played.
+    ///
+    /// WhatsApp sends a played receipt when a voice note finishes playing, and a
+    /// terminal cannot hear one. So the person who downloaded it and listened is
+    /// the one who knows, and this key is them saying so. It is refused for
+    /// anything that is not somebody else's voice note, because a played
+    /// receipt on a photo or on this account's own voice note means nothing.
+    pub fn mark_played_cursor(&mut self) -> Outcome {
+        let Some(open) = &self.open else {
+            return Outcome::None;
+        };
+        let chat_jid = open.jid.clone();
+        let Some(message) = self.cursor_message() else {
+            self.status = String::from("no message under the cursor");
+            return Outcome::None;
+        };
+        if message.kind != MessageKind::Voice {
+            self.status = String::from("that is not a voice note");
+            return Outcome::None;
+        }
+        if message.from_me {
+            self.status = String::from("that voice note is yours");
+            return Outcome::None;
+        }
+        let message_id = message.id.clone();
+        self.status = String::from("saying you played it\u{2026}");
+        Outcome::Send(Command::MarkPlayed {
+            chat_jid,
+            message_id,
+        })
+    }
+
     /// Ask for the pixels of every image in the open thread whose bytes are on
     /// disk and that has not been asked for yet.
     fn ask_for_tiles(&mut self) {

@@ -1515,6 +1515,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         // this a long scroll needs a page-down for every page scrolled.
         KeyCode::Char('G') if !ctrl && app.focus == Focus::Thread => app.jump_to_newest(),
         KeyCode::Char('o') if !ctrl && app.focus == Focus::Thread => app.fetch_media_cursor(),
+        // p in a thread says a voice note has been played. A terminal cannot
+        // hear one, so the person who listened is the one who says so.
+        KeyCode::Char('p') if !ctrl && app.focus == Focus::Thread => app.mark_played_cursor(),
         KeyCode::Char('f') if !ctrl && app.focus == Focus::Thread => {
             // Forwarding sends the message itself, so the only choice is where
             // it goes, and the chooser is the chat list.
@@ -2541,6 +2544,68 @@ mod tests {
             _ => panic!("enter sends an empty vote"),
         }
         assert!(app.status.contains("taking the vote back"), "{}", app.status);
+    }
+
+    #[test]
+    fn p_on_a_voice_note_says_it_was_played() {
+        let mut app = App::default();
+        let mut note = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        note.kind = joney_protocol::MessageKind::Voice;
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![note],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+
+        match handle_key(&mut app, key(KeyCode::Char('p'))) {
+            Some(Outcome::Send(Command::MarkPlayed {
+                chat_jid,
+                message_id,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+            }
+            _ => panic!("p says the voice note was played"),
+        }
+        assert!(app.status.contains("played"), "{}", app.status);
+    }
+
+    #[test]
+    fn p_is_refused_for_anything_that_is_not_somebody_elses_voice_note() {
+        let mut app = App::default();
+        let mut mine = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        mine.kind = joney_protocol::MessageKind::Voice;
+        mine.from_me = true;
+        let mut photo = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        photo.kind = joney_protocol::MessageKind::Image;
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![mine, photo],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        app.cursor = Some("m1".into());
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('p'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.status.contains("yours"), "{}", app.status);
+
+        app.cursor = Some("m2".into());
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('p'))),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.status.contains("not a voice note"),
+            "{}",
+            app.status
+        );
     }
 
     #[test]
