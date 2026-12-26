@@ -155,6 +155,14 @@ message follows the cursor when the cursor was on the newest one.
 vanishing: the words go back into the box and the conversation keeps the place
 where the attempt was.
 
+**The account's own profile** (10.11): the sidecar reads it (the number, the push
+name, the about text and how many devices are linked) and the settings card draws
+it beside the privacy rules, saying it is asking until the answer arrives.
+
+**Editing a message** now goes through whichever host holds the session. It used
+to call the bridge client directly, which meant an edit on a sidecar session went
+to a bridge that is not there and failed.
+
 ## Next, in order
 
 *Corrected 2026-12-26, from the code rather than from memory. Two of the items
@@ -168,15 +176,13 @@ written so the history of the list is not lost.*
 
 ### Still open
 
-- **Editing a message on a sidecar session.** The route exists: whatsmeow's
-  `BuildEdit`, the sidecar's `editMessage`, the trait's `edit_message`. The daemon's
-  `Command::Edit` still calls the bridge client directly, so an edit on the real
-  host fails.
-- **The disappearing-message timer.** `Command::Disappearing` is bridge-only.
-  whatsmeow has `SetDisappearingTimer`, so this is a route, not a wall.
-- **The account profile card.** Reading is built (the sidecar's `profile_get`, the
-  protocol's `AccountProfile`, the daemon's `ProfileGet`); nothing in the terminal
-  asks for it yet.
+- **A key for the disappearing-message timer.** The route is built end to end
+  (whatsmeow's `SetDisappearingTimer`, the sidecar's `disappearing` frame, the
+  session trait's `disappearing`, the daemon's `Command::Disappearing`), and
+  nothing in the terminal sends it yet: a per-chat chooser is the next piece.
+- **A key for the account profile's about text.** Reading it is built and the
+  settings card draws it; `ProfileSet` for an about text is bridge-only, and
+  whatsmeow's `SetStatusMessage` is the route it needs.
 - **Label create, rename and delete.** Filtering by a label and listing labels work.
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
