@@ -221,13 +221,13 @@ written so the history of the list is not lost.*
    `SetGroupJoinApprovalMode`, `SetGroupMemberAddMode`, `SetGroupPhoto` and
    `SetGroupTopic`, which needs the id of the topic it replaces and so reads the
    group first. The invite link, the rename and the member-list export are built.
-2. **The account profile** (10.11), as far as the library allows: whatsmeow can
-   read it (`GetUserInfo` on the account's own jid) and set the about text
-   (`SetStatusMessage`). It has no way to set the push name or the account photo,
-   so those rows say that a linked device cannot change them rather than "not
-   built yet".
-3. **Label editing**: creating, renaming and deleting labels. Filtering by a
-   label and listing them work today.
+2. **The account profile** (10.11): whatsmeow reads it (`GetUserInfo` on the
+   account's own jid), sets the about text (`SetStatusMessage`) and sets the push
+   name (`appstate.BuildSettingPushName` through an app-state patch). Both go out
+   on a second press. The account photo has no route, so that row says a linked
+   device cannot change it rather than "not built yet".
+3. **Label editing**: creating, renaming and deleting labels are built, through
+   app-state patches, and the list is kept from the label edits WhatsApp sends.
 4. **Communities** (10.16), as far as the library allows: whatsmeow has no
    community API at all, so a community can only be recognised from a group's
    own info, which says whether the group is a parent, the default sub-group, or
