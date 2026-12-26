@@ -2884,6 +2884,24 @@ mod tests {
     }
 
     #[test]
+    fn a_picker_from_the_last_chat_closes_when_another_chat_opens() {
+        let mut app = a_thread_with_one_message();
+        handle_key(&mut app, key(KeyCode::Enter));
+        handle_key(&mut app, key(KeyCode::Char('+')));
+        assert!(app.react.is_some(), "the picker is up");
+
+        // Another chat opens while it is. The picker is about a message in the
+        // chat being left, and it would send with whichever chat is open when
+        // the emoji is chosen.
+        app.open_chat("b@s.whatsapp.net".into(), "Rahul".into());
+        assert!(
+            app.react.is_none(),
+            "the picker goes with the chat it belonged to"
+        );
+        assert!(app.actions.is_none(), "and so does the menu");
+    }
+
+    #[test]
     fn reacting_picks_one_emoji_and_sends_it() {
         let mut app = a_thread_with_one_message();
         handle_key(&mut app, key(KeyCode::Enter));

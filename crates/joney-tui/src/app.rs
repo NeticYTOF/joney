@@ -1872,6 +1872,13 @@ impl App {
         // An edit is the same: it names a message in the chat being left, and
         // the box here belongs to another conversation now.
         self.editing = None;
+        // A menu or a picker is about one message in the chat being left, and
+        // it sends with whichever chat is open when the choice is made. Closing
+        // them here is what stops a choice from naming a message in another
+        // conversation.
+        self.actions = None;
+        self.react = None;
+        self.poll = None;
         *self.view.borrow_mut() = View::default();
         self.index.borrow_mut().clear();
         self.status = "loading messages…".into();
