@@ -2352,6 +2352,7 @@ mod tests {
     /// The three pushes that change a message somebody already has on screen: a
     /// reaction, an edit and a revoke. Each carries the chat it belongs to, and
     /// a message id is only an id inside its own conversation.
+    #[test]
     fn typing_starts_once_and_stops_when_the_message_goes() {
         let mut app = App::default();
         app.open = Some(OpenChat {

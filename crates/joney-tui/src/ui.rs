@@ -451,11 +451,6 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         Style::default().fg(palette::DIM)
     };
     let placeholder = format!("message {}", open.name);
-    let text = if app.composer.is_empty() {
-        Span::styled(placeholder, Style::default().fg(palette::FAINT))
-    } else {
-        Span::styled(app.composer.clone(), composer_style)
-    };
     let mut box_area = composer;
     if quoting {
         let who = match app.quoted() {
@@ -488,7 +483,11 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         };
     }
     let typed = if app.composer.is_empty() {
-        vec![String::from(" ")]
+        // An empty box says what it is for. This was computed and never drawn,
+        // so an empty box was a blank line with nothing to say which chat it
+        // would send to.
+        let room = (box_area.width as usize).saturating_sub(1).max(1);
+        vec![format!(" {}", truncate(&placeholder, room))]
     } else {
         let room = (box_area.width as usize).saturating_sub(1).max(1);
         let rows = (box_area.height as usize).saturating_sub(1).max(1);
@@ -502,9 +501,17 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             .map(|line| format!(" {line}"))
             .collect::<Vec<String>>()
     };
+    let empty = app.composer.is_empty();
     let lines: Vec<Line> = typed
         .into_iter()
-        .map(|line| Line::from(Span::styled(line, composer_style)))
+        .map(|line| {
+            let style = if empty {
+                Style::default().fg(palette::FAINT)
+            } else {
+                composer_style
+            };
+            Line::from(Span::styled(line, style))
+        })
         .collect();
     frame.render_widget(Paragraph::new(lines), box_area);
     if app.focus == Focus::Composer {
@@ -1014,6 +1021,23 @@ mod anchor_tests {
             frame.matches("muted").count() == 1,
             "an expired mute leaves no mark: {frame}"
         );
+    }
+
+    #[test]
+    fn an_empty_box_says_which_chat_it_would_send_to() {
+        let mut app = app_with(2);
+        app.focus = Focus::Composer;
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(
+            frame.contains("message Aarav"),
+            "the empty box names the chat: {frame}"
+        );
+
+        // Once there are words, the box shows them and not the hint.
+        app.composer = "hello".into();
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(frame.contains("hello"), "{frame}");
+        assert!(!frame.contains("message Aarav"), "the hint is gone: {frame}");
     }
 
     #[test]
