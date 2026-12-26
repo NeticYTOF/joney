@@ -465,6 +465,19 @@ pub async fn run(daemon: Arc<Daemon>) {
             Ok(Some(SessionEvent::MediaFile(file))) => apply_media_file(&daemon, &file),
             Ok(Some(SessionEvent::Contact(contact))) => {
                 let _ = daemon.store.upsert_contact(&contact.jid, &contact.name);
+                // A new name for somebody this account already has a chat with
+                // changes what that chat is called. The row is rewritten and the
+                // list told, rather than the name sitting in the store until
+                // something else happens to refetch the chat.
+                if !contact.name.trim().is_empty()
+                    && let Ok(Some(mut chat)) = daemon.store.chat(&contact.jid)
+                    && chat.name != contact.name
+                {
+                    chat.name = contact.name.clone();
+                    if daemon.store.upsert_chat(&chat).is_ok() {
+                        daemon.emit(Event::ChatUpsert { chat });
+                    }
+                }
             }
             Ok(Some(SessionEvent::Conversation(reported))) => {
                 let chat = chat_from_session(&reported);
@@ -2554,6 +2567,53 @@ mod stream_tests {
         assert_eq!(
             daemon.store.contact_name(jid).expect("store read").as_deref(),
             Some("Aarav Singh")
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_contact_name_that_changes_renames_the_chat_it_belongs_to() {
+        let dir = scratch("contact-rename");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::new(vec![SessionEvent::Contact(SessionContact {
+            jid: jid.into(),
+            name: "Aarav Singh".into(),
+        })]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        // The chat is already there under the number, which is what a chat with
+        // somebody the address book does not know yet looks like.
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: jid.into(),
+                name: "+91 99999 99999".into(),
+                ..Default::default()
+            })
+            .expect("seed the chat");
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut renamed = None;
+        while renamed.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event {
+                renamed = Some(chat);
+            }
+        }
+        let chat = renamed.expect("the chat is renamed");
+        assert_eq!(chat.name, "Aarav Singh");
+        assert_eq!(
+            daemon.store.chat(jid).expect("store read").map(|c| c.name),
+            Some(String::from("Aarav Singh")),
+            "and the store says what the list was told"
         );
         task.abort();
     }
