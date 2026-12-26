@@ -692,6 +692,10 @@ impl App {
                         .is_some_and(|oldest| newest.ts < oldest.ts)
                 });
             if older {
+                // The reader was looking at the oldest message that was there.
+                // Anchoring the view to it means the older history appears above
+                // them rather than dragging the window to the bottom.
+                let anchor = open.messages.first().map(|oldest| oldest.id.clone());
                 let mut merged = page_messages;
                 merged.append(&mut open.messages);
                 if merged.len() > WINDOW {
@@ -699,6 +703,9 @@ impl App {
                     merged.drain(..drop);
                 }
                 open.messages = merged;
+                if let Some(anchor) = anchor {
+                    self.view.borrow_mut().anchor = Some((anchor, 0));
+                }
             } else {
                 open.messages = page_messages;
             }
@@ -2076,6 +2083,39 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::PresenceSubscribe { .. })),
             "a group is not a person: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn older_history_keeps_the_reader_where_they_were() {
+        let mut app = App::default();
+        let mut newer = joney_protocol::Message::new("m11", "c@s.whatsapp.net", 11);
+        newer.text = Some("the newer one".into());
+        let mut older = joney_protocol::Message::new("m10", "c@s.whatsapp.net", 10);
+        older.text = Some("the older one".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![older, newer],
+            ..Default::default()
+        });
+
+        let mut m9 = joney_protocol::Message::new("m9", "c@s.whatsapp.net", 9);
+        m9.text = Some("older still".into());
+        app.on_reply(Reply::ok(
+            "12",
+            joney_protocol::MessagePage {
+                messages: vec![m9],
+                has_more: true,
+                from_store: true,
+            },
+        ));
+
+        let view = app.view.borrow();
+        assert_eq!(
+            view.anchor.as_ref().map(|(id, _)| id.as_str()),
+            Some("m10"),
+            "the view is pinned to the message that was at the top"
         );
     }
 
