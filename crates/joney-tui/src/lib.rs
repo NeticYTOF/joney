@@ -1428,6 +1428,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('M') if !ctrl && app.focus == Focus::List => {
             app.on_chat_change(crate::app::ChatChange::MuteAlways)
         }
+        // a in the list looks at the archived chats, and again goes back: an
+        // archived chat is out of the inbox, so without this it is gone.
+        KeyCode::Char('a') if !ctrl && app.focus == Focus::List => app.toggle_archived(),
         // u in the list puts the unread badge back, which is the one chat flag
         // that needs no second press: it changes nothing anybody else sees.
         KeyCode::Char('u') if !ctrl && app.focus == Focus::List => app.on_mark_unread(),
@@ -1766,6 +1769,29 @@ mod tests {
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
         }
+    }
+
+    #[test]
+    fn the_archived_key_asks_for_the_archive_and_then_for_the_inbox() {
+        let mut app = App::default();
+        app.focus = Focus::List;
+
+        match handle_key(&mut app, key(KeyCode::Char('a'))) {
+            Some(Outcome::Send(Command::ChatsList { archived })) => {
+                assert!(archived, "the first press asks for the archive");
+            }
+            _ => panic!("a asks for the archived chats"),
+        }
+        assert!(app.show_archived, "and the list knows which view it is in");
+        assert!(app.status.contains("archived"), "{}", app.status);
+
+        match handle_key(&mut app, key(KeyCode::Char('a'))) {
+            Some(Outcome::Send(Command::ChatsList { archived })) => {
+                assert!(!archived, "the second press asks for the inbox again");
+            }
+            _ => panic!("a goes back to the inbox"),
+        }
+        assert!(!app.show_archived);
     }
 
     #[test]

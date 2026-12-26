@@ -193,6 +193,10 @@ pub struct App {
     /// message, and the page a chat opens with is the newest one, which may not
     /// hold it.
     pub pending_jump: Option<PendingJump>,
+    /// Whether the list is showing the archived chats rather than the inbox.
+    /// Without a way in, an archived chat simply left the list and nothing could
+    /// bring it back, which makes archiving a one-way door.
+    pub show_archived: bool,
     /// Whether the other person is currently being told this account is typing.
     /// One notice per run of typing, not one per key.
     pub typing_sent: bool,
@@ -298,6 +302,7 @@ impl Default for App {
             cursor_moved: false,
             last_receipt: None,
             pending_jump: None,
+            show_archived: false,
             typing_sent: false,
             typing_at: None,
             settings: None,
@@ -1218,6 +1223,7 @@ impl App {
                 unread,
                 unread_count,
             } => {
+                let mut moved = None;
                 if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == jid) {
                     if let Some(v) = archived {
                         chat.archived = v;
@@ -1234,6 +1240,15 @@ impl App {
                     if let Some(v) = unread_count {
                         chat.unread_count = v;
                     }
+                    if archived.is_some() && chat.archived != self.show_archived {
+                        moved = Some(chat.jid.clone());
+                    }
+                }
+                // Archiving from the inbox, or unarchiving from the archive,
+                // takes the chat out of the list on screen.
+                if let Some(jid) = moved {
+                    self.chats.retain(|c| c.jid != jid);
+                    self.selected = self.selected.min(self.chats.len().saturating_sub(1));
                 }
                 self.sort_chats();
             }
@@ -1373,7 +1388,23 @@ impl App {
         }
     }
 
+    /// Add or update one chat, in the view it belongs to.
+    ///
+    /// The list shows the inbox or the archive, never both, so a chat that has
+    /// moved to the other one leaves this list rather than sitting in it with a
+    /// flag that says otherwise.
     fn upsert_chat(&mut self, chat: Chat) {
+        let belongs = chat.archived == self.show_archived;
+        let known = self.chats.iter().any(|c| c.jid == chat.jid);
+        if known && !belongs {
+            let jid = chat.jid.clone();
+            self.chats.retain(|c| c.jid != jid);
+            self.selected = self.selected.min(self.chats.len().saturating_sub(1));
+            return;
+        }
+        if !known && !belongs {
+            return;
+        }
         match self.chats.iter_mut().find(|c| c.jid == chat.jid) {
             Some(existing) => {
                 let pinned = existing.pinned;
@@ -1695,6 +1726,23 @@ impl App {
             asked: true,
             ..pending
         });
+    }
+
+    /// a in the list: look at the archived chats, or go back to the inbox.
+    ///
+    /// The daemon keeps archived chats out of the inbox list, so asking for them
+    /// is a different question rather than a filter over what is already here.
+    pub fn toggle_archived(&mut self) -> Outcome {
+        self.show_archived = !self.show_archived;
+        self.selected = 0;
+        self.status = if self.show_archived {
+            String::from("archived chats")
+        } else {
+            String::from("inbox")
+        };
+        Outcome::Send(Command::ChatsList {
+            archived: self.show_archived,
+        })
     }
 
     /// u in the list: mark the chat under the cursor unread again, so it can be
@@ -2281,6 +2329,55 @@ mod tests {
             "older history goes above what was already read"
         );
         assert!(open.has_more, "and there may be more above that");
+    }
+
+    #[test]
+    fn archiving_a_chat_takes_it_out_of_the_inbox() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 20), chat("b@s.whatsapp.net", 10)];
+        app.selected = 0;
+
+        app.on_event(Event::ChatFlagChanged {
+            jid: "a@s.whatsapp.net".into(),
+            archived: Some(true),
+            pinned: None,
+            muted_until: None,
+            unread: None,
+            unread_count: None,
+        });
+
+        assert_eq!(
+            app.chats.iter().map(|c| c.jid.as_str()).collect::<Vec<_>>(),
+            vec!["b@s.whatsapp.net"],
+            "the inbox no longer lists a chat that was archived"
+        );
+
+        // The archive view is the other way round: it holds that chat, and an
+        // inbox chat arriving while it is up does not join it.
+        app.show_archived = true;
+        let mut archived = chat("a@s.whatsapp.net", 20);
+        archived.archived = true;
+        // The archive is a different question to the daemon, so its answer is
+        // what fills the list.
+        app.on_reply(Reply::ok(
+            "5",
+            joney_protocol::ChatList {
+                chats: vec![archived],
+            },
+        ));
+        assert_eq!(
+            app.chats.iter().map(|c| c.jid.as_str()).collect::<Vec<_>>(),
+            vec!["a@s.whatsapp.net"],
+            "the archive shows the archived chat"
+        );
+        app.on_event(Event::ChatUpsert {
+            chat: chat("c@s.whatsapp.net", 30),
+        });
+        assert_eq!(
+            app.chats.iter().map(|c| c.jid.as_str()).collect::<Vec<_>>(),
+            vec!["a@s.whatsapp.net"],
+            "and not one from the inbox"
+        );
     }
 
     #[test]
