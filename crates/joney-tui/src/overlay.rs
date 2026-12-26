@@ -126,7 +126,7 @@ impl Overlay {
                     ("G", "back to the newest message"),
                     ("s", "star the message under the cursor"),
                     ("b", "block the chat under the cursor"),
-        ("p", "pin a chat to the top"),
+        ("p", "pin a chat, or say a voice note was played"),
         ("e", "archive the chat under the cursor"),
         ("m / M", "mute a chat for 8 hours, or until you unmute it"),
                     ("d / c", "delete a chat, or clear its history"),
