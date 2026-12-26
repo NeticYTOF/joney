@@ -350,7 +350,7 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     // A view that was anchored to a message stays on that message, so a chat
     // that keeps arriving does not drag the reader away from what they were
     // reading. At the bottom there is no anchor and the newest line wins.
-    let from_bottom = match &view.anchor {
+    let mut from_bottom = match &view.anchor {
         Some((id, offset)) => index
             .first_line_of(id)
             .map(|first| total.saturating_sub(first + offset + height))
@@ -358,6 +358,23 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         None => view.from_bottom,
     }
     .min(max_scroll);
+    // The cursor has to stay in sight. Jumping to a quoted message, or walking
+    // the cursor past the edge of the window, would otherwise move a mark
+    // nobody can see: the window follows it here, before anything is drawn.
+    if let Some(cursor) = app.cursor.as_deref()
+        && let Some(first) = index.first_line_of(cursor)
+    {
+        let top = total.saturating_sub(height + from_bottom);
+        if first < top {
+            from_bottom = total.saturating_sub(height + first).min(max_scroll);
+            view.anchor = None;
+        } else if first >= top + height {
+            from_bottom = total
+                .saturating_sub(first + 1)
+                .min(max_scroll);
+            view.anchor = None;
+        }
+    }
     let visible = index.visible(&open.messages, body.width, height, from_bottom, &open.name);
     // Remember the top of the view for the next frame.
     if from_bottom == 0 {
@@ -778,6 +795,30 @@ mod anchor_tests {
             Outcome::Send(Command::Star { on, .. }) => assert!(!on),
             _ => panic!("the second press must send a star command"),
         }
+    }
+
+    #[test]
+    fn the_window_follows_the_cursor_to_a_message_above_it() {
+        // More messages than a short pane can hold, and the cursor put on the
+        // oldest one: the window has to come to it.
+        let mut app = app_with(40);
+        app.after_draw();
+        let newest = rows(&app, 90, 24);
+        assert!(
+            !newest.iter().any(|row| row.contains("message 0")),
+            "the oldest message starts out of sight: {newest:?}"
+        );
+
+        app.cursor = Some("m0".into());
+        let frame = rows(&app, 90, 24);
+        assert!(
+            frame.iter().any(|row| row.contains('▸')),
+            "the cursor came into view: {frame:?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("message 0")),
+            "and so did the message it is on: {frame:?}"
+        );
     }
 
     #[test]
