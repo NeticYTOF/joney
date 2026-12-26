@@ -204,19 +204,13 @@ written so the history of the list is not lost.*
   the counts rather than drawing zeros. Decrypting it by hand would mean keeping
   every poll's secret and writing the crypto from scratch, untestable without a
   live poll on the real account, so it is not being done.
-- **Creating a poll.** `SendPoll` still goes to the bridge whatever session is
-  running, so on a sidecar session it would fail against a bridge that is not
-  there - the same shape as the edit bug that was fixed. It is not visible today
-  because no key sends it yet, and it needs the same two things together: a
-  sidecar frame around whatsmeow's `BuildPollCreation`, and a composer to type
-  the question and answers into.
-- **Poll vote counts.** Not a missing call: the update envelope does arrive
-  (`waE2E.PollUpdateMessage`), but the vote inside it is encrypted with the
-  poll's message secret, and nothing in this stack decrypts it - whatsmeow has no
-  decrypt for a poll vote and no event type for one. The card says it is not told
-  the counts rather than drawing zeros. Decrypting it by hand would mean keeping
-  every poll's secret and writing the crypto from scratch, untestable without a
-  live poll on the real account, so it is not being done.
+- **Creating a poll.** Built: `P` in the list composes one a step at a time - the
+  question, the answers, how many may be picked, then the whole poll shown back
+  before the last enter sends it. The daemon stores the question before sending,
+  so a poll that fails stays in the thread marked failed instead of vanishing,
+  and the sidecar builds it with whatsmeow's `BuildPollCreation`. The one part no
+  test here proves is the send itself: that needs a paired account, and this
+  client must not write to the real one.
 - **Communities, channel rename and description, and calls.** Library-limited, as
   the items below say.
 
