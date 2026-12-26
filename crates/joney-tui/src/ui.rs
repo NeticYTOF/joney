@@ -863,6 +863,36 @@ mod anchor_tests {
     }
 
     #[test]
+    fn a_poll_this_account_answered_does_not_claim_nobody_voted() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            messages: vec![poll_message(
+                "where do we eat",
+                vec![("the thai place", 0), ("the noodle bar", 0)],
+                vec!["the thai place"],
+                1,
+            )],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        let frame = rows(&app, 90, 24).join("\n");
+        assert!(
+            frame.contains('\u{25cf}'),
+            "the option this account picked is marked: {frame}"
+        );
+        assert!(
+            !frame.contains("no votes yet"),
+            "an answer this account gave is a vote, so the card must not say nobody voted: {frame}"
+        );
+        assert!(
+            frame.contains("not the counts"),
+            "and it says why no tally is shown: {frame}"
+        );
+    }
+
+    #[test]
     fn a_poll_whose_options_have_not_arrived_says_that() {
         let mut app = App::default();
         app.open = Some(OpenChat {
@@ -1529,6 +1559,11 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
             return out;
         }
         let total: u32 = poll.options.iter().map(|option| option.votes).sum();
+        // This account's own answer is known even when no tally is: a linked
+        // device is never told the counts. A card that printed "no votes yet"
+        // under an option this account had picked would contradict its own
+        // mark, so when the answer is the only thing known it says that once.
+        let mine = !poll.my_votes.is_empty();
         for option in &poll.options {
             let chosen = poll.my_votes.iter().any(|vote| vote == &option.name);
             let share = if total == 0 {
@@ -1555,12 +1590,25 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
                     },
                 ),
                 Span::styled(
-                    if total == 0 {
-                        "  no votes yet".to_string()
-                    } else {
+                    if total > 0 {
                         format!("  {} ({share}%)", option.votes)
+                    } else if mine {
+                        // Nothing to say on the line: this account's own answer
+                        // is the only thing known, and it is already marked.
+                        String::new()
+                    } else {
+                        "  no votes yet".to_string()
                     },
                     Style::default().fg(palette::DIM),
+                ),
+            ]));
+        }
+        if total == 0 && mine {
+            out.push(Line::from(vec![
+                Span::raw(" "),
+                Span::styled(
+                    "your answer, not the counts: a linked device is not told them",
+                    Style::default().fg(palette::FAINT),
                 ),
             ]));
         }
