@@ -1573,6 +1573,37 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_played_receipt_for_a_message_in_another_chat_is_refused() {
+        let dir = scratch("played-other-chat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let mut note = joney_protocol::Message::new("m1", "919800000001@s.whatsapp.net", 10);
+        note.sender_jid = "919800000001@s.whatsapp.net".into();
+        note.kind = joney_protocol::MessageKind::Voice;
+        daemon.store.upsert_message(&note).expect("message");
+
+        // The message is in one chat, and the command says another.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::MarkPlayed {
+                chat_jid: String::from("919800000002@s.whatsapp.net"),
+                message_id: String::from("m1"),
+            },
+        )
+        .await;
+        assert!(reply.error.is_some(), "the two halves disagree, so it is refused");
+        assert!(
+            host.plays.lock().expect("plays").is_empty(),
+            "and nothing was sent with somebody else's sender on it"
+        );
+    }
+
+    #[tokio::test]
     async fn a_voice_note_played_is_sent_for_that_message_and_its_sender() {
         let dir = scratch("played-receipt");
         let mut config = crate::config::Config::default();
