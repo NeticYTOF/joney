@@ -237,8 +237,15 @@ pub fn display_fallback(jid: &str) -> String {
         format!("+{user}")
     } else if jid == "status@broadcast" {
         "Status".into()
-    } else if user.len() > 4 {
-        format!("…{}", &user[user.len() - 4..])
+    } else if user.chars().count() > 4 {
+        // Characters, not bytes: a jid's user part is ASCII in practice, but a
+        // malformed one must not be able to panic the daemon by splitting a
+        // character in half.
+        let tail: String = user
+            .chars()
+            .skip(user.chars().count().saturating_sub(4))
+            .collect();
+        format!("…{tail}")
     } else {
         user.to_string()
     }
@@ -903,6 +910,16 @@ mod tests {
         let mut unnamed = Message::new("m3", group, 3);
         unnamed.text = Some("who am i".into());
         assert_eq!(preview_line(group, &unnamed, 120), "who am i");
+    }
+
+    #[test]
+    fn a_fallback_name_takes_characters_not_bytes() {
+        assert_eq!(display_fallback("919800000001@s.whatsapp.net"), "+919800000001");
+        assert_eq!(display_fallback("abc12345@lid"), "…2345");
+        // Five characters, twenty bytes: taking the last four bytes would split
+        // one of them and panic the daemon over a malformed jid.
+        assert_eq!(display_fallback("ééééé@lid"), "…éééé");
+        assert_eq!(display_fallback("abc@lid"), "abc");
     }
 
     #[test]
