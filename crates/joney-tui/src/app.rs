@@ -1105,6 +1105,30 @@ impl App {
         if closed {
             self.status = String::from("that message was deleted");
         }
+        // The box cannot edit a message that is gone, and an edit already in
+        // flight has nowhere to land. The words come back as words for a new
+        // message, which is the only honest thing left to do with them: an edit
+        // sent to a message that no longer exists is refused, and the box would
+        // have kept claiming it was about something the other side cannot see.
+        let editing_gone = self
+            .editing
+            .as_ref()
+            .is_some_and(|(chat, id)| chat == chat_jid && id == message_id);
+        let in_flight = self
+            .unsent_edit
+            .as_ref()
+            .is_some_and(|(chat, id, _)| chat == chat_jid && id == message_id);
+        if editing_gone || in_flight {
+            self.editing = None;
+            if let Some((_, _, text)) = self.unsent_edit.take()
+                && self.composer.is_empty()
+            {
+                self.composer = text;
+                self.caret_to_end();
+            }
+            self.status =
+                String::from("that message was deleted · the words are a new message now");
+        }
     }
 
     /// The message being quoted, for the line above the box.
@@ -2797,6 +2821,43 @@ mod tests {
         assert_eq!(app.composer_caret, 12, "end is the length of the text");
         app.move_caret(9);
         assert_eq!(app.composer_caret, 12);
+    }
+
+    #[test]
+    fn a_deleted_message_stops_the_box_editing_it() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        message.text = Some("teh words".into());
+        app.open.as_mut().expect("open").messages.push(message);
+        app.cursor = Some("m1".into());
+        app.editing = Some(("c@s.whatsapp.net".into(), "m1".into()));
+        app.composer = String::from("the words");
+        app.focus = Focus::Composer;
+
+        // Somebody deletes the message from another device while it is being
+        // fixed here.
+        app.on_event(Event::MessageDeleted {
+            id: "m1".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+        });
+
+        assert!(app.editing.is_none(), "the box stops editing a message that is gone");
+        assert_eq!(
+            app.composer, "the words",
+            "and the words stay, as words for a new message"
+        );
+        assert!(
+            app.status.contains("deleted"),
+            "the line says why: {}",
+            app.status
+        );
+        match app.on_enter() {
+            Outcome::Send(Command::SendText { text, .. }) => assert_eq!(text, "the words"),
+            _ => panic!("the words go out as a new message, not an edit"),
+        }
     }
 
     #[test]
