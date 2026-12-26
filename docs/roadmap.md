@@ -197,6 +197,12 @@ written so the history of the list is not lost.*
   DM's timer is, and the chooser says that rather than showing "off".
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
+- **Creating a poll.** `SendPoll` still goes to the bridge whatever session is
+  running, so on a sidecar session it would fail against a bridge that is not
+  there - the same shape as the edit bug that was fixed. It is not visible today
+  because no key sends it yet, and it needs the same two things together: a
+  sidecar frame around whatsmeow's `BuildPollCreation`, and a composer to type
+  the question and answers into.
 - **Poll vote counts.** Not a missing call: the update envelope does arrive
   (`waE2E.PollUpdateMessage`), but the vote inside it is encrypted with the
   poll's message secret, and nothing in this stack decrypts it - whatsmeow has no
