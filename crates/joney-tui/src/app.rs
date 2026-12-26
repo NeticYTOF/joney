@@ -53,6 +53,19 @@ pub struct OpenChat {
     pub loading: bool,
 }
 
+/// A message a search result asked to land on, waiting for the page that
+/// holds it.
+///
+/// `asked` records that the store has already been asked for the window around
+/// the message's time, so a message that is not on this device is reported once
+/// instead of being asked for on every page that arrives.
+#[derive(Debug, Clone, Default)]
+pub struct PendingJump {
+    pub id: String,
+    pub ts: Timestamp,
+    pub asked: bool,
+}
+
 /// The whole UI state.
 pub struct App {
     pub chats: Vec<Chat>,
@@ -176,6 +189,10 @@ pub struct App {
     /// The message a read receipt was last sent up to, so opening a chat and
     /// paging through it does not send the same receipt again.
     pub last_receipt: Option<String>,
+    /// A message a search result asked to land on. A result is about one
+    /// message, and the page a chat opens with is the newest one, which may not
+    /// hold it.
+    pub pending_jump: Option<PendingJump>,
     /// Whether the other person is currently being told this account is typing.
     /// One notice per run of typing, not one per key.
     pub typing_sent: bool,
@@ -280,6 +297,7 @@ impl Default for App {
             poll: None,
             cursor_moved: false,
             last_receipt: None,
+            pending_jump: None,
             typing_sent: false,
             typing_at: None,
             settings: None,
@@ -731,6 +749,7 @@ impl App {
                     up_to_message_id: Some(newest.id.clone()),
                 });
             }
+            self.land_pending_jump();
             return;
         }
         if let Ok(accounts) = serde_json::from_value::<Vec<Account>>(result.clone()) {
@@ -1614,6 +1633,65 @@ impl App {
         })
     }
 
+    /// Open a chat at one message: what a search result asks for.
+    ///
+    /// Opening the chat is not enough, because the page it opens with is the
+    /// newest one and the message found may be far above it. The jump is
+    /// remembered here and landed by `land_pending_jump` once a page arrives.
+    pub fn open_at(
+        &mut self,
+        jid: String,
+        name: String,
+        message_id: String,
+        ts: Timestamp,
+    ) -> Outcome {
+        let outcome = self.open_chat(jid, name);
+        self.pending_jump = Some(PendingJump {
+            id: message_id,
+            ts,
+            asked: false,
+        });
+        outcome
+    }
+
+    /// Land on the message a search result asked for.
+    ///
+    /// When the page that arrived holds it, the cursor goes there and the view
+    /// is anchored to it, so it is at the top of the screen rather than
+    /// somewhere above it. When it does not, the window around its time is
+    /// asked for once; a message that is still missing after that is not on this
+    /// device, and saying so is better than leaving the cursor somewhere the
+    /// person did not choose.
+    fn land_pending_jump(&mut self) {
+        let Some(pending) = self.pending_jump.take() else {
+            return;
+        };
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        if open.messages.iter().any(|message| message.id == pending.id) {
+            self.cursor = Some(pending.id.clone());
+            self.cursor_moved = true;
+            let mut view = self.view.borrow_mut();
+            *view = View::default();
+            view.anchor = Some((pending.id, 0));
+            return;
+        }
+        if pending.asked {
+            self.status = String::from("that message is not on this device");
+            return;
+        }
+        self.outbox.push(Command::LoadAround {
+            chat_jid: open.jid.clone(),
+            ts: pending.ts,
+            limit: 50,
+        });
+        self.pending_jump = Some(PendingJump {
+            asked: true,
+            ..pending
+        });
+    }
+
     /// d in the list: delete the chat under the cursor, after asking once.
     pub fn on_delete(&mut self) -> Outcome {
         self.on_danger(Danger::Delete)
@@ -2185,6 +2263,84 @@ mod tests {
             "older history goes above what was already read"
         );
         assert!(open.has_more, "and there may be more above that");
+    }
+
+    #[test]
+    fn a_search_hit_lands_on_its_message() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_at("c@s.whatsapp.net".into(), "Meera".into(), "m2".into(), 2);
+        app.drain_pending();
+
+        let mut found = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        found.text = Some("two".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![found],
+                has_more: true,
+                from_store: true,
+            },
+        ));
+
+        assert_eq!(
+            app.cursor.as_deref(),
+            Some("m2"),
+            "the cursor is on the message the result named"
+        );
+        assert_eq!(
+            app.view.borrow().anchor.as_ref().map(|(id, _)| id.as_str()),
+            Some("m2"),
+            "and the view is anchored to it, so it is on screen"
+        );
+        assert!(app.pending_jump.is_none(), "the jump is spent once landed");
+    }
+
+    #[test]
+    fn a_hit_outside_the_page_asks_for_its_window_once() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_at("c@s.whatsapp.net".into(), "Meera".into(), "old".into(), 5);
+        app.drain_pending();
+
+        let mut newest = joney_protocol::Message::new("m9", "c@s.whatsapp.net", 9);
+        newest.text = Some("nine".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest.clone()],
+                has_more: true,
+                from_store: true,
+            },
+        ));
+
+        let queued = app.drain_pending();
+        assert!(
+            queued
+                .iter()
+                .any(|command| matches!(command, Command::LoadAround { ts, .. } if *ts == 5)),
+            "the window around the message is asked for: {queued:?}"
+        );
+        assert!(
+            app.pending_jump.is_some(),
+            "and the jump waits for the page that holds it"
+        );
+
+        // That window arrives without the message: it is not on this device.
+        app.on_reply(Reply::ok(
+            "10",
+            joney_protocol::MessagePage {
+                messages: vec![newest],
+                has_more: true,
+                from_store: true,
+            },
+        ));
+        assert!(app.pending_jump.is_none(), "the jump does not wait forever");
+        assert!(
+            app.status.contains("not on this device"),
+            "and says so: {}",
+            app.status
+        );
     }
 
     #[test]

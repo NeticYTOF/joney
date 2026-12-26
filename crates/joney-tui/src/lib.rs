@@ -206,7 +206,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     // The starred list owns the keyboard while it is up: move, unstar, open,
     // close.
     if let Some(list) = &mut app.starred {
-        let mut open: Option<(String, String)> = None;
+        let mut open: Option<(String, String, String, joney_protocol::Timestamp)> = None;
         let mut close = false;
         let mut unstar: Option<(String, String)> = None;
         match code {
@@ -215,7 +215,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             KeyCode::Down => list.down(),
             KeyCode::Enter => {
                 if let Some(hit) = list.selected_hit() {
-                    open = Some((hit.chat_jid.clone(), hit.chat_name.clone()));
+                    open = Some((
+                        hit.chat_jid.clone(),
+                        hit.chat_name.clone(),
+                        hit.message.id.clone(),
+                        hit.message.ts,
+                    ));
                     close = true;
                 }
             }
@@ -239,8 +244,8 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 on: false,
             }));
         }
-        if let Some((jid, name)) = open {
-            return Some(app.open_chat(jid, name));
+        if let Some((jid, name, message_id, ts)) = open {
+            return Some(app.open_at(jid, name, message_id, ts));
         }
         return Some(Outcome::None);
     }
@@ -1229,12 +1234,17 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     if let Some(search) = &mut app.search {
         let mut wanted: Option<Command> = None;
         let mut close = false;
-        let mut open: Option<(String, String)> = None;
+        let mut open: Option<(String, String, String, joney_protocol::Timestamp)> = None;
         match code {
             KeyCode::Esc => close = true,
             KeyCode::Enter => {
                 if let Some(hit) = search.selected_hit() {
-                    open = Some((hit.chat_jid.clone(), hit.chat_name.clone()));
+                    open = Some((
+                        hit.chat_jid.clone(),
+                        hit.chat_name.clone(),
+                        hit.message.id.clone(),
+                        hit.message.ts,
+                    ));
                     close = true;
                 }
             }
@@ -1253,8 +1263,8 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         if close {
             app.search = None;
         }
-        if let Some((jid, name)) = open {
-            return Some(app.open_chat(jid, name));
+        if let Some((jid, name, message_id, ts)) = open {
+            return Some(app.open_at(jid, name, message_id, ts));
         }
         return Some(match wanted {
             Some(command) => Outcome::Send(command),
