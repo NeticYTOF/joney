@@ -997,19 +997,19 @@ mod stream_tests {
 
         fn poll_vote(
             &self,
-            _jid: &str,
-            _id: &str,
+            jid: &str,
+            id: &str,
             _sender: &str,
             _ts: i64,
             _from_me: bool,
-            _options: &[String],
+            options: &[String],
         ) -> SessionFuture<'_, ()> {
-            Box::pin(async {
-                Err(joney_session::SessionError::unsupported(
-                    "voting on a poll",
-                    "the scripted host writes nothing",
-                ))
-            })
+            self.asks.lock().expect("asks").push((
+                String::from("poll_vote"),
+                jid.to_string(),
+                format!("{id}:{}", options.join(",")),
+            ));
+            Box::pin(async { Ok(()) })
         }
 
         fn react_message(&self, _jid: &str, _id: &str, _emoji: &str) -> SessionFuture<'_, ()> {
@@ -1673,6 +1673,70 @@ mod stream_tests {
             )),
             "the timer went to the session, not to a bridge that is not there: {asks:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn a_vote_is_kept_as_this_account_s_own_answer() {
+        let dir = scratch("poll-vote");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let mut message = joney_protocol::Message::new("m1", chat, 10);
+        message.poll = Some(joney_protocol::Poll {
+            question: String::from("where do we eat"),
+            options: vec![joney_protocol::PollOption {
+                name: String::from("thai"),
+                votes: 0,
+                voters: None,
+            }],
+            max_answers: 1,
+            my_votes: Vec::new(),
+        });
+        daemon.store.upsert_message(&message).expect("stored");
+
+        let mut events = daemon.events.subscribe();
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::PollVote {
+                chat_jid: String::from(chat),
+                message_id: String::from("m1"),
+                options: vec![String::from("thai")],
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar took the vote");
+
+        let kept = daemon
+            .store
+            .message("m1")
+            .expect("read")
+            .expect("the poll is still stored");
+        assert_eq!(
+            kept.poll.expect("a poll").my_votes,
+            vec![String::from("thai")],
+            "the row knows this account's own answer"
+        );
+
+        let event = tokio::time::timeout(Duration::from_secs(2), events.recv())
+            .await
+            .expect("an event")
+            .expect("event");
+        match event {
+            Event::PollVotesChanged {
+                message_id,
+                my_votes,
+                ..
+            } => {
+                assert_eq!(message_id, "m1");
+                assert_eq!(my_votes, vec![String::from("thai")]);
+            }
+            other => panic!("a poll event, not {other:?}"),
+        }
     }
 
     #[tokio::test]

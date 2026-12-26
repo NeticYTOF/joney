@@ -32,6 +32,31 @@ const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call nee
 /// first colour; anything that is not one of those numbers is refused rather
 /// than guessed at, because a wrong colour is a label that looks wrong to
 /// everyone who sees it.
+/// Keep this account's own answer on a poll, and say so. WhatsApp sends a vote
+/// back encrypted, so the only votes this client can state are the ones it just
+/// cast: the row is written from the answer that went out, not from a guess
+/// about anyone else's.
+fn record_own_votes(
+    daemon: &Arc<Daemon>,
+    chat_jid: &str,
+    message_id: &str,
+    my_votes: Vec<String>,
+) {
+    if let Ok(Some(mut message)) = daemon.store.message(message_id)
+        && message.chat_jid == chat_jid
+    {
+        if let Some(poll) = &mut message.poll {
+            poll.my_votes = my_votes.clone();
+        }
+        let _ = daemon.store.upsert_message(&message);
+    }
+    daemon.emit(Event::PollVotesChanged {
+        chat_jid: chat_jid.to_string(),
+        message_id: message_id.to_string(),
+        my_votes,
+    });
+}
+
 fn label_color(color: Option<&str>) -> Option<i32> {
     match color {
         None => Some(0),
@@ -1588,14 +1613,21 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     )
                     .await
                 {
-                    Ok(()) => Reply::ok_empty(id),
+                    Ok(()) => {
+                        record_own_votes(&daemon, &chat_jid, &message_id, options);
+                        Reply::ok_empty(id)
+                    }
                     Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
                 };
             }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
+            let cast = options.clone();
             match client.poll_vote(&message_id, &target, options).await {
-                Ok(()) => Reply::ok_empty(id),
+                Ok(()) => {
+                    record_own_votes(&daemon, &chat_jid, &message_id, cast);
+                    Reply::ok_empty(id)
+                }
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }

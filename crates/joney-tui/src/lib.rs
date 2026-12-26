@@ -3397,6 +3397,51 @@ mod tests {
         assert!(app.composer.is_empty(), "and it is empty");
     }
     #[test]
+    fn the_account_s_own_answer_is_drawn_on_the_poll_it_belongs_to() {
+        let mut app = a_thread_with_one_message();
+        let open = app.open.as_mut().expect("a chat is open");
+        let chat = open.jid.clone();
+        open.messages[0].poll = Some(joney_protocol::Poll {
+            question: String::from("where do we eat"),
+            options: vec![joney_protocol::PollOption {
+                name: String::from("thai"),
+                votes: 0,
+                voters: None,
+            }],
+            max_answers: 1,
+            my_votes: Vec::new(),
+        });
+        let message_id = open.messages[0].id.clone();
+
+        app.on_event(joney_protocol::Event::PollVotesChanged {
+            chat_jid: chat.clone(),
+            message_id: message_id.clone(),
+            my_votes: vec![String::from("thai")],
+        });
+        let poll = app.open.as_ref().expect("open").messages[0]
+            .poll
+            .as_ref()
+            .expect("a poll");
+        assert_eq!(
+            poll.my_votes,
+            vec![String::from("thai")],
+            "the answer this account cast is drawn on the poll"
+        );
+
+        // A vote in another chat is not this message's.
+        app.on_event(joney_protocol::Event::PollVotesChanged {
+            chat_jid: String::from("b@s.whatsapp.net"),
+            message_id,
+            my_votes: vec![String::from("dosa")],
+        });
+        let poll = app.open.as_ref().expect("open").messages[0]
+            .poll
+            .as_ref()
+            .expect("a poll");
+        assert_eq!(poll.my_votes, vec![String::from("thai")], "unchanged");
+    }
+
+    #[test]
     fn a_group_opens_the_disappearing_chooser_on_its_own_timer() {
         let mut app = App::default();
         app.chats = vec![joney_protocol::Chat {

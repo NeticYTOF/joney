@@ -1131,6 +1131,14 @@ pub enum Event {
     LabelChanged {
         labels: Vec<Label>,
     },
+    /// This account's own answer on a poll. WhatsApp sends the vote back
+    /// encrypted and this client cannot read it, so the only votes it can state
+    /// are the ones it just cast.
+    PollVotesChanged {
+        chat_jid: String,
+        message_id: String,
+        my_votes: Vec<String>,
+    },
     NewsletterUpdate {
         jid: String,
         reactions: Option<u32>,

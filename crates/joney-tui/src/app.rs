@@ -1406,6 +1406,19 @@ impl App {
                     m.reactions = reactions;
                 }
             }
+            Event::PollVotesChanged {
+                chat_jid,
+                message_id,
+                my_votes,
+            } => {
+                if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
+                    && let Some(m) = open.messages.iter_mut().find(|m| m.id == message_id)
+                    && let Some(poll) = &mut m.poll
+                {
+                    poll.my_votes = my_votes;
+                }
+            }
             Event::Receipt {
                 message_ids,
                 chat_jid,
