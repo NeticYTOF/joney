@@ -487,6 +487,21 @@ impl SidecarHost {
         .await
     }
 
+    /// Set a chat's disappearing-message timer.
+    pub async fn disappearing(&self, jid: &str, secs: i64) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        self.with("disappearing", move |sidecar| {
+            sidecar
+                .disappearing(&jid, secs, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// What this account says about itself.
     pub async fn profile(&self) -> Result<joney_session::SessionProfile, SessionError> {
         self.with("profile_get", |sidecar| {
@@ -934,6 +949,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::ReadMarked { .. }
         | Frame::PlayedMarked { .. }
         | Frame::Profile { .. }
+        | Frame::DisappearingSet { .. }
         | Frame::TypingSet { .. }
         | Frame::PresenceSubscribed { .. } => None,
     }
@@ -1180,6 +1196,11 @@ impl SessionHost for SidecarHost {
         let ids = ids.to_vec();
         let sender = sender.to_string();
         Box::pin(async move { SidecarHost::mark_read(self, &jid, &ids, &sender, ts).await })
+    }
+
+    fn disappearing(&self, jid: &str, secs: i64) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        Box::pin(async move { SidecarHost::disappearing(self, &jid, secs).await })
     }
 
     fn profile(&self) -> SessionFuture<'_, joney_session::SessionProfile> {

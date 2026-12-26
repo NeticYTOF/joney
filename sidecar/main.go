@@ -315,6 +315,16 @@ func main() {
 				continue
 			}
 			go sess.markRead(ctx, body.JID, body.Ids, body.Sender, body.TS)
+		case "disappearing":
+			var body struct {
+				JID  string `json:"jid"`
+				Secs int64  `json:"secs"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "disappearing", Why: err.Error()})
+				continue
+			}
+			go sess.disappearing(ctx, body.JID, body.Secs)
 		case "profile_get":
 			go sess.profileGet(ctx)
 		case "mark_played":

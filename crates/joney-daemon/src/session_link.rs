@@ -894,6 +894,15 @@ mod stream_tests {
             Box::pin(async { Ok(()) })
         }
 
+        fn disappearing(&self, jid: &str, secs: i64) -> SessionFuture<'_, ()> {
+            self.asks.lock().expect("asks").push((
+                String::from("disappearing"),
+                jid.to_string(),
+                secs.to_string(),
+            ));
+            Box::pin(async { Ok(()) })
+        }
+
         fn edit_message(&self, jid: &str, id: &str, text: &str) -> SessionFuture<'_, ()> {
             self.asks.lock().expect("asks").push((
                 String::from("edit"),
@@ -1580,6 +1589,38 @@ mod stream_tests {
                 ),
             ],
             "every unread message is named, and one receipt per sender"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_disappearing_timer_reaches_the_session() {
+        let dir = scratch("disappearing");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::Disappearing {
+                chat_jid: String::from(chat),
+                secs: 86_400,
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar took the timer");
+
+        let asks = host.asks.lock().expect("asks").clone();
+        assert!(
+            asks.contains(&(
+                String::from("disappearing"),
+                String::from(chat),
+                String::from("86400"),
+            )),
+            "the timer went to the session, not to a bridge that is not there: {asks:?}"
         );
     }
 

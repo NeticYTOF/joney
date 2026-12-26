@@ -336,6 +336,14 @@ pub enum Frame {
         #[serde(default)]
         ids: Vec<String>,
     },
+    /// The server took a disappearing-message timer for this chat.
+    #[serde(rename = "disappearing_set")]
+    DisappearingSet {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        seconds: i64,
+    },
     /// What this account says about itself.
     #[serde(rename = "profile")]
     Profile {
@@ -732,6 +740,12 @@ pub enum Request {
     },
     /// Ask what this account says about itself.
     ProfileGet,
+    /// Set the disappearing-message timer for one chat, in seconds.
+    Disappearing {
+        jid: String,
+        #[serde(default)]
+        secs: i64,
+    },
     /// Say whether this account is typing in a chat.
     Typing {
         jid: String,
@@ -1796,6 +1810,38 @@ impl Sidecar {
             }
             match self.next_frame(left)? {
                 Frame::PlayedMarked { jid: answered, .. } => {
+                    if answered == jid {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Set a chat's disappearing-message timer, and wait for the server to take
+    /// it.
+    pub fn disappearing(
+        &mut self,
+        jid: &str,
+        secs: i64,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::Disappearing {
+            jid: jid.to_string(),
+            secs,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("disappearing".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::DisappearingSet { jid: answered, .. } => {
                     if answered == jid {
                         return Ok(());
                     }

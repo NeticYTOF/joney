@@ -85,6 +85,8 @@ type Frame struct {
 	StatusPosted bool `json:"status_posted,omitempty"`
 	// A group this account is no longer in.
 	GroupLeft bool `json:"group_left,omitempty"`
+	// The timer this chat's messages disappear on, as the server took it.
+	Seconds int64 `json:"seconds,omitempty"`
 	// What this account says about itself: its about text and how many devices
 	// are linked to it. The push name travels in the frame's own field.
 	About   string `json:"about,omitempty"`
@@ -1278,6 +1280,33 @@ func (s *session) setChatFlag(ctx context.Context, jid, what string, on bool, un
 		return
 	}
 	s.out.send(Frame{T: "chat_flag", JID: jid, What: what, On: on})
+}
+
+// disappearing sets the disappearing-message timer for one chat. WhatsApp allows
+// a small set of durations and refuses the rest, so the duration goes in seconds
+// and the library is the one that says no.
+func (s *session) disappearing(ctx context.Context, jid string, secs int64) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "disappearing", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "disappearing", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	if secs < 0 {
+		fail("a disappearing timer cannot be negative")
+		return
+	}
+	if err := s.client.SetDisappearingTimer(ctx, chat, time.Duration(secs)*time.Second, time.Now()); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "disappearing_set", JID: jid, Seconds: secs})
 }
 
 // profileGet reports what this account says about itself: the number, the name

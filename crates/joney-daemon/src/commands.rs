@@ -1011,6 +1011,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::Disappearing { chat_jid, secs } => {
+            // The timer lives on the chat, so it goes to the host that holds the
+            // session: the sidecar sets it with whatsmeow, the bridge has its
+            // own call. This arm only ever called the bridge, which meant the
+            // timer did nothing on the host this client actually runs.
+            if daemon.session.name() == "sidecar" {
+                return match daemon.session.disappearing(&chat_jid, secs).await {
+                    Ok(()) => Reply::ok_empty(id),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                };
+            }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             match client.chat_disappearing(&target, secs).await {

@@ -453,6 +453,17 @@ pub trait SessionHost: Send + Sync {
         })
     }
 
+    /// Set a chat's disappearing-message timer. Zero turns it off, which is
+    /// what WhatsApp calls "off" rather than "forever".
+    fn disappearing(&self, _jid: &str, _secs: i64) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "a disappearing-message timer",
+                "this session has no way to set a disappearing-message timer",
+            ))
+        })
+    }
+
     /// What this account says about itself: its number, the name it goes by,
     /// its about text, and how many devices are linked.
     fn profile(&self) -> SessionFuture<'_, SessionProfile> {
