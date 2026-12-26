@@ -42,6 +42,29 @@ pub fn message_from_session(reported: &SessionMessage) -> Message {
     message
 }
 
+/// The name to show for a person: what the session called them, then the
+/// address book, then the number itself.
+///
+/// A blank name is the one answer that is never right. In a group thread it
+/// reads as a message from nobody, and the same blank lands in the reaction
+/// list. The session's push name wins because it is the name that person is
+/// using right now, which is the one WhatsApp Web shows.
+pub fn name_or_number(reported: &str, contact: Option<&str>, jid: &str) -> String {
+    let reported = reported.trim();
+    if !reported.is_empty() {
+        return reported.to_string();
+    }
+    if let Some(contact) = contact.map(str::trim)
+        && !contact.is_empty()
+    {
+        return contact.to_string();
+    }
+    if jid.trim().is_empty() {
+        return String::new();
+    }
+    crate::link::display_fallback(jid)
+}
+
 /// What a receipt kind means for a tick. A kind this build does not know is
 /// `None`: the store is not told something it would have to guess.
 pub fn ack_from_receipt(kind: &str) -> Option<Ack> {
@@ -138,12 +161,8 @@ pub fn apply_presence(daemon: &Arc<Daemon>, presence: &SessionPresence) {
 /// emoji takes the person's reaction off, which is what WhatsApp sends when it
 /// is removed.
 pub fn apply_reaction(daemon: &Arc<Daemon>, reaction: &SessionReaction) {
-    let name = daemon
-        .store
-        .contact_name(&reaction.from)
-        .ok()
-        .flatten()
-        .unwrap_or_default();
+    let contact = daemon.store.contact_name(&reaction.from).ok().flatten();
+    let name = name_or_number("", contact.as_deref(), &reaction.from);
     if daemon
         .store
         .set_reaction(
@@ -349,13 +368,16 @@ pub async fn run(daemon: Arc<Daemon>) {
         match daemon.session.next_event(Duration::from_secs(30)).await {
             Ok(Some(SessionEvent::Message(reported))) => {
                 let mut message = message_from_session(&reported);
-                // A history sync carries no push name; the address book is the
-                // better name anyway, so it fills in when the session was silent.
-                if message.sender_name.is_empty() {
-                    if let Ok(Some(name)) = daemon.store.contact_name(&message.sender_jid) {
-                        message.sender_name = name;
-                    }
-                }
+                // A history sync carries no push name, so the address book fills
+                // in, and a stranger the book has never heard of is shown by
+                // their number rather than by nothing at all.
+                let contact = daemon
+                    .store
+                    .contact_name(&message.sender_jid)
+                    .ok()
+                    .flatten();
+                message.sender_name =
+                    name_or_number(&message.sender_name, contact.as_deref(), &message.sender_jid);
                 apply_arrived(&daemon, message);
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
@@ -431,6 +453,21 @@ mod tests {
         assert!(!message.from_me);
         assert_eq!(message.kind, MessageKind::Text);
         assert!(message.media.is_none(), "no media was reported");
+    }
+
+    #[test]
+    fn a_person_is_named_by_their_push_name_then_the_book_then_their_number() {
+        let jid = "919812345678@s.whatsapp.net";
+        assert_eq!(name_or_number("Aarav", Some("Aarav Singh"), jid), "Aarav");
+        assert_eq!(name_or_number("  ", Some("Ravi"), jid), "Ravi");
+        assert_eq!(name_or_number("", None, jid), "+919812345678");
+        assert_eq!(name_or_number("", Some("   "), jid), "+919812345678");
+        // An @lid has no readable number: the last four digits name it instead.
+        assert_eq!(
+            name_or_number("", None, "204812345678901@lid"),
+            "…8901"
+        );
+        assert_eq!(name_or_number("", None, ""), "");
     }
 
     #[test]
