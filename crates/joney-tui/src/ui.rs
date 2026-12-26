@@ -853,6 +853,36 @@ mod anchor_tests {
     }
 
     #[test]
+    fn a_long_sender_name_leaves_the_time_on_the_line() {
+        let mut app = App::default();
+        let mut message = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        message.sender_name =
+            String::from("Somebody with an extremely long display name that would never fit");
+        message.text = Some(String::from("hello"));
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "a group".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 64, 24).join("\n");
+        assert!(
+            frame.contains("…"),
+            "the name is cut rather than running on: {frame}"
+        );
+        assert!(
+            frame.contains("am") || frame.contains("pm"),
+            "and the time is still on the line: {frame}"
+        );
+        assert!(
+            !frame.contains("would never fit"),
+            "the end of the name is not on screen: {frame}"
+        );
+    }
+
+    #[test]
     fn a_chat_row_fits_a_narrow_panel_and_uses_a_wide_one() {
         let mut app = App::default();
         app.chats = vec![joney_protocol::Chat {
@@ -1043,10 +1073,17 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
         Style::default().fg(palette::TEXT).add_modifier(Modifier::BOLD)
     };
 
+    // The name and the time share one line, and a line that wrapped would take
+    // more room than the index measured for this message: a long name is cut so
+    // the time stays on it.
+    let when = message_time(message.ts);
+    let name_room = (width as usize)
+        .saturating_sub(2 + when.chars().count() + 2)
+        .max(6);
     out.push(Line::from(vec![
-        Span::styled(format!(" {}", message.sender_name), name_style),
+        Span::styled(format!(" {}", truncate(&message.sender_name, name_room)), name_style),
         Span::raw("  "),
-        Span::styled(message_time(message.ts), Style::default().fg(palette::DIM)),
+        Span::styled(when, Style::default().fg(palette::DIM)),
     ]));
 
     if let Some(reply) = &message.reply_preview {
