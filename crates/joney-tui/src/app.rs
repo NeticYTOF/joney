@@ -169,6 +169,12 @@ pub struct App {
     /// reply is about one message in one thread, so it is cleared by the send,
     /// by Escape, and by opening another chat.
     pub reply_to: Option<String>,
+    /// Whether the other person is currently being told this account is typing.
+    /// One notice per run of typing, not one per key.
+    pub typing_sent: bool,
+    /// When that notice last had a key behind it, so a run nobody renewed is
+    /// taken back instead of left on the other person's screen.
+    pub typing_at: Option<std::time::Instant>,
     /// The message whose text is in the box, when the box is editing one rather
     /// than writing a new message.
     pub editing: Option<String>,
@@ -265,6 +271,8 @@ impl Default for App {
             actions: None,
             react: None,
             poll: None,
+            typing_sent: false,
+            typing_at: None,
             settings: None,
             diagnostics: None,
             labels: Vec::new(),
@@ -1017,6 +1025,7 @@ impl App {
     pub fn after_draw(&mut self) {
         self.ask_for_tiles();
         self.sync_cursor();
+        self.check_typing(std::time::Instant::now());
     }
 
     /// Hand over the commands this state wants sent, and forget them.
@@ -1318,6 +1327,7 @@ impl App {
     pub fn on_char(&mut self, c: char) -> Outcome {
         if self.focus == Focus::Composer {
             self.composer.push(c);
+            self.note_typing();
         }
         Outcome::None
     }
@@ -1325,8 +1335,62 @@ impl App {
     pub fn on_backspace(&mut self) -> Outcome {
         if self.focus == Focus::Composer {
             self.composer.pop();
+            if self.composer.is_empty() {
+                self.stop_typing();
+            } else {
+                self.note_typing();
+            }
         }
         Outcome::None
+    }
+
+    /// Tell the chat that this account is typing. The notice goes out once per
+    /// run: WhatsApp shows it for a few seconds, and a key that follows is what
+    /// keeps it alive, so a key per letter would be noise on the wire.
+    fn note_typing(&mut self) {
+        if self.focus != Focus::Composer || self.composer.is_empty() {
+            return;
+        }
+        let Some(chat_jid) = self.open.as_ref().map(|open| open.jid.clone()) else {
+            return;
+        };
+        self.typing_at = Some(std::time::Instant::now());
+        if self.typing_sent {
+            return;
+        }
+        self.typing_sent = true;
+        self.outbox.push(Command::Typing {
+            chat_jid,
+            state: joney_protocol::TypingState::Start,
+        });
+    }
+
+    /// Stop saying "typing": the message went, the box emptied, or the run went
+    /// on long enough that WhatsApp would have dropped the indicator anyway.
+    pub fn stop_typing(&mut self) {
+        self.typing_at = None;
+        if !self.typing_sent {
+            return;
+        }
+        self.typing_sent = false;
+        let Some(chat_jid) = self.open.as_ref().map(|open| open.jid.clone()) else {
+            return;
+        };
+        self.outbox.push(Command::Typing {
+            chat_jid,
+            state: joney_protocol::TypingState::Stop,
+        });
+    }
+
+    /// Called once a frame: a typing notice nobody renewed for ten seconds is
+    /// taken back rather than left on somebody else's screen.
+    pub fn check_typing(&mut self, now: std::time::Instant) {
+        let Some(at) = self.typing_at else {
+            return;
+        };
+        if now.duration_since(at).as_secs() >= 10 {
+            self.stop_typing();
+        }
     }
 
     /// Enter, per pane.
@@ -1568,6 +1632,9 @@ impl App {
         if text.is_empty() {
             return Outcome::None;
         }
+        // The message is the end of the typing notice: nothing is being typed
+        // once it has been sent.
+        self.stop_typing();
         let Some(open) = &self.open else {
             return Outcome::None;
         };
@@ -1815,6 +1882,89 @@ mod tests {
     /// The three pushes that change a message somebody already has on screen: a
     /// reaction, an edit and a revoke. Each carries the chat it belongs to, and
     /// a message id is only an id inside its own conversation.
+    fn typing_starts_once_and_stops_when_the_message_goes() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+        app.focus = Focus::Composer;
+
+        app.on_char('h');
+        app.on_char('i');
+        let queued = app.drain_pending();
+        let starts: Vec<_> = queued
+            .iter()
+            .filter(|command| {
+                matches!(
+                    command,
+                    Command::Typing {
+                        state: joney_protocol::TypingState::Start,
+                        ..
+                    }
+                )
+            })
+            .collect();
+        assert_eq!(starts.len(), 1, "one notice per run of typing: {queued:?}");
+
+        app.on_char('!');
+        app.on_enter();
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::Typing {
+                    state: joney_protocol::TypingState::Stop,
+                    ..
+                }
+            )),
+            "sending ends it: {queued:?}"
+        );
+        assert!(!app.typing_sent);
+    }
+
+    #[test]
+    fn emptying_the_box_and_letting_it_lie_both_stop_the_notice() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+        app.focus = Focus::Composer;
+        app.on_char('h');
+        app.on_backspace();
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::Typing {
+                    state: joney_protocol::TypingState::Stop,
+                    ..
+                }
+            )),
+            "an empty box is not typing: {queued:?}"
+        );
+
+        // A run nobody renewed for ten seconds is taken back too.
+        app.on_char('h');
+        app.drain_pending();
+        let now = std::time::Instant::now() + std::time::Duration::from_secs(11);
+        app.check_typing(now);
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::Typing {
+                    state: joney_protocol::TypingState::Stop,
+                    ..
+                }
+            )),
+            "eleven seconds of silence ends it: {queued:?}"
+        );
+    }
+
     #[test]
     fn opening_a_chat_asks_to_watch_that_person_for_typing() {
         let mut app = App::default();
