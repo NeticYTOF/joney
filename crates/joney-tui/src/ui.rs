@@ -260,11 +260,17 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
         ));
         lines.push(Line::from(top));
 
+        // A muted chat says so, and its badge is grey rather than the accent:
+        // the count is still true, it just does not ask for attention. A mute
+        // that has run out is not a mute, so the mark is drawn only while it
+        // still holds.
+        let muted = chat.muted_until.is_some_and(|until| until > now);
+        let mark_room = if muted { 6 } else { 0 };
         let mut bottom = vec![Span::raw("   ")];
         let preview = chat.preview.clone().unwrap_or_default();
         let badge_room = if chat.unread { 4 } else { 0 };
         let preview_room = (area.width as usize)
-            .saturating_sub(3 + badge_room)
+            .saturating_sub(3 + badge_room + mark_room)
             .max(6);
         bottom.push(Span::styled(
             truncate(&preview, preview_room),
@@ -276,7 +282,13 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
                 _ => "•".to_string(),
             };
             bottom.push(Span::raw(" "));
-            bottom.push(Span::styled(badge, base.fg(palette::ACCENT)));
+            bottom.push(Span::styled(
+                badge,
+                base.fg(if muted { palette::DIM } else { palette::ACCENT }),
+            ));
+        }
+        if muted {
+            bottom.push(Span::styled(" muted", base.fg(palette::FAINT)));
         }
         lines.push(Line::from(bottom));
     }
@@ -879,6 +891,55 @@ mod anchor_tests {
         assert!(
             !frame.contains("would never fit"),
             "the end of the name is not on screen: {frame}"
+        );
+    }
+
+    #[test]
+    fn a_muted_chat_says_so_and_an_expired_mute_does_not() {
+        let mut app = App::default();
+        let now = chrono::Local::now().timestamp_millis();
+        app.chats = vec![
+            joney_protocol::Chat {
+                jid: "919999999998@s.whatsapp.net".into(),
+                name: "Quiet".into(),
+                preview: Some("a line nobody should be nudged about".into()),
+                last_message_at: now,
+                unread: true,
+                unread_count: Some(4),
+                muted_until: Some(i64::MAX / 2),
+                ..Default::default()
+            },
+            joney_protocol::Chat {
+                jid: "919999999999@s.whatsapp.net".into(),
+                name: "Loud".into(),
+                preview: Some("say something".into()),
+                last_message_at: now - 60_000,
+                unread: true,
+                unread_count: Some(1),
+                // A mute that ran out an hour ago is not a mute any more.
+                muted_until: Some(now - 3_600_000),
+                ..Default::default()
+            },
+        ];
+        app.focus = Focus::List;
+
+        let frame = rows(&app, 64, 24).join("\n");
+        assert!(
+            frame.contains("muted"),
+            "the muted chat says so: {frame}"
+        );
+        let muted_row = frame
+            .lines()
+            .find(|row| row.contains("muted"))
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            muted_row.contains('4'),
+            "and the row it is on keeps its count: {muted_row:?}"
+        );
+        assert!(
+            frame.matches("muted").count() == 1,
+            "an expired mute leaves no mark: {frame}"
         );
     }
 
