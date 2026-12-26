@@ -3096,6 +3096,21 @@ mod tests {
         for c in "at the desk".chars() {
             handle_key(&mut app, key(KeyCode::Char(c)));
         }
+        // The first enter only asks, because everybody with this number sees it.
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.profile_ask.is_some(),
+            "the change is waiting for a second press"
+        );
+        assert!(
+            app.status.contains("at the desk"),
+            "and the prompt carries the words that would go: {}",
+            app.status
+        );
+        // The second enter sends exactly those words.
         match handle_key(&mut app, key(KeyCode::Enter)) {
             Some(Outcome::Send(Command::ProfileSet { field, value })) => {
                 assert!(
@@ -3104,7 +3119,7 @@ mod tests {
                 );
                 assert_eq!(value, "at the desk");
             }
-            _ => panic!("enter saves the about text"),
+            _ => panic!("the second enter saves the about text"),
         }
         assert!(!app.about_edit, "the box is a message box again");
         assert!(app.composer.is_empty(), "and it is empty");
@@ -3216,6 +3231,16 @@ mod tests {
         for c in "Aarav S".chars() {
             handle_key(&mut app, key(KeyCode::Char(c)));
         }
+        // One enter asks, with the name in the prompt; the next sends it.
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.status.contains("Aarav S"),
+            "the prompt carries the name that would go: {}",
+            app.status
+        );
         match handle_key(&mut app, key(KeyCode::Enter)) {
             Some(Outcome::Send(Command::ProfileSet { field, value })) => {
                 assert!(
@@ -3224,7 +3249,7 @@ mod tests {
                 );
                 assert_eq!(value, "Aarav S");
             }
-            _ => panic!("enter saves the name"),
+            _ => panic!("the second enter saves the name"),
         }
         assert!(!app.name_edit, "the box is a message box again");
         assert!(app.composer.is_empty(), "and it is empty");

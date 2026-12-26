@@ -189,6 +189,9 @@ pub struct App {
     /// True while the box is holding this account's own name, which is a
     /// setting rather than a message.
     pub name_edit: bool,
+    /// A change to what this account says about itself, waiting for the second
+    /// press that sends it.
+    pub profile_ask: Option<(joney_protocol::ProfileField, String)>,
     /// The diagnostics card, when one is up. It is read-only.
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
     /// The account's labels, as the store knows them.
@@ -357,6 +360,7 @@ impl Default for App {
         disappearing: None,
         about_edit: false,
         name_edit: false,
+        profile_ask: None,
             diagnostics: None,
             labels: Vec::new(),
             label_filter: None,
@@ -2242,28 +2246,37 @@ impl App {
         if text.is_empty() {
             return Outcome::None;
         }
-        // The account's own name is a setting too, and goes the same way.
-        if self.name_edit {
-            self.name_edit = false;
-            self.composer.clear();
-            self.composer_caret = 0;
-            self.status = String::from("saving the name…");
-            return Outcome::Send(Command::ProfileSet {
-                field: joney_protocol::ProfileField::Pushname,
-                value: text,
-            });
-        }
-        // An about text is not a message for a chat: it goes to the account,
-        // and the box is emptied either way.
-        if self.about_edit {
-            self.about_edit = false;
-            self.composer.clear();
-            self.composer_caret = 0;
-            self.status = String::from("saving the about text\u{2026}");
-            return Outcome::Send(Command::ProfileSet {
-                field: joney_protocol::ProfileField::About,
-                value: text,
-            });
+        // The account's name and its about text are not messages: they change
+        // what everybody with this number sees, so a typo would go out to all of
+        // them on one keypress. The first enter only asks, with the words in the
+        // prompt; the second one, with the same words, sends them.
+        let profile_field = if self.about_edit {
+            Some(joney_protocol::ProfileField::About)
+        } else if self.name_edit {
+            Some(joney_protocol::ProfileField::Pushname)
+        } else {
+            None
+        };
+        if let Some(field) = profile_field {
+            let what = match field {
+                joney_protocol::ProfileField::About => "about text",
+                _ => "name",
+            };
+            if self.profile_ask.as_ref() == Some(&(field, text.clone())) {
+                self.profile_ask = None;
+                self.about_edit = false;
+                self.name_edit = false;
+                self.composer.clear();
+                self.composer_caret = 0;
+                self.status = format!("saving the {what}…");
+                return Outcome::Send(Command::ProfileSet {
+                    field,
+                    value: text,
+                });
+            }
+            self.profile_ask = Some((field, text.clone()));
+            self.status = format!("press enter again to save “{text}” as this account's {what}");
+            return Outcome::None;
         }
         // A label's name is not a message either: it makes a label or renames
         // one, and the box is emptied either way.
@@ -2336,6 +2349,12 @@ impl App {
 
     /// Esc: back one level, never quit.
     pub fn on_escape(&mut self) -> Outcome {
+        // An account change that was asked for is let go here, before anything
+        // else: escape is how a second press is refused.
+        if self.profile_ask.take().is_some() {
+            self.status = String::from("nothing sent");
+            return Outcome::None;
+        }
         // The account's name in the box is let go the same way.
         if self.name_edit {
             self.name_edit = false;
