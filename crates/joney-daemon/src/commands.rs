@@ -28,6 +28,21 @@ const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call nee
 /// One group as a sidecar session sees it, in the shape the card draws. Member
 /// names come from the address book the sync brought in, because the group does
 /// not carry them.
+/// A label's colour as WhatsApp numbers it, 0 to 19. Nothing said is 0, the
+/// first colour; anything that is not one of those numbers is refused rather
+/// than guessed at, because a wrong colour is a label that looks wrong to
+/// everyone who sees it.
+fn label_color(color: Option<&str>) -> Option<i32> {
+    match color {
+        None => Some(0),
+        Some(text) => text
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .filter(|number| (0..=19).contains(number)),
+    }
+}
+
 async fn sidecar_group_info(daemon: &Daemon, jid: &str) -> Result<GroupInfo, String> {
     let group = match daemon.session.group_info(jid).await {
         Ok(group) => group,
@@ -1843,12 +1858,73 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "a linked device is not given other people's statuses, so this can never be built (spec 3.2)",
         ),
-        Command::LabelCreate { .. } | Command::LabelRename { .. } | Command::LabelDelete { .. } => {
-            Reply::err(
-                id,
-                ErrorCode::Unsupported,
-                "label editing is declared and not built; listing and applying work today",
-            )
+        // A label lives on the account, and only the sidecar has a route for it:
+        // the bridge can list labels and put a chat into one, and nothing more.
+        Command::LabelCreate { name, color } => {
+            if daemon.session.name() != "sidecar" {
+                return Reply::err(
+                    id,
+                    ErrorCode::Unsupported,
+                    "creating a label needs a sidecar session; the bridge can list labels and put a chat into one, not make one",
+                );
+            }
+            let Some(color) = label_color(color.as_deref()) else {
+                return Reply::err(
+                    id,
+                    ErrorCode::BridgeError,
+                    "a label's colour is a number from 0 to 19",
+                );
+            };
+            // An empty id is how a new label goes out: WhatsApp is what assigns
+            // the id, and the list is asked for again once it has.
+            match daemon.session.label_edit("", &name, color, false).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+        Command::LabelRename {
+            id: label,
+            name,
+            color,
+        } => {
+            if daemon.session.name() != "sidecar" {
+                return Reply::err(
+                    id,
+                    ErrorCode::Unsupported,
+                    "renaming a label needs a sidecar session; the bridge can list labels and put a chat into one, not rename one",
+                );
+            }
+            let Some(color) = label_color(color.as_deref()) else {
+                return Reply::err(
+                    id,
+                    ErrorCode::BridgeError,
+                    "a label's colour is a number from 0 to 19",
+                );
+            };
+            match daemon.session.label_edit(&label, &name, color, false).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
+        }
+        Command::LabelDelete { id: label } => {
+            if daemon.session.name() != "sidecar" {
+                return Reply::err(
+                    id,
+                    ErrorCode::Unsupported,
+                    "deleting a label needs a sidecar session; the bridge can list labels and put a chat into one, not delete one",
+                );
+            }
+            if label.is_empty() {
+                return Reply::err(
+                    id,
+                    ErrorCode::BridgeError,
+                    "there is no label to delete without an id",
+                );
+            }
+            match daemon.session.label_edit(&label, "", 0, true).await {
+                Ok(()) => Reply::ok_empty(id),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            }
         }
         // Exporting the members is a local file: the list is already in the
         // answer the card draws, so there is no wire for it. A photo is a file

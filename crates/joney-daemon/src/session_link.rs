@@ -603,6 +603,9 @@ mod stream_tests {
         /// Every played receipt the daemon asked for: the chat, the voice note,
         /// and who sent it.
         plays: Mutex<Vec<(String, String, String)>>,
+        /// Every label edit the daemon asked for: the id, the name, the colour
+        /// and whether it was a delete.
+        labels: Mutex<Vec<(String, String, i32, bool)>>,
     }
 
     impl Scripted {
@@ -613,6 +616,7 @@ mod stream_tests {
                 asks: Mutex::new(Vec::new()),
                 reads: Mutex::new(Vec::new()),
                 plays: Mutex::new(Vec::new()),
+                labels: Mutex::new(Vec::new()),
             })
         }
 
@@ -624,6 +628,7 @@ mod stream_tests {
                 asks: Mutex::new(Vec::new()),
                 reads: Mutex::new(Vec::new()),
                 plays: Mutex::new(Vec::new()),
+                labels: Mutex::new(Vec::new()),
             })
         }
     }
@@ -900,6 +905,14 @@ mod stream_tests {
                 jid.to_string(),
                 secs.to_string(),
             ));
+            Box::pin(async { Ok(()) })
+        }
+
+        fn label_edit(&self, id: &str, name: &str, color: i32, deleted: bool) -> SessionFuture<'_, ()> {
+            self.labels
+                .lock()
+                .expect("labels")
+                .push((id.to_string(), name.to_string(), color, deleted));
             Box::pin(async { Ok(()) })
         }
 
@@ -1630,6 +1643,110 @@ mod stream_tests {
                 String::from("86400"),
             )),
             "the timer went to the session, not to a bridge that is not there: {asks:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn label_edits_reach_the_session_with_the_id_and_colour_they_carry() {
+        let dir = scratch("labels");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        // Creating one sends an empty id: WhatsApp is what assigns it.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::LabelCreate {
+                name: String::from("Clients"),
+                color: Some(String::from("4")),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar took the new label");
+
+        // Renaming one names the label it is, and takes a colour with it.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::LabelRename {
+                id: String::from("7"),
+                name: String::from("Customers"),
+                color: Some(String::from("12")),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar took the rename");
+
+        // Deleting takes the id alone, and the name goes as nothing.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("3"),
+            joney_protocol::Command::LabelDelete {
+                id: String::from("7"),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar took the delete");
+
+        let labels = host.labels.lock().expect("labels").clone();
+        assert_eq!(
+            labels,
+            vec![
+                (String::new(), String::from("Clients"), 4, false),
+                (String::from("7"), String::from("Customers"), 12, false),
+                (String::from("7"), String::new(), 0, true),
+            ],
+            "each edit went to the session as the edit it is"
+        );
+
+        // A colour that is not one WhatsApp takes is refused rather than
+        // guessed at, and nothing goes out.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("4"),
+            joney_protocol::Command::LabelCreate {
+                name: String::from("Odd"),
+                color: Some(String::from("teal")),
+            },
+        )
+        .await;
+        assert!(reply.error.is_some(), "a colour that is not a number is refused");
+        assert_eq!(
+            host.labels.lock().expect("labels").len(),
+            3,
+            "and no edit went out for it"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_label_edit_on_a_bridge_session_says_the_bridge_cannot() {
+        let dir = scratch("labels-bridge");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::LabelCreate {
+                name: String::from("Clients"),
+                color: None,
+            },
+        )
+        .await;
+        let error = reply.error.expect("a bridge session cannot make a label");
+        assert!(
+            error.message.contains("bridge"),
+            "the refusal names what can be done instead: {error:?}"
+        );
+        assert!(
+            host.labels.lock().expect("labels").is_empty(),
+            "and nothing was sent"
         );
     }
 
