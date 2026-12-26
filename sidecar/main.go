@@ -136,6 +136,19 @@ func main() {
 				continue
 			}
 			go sess.sendText(ctx, body.To, body.Text, body.ReplyTo, body.ReplySender, body.ReplyText, body.Forwarded, body.ClientID)
+		case "send_poll":
+			var body struct {
+				To         string   `json:"to"`
+				Question   string   `json:"question"`
+				Options    []string `json:"options"`
+				MaxAnswers int      `json:"max_answers"`
+				ClientID   string   `json:"client_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "send_poll", Why: err.Error()})
+				continue
+			}
+			go sess.sendPoll(ctx, body.To, body.Question, body.Options, body.MaxAnswers, body.ClientID)
 		case "send_media":
 			var body struct {
 				To        string `json:"to"`

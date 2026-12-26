@@ -668,6 +668,17 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         forwarded: bool,
     },
+    /// Create a poll: a question, the answers to it, and how many of them one
+    /// person may pick. WhatsApp builds the poll from those three.
+    SendPoll {
+        to: String,
+        question: String,
+        options: Vec<String>,
+        #[serde(default)]
+        max_answers: u32,
+        #[serde(default)]
+        client_id: String,
+    },
     DownloadMedia {
         chat: String,
         id: String,
@@ -1185,6 +1196,27 @@ impl Sidecar {
             forwarded: false,
         })?;
         self.wait_sent("send_text", client_id, timeout)
+    }
+
+    /// Create a poll. WhatsApp builds it from the question, the answers and how
+    /// many of them one person may pick, so those three are all that travel.
+    pub fn send_poll(
+        &mut self,
+        to: &str,
+        question: &str,
+        options: Vec<String>,
+        max_answers: u32,
+        client_id: &str,
+        timeout: Duration,
+    ) -> Result<Sent, SidecarError> {
+        self.send(&Request::SendPoll {
+            to: to.to_string(),
+            question: question.to_string(),
+            options,
+            max_answers,
+            client_id: client_id.to_string(),
+        })?;
+        self.wait_sent("send_poll", client_id, timeout)
     }
 
     /// Send one file. The sidecar uploads it and sends the message that points
@@ -2697,6 +2729,17 @@ mod tests {
             }
             .to_line(),
             "{\"t\":\"media_tile\",\"path\":\"a.jpg\",\"cols\":40,\"rows\":20}\n"
+        );
+        assert_eq!(
+            Request::SendPoll {
+                to: "9199@s.whatsapp.net".into(),
+                question: "where do we eat".into(),
+                options: vec!["thai".into(), "noodles".into()],
+                max_answers: 1,
+                client_id: "p1".into(),
+            }
+            .to_line(),
+            "{\"t\":\"send_poll\",\"to\":\"9199@s.whatsapp.net\",\"question\":\"where do we eat\",\"options\":[\"thai\",\"noodles\"],\"max_answers\":1,\"client_id\":\"p1\"}\n"
         );
         assert_eq!(
             Request::SendText {

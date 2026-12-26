@@ -333,6 +333,60 @@ func (s *session) sendText(ctx context.Context, to, text, replyTo, replySender, 
 	})
 }
 
+// sendPoll creates a poll: a question, the answers to it, and how many of them
+// one person may pick. WhatsApp builds the poll from those three, so the message
+// is made by the library rather than by hand - a poll typed out here would be a
+// message the server would not count votes for.
+func (s *session) sendPoll(ctx context.Context, to, question string, options []string, maxAnswers int, clientID string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "send_poll", Why: why, ClientID: clientID})
+	}
+	if !s.paired() {
+		fail("this store is not paired, so there is nothing to send from")
+		return
+	}
+	if strings.TrimSpace(question) == "" {
+		fail("a poll needs a question")
+		return
+	}
+	// WhatsApp will not make a poll with fewer than two answers, so the refusal
+	// happens here where it can say why instead of at the server.
+	if len(options) < 2 {
+		fail("a poll needs at least two answers")
+		return
+	}
+	for _, option := range options {
+		if strings.TrimSpace(option) == "" {
+			fail("every answer needs some text")
+			return
+		}
+	}
+	if maxAnswers < 1 {
+		maxAnswers = 1
+	}
+	if maxAnswers > len(options) {
+		fail("one person cannot pick more answers than the poll has")
+		return
+	}
+	jid, err := types.ParseJID(normaliseJID(to))
+	if err != nil {
+		fail("that is not a JID: " + err.Error())
+		return
+	}
+	resp, err := s.client.SendMessage(ctx, jid, s.client.BuildPollCreation(question, options, maxAnswers))
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{
+		T:        "sent",
+		ClientID: clientID,
+		ID:       resp.ID,
+		JID:      jid.String(),
+		TS:       resp.Timestamp.UnixMilli(),
+	})
+}
+
 // sendStatus posts a text status. A status is an ordinary message sent to
 // status@broadcast, and whatsmeow fills the recipient list from the account's
 // own status privacy, so the audience is whatever the phone already set.

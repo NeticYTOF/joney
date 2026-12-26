@@ -180,6 +180,31 @@ impl SidecarHost {
         .await
     }
 
+    /// Create a poll through the session: a question, at least two answers, and
+    /// how many of them one person may pick.
+    pub async fn send_poll(
+        &self,
+        to: &str,
+        question: &str,
+        options: Vec<String>,
+        max_answers: u32,
+        client_id: &str,
+    ) -> Result<crate::Sent, SessionError> {
+        let to = to.to_string();
+        let question = question.to_string();
+        let client_id = client_id.to_string();
+        self.with("send_poll", move |sidecar| {
+            sidecar
+                .send_poll(&to, &question, options, max_answers, &client_id, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Read who the account's statuses go to.
     pub async fn status_privacy(&self) -> Result<crate::StatusAudience, SessionError> {
         self.with("status_privacy", |sidecar| {
@@ -1628,6 +1653,29 @@ impl SessionHost for SidecarHost {
         let client_id = client_id.to_string();
         Box::pin(async move {
             let sent = SidecarHost::send_text(self, &to, &text, &client_id).await?;
+            Ok(SentText {
+                id: sent.id,
+                jid: sent.jid,
+                ts: if sent.ts > 0 { Some(sent.ts) } else { None },
+            })
+        })
+    }
+
+    fn send_poll(
+        &self,
+        to: &str,
+        question: &str,
+        options: Vec<String>,
+        max_answers: u32,
+        client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        let to = to.to_string();
+        let question = question.to_string();
+        let client_id = client_id.to_string();
+        Box::pin(async move {
+            let sent =
+                SidecarHost::send_poll(self, &to, &question, options, max_answers, &client_id)
+                    .await?;
             Ok(SentText {
                 id: sent.id,
                 jid: sent.jid,
