@@ -115,17 +115,24 @@ impl Overlay {
         let inner = width.saturating_sub(4).max(8) as usize;
         match self {
             Overlay::Help => {
-                let entries: [(&str, &str); 26] = [
+                let entries: [(&str, &str); 33] = [
                     ("enter", "open the chat under the cursor"),
                     ("esc", "leave the thread, or clear the box"),
-                    ("pgup", "older messages"),
+                    ("left/right", "move the caret in the box"),
+                    ("home/end", "the start or the end of the box"),
+                    ("pgup", "older messages, or a screen back in the list"),
+                    ("pgdn", "a screen down, in the list or a thread"),
                     ("tab", "move the message cursor in the thread"),
+                    ("G", "back to the newest message"),
                     ("s", "star the message under the cursor"),
                     ("b", "block the chat under the cursor"),
         ("p", "pin a chat to the top"),
         ("e", "archive the chat under the cursor"),
         ("m / M", "mute a chat for 8 hours, or until you unmute it"),
                     ("d / c", "delete a chat, or clear its history"),
+                    ("a", "the archived chats, and back to the inbox"),
+                    ("u", "mark the chat unread again"),
+                    ("n", "start a chat with a number"),
                     ("ctrl-x", "blocked numbers"),
                     ("ctrl-r", "mark the open chat read"),
                     ("ctrl-f", "search"),
@@ -305,20 +312,40 @@ mod tests {
 
     #[test]
     fn the_key_list_draws_its_keys_and_clears_what_is_behind_it() {
-        let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
-        for y in 0..20u16 {
-            for x in 0..60u16 {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 26));
+        for y in 0..26u16 {
+            for x in 0..70u16 {
                 buf[(x, y)].set_symbol("#");
                 buf[(x, y)].set_bg(Color::Reset);
             }
         }
-        Overlay::help().draw(&mut buf, Rect::new(0, 0, 60, 20));
-        let all = text(&buf, Rect::new(0, 0, 60, 20));
+        Overlay::help().draw(&mut buf, Rect::new(0, 0, 70, 26));
+        let all = text(&buf, Rect::new(0, 0, 70, 26));
         assert!(all.contains("keys"), "the title is drawn: {all}");
         assert!(all.contains("ctrl-l"), "and the keys are: {all}");
         assert!(all.contains("unlink this device"));
         assert_eq!(buf[(0, 0)].symbol(), "#", "outside the box is untouched");
-        assert_eq!(buf[(59, 19)].symbol(), "#");
+        assert_eq!(buf[(69, 25)].symbol(), "#");
+    }
+
+    #[test]
+    fn the_key_list_names_the_keys_a_person_can_press() {
+        let mut buf = Buffer::empty(Rect::new(0, 0, 76, 26));
+        Overlay::help().draw(&mut buf, Rect::new(0, 0, 76, 26));
+        let all = text(&buf, Rect::new(0, 0, 76, 26));
+        // Each of these is a key the client answers to, and a key list that
+        // does not name them leaves them to be found by accident.
+        for what in [
+            "left/right",
+            "home/end",
+            "a screen down",
+            "back to the newest message",
+            "the archived chats",
+            "unread again",
+            "start a chat with a number",
+        ] {
+            assert!(all.contains(what), "{what} is named in the list: {all}");
+        }
     }
 
     #[test]
