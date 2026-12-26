@@ -175,6 +175,9 @@ pub struct App {
     /// The disappearing-message chooser, when one is up: it is about the chat
     /// under the cursor in the list.
     pub disappearing: Option<crate::disappearing::DisappearingPicker>,
+    /// Whether the box is holding a new about text for this account rather than
+    /// a message for a chat. Enter saves it instead of sending it.
+    pub about_edit: bool,
     /// The diagnostics card, when one is up. It is read-only.
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
     /// The account's labels, as the store knows them.
@@ -337,6 +340,7 @@ impl Default for App {
             typing_at: None,
             settings: None,
         disappearing: None,
+        about_edit: false,
             diagnostics: None,
             labels: Vec::new(),
             label_filter: None,
@@ -1720,7 +1724,7 @@ impl App {
 
     /// Put the caret at the end, which is where it belongs after the box is
     /// filled from somewhere else: a draft, or words given back by a failure.
-    fn caret_to_end(&mut self) {
+    pub fn caret_to_end(&mut self) {
         self.composer_caret = self.composer.chars().count();
     }
 
@@ -2197,6 +2201,18 @@ impl App {
         if text.is_empty() {
             return Outcome::None;
         }
+        // An about text is not a message for a chat: it goes to the account,
+        // and the box is emptied either way.
+        if self.about_edit {
+            self.about_edit = false;
+            self.composer.clear();
+            self.composer_caret = 0;
+            self.status = String::from("saving the about text\u{2026}");
+            return Outcome::Send(Command::ProfileSet {
+                field: joney_protocol::ProfileField::About,
+                value: text,
+            });
+        }
         // The message is the end of the typing notice: nothing is being typed
         // once it has been sent.
         self.stop_typing();
@@ -2245,6 +2261,15 @@ impl App {
 
     /// Esc: back one level, never quit.
     pub fn on_escape(&mut self) -> Outcome {
+        // An about text in the box is let go before anything else: it is the
+        // most recent thing asked for, and Escape is how it is left alone.
+        if self.about_edit {
+            self.about_edit = false;
+            self.composer.clear();
+            self.composer_caret = 0;
+            self.status = String::from("about left alone");
+            return Outcome::None;
+        }
         // An edit in the box is the most recent thing asked for, so Escape lets
         // it go first and the box goes back to being empty.
         if self.editing.is_some() {

@@ -281,6 +281,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         if close {
             app.settings = None;
         }
+        // a takes the about text into the box: it is the one part of the
+        // profile a linked device can change, and the box is where words are
+        // typed in this client.
+        if matches!(code, KeyCode::Char('a'))
+            && let Some(card) = &app.settings
+            && let Some(profile) = &card.profile
+        {
+            let about = profile.about.clone();
+            app.settings = None;
+            app.composer = about;
+            app.caret_to_end();
+            app.about_edit = true;
+            app.focus = Focus::Composer;
+            app.status = String::from("about · enter saves · esc leaves it");
+            return Some(Outcome::None);
+        }
         if let Some((field, value)) = set {
             app.status = String::from("changing a privacy setting…");
             return Some(Outcome::Send(Command::PrivacySet {
@@ -2991,6 +3007,74 @@ mod tests {
             queued.iter().any(|command| matches!(command, Command::ProfileGet)),
             "while the profile is asked for beside it: {queued:?}"
         );
+    }
+
+    /// A profile card with an answer in it, as if the account had replied.
+    fn a_card_with_a_profile(app: &mut App) {
+        handle_key(
+            app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
+        );
+        app.settings
+            .as_mut()
+            .expect("the card is up")
+            .set_profile(joney_protocol::AccountProfile {
+                jid: String::from("919800000001@s.whatsapp.net"),
+                push_name: String::from("Aarav"),
+                about: String::from("on the terminal"),
+                devices: 2,
+            });
+        let _ = app.drain_pending();
+    }
+
+    #[test]
+    fn a_types_the_about_text_and_enter_saves_it_to_the_account() {
+        let mut app = App::default();
+        a_card_with_a_profile(&mut app);
+
+        // a puts the about text in the box, where words are typed.
+        handle_key(&mut app, key(KeyCode::Char('a')));
+        assert!(app.settings.is_none(), "the card steps aside for the box");
+        assert!(app.about_edit, "the box is holding the about text");
+        assert_eq!(app.composer, "on the terminal");
+        assert!(matches!(app.focus, Focus::Composer));
+
+        // The text is replaced, not added to: backspace over what is there.
+        for _ in 0.."on the terminal".chars().count() {
+            handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        assert!(app.composer.is_empty(), "the old text is gone");
+        for c in "at the desk".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::ProfileSet { field, value })) => {
+                assert!(
+                    matches!(field, joney_protocol::ProfileField::About),
+                    "the field is the about text"
+                );
+                assert_eq!(value, "at the desk");
+            }
+            _ => panic!("enter saves the about text"),
+        }
+        assert!(!app.about_edit, "the box is a message box again");
+        assert!(app.composer.is_empty(), "and it is empty");
+    }
+
+    #[test]
+    fn escape_leaves_the_about_text_alone() {
+        let mut app = App::default();
+        a_card_with_a_profile(&mut app);
+        handle_key(&mut app, key(KeyCode::Char('a')));
+        for c in " half typed".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Esc)),
+            Some(Outcome::None)
+        ));
+        assert!(!app.about_edit, "escape lets the about text go");
+        assert!(app.composer.is_empty(), "and takes the words with it");
     }
 
     #[test]
