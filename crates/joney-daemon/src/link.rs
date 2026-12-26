@@ -393,8 +393,16 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
                         color: l.color,
                     })
                     .collect();
-                let _ = daemon.store.replace_labels(&mapped);
-                daemon.emit(Event::LabelChanged { labels: mapped });
+                // The list the bridge just gave is what the client shows; if it
+                // cannot be kept, say so rather than drawing a list that a later
+                // read would find empty.
+                match daemon.store.replace_labels(&mapped) {
+                    Ok(()) => daemon.emit(Event::LabelChanged { labels: mapped }),
+                    Err(e) => daemon.emit(Event::Notice {
+                        level: NoticeLevel::Warn,
+                        text: format!("the labels could not be stored: {e}"),
+                    }),
+                }
             }
         }
         BridgeEvent::NewsletterMessage { id } => {
