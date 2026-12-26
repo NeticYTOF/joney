@@ -349,6 +349,8 @@ pub enum Frame {
     ProfileSet {
         #[serde(default)]
         about: String,
+        #[serde(default)]
+        pushname: String,
     },
     /// The server took a change to a label.
     #[serde(rename = "label_edit")]

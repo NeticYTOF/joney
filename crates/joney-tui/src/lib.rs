@@ -281,6 +281,21 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         if close {
             app.settings = None;
         }
+        // n takes the name into the box: the name is a setting the account
+        // holds, like the about text, and the box is where words are typed.
+        if matches!(code, KeyCode::Char('n'))
+            && let Some(card) = &app.settings
+            && let Some(profile) = &card.profile
+        {
+            let name = profile.push_name.clone();
+            app.settings = None;
+            app.composer = name;
+            app.caret_to_end();
+            app.name_edit = true;
+            app.focus = Focus::Composer;
+            app.status = String::from("name · enter saves · esc leaves it");
+            return Some(Outcome::None);
+        }
         // a takes the about text into the box: it is the one part of the
         // profile a linked device can change, and the box is where words are
         // typed in this client.
@@ -3184,6 +3199,35 @@ mod tests {
         ));
         assert!(app.label_name.is_none(), "escape lets the name go");
         assert!(app.composer.is_empty(), "and takes the words with it");
+    }
+    #[test]
+    fn n_takes_the_account_name_into_the_box_and_enter_saves_it() {
+        let mut app = App::default();
+        a_card_with_a_profile(&mut app);
+
+        handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(app.settings.is_none(), "the card steps aside for the box");
+        assert!(app.name_edit, "the box is holding the name");
+        assert_eq!(app.composer, "Aarav", "the name that is on the account");
+
+        for _ in 0.."Aarav".chars().count() {
+            handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        for c in "Aarav S".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::ProfileSet { field, value })) => {
+                assert!(
+                    matches!(field, joney_protocol::ProfileField::Pushname),
+                    "the field is the account's name"
+                );
+                assert_eq!(value, "Aarav S");
+            }
+            _ => panic!("enter saves the name"),
+        }
+        assert!(!app.name_edit, "the box is a message box again");
+        assert!(app.composer.is_empty(), "and it is empty");
     }
     #[test]
     fn escape_leaves_the_about_text_alone() {

@@ -186,6 +186,9 @@ pub struct App {
     /// Whether the box is holding a new about text for this account rather than
     /// a message for a chat. Enter saves it instead of sending it.
     pub about_edit: bool,
+    /// True while the box is holding this account's own name, which is a
+    /// setting rather than a message.
+    pub name_edit: bool,
     /// The diagnostics card, when one is up. It is read-only.
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
     /// The account's labels, as the store knows them.
@@ -353,6 +356,7 @@ impl Default for App {
             settings: None,
         disappearing: None,
         about_edit: false,
+        name_edit: false,
             diagnostics: None,
             labels: Vec::new(),
             label_filter: None,
@@ -2238,6 +2242,17 @@ impl App {
         if text.is_empty() {
             return Outcome::None;
         }
+        // The account's own name is a setting too, and goes the same way.
+        if self.name_edit {
+            self.name_edit = false;
+            self.composer.clear();
+            self.composer_caret = 0;
+            self.status = String::from("saving the name…");
+            return Outcome::Send(Command::ProfileSet {
+                field: joney_protocol::ProfileField::Pushname,
+                value: text,
+            });
+        }
         // An about text is not a message for a chat: it goes to the account,
         // and the box is emptied either way.
         if self.about_edit {
@@ -2321,6 +2336,14 @@ impl App {
 
     /// Esc: back one level, never quit.
     pub fn on_escape(&mut self) -> Outcome {
+        // The account's name in the box is let go the same way.
+        if self.name_edit {
+            self.name_edit = false;
+            self.composer.clear();
+            self.composer_caret = 0;
+            self.status = String::from("name left alone");
+            return Outcome::None;
+        }
         // A label name in the box is let go the same way the about text is.
         if self.label_name.is_some() {
             self.label_name = None;

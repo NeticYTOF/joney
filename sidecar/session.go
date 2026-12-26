@@ -1360,8 +1360,26 @@ func (s *session) profileSet(ctx context.Context, field, value string) {
 			return
 		}
 		s.out.send(Frame{T: "profile_set", About: text})
-	case "pushname", "photo":
-		s.out.send(Frame{T: "unsupported", What: "profile_set", Why: "a linked device cannot change the push name or the account photo"})
+	case "pushname":
+		// The name people see is an app-state setting, the same way a pin is:
+		// WhatsApp Web changes it from a linked device with this patch, and the
+		// client keeps the name it just set so the card draws the new one.
+		name := strings.TrimSpace(value)
+		if name == "" {
+			fail("a name cannot be empty")
+			return
+		}
+		if err := s.client.SendAppState(ctx, appstate.BuildSettingPushName(name)); err != nil {
+			fail(err.Error())
+			return
+		}
+		// The client's own copy is what the card reads back, so it is set here
+		// too: the patch tells WhatsApp, and this keeps the answer consistent
+		// without asking the server to repeat it.
+		s.client.Store.PushName = name
+		s.out.send(Frame{T: "profile_set", PushName: name})
+	case "photo":
+		s.out.send(Frame{T: "unsupported", What: "profile_set", Why: "a linked device cannot change the account photo"})
 	default:
 		fail("a profile has nothing called " + field)
 	}
