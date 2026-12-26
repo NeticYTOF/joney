@@ -580,6 +580,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     .and_then(|open| open.messages.iter().find(|m| m.id == message_id))
                     .and_then(|message| message.text.clone())
                     .unwrap_or_default();
+                // The box is about to hold the message, not the draft: the
+                // draft is saved with its chat first, and comes back after.
+                app.save_draft();
                 app.composer = original;
                 app.editing = app
                     .open
@@ -3295,6 +3298,43 @@ mod tests {
         assert_eq!(
             app.composer, "half a thought",
             "and the draft comes back again"
+        );
+    }
+    #[test]
+    fn an_edit_gives_the_draft_back_when_it_is_cancelled_or_sent() {
+        let mut app = a_thread_with_one_message();
+        app.chats.push(joney_protocol::Chat {
+            jid: String::from("c@s.whatsapp.net"),
+            ..Default::default()
+        });
+        app.open_chat(String::from("c@s.whatsapp.net"), String::from("Rahul"));
+        app.focus = Focus::Composer;
+        for c in "half a thought".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert_eq!(app.composer, "half a thought", "the words are in the box");
+
+        // An edit takes the box, after saving the draft with its chat.
+        app.save_draft();
+        app.composer = String::from("the edited text");
+        app.editing = Some((String::from("c@s.whatsapp.net"), String::from("m1")));
+
+        // Escape cancels the edit and gives the draft back.
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert!(app.editing.is_none(), "the edit is gone");
+        assert_eq!(app.composer, "half a thought", "and the draft is back");
+
+        // Sending the edit does the same.
+        app.save_draft();
+        app.composer = String::from("the edited text");
+        app.editing = Some((String::from("c@s.whatsapp.net"), String::from("m1")));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::MessageEdit { .. })) => {}
+            _ => panic!("enter sends the edit"),
+        }
+        assert_eq!(
+            app.composer, "half a thought",
+            "the words that were being typed are back after the edit went"
         );
     }
     #[test]

@@ -76,6 +76,16 @@ pub struct PendingJump {
 }
 
 /// The whole UI state.
+/// The draft a chat is holding, or nothing. Free rather than a method so it can
+/// be read while the open chat is borrowed.
+fn draft_for(chats: &[joney_protocol::Chat], jid: &str) -> String {
+    chats
+        .iter()
+        .find(|chat| chat.jid == jid)
+        .and_then(|chat| chat.draft.clone())
+        .unwrap_or_default()
+}
+
 /// A label name in the box: one being made, or the new name of one being
 /// renamed.
 #[derive(Debug, Clone, PartialEq)]
@@ -2218,9 +2228,9 @@ impl App {
         self.outbox.push(Command::DraftSet { chat_jid, text });
     }
 
-    /// Put the open chat's draft back in the box, once a setting has had its
-    /// say. What was being typed belongs to its chat, not to the label or the
-    /// about text that borrowed the box.
+    /// Put the open chat's draft back in the box, once a setting or an edit has
+    /// had its say. What was being typed belongs to its chat, not to the thing
+    /// that borrowed the box.
     fn restore_draft(&mut self) {
         let Some(open) = &self.open else {
             self.composer.clear();
@@ -2228,12 +2238,7 @@ impl App {
             return;
         };
         let jid = open.jid.clone();
-        self.composer = self
-            .chats
-            .iter()
-            .find(|chat| chat.jid == jid)
-            .and_then(|chat| chat.draft.clone())
-            .unwrap_or_default();
+        self.composer = draft_for(&self.chats, &jid);
         self.caret_to_end();
     }
 
@@ -2333,8 +2338,10 @@ impl App {
             && edit_chat == open.jid
         {
             let chat_jid = open.jid.clone();
-            self.composer.clear();
-            self.composer_caret = 0;
+            // The edit took the box from a draft, so the draft comes back now
+            // that the edit has gone: what was being typed is still unsent.
+            self.composer = draft_for(&self.chats, &chat_jid);
+            self.composer_caret = self.composer.chars().count();
             self.status = String::from("saving the edit…");
             self.unsent_edit = Some((chat_jid.clone(), message_id.clone(), text.clone()));
             return Outcome::Send(Command::MessageEdit {
@@ -2401,7 +2408,7 @@ impl App {
         // it go first and the box goes back to being empty.
         if self.editing.is_some() {
             self.editing = None;
-            self.composer.clear();
+            self.restore_draft();
             self.status = String::from("edit cancelled");
             return Outcome::None;
         }
