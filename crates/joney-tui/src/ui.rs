@@ -455,10 +455,26 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             ..composer
         };
     }
-    frame.render_widget(
-        Paragraph::new(Line::from(vec![Span::raw(" "), text])).wrap(Wrap { trim: false }),
-        box_area,
-    );
+    let typed = if app.composer.is_empty() {
+        vec![String::from(" ")]
+    } else {
+        let room = (box_area.width as usize).saturating_sub(1).max(1);
+        let rows = (box_area.height as usize).saturating_sub(1).max(1);
+        let mut wrapped = wrap_text(&app.composer, room);
+        // The box is a few rows tall and the text can be longer than that: what
+        // is on screen is the end of it, which is what was typed last.
+        let start = wrapped.len().saturating_sub(rows);
+        wrapped.drain(..start);
+        wrapped
+            .into_iter()
+            .map(|line| format!(" {line}"))
+            .collect::<Vec<String>>()
+    };
+    let lines: Vec<Line> = typed
+        .into_iter()
+        .map(|line| Line::from(Span::styled(line, composer_style)))
+        .collect();
+    frame.render_widget(Paragraph::new(lines), box_area);
     frame.render_widget(
         Paragraph::new(Span::styled(
             " enter send · ctrl-j newline · esc back · ctrl-q quit",
@@ -820,6 +836,24 @@ mod anchor_tests {
         assert!(
             frame.iter().any(|row| row.contains("message 0")),
             "and so did the message it is on: {frame:?}"
+        );
+    }
+
+    #[test]
+    fn the_box_shows_the_end_of_a_long_message_being_typed() {
+        let mut app = app_with(1);
+        app.focus = Focus::Composer;
+        app.composer = String::from(
+            "the start of a very long message that keeps going and going until it is much longer than the box",
+        );
+        let frame = rows(&app, 90, 24).join("\n");
+        assert!(
+            frame.contains("longer than the box"),
+            "the end of the text is on screen: {frame}"
+        );
+        assert!(
+            !frame.contains("the start of a very long message"),
+            "and the beginning has scrolled off: {frame}"
         );
     }
 
@@ -1207,6 +1241,37 @@ fn centre(text: &str, width: u16) -> String {
 }
 
 /// Truncate to `max` display columns, with an ellipsis.
+/// Break text into lines no wider than `width`, at spaces where it can and
+/// mid-word where it cannot, keeping every character.
+fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for paragraph in text.split('\n') {
+        if paragraph.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let mut line = String::new();
+        let mut used = 0usize;
+        for word in paragraph.split(' ') {
+            let chars = word.chars().count();
+            let needed = if used == 0 { chars } else { chars + 1 };
+            if used + needed > width && used > 0 {
+                out.push(std::mem::take(&mut line));
+                used = 0;
+            }
+            if used > 0 {
+                line.push(' ');
+                used += 1;
+            }
+            line.push_str(word);
+            used += chars;
+        }
+        out.push(line);
+    }
+    out
+}
+
 pub(crate) fn truncate(text: &str, max: usize) -> String {
     use unicode_width::UnicodeWidthChar;
     let mut out = String::new();
