@@ -2271,6 +2271,12 @@ impl App {
     fn send_composer(&mut self) -> Outcome {
         let text = self.composer.trim_end().to_string();
         if text.is_empty() {
+            // An empty box says nothing as a message, but it is also not a label
+            // name: saying which one it is missing is better than a key that
+            // looks broken.
+            if self.label_name.is_some() {
+                self.status = String::from("a label needs a name");
+            }
             return Outcome::None;
         }
         // The account's name and its about text are not messages: they change

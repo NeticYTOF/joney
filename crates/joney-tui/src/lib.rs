@@ -3185,6 +3185,23 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_box_says_a_label_needs_a_name() {
+        let mut app = App::default();
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+        );
+        handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(app.label_name.is_some(), "the box is waiting for a name");
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.status, "a label needs a name");
+        assert!(app.label_name.is_some(), "and it is still waiting for one");
+    }
+
+    #[test]
     fn renaming_or_deleting_on_the_all_chats_row_says_which_row_it_needs() {
         let mut app = App::default();
         app.labels = vec![joney_protocol::Label {
