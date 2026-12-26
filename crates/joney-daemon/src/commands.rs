@@ -737,12 +737,56 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // made to the server.
             if daemon.session.name() == "sidecar" {
                 if let Some(up_to) = up_to_message_id.clone() {
-                    let (sender, ts) = match daemon.store.message(&up_to) {
-                        Ok(Some(message)) => (message.sender_jid, message.ts),
-                        _ => (String::new(), at),
-                    };
-                    let ids = vec![up_to];
-                    let _ = daemon.session.mark_read(&chat_jid, &ids, &sender, ts).await;
+                    // A receipt names the messages it covers, and WhatsApp keeps
+                    // one per sender. Sending only the newest id, which is what
+                    // this did, leaves every message before it unread on the
+                    // other person's phone.
+                    let page = daemon
+                        .store
+                        .messages(&chat_jid, None, 200)
+                        .map(|(messages, _)| messages)
+                        .unwrap_or_default();
+                    let newest_ts = page
+                        .iter()
+                        .find(|message| message.id == up_to)
+                        .map(|message| message.ts);
+                    let mut by_sender: std::collections::BTreeMap<
+                        String,
+                        (Vec<String>, i64),
+                    > = std::collections::BTreeMap::new();
+                    for message in &page {
+                        if message.from_me {
+                            continue;
+                        }
+                        if let Some(newest_ts) = newest_ts
+                            && message.ts > newest_ts
+                        {
+                            continue;
+                        }
+                        let entry = by_sender
+                            .entry(message.sender_jid.clone())
+                            .or_insert_with(|| (Vec::new(), message.ts));
+                        entry.0.push(message.id.clone());
+                        if message.ts > entry.1 {
+                            entry.1 = message.ts;
+                        }
+                    }
+                    if by_sender.is_empty() {
+                        // The page does not hold anything unread: the one id is
+                        // still the honest thing to send.
+                        let (sender, ts) = match daemon.store.message(&up_to) {
+                            Ok(Some(message)) => (message.sender_jid, message.ts),
+                            _ => (String::new(), at),
+                        };
+                        let _ = daemon.session.mark_read(&chat_jid, &[up_to], &sender, ts).await;
+                    } else {
+                        for (sender, (mut ids, ts)) in by_sender {
+                            // The page comes newest first; a receipt reads better
+                            // oldest first, which is the order they were sent in.
+                            ids.reverse();
+                            let _ = daemon.session.mark_read(&chat_jid, &ids, &sender, ts).await;
+                        }
+                    }
                 }
             } else {
                 let client = daemon.bridge_client();

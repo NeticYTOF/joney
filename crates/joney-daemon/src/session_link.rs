@@ -597,6 +597,9 @@ mod stream_tests {
         /// Every group change the daemon asked for, in the order it asked: the
         /// only way a test can say what reached the wire.
         asks: Mutex<Vec<(String, String, String)>>,
+        /// Every read receipt the daemon asked for, in the order it asked: the
+        /// chat, who the messages were from, and which messages.
+        reads: Mutex<Vec<(String, String, Vec<String>)>>,
     }
 
     impl Scripted {
@@ -605,6 +608,7 @@ mod stream_tests {
                 name: "scripted",
                 events: Mutex::new(events),
                 asks: Mutex::new(Vec::new()),
+                reads: Mutex::new(Vec::new()),
             })
         }
 
@@ -614,6 +618,7 @@ mod stream_tests {
                 name: "sidecar",
                 events: Mutex::new(events),
                 asks: Mutex::new(Vec::new()),
+                reads: Mutex::new(Vec::new()),
             })
         }
     }
@@ -868,7 +873,7 @@ mod stream_tests {
             &self,
             jid: &str,
             ids: &[String],
-            _sender: &str,
+            sender: &str,
             _ts: i64,
         ) -> SessionFuture<'_, ()> {
             let ask = (
@@ -877,6 +882,10 @@ mod stream_tests {
                 ids.join(","),
             );
             self.asks.lock().expect("asks").push(ask);
+            self.reads
+                .lock()
+                .expect("reads")
+                .push((jid.to_string(), sender.to_string(), ids.to_vec()));
             Box::pin(async { Ok(()) })
         }
 
@@ -1478,6 +1487,69 @@ mod stream_tests {
             "the row is a tombstone, the way WhatsApp shows it"
         );
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn reading_a_chat_receipts_every_unread_message_one_per_sender() {
+        // A name of its own: two tests sharing a scratch directory wipe each
+        // other's store and the second one opens a locked database.
+        let dir = scratch("receipts-per-sender");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let group = "120363000000000000@g.us";
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        // Three unread messages from two people, in a group.
+        let mut chat = joney_protocol::Chat {
+            jid: group.into(),
+            kind: joney_protocol::ChatKind::Group,
+            name: "The group".into(),
+            ..Default::default()
+        };
+        chat.unread = true;
+        chat.unread_count = Some(3);
+        daemon.store.upsert_chat(&chat).expect("chat");
+        for (id, sender, ts) in [
+            ("m1", "919800000001@s.whatsapp.net", 10),
+            ("m2", "919800000001@s.whatsapp.net", 20),
+            ("m3", "919800000002@s.whatsapp.net", 30),
+        ] {
+            let mut message = joney_protocol::Message::new(id, group, ts);
+            message.sender_jid = sender.into();
+            message.text = Some(String::from("hello"));
+            daemon.store.upsert_message(&message).expect("message");
+        }
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::MarkRead {
+                chat_jid: group.into(),
+                up_to_message_id: Some("m3".into()),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "marking read is not refused");
+
+        let reads = host.reads.lock().expect("reads").clone();
+        assert_eq!(
+            reads,
+            vec![
+                (
+                    String::from(group),
+                    String::from("919800000001@s.whatsapp.net"),
+                    vec![String::from("m1"), String::from("m2")],
+                ),
+                (
+                    String::from(group),
+                    String::from("919800000002@s.whatsapp.net"),
+                    vec![String::from("m3")],
+                ),
+            ],
+            "every unread message is named, and one receipt per sender"
+        );
     }
 
     #[tokio::test]
