@@ -347,6 +347,10 @@ pub enum ChatChange {
     MuteAlways,
 }
 
+/// How far a page key moves: the ten rows a list shows at once, near enough,
+/// and a screen of a thread.
+pub const PAGE_ROWS: usize = 10;
+
 /// How long "mute for now" lasts: eight hours, the shortest of the three
 /// choices WhatsApp Web offers, and the one people pick.
 pub const MUTE_FOR_MS: i64 = 8 * 60 * 60 * 1000;
@@ -2110,12 +2114,43 @@ impl App {
     pub fn on_down(&mut self) -> Outcome {
         match self.focus {
             Focus::List => {
-                if self.selected + 1 < self.chats.len() {
+                // The rows on screen, not every chat there is: a label filter
+                // can hide most of them, and a cursor that walked past the last
+                // visible row would be on nothing.
+                let rows = self.visible_chats().len();
+                if self.selected + 1 < rows {
                     self.selected += 1;
                 }
             }
             Focus::Thread => self.scroll_by(-1),
             Focus::Composer => {}
+        }
+        Outcome::None
+    }
+
+    /// PageDown: a screen at a time, in whichever list or thread has the keys.
+    ///
+    /// A long list and a long thread both need one, and neither had one: the
+    /// only way down was a row or a line at a time.
+    pub fn on_page_down(&mut self) -> Outcome {
+        match self.focus {
+            Focus::List => {
+                let rows = self.visible_chats().len();
+                if rows > 0 {
+                    self.selected = (self.selected + PAGE_ROWS).min(rows - 1);
+                }
+            }
+            Focus::Thread => self.scroll_by(-(PAGE_ROWS as isize)),
+            Focus::Composer => {}
+        }
+        Outcome::None
+    }
+
+    /// PageUp in the list: a screen back. In a thread the same key asks for
+    /// older history, which is a different thing and stays on its own key.
+    pub fn on_page_up(&mut self) -> Outcome {
+        if self.focus == Focus::List {
+            self.selected = self.selected.saturating_sub(PAGE_ROWS);
         }
         Outcome::None
     }
@@ -2549,6 +2584,38 @@ mod tests {
             vec!["a@s.whatsapp.net"],
             "and not one from the inbox"
         );
+    }
+
+    #[test]
+    fn a_page_key_moves_a_screen_and_the_cursor_stays_on_a_row() {
+        let mut app = App::default();
+        app.chats = (0..25)
+            .map(|i| chat(&format!("{i}@s.whatsapp.net"), i))
+            .collect();
+        app.focus = Focus::List;
+
+        app.on_page_down();
+        assert_eq!(app.selected, 10, "a page down is a screen of rows");
+        app.on_page_down();
+        assert_eq!(app.selected, 20);
+        app.on_page_down();
+        assert_eq!(app.selected, 24, "and stops on the last chat");
+        app.on_page_up();
+        assert_eq!(app.selected, 14);
+
+        // A filter hides most of the list: the cursor walks the rows that are
+        // there, not the chats behind them.
+        app.label_filter = Some("nothing".into());
+        app.selected = 0;
+        app.on_down();
+        assert_eq!(
+            app.selected, 0,
+            "with nothing on screen the cursor has nowhere to go"
+        );
+        app.label_filter = None;
+        app.selected = 23;
+        app.on_down();
+        assert_eq!(app.selected, 24);
     }
 
     #[test]

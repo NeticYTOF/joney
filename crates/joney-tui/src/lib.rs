@@ -1526,6 +1526,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Esc => app.on_escape(),
         KeyCode::Down => app.on_down(),
         KeyCode::Up => app.on_up(),
+        // A page at a time in the list; in a thread PageUp still asks for older
+        // history, so only PageDown is the same key in both.
+        KeyCode::PageUp if app.focus == Focus::List => app.on_page_up(),
+        KeyCode::PageDown => app.on_page_down(),
         KeyCode::PageUp => app.on_load_older(),
         KeyCode::Char('r') if ctrl => app.on_mark_read(),
         // The thread's own cursor: a message at a time, which is what the
@@ -1798,6 +1802,31 @@ mod tests {
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
         }
+    }
+
+    #[test]
+    fn a_page_key_moves_the_list_a_screen_at_a_time() {
+        let mut app = App::default();
+        app.chats = (0..15)
+            .map(|i| joney_protocol::Chat {
+                jid: format!("{i}@s.whatsapp.net"),
+                name: format!("chat {i}"),
+                last_message_at: i,
+                ..Default::default()
+            })
+            .collect();
+        app.focus = Focus::List;
+
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::PageDown)),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.selected, 10, "page down is a screen of rows");
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::PageUp)),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.selected, 0, "page up comes back");
     }
 
     #[test]
