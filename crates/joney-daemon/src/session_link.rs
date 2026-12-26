@@ -247,6 +247,68 @@ pub fn apply_media_file(daemon: &Arc<Daemon>, file: &SessionMediaFile) {
     }
 }
 
+/// Write one arriving message down, and update the chat row it belongs to.
+///
+/// A message is two things at once: a row in the thread, and the newest line of
+/// a chat. The bridge path has always done both; the session path only did the
+/// first, so a sidecar account's chat list never showed a new preview or an
+/// unread badge for a chat that was not open.
+pub fn apply_arrived(daemon: &Arc<Daemon>, message: Message) {
+    // Read the chat before the message is written: storing a message moves the
+    // chat's own last-message time, and the badge decision is about what the
+    // chat knew before this one arrived.
+    let chat_before = daemon.store.chat(&message.chat_jid).ok().flatten();
+    if daemon.store.upsert_message(&message).is_err() {
+        daemon.emit(Event::Notice {
+            level: NoticeLevel::Warn,
+            text: String::from("a message could not be stored"),
+        });
+        return;
+    }
+    let preview_chars = daemon.preview_chars();
+    let preview = crate::link::preview_for(&message, preview_chars);
+    let _ = daemon.store.set_chat_preview(
+        &message.chat_jid,
+        &preview,
+        crate::link::preview_kind_of(&message),
+        message.ts,
+    );
+
+    // Only a message newer than anything the chat already knew about raises the
+    // badge. A history sync reports the count itself and then hands over the
+    // messages that count already covers, so counting those again would double
+    // it.
+    if !message.from_me
+        && let Some(chat) = &chat_before
+        && chat.last_message_at < message.ts
+        && chat.last_read_at.unwrap_or(0) < message.ts
+    {
+        let count = chat.unread_count.unwrap_or(0) + 1;
+        let _ = daemon.store.set_chat_flags(
+            &message.chat_jid,
+            None,
+            None,
+            None,
+            Some(true),
+            Some(Some(count)),
+            None,
+        );
+        daemon.emit(Event::ChatFlagChanged {
+            jid: message.chat_jid.clone(),
+            archived: None,
+            pinned: None,
+            muted_until: None,
+            unread: Some(true),
+            unread_count: Some(Some(count)),
+        });
+    }
+
+    if let Some(chat) = daemon.store.chat(&message.chat_jid).ok().flatten() {
+        daemon.emit(Event::ChatUpsert { chat });
+    }
+    daemon.emit(Event::MessageNew { message });
+}
+
 /// Read the session's stream for as long as the daemon lives.
 pub async fn run(daemon: Arc<Daemon>) {
     let mut reported_error = false;
@@ -261,13 +323,7 @@ pub async fn run(daemon: Arc<Daemon>) {
                         message.sender_name = name;
                     }
                 }
-                match daemon.store.upsert_message(&message) {
-                    Ok(()) => daemon.emit(Event::MessageNew { message }),
-                    Err(e) => daemon.emit(Event::Notice {
-                        level: NoticeLevel::Warn,
-                        text: format!("a message could not be stored: {e}"),
-                    }),
-                }
+                apply_arrived(&daemon, message);
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
             Ok(Some(SessionEvent::Reaction(reaction))) => apply_reaction(&daemon, &reaction),
@@ -1099,6 +1155,53 @@ mod stream_tests {
             ts,
             push_name: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_message_in_another_chat_updates_its_preview_and_badge() {
+        let dir = scratch("preview");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::as_sidecar(vec![
+            SessionEvent::Conversation(SessionChat {
+                jid: jid.into(),
+                name: "Meera".into(),
+                unread: Some(0),
+                last_ts: Some(100),
+            }),
+            SessionEvent::Message(history_message(jid, "m1", "are you coming", 200)),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut stored = false;
+        while !stored {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::MessageNew { .. } = event {
+                stored = true;
+            }
+        }
+
+        let chat = daemon
+            .store
+            .chat(jid)
+            .expect("store read")
+            .expect("the chat was stored");
+        assert_eq!(
+            chat.preview.as_deref(),
+            Some("are you coming"),
+            "the list shows what arrived"
+        );
+        assert_eq!(chat.last_message_at, 200, "and when");
+        assert!(chat.unread, "and that it is unread");
+        task.abort();
     }
 
     #[tokio::test]

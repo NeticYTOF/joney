@@ -660,7 +660,7 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
 
 /// The list row's kind glyph comes from the message kind, which is the same
 /// mapping the UI uses.
-fn preview_kind_of(m: &Message) -> Option<joney_protocol::PreviewKind> {
+pub(crate) fn preview_kind_of(m: &Message) -> Option<joney_protocol::PreviewKind> {
     use joney_protocol::PreviewKind as P;
     Some(match m.kind {
         MessageKind::Text => P::Text,
@@ -694,7 +694,7 @@ fn media_kind_of(media_type: &str) -> MediaKind {
 
 /// The one-line summary a chat row shows. Documents and stickers get a word,
 /// because their "text" is a filename and the row is not the place for it.
-fn preview_for(m: &Message, max: usize) -> String {
+pub(crate) fn preview_for(m: &Message, max: usize) -> String {
     match m.kind {
         MessageKind::Text => joney_protocol::one_line(m.text.as_deref().unwrap_or(""), max),
         MessageKind::Image => m
