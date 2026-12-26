@@ -24,6 +24,7 @@ pub enum Action {
     React,
     Download,
     Vote,
+    Played,
     Jump,
     Edit,
     Delete,
@@ -32,7 +33,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 12] = [
+    pub const ALL: [Action; 13] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
@@ -41,6 +42,7 @@ impl Action {
         Action::React,
         Action::Download,
         Action::Vote,
+        Action::Played,
         Action::Jump,
         Action::Edit,
         Action::Delete,
@@ -58,6 +60,7 @@ impl Action {
             Action::React => '+',
             Action::Download => 'o',
             Action::Vote => 'v',
+            Action::Played => 'p',
             Action::Jump => 'j',
             Action::Edit => 'e',
             Action::Delete => 'd',
@@ -78,6 +81,7 @@ impl Action {
             Action::React => String::from("react"),
             Action::Download => String::from("download the file"),
             Action::Vote => String::from("vote on the poll"),
+            Action::Played => String::from("say the voice note was played"),
             Action::Jump => String::from("jump to the message it replies to"),
             Action::Edit => String::from("edit the text"),
             Action::Delete => String::from("delete from this device"),
@@ -111,6 +115,12 @@ impl Action {
     /// Whether it only makes sense for a poll.
     pub fn poll_only(self) -> bool {
         matches!(self, Action::Vote)
+    }
+
+    /// Whether it only makes sense for somebody else's voice note. A terminal
+    /// cannot play one, so the person who listened is the one who says so.
+    pub fn voice_only(self) -> bool {
+        matches!(self, Action::Played)
     }
 
     /// The action a letter stands for, if it stands for one.
@@ -157,6 +167,9 @@ pub struct ActionsMenu {
     pub remote: bool,
     /// Whether the message is a poll, which is the only thing a vote goes on.
     pub poll: bool,
+    /// Whether the message is somebody else's voice note, the only thing a
+    /// played receipt means anything for.
+    pub voice: bool,
 }
 
 impl ActionsMenu {
@@ -172,6 +185,7 @@ impl ActionsMenu {
             copy: CopyTarget::Text,
             remote: false,
             poll: false,
+            voice: false,
         }
     }
 
@@ -184,6 +198,7 @@ impl ActionsMenu {
             .filter(|action| !action.quoted_only() || self.quoted)
             .filter(|action| !action.remote_only() || self.remote)
             .filter(|action| !action.poll_only() || self.poll)
+            .filter(|action| !action.voice_only() || self.voice)
             .filter(|action| *action != Action::Copy || self.copy != CopyTarget::Nothing)
             .collect()
     }

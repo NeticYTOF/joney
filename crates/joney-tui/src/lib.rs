@@ -438,6 +438,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 Some(Outcome::None)
             }
             Some(crate::actions::Action::Star) => Some(app.toggle_star()),
+            Some(crate::actions::Action::Played) => Some(app.mark_played_cursor()),
             Some(crate::actions::Action::Forward) => {
                 app.forward = Some(crate::forward::ForwardPicker::new(
                     app.chats.clone(),
@@ -1559,6 +1560,8 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 menu.copy = app.copy_target(&message.id);
                 menu.remote = app.media_is_remote(&message.id);
                 menu.poll = message.poll.is_some();
+                menu.voice =
+                    message.kind == joney_protocol::MessageKind::Voice && !message.from_me;
                 app.actions = Some(menu);
                 Outcome::None
             }
@@ -2544,6 +2547,53 @@ mod tests {
             _ => panic!("enter sends an empty vote"),
         }
         assert!(app.status.contains("taking the vote back"), "{}", app.status);
+    }
+
+    #[test]
+    fn the_menu_offers_a_played_receipt_only_for_somebody_elses_voice_note() {
+        let mut app = App::default();
+        let mut note = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        note.kind = joney_protocol::MessageKind::Voice;
+        let mut mine = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        mine.kind = joney_protocol::MessageKind::Voice;
+        mine.from_me = true;
+        let mut photo = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 3);
+        photo.kind = joney_protocol::MessageKind::Image;
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![note, mine, photo],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        // On somebody else's voice note the row is there, and choosing it sends
+        // the receipt.
+        app.cursor = Some("m1".into());
+        handle_key(&mut app, key(KeyCode::Enter));
+        let menu = app.actions.as_ref().expect("the menu opened");
+        assert!(
+            menu.rows().contains(&crate::actions::Action::Played),
+            "a voice note from somebody else offers it"
+        );
+        match handle_key(&mut app, key(KeyCode::Char('p'))) {
+            Some(Outcome::Send(Command::MarkPlayed { message_id, .. })) => {
+                assert_eq!(message_id, "m1")
+            }
+            _ => panic!("choosing the row sends the played receipt"),
+        }
+
+        // On this account's own voice note, and on a photo, it is not offered.
+        for id in ["m2", "m3"] {
+            app.cursor = Some(id.into());
+            handle_key(&mut app, key(KeyCode::Enter));
+            let menu = app.actions.as_ref().expect("the menu opened");
+            assert!(
+                !menu.rows().contains(&crate::actions::Action::Played),
+                "{id} does not offer a played receipt"
+            );
+            handle_key(&mut app, key(KeyCode::Esc));
+        }
     }
 
     #[test]
