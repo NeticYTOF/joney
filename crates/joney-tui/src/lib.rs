@@ -1625,24 +1625,35 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         // t in the list sets how long the chat's messages last. WhatsApp takes
         // four answers and no others, so the key opens a short list rather than
         // asking for a number.
-        KeyCode::Char('t') if !ctrl && app.focus == Focus::List => match app.selected_chat() {
-            Some(chat) => {
-                // The chat row does not carry the timer it is on, so the
-                // chooser says it has not been told rather than showing "off"
-                // as if that were the answer.
-                let picker = crate::disappearing::DisappearingPicker::new(
-                    chat.jid.clone(),
-                    chat.name.clone(),
-                    None,
-                );
-                app.disappearing = Some(picker);
-                Outcome::None
+        KeyCode::Char('t') if !ctrl && app.focus == Focus::List => {
+            // The chat is cloned out first: the arm writes to the app, and a row
+            // borrowed from it cannot outlive that.
+            let picked = app
+                .selected_chat()
+                .map(|chat| (chat.jid.clone(), chat.name.clone()));
+            match picked {
+                // A group knows its own timer, so the chooser asks the group
+                // before it opens: a group on seven days should open on seven
+                // days, not on "not told".
+                Some((jid, name)) if jid.ends_with("@g.us") => {
+                    app.pending_disappearing = Some((jid.clone(), name));
+                    app.status = String::from("asking the group for its timer…");
+                    Outcome::Send(Command::GroupInfo { jid })
+                }
+                // A one-to-one chat has no such answer from the library, and the
+                // chooser says that rather than showing "off" as if it were one.
+                Some((jid, name)) => {
+                    app.disappearing = Some(crate::disappearing::DisappearingPicker::new(
+                        jid, name, None,
+                    ));
+                    Outcome::None
+                }
+                None => {
+                    app.status = String::from("pick a chat first");
+                    Outcome::None
+                }
             }
-            None => {
-                app.status = String::from("pick a chat first");
-                Outcome::None
-            }
-        },
+        }
         // The thread's own keys come before the catch-all: a printable
         // character only goes to the box when nothing else claims it, and these
         // are the thread's. (s, R and f sat after the catch-all once, which made
@@ -3370,6 +3381,52 @@ mod tests {
         }
         assert!(!app.name_edit, "the box is a message box again");
         assert!(app.composer.is_empty(), "and it is empty");
+    }
+    #[test]
+    fn a_group_opens_the_disappearing_chooser_on_its_own_timer() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("120363000000000000@g.us"),
+            name: String::from("Family"),
+            ..Default::default()
+        }];
+        app.selected = 0;
+
+        // t on a group asks the group first: the chat row does not carry the
+        // timer, and a group on seven days should not open on "not told".
+        match handle_key(&mut app, key(KeyCode::Char('t'))) {
+            Some(Outcome::Send(Command::GroupInfo { jid })) => {
+                assert_eq!(jid, "120363000000000000@g.us");
+            }
+            _ => panic!("t asks the group for its timer"),
+        }
+        assert!(
+            app.pending_disappearing.is_some(),
+            "and waits for the answer"
+        );
+        assert!(app.disappearing.is_none(), "without opening on a guess");
+
+        // The answer opens the chooser on the timer the group is actually on.
+        let answer = serde_json::json!({
+            "jid": "120363000000000000@g.us",
+            "name": "Family",
+            "topic": null,
+            "participant_count": 3,
+            "admin_count": 1,
+            "is_locked": false,
+            "is_announce": false,
+            "is_join_approval_required": false,
+            "member_add_mode": "all_member_add",
+            "is_ephemeral": true,
+            "disappearing_secs": 604800,
+            "is_parent": false,
+            "linked_parent_jid": null,
+            "participants": []
+        });
+        app.on_reply(joney_protocol::Reply::ok("1", answer));
+        let picker = app.disappearing.as_ref().expect("the chooser is up");
+        assert_eq!(picker.now, Some(604_800), "on the timer the group is on");
+        assert!(app.pending_disappearing.is_none(), "and the wait is over");
     }
     #[test]
     fn a_draft_survives_the_label_and_about_boxes_borrowing_the_composer() {

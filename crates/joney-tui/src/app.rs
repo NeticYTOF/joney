@@ -171,6 +171,9 @@ pub struct App {
     pub pending_group_create: bool,
     /// Whether a group photo is on its way, so its answer can say so.
     pub pending_photo: bool,
+    /// A disappearing chooser waiting on the group's own answer: the chat, and
+    /// the name to show in it.
+    pub pending_disappearing: Option<(String, String)>,
     /// Whether the people waiting to join a group have been asked for, so a
     /// list of people is not mistaken for the labels or the member list.
     pub pending_requests: bool,
@@ -351,6 +354,7 @@ impl Default for App {
         pending_status: None,
         pending_group_create: false,
         pending_photo: false,
+        pending_disappearing: None,
         pending_requests: false,
             starred: None,
             forward: None,
@@ -570,6 +574,21 @@ impl App {
                 serde_json::from_value::<Vec<joney_protocol::SearchHit>>(result.clone())
         {
             list.set_hits(hits);
+            return;
+        }
+
+        // A group answer the disappearing chooser asked for opens it on the
+        // timer the group is actually on, rather than saying it was not told.
+        if let Some((jid, name)) = self.pending_disappearing.clone()
+            && let Ok(info) = serde_json::from_value::<joney_protocol::GroupInfo>(result.clone())
+            && info.jid == jid
+        {
+            self.pending_disappearing = None;
+            self.disappearing = Some(crate::disappearing::DisappearingPicker::new(
+                jid,
+                name,
+                Some(info.disappearing_secs),
+            ));
             return;
         }
 
