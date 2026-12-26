@@ -101,6 +101,7 @@ pub fn apply_revoked(daemon: &Arc<Daemon>, revoked: &SessionRevoked) {
     if daemon.store.mark_revoked(&revoked.id).is_err() {
         return;
     }
+    refresh_preview(daemon, &revoked.chat);
     daemon.emit(Event::MessageRevoked {
         id: revoked.id.clone(),
         chat_jid: revoked.chat.clone(),
@@ -117,12 +118,56 @@ pub fn apply_edited(daemon: &Arc<Daemon>, edited: &SessionEdited) {
     {
         return;
     }
+    refresh_preview(daemon, &edited.chat);
     daemon.emit(Event::MessageEdit {
         id: edited.id.clone(),
         chat_jid: edited.chat.clone(),
         text: edited.text.clone(),
         edited_at: edited.ts,
     });
+}
+
+/// Bring a chat row's last line back in line with the messages under it.
+///
+/// A message that changes after it arrived leaves the row showing something
+/// that is no longer true: an edit leaves the old words, a revoke leaves words
+/// that were taken back, a delete leaves a line that is gone. The row is rebuilt
+/// from the newest message the chat still has, which is the same rule the
+/// arriving path uses. `set_chat_preview` never moves the row's time backwards,
+/// so an older message cannot drag the row back.
+pub fn refresh_preview(daemon: &Arc<Daemon>, chat_jid: &str) {
+    let Ok(Some(chat)) = daemon.store.chat(chat_jid) else {
+        return;
+    };
+    let newest = daemon
+        .store
+        .messages(chat_jid, None, 1)
+        .ok()
+        .and_then(|(mut page, _)| page.pop());
+    let (preview, kind) = match &newest {
+        Some(message) => (
+            crate::link::preview_for(message, daemon.preview_chars()),
+            crate::link::preview_kind_of(message),
+        ),
+        None => (String::new(), None),
+    };
+    if chat.preview.as_deref() == Some(preview.as_str()) && chat.preview_kind == kind {
+        return;
+    }
+    let ts = newest
+        .as_ref()
+        .map(|message| message.ts)
+        .unwrap_or(chat.last_message_at);
+    if daemon
+        .store
+        .set_chat_preview(chat_jid, &preview, kind, ts)
+        .is_err()
+    {
+        return;
+    }
+    if let Ok(Some(chat)) = daemon.store.chat(chat_jid) {
+        daemon.emit(Event::ChatUpsert { chat });
+    }
 }
 
 /// Apply one typing notice: it is the other person's state, not a stored fact,
@@ -1431,6 +1476,100 @@ mod stream_tests {
             stored.kind,
             joney_protocol::MessageKind::Revoked,
             "the row is a tombstone, the way WhatsApp shows it"
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_revoked_message_rewrites_the_chat_row() {
+        let dir = scratch("revoke-preview");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::new(vec![
+            SessionEvent::Message(history_message(jid, "m1", "meet me at seven", 100)),
+            SessionEvent::Revoked(joney_session::SessionRevoked {
+                chat: jid.into(),
+                id: "m1".into(),
+            }),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        // The row is what the list draws, so the test waits for the row the list
+        // would be told about, not only for the stored state.
+        let mut told = false;
+        while !told {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event
+                && chat.preview.as_deref() == Some("this message was deleted")
+            {
+                told = true;
+            }
+        }
+        let chat = daemon
+            .store
+            .chat(jid)
+            .expect("store read")
+            .expect("the chat was made by the message");
+        assert_eq!(chat.preview.as_deref(), Some("this message was deleted"));
+        assert_eq!(
+            chat.preview_kind,
+            Some(joney_protocol::PreviewKind::System),
+            "a tombstone is not drawn as a sentence somebody said"
+        );
+        assert_eq!(chat.last_message_at, 100, "the row keeps the message's time");
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn an_edit_rewrites_the_chat_row_too() {
+        let dir = scratch("edit-preview");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::new(vec![
+            SessionEvent::Message(history_message(jid, "m1", "meet me at seven", 100)),
+            SessionEvent::Edited(joney_session::SessionEdited {
+                chat: jid.into(),
+                id: "m1".into(),
+                text: "meet me at eight".into(),
+                ts: 200,
+            }),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut told = false;
+        while !told {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event
+                && chat.preview.as_deref() == Some("meet me at eight")
+            {
+                told = true;
+            }
+        }
+        let chat = daemon
+            .store
+            .chat(jid)
+            .expect("store read")
+            .expect("the chat");
+        assert_eq!(
+            chat.preview.as_deref(),
+            Some("meet me at eight"),
+            "the row shows the words as they are now, not as they arrived"
         );
         task.abort();
     }

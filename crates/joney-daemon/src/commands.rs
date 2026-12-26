@@ -492,6 +492,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Ok(()) => {
                     let at = now_ms();
                     let _ = daemon.store.edit_text(&message_id, &text, at);
+                    crate::session_link::refresh_preview(&daemon, &chat_jid);
                     daemon.emit(Event::MessageEdit {
                         id: message_id,
                         chat_jid,
@@ -528,6 +529,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             match result {
                 Ok(()) => {
                     let _ = daemon.store.mark_revoked(&message_id);
+                    crate::session_link::refresh_preview(&daemon, &chat_jid);
                     daemon.emit(Event::MessageRevoked {
                         id: message_id,
                         chat_jid,
@@ -549,6 +551,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if daemon.session.name() == "sidecar" {
                 return match daemon.store.mark_message_deleted(&message_id) {
                     Ok(true) => {
+                        crate::session_link::refresh_preview(&daemon, &chat_jid);
                         daemon.emit(Event::MessageDeleted {
                             id: message_id,
                             chat_jid,
@@ -568,6 +571,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let _ = client.message_delete(&message_id, &target).await;
             match daemon.store.delete_message(&message_id) {
                 Ok(()) => {
+                    crate::session_link::refresh_preview(&daemon, &chat_jid);
                     daemon.emit(Event::MessageDeleted {
                         id: message_id,
                         chat_jid,
@@ -930,6 +934,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         message.edited_at = Some(edited_at);
                         let _ = daemon.store.upsert_message(&message);
                     }
+                    crate::session_link::refresh_preview(&daemon, &chat_jid);
                     daemon.emit(Event::MessageEdit {
                         id: message_id,
                         chat_jid,
