@@ -56,6 +56,10 @@ pub struct OpenChat {
     pub messages: Vec<Message>,
     pub has_more: bool,
     pub loading: bool,
+    /// How many messages have arrived below the message the reader is on. The
+    /// thread header says the number, so a chat that keeps arriving while
+    /// someone reads back does not grow where they cannot see it.
+    pub below_fold: usize,
 }
 
 /// A message a search result asked to land on, waiting for the page that
@@ -866,7 +870,7 @@ impl App {
     /// Keep the message cursor somewhere real: the newest message when there is
     /// none, and the nearest message when the one it pointed at is gone.
     fn sync_cursor(&mut self) {
-        let Some(open) = &self.open else {
+        let Some(open) = self.open.as_mut() else {
             self.cursor = None;
             return;
         };
@@ -878,6 +882,16 @@ impl App {
         if !alive {
             self.cursor = open.messages.last().map(|m| m.id.clone());
             self.cursor_moved = true;
+        }
+        // Sitting on the newest message means nothing is left below the fold,
+        // so the count the header shows goes back to zero.
+        let at_newest = open
+            .messages
+            .last()
+            .map(|last| self.cursor.as_deref() == Some(last.id.as_str()))
+            .unwrap_or(true);
+        if at_newest {
+            open.below_fold = 0;
         }
     }
 
@@ -1456,14 +1470,20 @@ impl App {
                 .unwrap_or(false);
             let open = self.open.as_mut().expect("checked");
             let mut followed = None;
+            let mut arrived_below = false;
             if !open.messages.iter().any(|m| m.id == message.id) {
                 if at_newest {
                     followed = Some(message.id.clone());
+                } else {
+                    arrived_below = true;
                 }
                 open.messages.push(message);
                 if open.messages.len() > WINDOW {
                     open.messages.drain(..open.messages.len() - WINDOW);
                 }
+            }
+            if arrived_below {
+                open.below_fold += 1;
             }
             if let Some(id) = followed {
                 self.cursor = Some(id);
@@ -2993,6 +3013,84 @@ mod tests {
             app.open.as_ref().map(|o| o.messages.len()),
             Some(3),
             "while the message itself is in the thread, ready when the reader gets there"
+        );
+    }
+
+    #[test]
+    fn a_message_below_the_fold_is_counted_until_the_reader_gets_there() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 20)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut older = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        older.text = Some("one".into());
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        newest.text = Some("two".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        // Reading back up: the newest message is below the reader now.
+        app.cursor = Some("m1".into());
+        app.cursor_moved = false;
+
+        let mut fresh = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        fresh.text = Some("three".into());
+        app.on_event(Event::MessageNew { message: fresh });
+        let mut another = joney_protocol::Message::new("m4", "c@s.whatsapp.net", 40);
+        another.text = Some("four".into());
+        app.on_event(Event::MessageNew { message: another });
+
+        assert_eq!(
+            app.open.as_ref().map(|o| o.below_fold),
+            Some(2),
+            "both arrivals are counted below the reader"
+        );
+        assert_eq!(app.cursor.as_deref(), Some("m1"), "and the view did not move");
+
+        // G goes to the newest message, and the count goes with it.
+        app.jump_to_newest();
+        app.sync_cursor();
+        assert_eq!(app.cursor.as_deref(), Some("m4"));
+        assert_eq!(
+            app.open.as_ref().map(|o| o.below_fold),
+            Some(0),
+            "with the newest message under the cursor nothing is below it"
+        );
+    }
+
+    #[test]
+    fn a_message_that_follows_the_cursor_is_not_counted_below_it() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 20)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        newest.text = Some("two".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        app.cursor_moved = false;
+
+        let mut fresh = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        fresh.text = Some("three".into());
+        app.on_event(Event::MessageNew { message: fresh });
+        app.sync_cursor();
+
+        assert_eq!(app.cursor.as_deref(), Some("m3"), "the view followed it");
+        assert_eq!(
+            app.open.as_ref().map(|o| o.below_fold),
+            Some(0),
+            "and nothing is counted below a cursor that went with it"
         );
     }
 

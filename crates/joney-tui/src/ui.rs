@@ -353,7 +353,36 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             Style::default().fg(palette::DIM),
         ),
     ]);
-    frame.render_widget(Paragraph::new(title), header);
+    // Messages that arrived below the message being read: the header says how
+    // many, and which key brings them into view. The name is drawn into the
+    // room that leaves, so a long name is cut rather than drawn under the note.
+    let note = if open.below_fold > 0 {
+        Some(format!("{} new below · G ", open.below_fold))
+    } else {
+        None
+    };
+    let note_width = note
+        .as_ref()
+        .map(|n| n.chars().count() as u16)
+        .unwrap_or(0)
+        .min(area.width);
+    frame.render_widget(
+        Paragraph::new(title),
+        Rect {
+            width: area.width - note_width,
+            ..header
+        },
+    );
+    if let Some(note) = note {
+        frame.render_widget(
+            Paragraph::new(Span::styled(note, Style::default().fg(palette::ACCENT))),
+            Rect {
+                x: area.x + area.width - note_width,
+                width: note_width,
+                ..header
+            },
+        );
+    }
     frame.render_widget(
         Paragraph::new(Span::styled(
             "─".repeat(area.width as usize),
@@ -1026,6 +1055,43 @@ mod anchor_tests {
             frame.matches("muted").count() == 1,
             "an expired mute leaves no mark: {frame}"
         );
+    }
+
+    #[test]
+    fn the_header_says_how_many_messages_are_below_the_fold() {
+        let mut app = App::default();
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        first.text = Some("already read".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![first],
+            below_fold: 2,
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(
+            frame.contains("2 new below"),
+            "the header counts them: {frame}"
+        );
+        assert!(
+            frame.contains("new below · G"),
+            "and names the key that brings them into view: {frame}"
+        );
+        assert!(
+            frame.contains("Meera"),
+            "the name is still there beside it: {frame}"
+        );
+
+        // With nothing below the fold the header says nothing about it.
+        if let Some(open) = app.open.as_mut() {
+            open.below_fold = 0;
+        }
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(!frame.contains("new below"), "{frame}");
+        assert!(frame.contains("Meera"), "{frame}");
     }
 
     #[test]
