@@ -267,7 +267,14 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
         let muted = chat.muted_until.is_some_and(|until| until > now);
         let mark_room = if muted { 6 } else { 0 };
         let mut bottom = vec![Span::raw("   ")];
-        let preview = chat.preview.clone().unwrap_or_default();
+        // A chat with words waiting in its box says so, the way WhatsApp Web
+        // does: the newest message is not what pressing enter there would do.
+        let preview = match chat.draft.as_deref() {
+            Some(draft) if !draft.trim().is_empty() => {
+                format!("Draft: {}", draft.replace('\n', " "))
+            }
+            _ => chat.preview.clone().unwrap_or_default(),
+        };
         let badge_room = if chat.unread { 4 } else { 0 };
         let preview_room = (area.width as usize)
             .saturating_sub(3 + badge_room + mark_room)
@@ -920,6 +927,43 @@ mod anchor_tests {
         assert!(
             !frame.contains("would never fit"),
             "the end of the name is not on screen: {frame}"
+        );
+    }
+
+    #[test]
+    fn a_chat_with_a_draft_says_so_instead_of_its_newest_message() {
+        let mut app = App::default();
+        app.chats = vec![
+            joney_protocol::Chat {
+                jid: "a@s.whatsapp.net".into(),
+                name: "Meera".into(),
+                preview: Some("the newest thing she said".into()),
+                last_message_at: chrono::Local::now().timestamp_millis(),
+                draft: Some("half a thought".into()),
+                ..Default::default()
+            },
+            joney_protocol::Chat {
+                jid: "b@s.whatsapp.net".into(),
+                name: "Ravi".into(),
+                preview: Some("the newest thing he said".into()),
+                last_message_at: chrono::Local::now().timestamp_millis() - 60_000,
+                ..Default::default()
+            },
+        ];
+        app.focus = Focus::List;
+
+        let frame = rows(&app, 70, 24).join("\n");
+        assert!(
+            frame.contains("Draft: half a thought"),
+            "the chat with words waiting says so: {frame}"
+        );
+        assert!(
+            !frame.contains("the newest thing she said"),
+            "and not the message underneath: {frame}"
+        );
+        assert!(
+            frame.contains("the newest thing he said"),
+            "a chat with no draft shows its message: {frame}"
         );
     }
 
