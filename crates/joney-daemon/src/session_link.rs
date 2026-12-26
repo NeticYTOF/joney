@@ -81,17 +81,27 @@ pub fn ack_from_receipt(kind: &str) -> Option<Ack> {
 /// The list this client shows is built here: WhatsApp has no call that lists
 /// labels, so the edits are the only account of them there is.
 fn apply_label(daemon: &Daemon, label: &joney_session::SessionLabel) {
-    if label.deleted {
-        let _ = daemon.store.delete_label(&label.id);
+    let stored = if label.deleted {
+        daemon.store.delete_label(&label.id)
     } else {
-        let _ = daemon.store.upsert_label(&joney_protocol::Label {
+        daemon.store.upsert_label(&joney_protocol::Label {
             id: label.id.clone(),
             name: label.name.clone(),
             color: label.color.clone(),
-        });
-    }
-    if let Ok(labels) = daemon.store.labels() {
-        daemon.emit(Event::LabelChanged { labels });
+        })
+    };
+    match stored {
+        Ok(()) => {
+            if let Ok(labels) = daemon.store.labels() {
+                daemon.emit(Event::LabelChanged { labels });
+            }
+        }
+        // A label that could not be kept is said out loud: a list that quietly
+        // forgets one is worse than a notice.
+        Err(e) => daemon.emit(Event::Notice {
+            level: NoticeLevel::Warn,
+            text: format!("a label could not be stored: {e}"),
+        }),
     }
 }
 
