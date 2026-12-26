@@ -243,18 +243,31 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
             format!(" {} ", chat_glyph(chat.kind)),
             base.fg(if chat.unread { palette::ACCENT } else { palette::FAINT }),
         )];
-        top.push(Span::styled(truncate(&chat.name, 20), name_style));
+        // The row's parts share one line, so the name is measured against what
+        // is left of the panel after the glyph and the time rather than against
+        // a fixed count: a narrow panel would otherwise push the time off the
+        // row, and a wide one would cut a name for no reason.
+        let when = chat_time(chat.last_message_at, now);
+        let when_room = when.chars().count().max(8);
+        let name_room = (area.width as usize)
+            .saturating_sub(3 + 1 + when_room + 1)
+            .max(6);
+        top.push(Span::styled(truncate(&chat.name, name_room), name_style));
         top.push(Span::raw(" "));
         top.push(Span::styled(
-            format!("{:>8}", chat_time(chat.last_message_at, now)),
+            format!("{when:>when_room$}"),
             base.fg(palette::DIM),
         ));
         lines.push(Line::from(top));
 
         let mut bottom = vec![Span::raw("   ")];
         let preview = chat.preview.clone().unwrap_or_default();
+        let badge_room = if chat.unread { 4 } else { 0 };
+        let preview_room = (area.width as usize)
+            .saturating_sub(3 + badge_room)
+            .max(6);
         bottom.push(Span::styled(
-            truncate(&preview, 24),
+            truncate(&preview, preview_room),
             base.fg(palette::DIM),
         ));
         if chat.unread {
@@ -836,6 +849,52 @@ mod anchor_tests {
         assert!(
             frame.iter().any(|row| row.contains("message 0")),
             "and so did the message it is on: {frame:?}"
+        );
+    }
+
+    #[test]
+    fn a_chat_row_fits_a_narrow_panel_and_uses_a_wide_one() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: "919999999999@s.whatsapp.net".into(),
+            name: "Meera with a rather long name".into(),
+            preview: Some("and a preview that is also quite long".into()),
+            // Now, so the row shows a clock time rather than a date.
+            last_message_at: chrono::Local::now().timestamp_millis(),
+            unread: true,
+            unread_count: Some(3),
+            ..Default::default()
+        }];
+        app.focus = Focus::List;
+
+        // Narrow: nothing may spill past the panel's width.
+        let narrow = rows(&app, 64, 24);
+        let list_row = narrow
+            .iter()
+            .find(|row| row.contains("Meera"))
+            .expect("the chat is listed")
+            .clone();
+        assert!(
+            list_row.contains('…'),
+            "a narrow panel cuts the name rather than pushing the time off: {list_row:?}"
+        );
+        assert!(
+            list_row.contains(':'),
+            "and the time is still on it: {list_row:?}"
+        );
+
+        // A name that fits is shown whole: the row cuts by the room it has, not
+        // by a fixed count.
+        app.chats[0].name = String::from("Meera");
+        let short = rows(&app, 64, 24);
+        let short_row = short
+            .iter()
+            .find(|row| row.contains("Meera"))
+            .expect("the chat is listed")
+            .clone();
+        assert!(
+            !short_row.contains('…'),
+            "a short name is not cut: {short_row:?}"
         );
     }
 
