@@ -1577,7 +1577,9 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
     }
 
     if message.from_me {
-        let style = if message.ack == Ack::Read {
+        // Played is past read, so it keeps the accent colour rather than
+        // dropping back to dim as if it had only been delivered.
+        let style = if matches!(message.ack, Ack::Read | Ack::Played) {
             Style::default().fg(palette::ACCENT)
         } else {
             Style::default().fg(palette::DIM)

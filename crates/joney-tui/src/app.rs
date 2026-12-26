@@ -2499,8 +2499,22 @@ pub fn ack_glyph(ack: Ack) -> &'static str {
         Ack::Sent => "✓",
         Ack::Delivered => "✓✓",
         Ack::Read => "✓✓",
-        Ack::Played => "✓✓",
+        // A voice note that has been played is past read, so it says so: the
+        // two were the same glyph, which made a played note look unread.
+        Ack::Played => "✓✓♪",
     }
+}
+
+#[test]
+fn a_played_voice_note_does_not_look_the_same_as_one_that_was_only_read() {
+    assert_eq!(ack_glyph(Ack::Delivered), "✓✓");
+    assert_eq!(ack_glyph(Ack::Read), "✓✓");
+    assert_eq!(
+        ack_glyph(Ack::Played),
+        "✓✓♪",
+        "a played voice note says so instead of repeating the read tick"
+    );
+    assert_ne!(ack_glyph(Ack::Played), ack_glyph(Ack::Read));
 }
 
 /// The glyph before a chat's name in the rail-facing list.
