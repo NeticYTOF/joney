@@ -47,6 +47,11 @@ pub struct View {
 pub struct OpenChat {
     pub jid: String,
     pub name: String,
+    /// The first message that was unread when the chat was opened, if any: the
+    /// thread draws a line above it, the way WhatsApp Web does, so a person can
+    /// see where they left off. It stays put while the chat is open, because a
+    /// line that vanished as soon as the chat was read would be no use.
+    pub unread_from: Option<String>,
     /// Newest last, which is the order they are drawn in.
     pub messages: Vec<Message>,
     pub has_more: bool,
@@ -765,6 +770,22 @@ impl App {
                 }
             } else {
                 open.messages = page_messages;
+                // Where the unread run starts, taken from what the chat had read
+                // when its page arrived. It is worked out once and kept: a line
+                // that vanished the moment the chat was read would be no use.
+                if open.unread_from.is_none() {
+                    let read_to = self
+                        .chats
+                        .iter()
+                        .find(|chat| chat.jid == open.jid)
+                        .and_then(|chat| chat.last_read_at)
+                        .unwrap_or(0);
+                    open.unread_from = open
+                        .messages
+                        .iter()
+                        .find(|message| !message.from_me && message.ts > read_to)
+                        .map(|message| message.id.clone());
+                }
             }
             open.has_more = page.has_more;
             open.loading = false;
@@ -2871,6 +2892,55 @@ mod tests {
             app.chats[0].preview_kind,
             Some(joney_protocol::PreviewKind::Image)
         );
+    }
+
+    #[test]
+    fn the_unread_run_starts_at_the_first_message_that_was_not_read() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 30);
+        row.name = "Meera".into();
+        // Everything up to 15 has been read.
+        row.last_read_at = Some(15);
+        app.chats = vec![row];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+
+        let mut read = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        read.text = Some("before".into());
+        let mut unread = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        unread.text = Some("after".into());
+        let mut mine = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        mine.text = Some("mine".into());
+        mine.from_me = true;
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![mine, unread, read],
+                has_more: true,
+                from_store: true,
+            },
+        ));
+
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(
+            open.unread_from.as_deref(),
+            Some("m2"),
+            "the line goes above the first message that had not been read"
+        );
+
+        // Older history arriving above it does not move it.
+        let mut older = joney_protocol::Message::new("m0", "c@s.whatsapp.net", 5);
+        older.text = Some("much older".into());
+        app.on_reply(Reply::ok(
+            "10",
+            joney_protocol::MessagePage {
+                messages: vec![older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(open.unread_from.as_deref(), Some("m2"));
     }
 
     #[test]

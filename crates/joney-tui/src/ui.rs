@@ -373,7 +373,12 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     // knows it, so it is recorded here and read after the frame.
     app.thread_width.set(body.width);
     let mut index = app.index.borrow_mut();
-    index.sync(&open.messages, body.width, &open.name);
+    index.sync(
+        &open.messages,
+        body.width,
+        &open.name,
+        open.unread_from.as_deref(),
+    );
     let height = body.height as usize;
     let total = index.total();
     let max_scroll = total.saturating_sub(height);
@@ -1020,6 +1025,73 @@ mod anchor_tests {
         assert!(
             frame.matches("muted").count() == 1,
             "an expired mute leaves no mark: {frame}"
+        );
+    }
+
+    #[test]
+    fn the_thread_draws_the_line_where_the_unread_messages_start() {
+        let mut app = App::default();
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        first.sender_name = "Meera".into();
+        first.text = Some("already read".into());
+        let mut second = Message::new("m2", "c@s.whatsapp.net", 1_700_000_001_000);
+        second.sender_name = "Meera".into();
+        second.text = Some("the new one".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![first, second],
+            unread_from: Some("m2".into()),
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 90, 30);
+        let divider = frame
+            .iter()
+            .position(|row| row.contains("unread messages"))
+            .expect("the line is drawn");
+        let read_row = frame
+            .iter()
+            .position(|row| row.contains("already read"))
+            .expect("the read message is drawn");
+        let new_row = frame
+            .iter()
+            .position(|row| row.contains("the new one"))
+            .expect("the unread message is drawn");
+        assert!(
+            read_row < divider && divider < new_row,
+            "the line sits between the two: {frame:?}"
+        );
+
+        // Without it nothing moves: the same messages draw one line higher.
+        let mut without = App::default();
+        let mut plain_first = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        plain_first.sender_name = "Meera".into();
+        plain_first.text = Some("already read".into());
+        let mut plain_second = Message::new("m2", "c@s.whatsapp.net", 1_700_000_001_000);
+        plain_second.sender_name = "Meera".into();
+        plain_second.text = Some("the new one".into());
+        without.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![plain_first, plain_second],
+            ..Default::default()
+        });
+        without.focus = Focus::Thread;
+        let plain = rows(&without, 90, 30);
+        assert!(
+            !plain.iter().any(|row| row.contains("unread messages")),
+            "and it is not drawn when there is nothing unread"
+        );
+        let new_row_plain = plain
+            .iter()
+            .position(|row| row.contains("the new one"))
+            .expect("drawn either way");
+        assert_eq!(
+            new_row_plain + 1,
+            new_row,
+            "the divider takes one line of its own, and the index knows it"
         );
     }
 

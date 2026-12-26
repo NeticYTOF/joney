@@ -30,6 +30,13 @@ pub struct LineIndex {
     ids: Vec<String>,
     firsts: Vec<usize>,
     total: usize,
+    /// The message the unread run starts at, as the caller named it.
+    unread_from: Option<String>,
+    /// The line the unread divider sits on, when the window has one. It takes a
+    /// line of its own, so every message below it starts one line lower than it
+    /// otherwise would: the index and the drawing have to agree about that or
+    /// the whole thread draws a row off.
+    divider: Option<usize>,
 }
 
 impl Default for LineIndex {
@@ -40,6 +47,8 @@ impl Default for LineIndex {
             ids: Vec::new(),
             firsts: Vec::new(),
             total: 0,
+            unread_from: None,
+            divider: None,
         }
     }
 }
@@ -47,7 +56,18 @@ impl Default for LineIndex {
 impl LineIndex {
     /// Bring the index up to date with the window. Cheap when nothing changed,
     /// which is the common case: most frames draw the same messages again.
-    pub fn sync(&mut self, messages: &[Message], width: u16, chat_name: &str) {
+    pub fn sync(
+        &mut self,
+        messages: &[Message],
+        width: u16,
+        chat_name: &str,
+        unread_from: Option<&str>,
+    ) {
+        let divider = unread_from.and_then(|id| {
+            messages
+                .iter()
+                .position(|message| message.id == id)
+        });
         if width != self.width {
             self.width = width;
             self.heights.clear();
@@ -58,7 +78,8 @@ impl LineIndex {
                 .ids
                 .iter()
                 .zip(messages)
-                .all(|(id, message)| id == &message.id);
+                .all(|(id, message)| id == &message.id)
+            && self.unread_from.as_deref() == unread_from;
         if same {
             return;
         }
@@ -66,6 +87,8 @@ impl LineIndex {
         self.ids.clear();
         self.firsts.clear();
         self.total = 0;
+        self.divider = None;
+        self.unread_from = unread_from.map(str::to_string);
         for message in messages {
             let height = match self.heights.get(&message.id) {
                 Some(height) => *height,
@@ -78,6 +101,16 @@ impl LineIndex {
             self.firsts.push(self.total);
             self.total += height;
             self.ids.push(message.id.clone());
+        }
+        // The divider is a line of its own above the first unread message, so
+        // that message and everything after it start one line lower.
+        if let Some(position) = divider {
+            let at = self.firsts[position];
+            for first in self.firsts.iter_mut().skip(position) {
+                *first += 1;
+            }
+            self.total += 1;
+            self.divider = Some(at);
         }
         // Keep the cache from growing without bound as pages come and go.
         if self.heights.len() > messages.len() * 2 + 64 {
@@ -172,6 +205,21 @@ impl LineIndex {
             }
         }
         out.truncate(end - start);
+        if let Some(divider) = self.divider
+            && divider >= start
+            && divider < end
+        {
+            let at = (divider - start).min(out.len());
+            out.insert(
+                at,
+                Line::from(ratatui::text::Span::styled(
+                    " unread messages",
+                    ratatui::style::Style::default()
+                        .fg(crate::ui::palette::ACCENT)
+                        .add_modifier(ratatui::style::Modifier::BOLD),
+                )),
+            );
+        }
         out
     }
 }
@@ -285,7 +333,7 @@ mod tests {
             ),
         ];
         let mut index = LineIndex::default();
-        index.sync(&messages, 30, "Aarav");
+        index.sync(&messages, 30, "Aarav", None);
         let sum: usize = messages
             .iter()
             .map(|m| index.height_of(&m.id).expect("measured"))
@@ -301,9 +349,9 @@ mod tests {
     fn a_second_sync_of_the_same_window_measures_nothing_again() {
         let messages = vec![message("a", "hello"), message("b", "hi")];
         let mut index = LineIndex::default();
-        index.sync(&messages, 40, "Aarav");
+        index.sync(&messages, 40, "Aarav", None);
         let total = index.total();
-        index.sync(&messages, 40, "Aarav");
+        index.sync(&messages, 40, "Aarav", None);
         assert_eq!(index.total(), total);
     }
 
@@ -311,10 +359,10 @@ mod tests {
     fn a_new_page_at_the_top_keeps_the_heights_it_already_had() {
         let mut messages = vec![message("b", "hi"), message("c", "there")];
         let mut index = LineIndex::default();
-        index.sync(&messages, 40, "Aarav");
+        index.sync(&messages, 40, "Aarav", None);
         let before = index.total();
         messages.insert(0, message("a", "hello"));
-        index.sync(&messages, 40, "Aarav");
+        index.sync(&messages, 40, "Aarav", None);
         assert!(index.total() > before);
         assert!(index.height_of("c").is_some_and(|height| height > 0));
     }
@@ -327,9 +375,9 @@ mod tests {
         );
         let messages = vec![long];
         let mut index = LineIndex::default();
-        index.sync(&messages, 20, "Aarav");
+        index.sync(&messages, 20, "Aarav", None);
         let narrow = index.total();
-        index.sync(&messages, 120, "Aarav");
+        index.sync(&messages, 120, "Aarav", None);
         let wide = index.total();
         assert!(
             narrow > wide,
@@ -343,7 +391,7 @@ mod tests {
             .map(|i| message(&format!("m{i}"), &format!("message number {i}")))
             .collect();
         let mut index = LineIndex::default();
-        index.sync(&messages, 60, "Aarav");
+        index.sync(&messages, 60, "Aarav", None);
         let visible = index.visible(&messages, 60, 5, 0, "Aarav");
         assert_eq!(visible.len(), 5);
     }
@@ -354,7 +402,7 @@ mod tests {
             .map(|i| message(&format!("m{i}"), &format!("message {i}")))
             .collect();
         let mut index = LineIndex::default();
-        index.sync(&messages, 60, "Aarav");
+        index.sync(&messages, 60, "Aarav", None);
         let bottom = index.visible(&messages, 60, 3, 0, "Aarav");
         let up = index.visible(&messages, 60, 3, 2, "Aarav");
         assert_eq!(bottom.len(), 3);
