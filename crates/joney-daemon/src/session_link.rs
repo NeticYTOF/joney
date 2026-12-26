@@ -1573,6 +1573,52 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn message_info_is_about_the_message_in_the_chat_that_was_asked_about() {
+        let dir = scratch("info-other-chat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let mut message = joney_protocol::Message::new("m1", "919800000001@s.whatsapp.net", 10);
+        message.sender_jid = "919800000001@s.whatsapp.net".into();
+        message.text = Some(String::from("the words"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        // Asking about it in its own chat answers with it.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::MessageInfo {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+                message_id: String::from("m1"),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "its own chat gets an answer");
+        let info: joney_protocol::MessageInfo =
+            serde_json::from_value(reply.result.expect("a result")).expect("message info");
+        assert_eq!(info.message.id, "m1");
+
+        // Asking about it from another chat is refused instead of answered with
+        // a message that conversation does not hold.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::MessageInfo {
+                chat_jid: String::from("919800000002@s.whatsapp.net"),
+                message_id: String::from("m1"),
+            },
+        )
+        .await;
+        assert!(
+            reply.error.is_some(),
+            "a message from another chat is not this chat's message"
+        );
+    }
+
+    #[tokio::test]
     async fn a_played_receipt_for_a_message_in_another_chat_is_refused() {
         let dir = scratch("played-other-chat");
         let mut config = crate::config::Config::default();

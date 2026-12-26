@@ -1505,7 +1505,17 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // sidecar needs that message's sender and time as well as its id.
             if daemon.session.name() == "sidecar" {
                 let poll = match daemon.store.message(&message_id) {
-                    Ok(Some(message)) => message,
+                    Ok(Some(message)) if message.chat_jid == chat_jid => message,
+                    // The vote is cast on a poll by naming the message it
+                    // arrived as, and the sender and time go with it: a poll
+                    // from another chat would vote on the wrong one.
+                    Ok(Some(_)) => {
+                        return Reply::err(
+                            id,
+                            ErrorCode::NotFound,
+                            "that poll is not in that chat",
+                        );
+                    }
                     Ok(None) => {
                         return Reply::err(
                             id,
@@ -2094,8 +2104,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::MessageInfo { chat_jid, message_id } => {
+            // The chat is part of the question, not something to drop: an id
+            // names a message only inside its own conversation, so an answer
+            // that ignored the chat could describe a different message in a
+            // different conversation and look right.
             match daemon.store.message(&message_id) {
-                Ok(Some(message)) => {
+                Ok(Some(message)) if message.chat_jid == chat_jid => {
                     let edits = daemon
                         .store
                         .edit_history(&message_id)
@@ -2103,7 +2117,6 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         .into_iter()
                         .map(|(old_text, at)| joney_protocol::EditEntry { old_text, at })
                         .collect();
-                    let _ = chat_jid;
                     Reply::ok(
                         id,
                         joney_protocol::MessageInfo {
@@ -2114,6 +2127,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                             edits,
                         },
                     )
+                }
+                Ok(Some(_)) => {
+                    Reply::err(id, ErrorCode::NotFound, "that message is not in that chat")
                 }
                 Ok(None) => Reply::err(id, ErrorCode::NotFound, "no such message"),
                 Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
