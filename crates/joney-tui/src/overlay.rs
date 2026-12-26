@@ -115,7 +115,7 @@ impl Overlay {
         let inner = width.saturating_sub(4).max(8) as usize;
         match self {
             Overlay::Help => {
-                let entries: [(&str, &str); 34] = [
+                let entries: [(&str, &str); 35] = [
                     ("enter", "open the chat under the cursor"),
                     ("esc", "leave the thread, or clear the box"),
                     ("left/right", "move the caret in the box"),
@@ -133,6 +133,7 @@ impl Overlay {
                     ("a", "the archived chats, and back to the inbox"),
                     ("u", "mark the chat unread again"),
         ("t", "how long the chat's messages last"),
+                    ("P", "write a poll in the chat under the cursor"),
                     ("n", "start a chat with a number"),
                     ("ctrl-x", "blocked numbers"),
                     ("ctrl-r", "mark the open chat read"),
@@ -344,6 +345,7 @@ mod tests {
             "the archived chats",
             "unread again",
             "start a chat with a number",
+            "write a poll",
         ] {
             assert!(all.contains(what), "{what} is named in the list: {all}");
         }
