@@ -101,6 +101,24 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn poll_vote(
+        &self,
+        _jid: &str,
+        _id: &str,
+        _sender: &str,
+        _ts: i64,
+        _from_me: bool,
+        _options: &[String],
+    ) -> SessionFuture<'_, ()> {
+        // The daemon votes through the bridge client directly.
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "voting on a poll",
+                "the bridge votes through the daemon's own client",
+            ))
+        })
+    }
+
     fn react_message(&self, _jid: &str, _id: &str, _emoji: &str) -> SessionFuture<'_, ()> {
         // The daemon reacts through the bridge client directly, so this route
         // never carries one.

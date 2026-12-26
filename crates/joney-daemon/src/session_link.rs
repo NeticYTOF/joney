@@ -618,6 +618,23 @@ mod stream_tests {
             })
         }
 
+        fn poll_vote(
+            &self,
+            _jid: &str,
+            _id: &str,
+            _sender: &str,
+            _ts: i64,
+            _from_me: bool,
+            _options: &[String],
+        ) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(joney_session::SessionError::unsupported(
+                    "voting on a poll",
+                    "the scripted host writes nothing",
+                ))
+            })
+        }
+
         fn react_message(&self, _jid: &str, _id: &str, _emoji: &str) -> SessionFuture<'_, ()> {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(

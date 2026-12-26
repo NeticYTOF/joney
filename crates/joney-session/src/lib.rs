@@ -369,6 +369,19 @@ pub trait SessionHost: Send + Sync {
     /// for every recipient, which is what "delete for everyone" does.
     fn revoke_message(&self, jid: &str, id: &str) -> SessionFuture<'_, ()>;
 
+    /// Vote on a poll, or take this account's vote back with an empty list.
+    /// The sender and time are the poll message's own: WhatsApp identifies a
+    /// poll by the message it arrived as, not by its id alone.
+    fn poll_vote(
+        &self,
+        jid: &str,
+        id: &str,
+        sender: &str,
+        ts: i64,
+        from_me: bool,
+        options: &[String],
+    ) -> SessionFuture<'_, ()>;
+
     /// Put an emoji on a message, or take this account's own off when the
     /// emoji is empty. A reaction is per person per message, so a new one
     /// replaces the old.
@@ -732,6 +745,23 @@ mod tests {
             Box::pin(async {
                 Err(SessionError::unsupported(
                     "taking a message back",
+                    "this host is a fixture",
+                ))
+            })
+        }
+
+        fn poll_vote(
+            &self,
+            _jid: &str,
+            _id: &str,
+            _sender: &str,
+            _ts: i64,
+            _from_me: bool,
+            _options: &[String],
+        ) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "voting on a poll",
                     "this host is a fixture",
                 ))
             })

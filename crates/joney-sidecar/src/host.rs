@@ -424,6 +424,32 @@ impl SidecarHost {
         .await
     }
 
+    /// Vote on a poll. The sender and time are the poll message's own.
+    pub async fn poll_vote(
+        &self,
+        jid: &str,
+        id: &str,
+        sender: &str,
+        ts: i64,
+        from_me: bool,
+        options: &[String],
+    ) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let sender = sender.to_string();
+        let options = options.to_vec();
+        self.with("poll_vote", move |sidecar| {
+            sidecar
+                .poll_vote(&jid, &id, &sender, ts, from_me, &options, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Put an emoji on a message, or take this account's own off with an empty
     /// one.
     pub async fn react_message(&self, jid: &str, id: &str, emoji: &str) -> Result<(), SessionError> {
@@ -786,7 +812,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::ChatFlag { .. }
         | Frame::Edited { .. }
         | Frame::Revoked { .. }
-        | Frame::Reacted { .. } => None,
+        | Frame::Reacted { .. }
+        | Frame::PollVoted { .. } => None,
     }
 }
 
@@ -1013,6 +1040,24 @@ impl SessionHost for SidecarHost {
         let jid = jid.to_string();
         let id = id.to_string();
         Box::pin(async move { SidecarHost::revoke_message(self, &jid, &id).await })
+    }
+
+    fn poll_vote(
+        &self,
+        jid: &str,
+        id: &str,
+        sender: &str,
+        ts: i64,
+        from_me: bool,
+        options: &[String],
+    ) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let sender = sender.to_string();
+        let options = options.to_vec();
+        Box::pin(async move {
+            SidecarHost::poll_vote(self, &jid, &id, &sender, ts, from_me, &options).await
+        })
     }
 
     fn react_message(&self, jid: &str, id: &str, emoji: &str) -> SessionFuture<'_, ()> {

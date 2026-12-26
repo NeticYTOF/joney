@@ -263,6 +263,17 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// A vote this account cast on a poll, or took back when the list is
+    /// empty.
+    #[serde(rename = "poll_voted")]
+    PollVoted {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        options: Vec<String>,
+    },
     /// A chat flag the account took: which chat, which flag, and whether it is
     /// now on.
     #[serde(rename = "chat_flag")]
@@ -603,6 +614,16 @@ pub enum Request {
         jid: String,
         id: String,
         text: String,
+    },
+    /// Vote on a poll. The sender and time are the poll message's own, because
+    /// WhatsApp identifies a poll by the message it arrived as.
+    PollVote {
+        jid: String,
+        id: String,
+        sender: String,
+        ts: i64,
+        from_me: bool,
+        options: Vec<String>,
     },
     /// Put an emoji on a message, or take this account's own off when the
     /// emoji is empty.
@@ -1556,6 +1577,45 @@ impl Sidecar {
             }
             match self.next_frame(left)? {
                 Frame::Revoked { id: answered, .. } => {
+                    if answered == id {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Vote on a poll, and wait for the sidecar to say the server took it.
+    pub fn poll_vote(
+        &mut self,
+        jid: &str,
+        id: &str,
+        sender: &str,
+        ts: i64,
+        from_me: bool,
+        options: &[String],
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::PollVote {
+            jid: jid.to_string(),
+            id: id.to_string(),
+            sender: sender.to_string(),
+            ts,
+            from_me,
+            options: options.to_vec(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("poll_vote".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::PollVoted { id: answered, .. } => {
                     if answered == id {
                         return Ok(());
                     }

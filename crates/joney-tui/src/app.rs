@@ -145,6 +145,9 @@ pub struct App {
     /// The reaction picker, when one is up. It owns the keyboard while it is,
     /// and the emoji it sends goes on the message it was opened on.
     pub react: Option<crate::react::ReactPicker>,
+    /// The poll picker, when one is up. It owns the keyboard while it is, and
+    /// the vote it sends is about the poll it was opened on.
+    pub poll: Option<crate::poll::PollPicker>,
     /// The settings card, when one is up. It is read-only for now.
     pub settings: Option<crate::settings::Settings>,
     /// The diagnostics card, when one is up. It is read-only.
@@ -261,6 +264,7 @@ impl Default for App {
             forward: None,
             actions: None,
             react: None,
+            poll: None,
             settings: None,
             diagnostics: None,
             labels: Vec::new(),

@@ -280,6 +280,58 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The poll picker owns the keyboard while it is up. Space picks an answer,
+    // and enter sends what is picked; nothing picked is a vote taken back.
+    if let Some(picker) = &mut app.poll {
+        let mut send = false;
+        let mut close = false;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Up => picker.prev(),
+            KeyCode::Down => picker.next(),
+            KeyCode::Char(' ') => {
+                if !picker.toggle() {
+                    app.status = format!("this poll takes {} answer(s)", picker.max);
+                }
+            }
+            KeyCode::Char(c) if ('1'..='9').contains(&c) => {
+                let index = (c as usize) - ('1' as usize);
+                if index < picker.options.len() {
+                    picker.selected = index;
+                    picker.toggle();
+                }
+            }
+            KeyCode::Enter => send = true,
+            _ => {}
+        }
+        let message_id = picker.message_id.clone();
+        let options = picker.chosen();
+        if send || close {
+            app.poll = None;
+        }
+        if send {
+            return match app.open.as_ref().map(|open| open.jid.clone()) {
+                Some(chat_jid) => {
+                    app.status = if options.is_empty() {
+                        String::from("taking the vote back…")
+                    } else {
+                        String::from("voting…")
+                    };
+                    Some(Outcome::Send(Command::PollVote {
+                        chat_jid,
+                        message_id,
+                        options,
+                    }))
+                }
+                None => {
+                    app.status = String::from("open a chat first");
+                    Some(Outcome::None)
+                }
+            };
+        }
+        return Some(Outcome::None);
+    }
+
     // The reaction picker owns the keyboard while it is up. It is one emoji on
     // the message it was opened on, and nothing else.
     if let Some(picker) = &mut app.react {
@@ -412,6 +464,26 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
             Some(crate::actions::Action::Download) => Some(app.fetch_media_cursor()),
+            Some(crate::actions::Action::Vote) => {
+                // A poll is a list of answers, so the menu hands over to the
+                // picker with the poll it was opened on.
+                let poll = app
+                    .open
+                    .as_ref()
+                    .and_then(|open| open.messages.iter().find(|m| m.id == message_id))
+                    .and_then(|m| m.poll.clone());
+                match poll {
+                    Some(poll) => {
+                        app.poll = Some(crate::poll::PollPicker::new(message_id, &poll));
+                        app.status = String::from("space picks · enter votes · esc cancels");
+                        Some(Outcome::None)
+                    }
+                    None => {
+                        app.status = String::from("that message is not a poll");
+                        Some(Outcome::None)
+                    }
+                }
+            }
             Some(crate::actions::Action::Jump) => Some(app.jump_to_quote()),
             Some(crate::actions::Action::React) => {
                 // One emoji out of a small set, so the menu hands over to the
@@ -1394,6 +1466,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 menu.quoted = message.reply_to.is_some();
                 menu.copy = app.copy_target(&message.id);
                 menu.remote = app.media_is_remote(&message.id);
+                menu.poll = message.poll.is_some();
                 app.actions = Some(menu);
                 Outcome::None
             }
@@ -1435,6 +1508,7 @@ pub mod pairing;
 pub mod diagnostics;
 pub mod actions;
 pub mod react;
+pub mod poll;
 pub mod forward;
 pub mod group;
 pub mod groupcreate;
@@ -1885,6 +1959,80 @@ mod tests {
         app.cursor = Some("m1".into());
         app.focus = Focus::Thread;
         app
+    }
+
+    fn a_poll_message() -> App {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.kind = joney_protocol::MessageKind::Poll;
+        message.poll = Some(joney_protocol::Poll {
+            question: String::from("where do we eat"),
+            options: vec![
+                joney_protocol::PollOption {
+                    name: String::from("thai"),
+                    votes: 2,
+                    voters: None,
+                },
+                joney_protocol::PollOption {
+                    name: String::from("dosa"),
+                    votes: 1,
+                    voters: None,
+                },
+            ],
+            max_answers: 1,
+            my_votes: Vec::new(),
+        });
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::Thread;
+        app
+    }
+
+    #[test]
+    fn voting_on_a_poll_sends_the_answer_that_was_picked() {
+        let mut app = a_poll_message();
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('v'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.poll.is_some(), "the picker is up");
+        assert!(app.actions.is_none(), "and the menu handed over");
+
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::PollVote {
+                chat_jid,
+                message_id,
+                options,
+            })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+                assert_eq!(message_id, "m1");
+                assert_eq!(options, vec![String::from("dosa")]);
+            }
+            _ => panic!("enter sends the vote"),
+        }
+        assert!(app.poll.is_none(), "the picker closes on the choice");
+    }
+
+    #[test]
+    fn pressing_enter_with_nothing_picked_takes_the_vote_back() {
+        let mut app = a_poll_message();
+        handle_key(&mut app, key(KeyCode::Enter));
+        handle_key(&mut app, key(KeyCode::Char('v')));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::PollVote { options, .. })) => {
+                assert!(options.is_empty(), "an empty vote withdraws it");
+            }
+            _ => panic!("enter sends an empty vote"),
+        }
+        assert!(app.status.contains("taking the vote back"), "{}", app.status);
     }
 
     #[test]

@@ -23,6 +23,7 @@ pub enum Action {
     Info,
     React,
     Download,
+    Vote,
     Jump,
     Edit,
     Delete,
@@ -31,7 +32,7 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 11] = [
+    pub const ALL: [Action; 12] = [
         Action::Reply,
         Action::Star,
         Action::Forward,
@@ -39,6 +40,7 @@ impl Action {
         Action::Info,
         Action::React,
         Action::Download,
+        Action::Vote,
         Action::Jump,
         Action::Edit,
         Action::Delete,
@@ -55,6 +57,7 @@ impl Action {
             Action::Info => 'i',
             Action::React => '+',
             Action::Download => 'o',
+            Action::Vote => 'v',
             Action::Jump => 'j',
             Action::Edit => 'e',
             Action::Delete => 'd',
@@ -74,6 +77,7 @@ impl Action {
             Action::Info => String::from("info"),
             Action::React => String::from("react"),
             Action::Download => String::from("download the file"),
+            Action::Vote => String::from("vote on the poll"),
             Action::Jump => String::from("jump to the message it replies to"),
             Action::Edit => String::from("edit the text"),
             Action::Delete => String::from("delete from this device"),
@@ -102,6 +106,11 @@ impl Action {
     /// this device yet.
     pub fn remote_only(self) -> bool {
         matches!(self, Action::Download)
+    }
+
+    /// Whether it only makes sense for a poll.
+    pub fn poll_only(self) -> bool {
+        matches!(self, Action::Vote)
     }
 
     /// The action a letter stands for, if it stands for one.
@@ -146,6 +155,8 @@ pub struct ActionsMenu {
     pub copy: CopyTarget,
     /// Whether the message carries a file that is not here yet.
     pub remote: bool,
+    /// Whether the message is a poll, which is the only thing a vote goes on.
+    pub poll: bool,
 }
 
 impl ActionsMenu {
@@ -160,6 +171,7 @@ impl ActionsMenu {
             quoted: false,
             copy: CopyTarget::Text,
             remote: false,
+            poll: false,
         }
     }
 
@@ -171,6 +183,7 @@ impl ActionsMenu {
             .filter(|action| !action.mine_only() || self.mine)
             .filter(|action| !action.quoted_only() || self.quoted)
             .filter(|action| !action.remote_only() || self.remote)
+            .filter(|action| !action.poll_only() || self.poll)
             .filter(|action| *action != Action::Copy || self.copy != CopyTarget::Nothing)
             .collect()
     }
@@ -425,6 +438,18 @@ mod tests {
             assert_eq!(Action::from_key(action.key()), Some(action));
         }
         assert_eq!(Action::React.key(), '+');
+    }
+
+    #[test]
+    fn a_vote_is_only_offered_on_a_poll() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        assert!(
+            !drawn(&menu, 60, 20).contains("vote on the poll"),
+            "only a poll can be voted on"
+        );
+        menu.poll = true;
+        let drawn = drawn(&menu, 60, 20);
+        assert!(drawn.contains("v  vote on the poll"), "{drawn}");
     }
 
     #[test]

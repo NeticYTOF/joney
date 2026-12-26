@@ -294,6 +294,20 @@ func main() {
 				continue
 			}
 			go sess.editMessage(ctx, body.JID, body.ID, body.Text)
+		case "poll_vote":
+			var body struct {
+				JID     string   `json:"jid"`
+				ID      string   `json:"id"`
+				Sender  string   `json:"sender"`
+				TS      int64    `json:"ts"`
+				FromMe  bool     `json:"from_me"`
+				Options []string `json:"options"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "poll_vote", Why: err.Error()})
+				continue
+			}
+			go sess.pollVote(ctx, body.JID, body.ID, body.Sender, body.TS, body.FromMe, body.Options)
 		case "react_message":
 			var body struct {
 				JID   string `json:"jid"`

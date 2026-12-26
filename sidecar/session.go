@@ -1024,6 +1024,51 @@ func (s *session) editMessage(ctx context.Context, jid, id, text string) {
 	s.out.send(Frame{T: "edited", JID: jid, ID: id, TS: resp.Timestamp.UnixMilli()})
 }
 
+// pollVote votes on a poll, or withdraws this account's vote when the list is
+// empty. WhatsApp identifies the poll by the message it was sent as, so the
+// vote carries that message's sender and time as well as its id.
+func (s *session) pollVote(ctx context.Context, jid, id, sender string, ts int64, fromMe bool, options []string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "poll_vote", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "poll_vote", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	from, err := types.ParseJID(normaliseJID(sender))
+	if err != nil {
+		fail("the poll's sender is not a jid: " + sender)
+		return
+	}
+	if strings.TrimSpace(id) == "" {
+		fail("a vote needs the poll it is on")
+		return
+	}
+	info := &types.MessageInfo{
+		ID:        types.MessageID(id),
+		Chat:      chat,
+		Sender:    from,
+		Timestamp: time.UnixMilli(ts),
+		IsFromMe:  fromMe,
+	}
+	vote, err := s.client.BuildPollVote(ctx, info, options)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	resp, err := s.client.SendMessage(ctx, chat, vote)
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "poll_voted", JID: jid, ID: id, Ids: options, TS: resp.Timestamp.UnixMilli()})
+}
+
 // reactMessage puts one emoji on a message, or takes this account's own off
 // when the emoji is empty. WhatsApp keeps one reaction per person per message,
 // so sending a new one replaces the old.

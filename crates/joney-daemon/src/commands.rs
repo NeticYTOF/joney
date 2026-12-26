@@ -1382,6 +1382,36 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::PollVote { chat_jid, message_id, options } => {
+            // A poll is identified by the message it arrived as, so the
+            // sidecar needs that message's sender and time as well as its id.
+            if daemon.session.name() == "sidecar" {
+                let poll = match daemon.store.message(&message_id) {
+                    Ok(Some(message)) => message,
+                    Ok(None) => {
+                        return Reply::err(
+                            id,
+                            ErrorCode::NotFound,
+                            "that poll is not on this device",
+                        );
+                    }
+                    Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+                };
+                return match daemon
+                    .session
+                    .poll_vote(
+                        &chat_jid,
+                        &message_id,
+                        &poll.sender_jid,
+                        poll.ts,
+                        poll.from_me,
+                        &options,
+                    )
+                    .await
+                {
+                    Ok(()) => Reply::ok_empty(id),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                };
+            }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             match client.poll_vote(&message_id, &target, options).await {
