@@ -1221,6 +1221,12 @@ func (s *session) setChatFlag(ctx context.Context, jid, what string, on bool, un
 			end = &until
 		}
 		patch = appstate.BuildMuteAbs(parsed, on, end)
+	case "unread":
+		// A chat is kept unread through the same app-state patch that marks it
+		// read, with the flag the other way round. The server wants the last
+		// message's time with it, and this client does not keep one per chat
+		// here, so it sends now - the same choice the archive patch above makes.
+		patch = appstate.BuildMarkChatAsRead(parsed, false, time.Now(), nil)
 	default:
 		fail("that is not a chat flag this client sets: " + what)
 		return

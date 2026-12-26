@@ -1428,6 +1428,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('M') if !ctrl && app.focus == Focus::List => {
             app.on_chat_change(crate::app::ChatChange::MuteAlways)
         }
+        // u in the list puts the unread badge back, which is the one chat flag
+        // that needs no second press: it changes nothing anybody else sees.
+        KeyCode::Char('u') if !ctrl && app.focus == Focus::List => app.on_mark_unread(),
         // The thread's own keys come before the catch-all: a printable
         // character only goes to the box when nothing else claims it, and these
         // are the thread's. (s, R and f sat after the catch-all once, which made
@@ -1763,6 +1766,35 @@ mod tests {
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
         }
+    }
+
+    #[test]
+    fn the_unread_key_marks_the_chat_under_the_cursor_and_needs_no_second_press() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        }];
+        app.selected = 0;
+        app.focus = Focus::List;
+
+        match handle_key(&mut app, key(KeyCode::Char('u'))) {
+            Some(Outcome::Send(Command::MarkUnread { chat_jid })) => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net", "the chat under the cursor");
+            }
+            _ => panic!("u sends the chat under the cursor as unread"),
+        }
+        assert!(app.status.contains("marked unread"), "{}", app.status);
+
+        // With nothing selected there is no chat to mark, and it says so.
+        let mut empty = App::default();
+        empty.focus = Focus::List;
+        assert!(matches!(
+            handle_key(&mut empty, key(KeyCode::Char('u'))),
+            Some(Outcome::None)
+        ));
+        assert!(empty.status.contains("pick a chat"), "{}", empty.status);
     }
 
     #[test]

@@ -761,9 +761,24 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::MarkUnread { chat_jid } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            let _ = client.chat_read(&target, false).await;
+            // Keeping a chat unread is a chat flag on a linked device, so it goes
+            // through whichever host holds the session. The bridge has its own
+            // call; the sidecar sends the same app-state patch the phone uses.
+            if daemon.session.name() == "sidecar" {
+                if let Err(e) = daemon
+                    .session
+                    .set_chat_flag(&chat_jid, "unread", true, None)
+                    .await
+                {
+                    // The row is not set when the phone refused: a list that says
+                    // unread here and read there is worse than saying no.
+                    return Reply::err(id, ErrorCode::BridgeError, e.to_string());
+                }
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                let _ = client.chat_read(&target, false).await;
+            }
             let _ = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,

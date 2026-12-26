@@ -1697,6 +1697,19 @@ impl App {
         });
     }
 
+    /// u in the list: mark the chat under the cursor unread again, so it can be
+    /// found later. WhatsApp keeps this on the account rather than on the
+    /// device, which is why it is a command and not a local flag.
+    pub fn on_mark_unread(&mut self) -> Outcome {
+        let Some(chat) = self.selected_chat() else {
+            self.status = String::from("pick a chat first");
+            return Outcome::None;
+        };
+        let jid = chat.jid.clone();
+        self.status = String::from("marked unread");
+        Outcome::Send(Command::MarkUnread { chat_jid: jid })
+    }
+
     /// d in the list: delete the chat under the cursor, after asking once.
     pub fn on_delete(&mut self) -> Outcome {
         self.on_danger(Danger::Delete)
