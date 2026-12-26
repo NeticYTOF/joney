@@ -198,6 +198,13 @@ written so the history of the list is not lost.*
   chooser is buildable and not built.
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
+- **Poll vote counts.** Not a missing call: the update envelope does arrive
+  (`waE2E.PollUpdateMessage`), but the vote inside it is encrypted with the
+  poll's message secret, and nothing in this stack decrypts it - whatsmeow has no
+  decrypt for a poll vote and no event type for one. The card says it is not told
+  the counts rather than drawing zeros. Decrypting it by hand would mean keeping
+  every poll's secret and writing the crypto from scratch, untestable without a
+  live poll on the real account, so it is not being done.
 - **Communities, channel rename and description, and calls.** Library-limited, as
   the items below say.
 
