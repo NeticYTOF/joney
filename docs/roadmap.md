@@ -191,11 +191,10 @@ written so the history of the list is not lost.*
 
 ### Still open
 
-- **Reading a chat's current timer.** whatsmeow reports one for a group
-  (`GroupInfo.DisappearingTimer`) and nothing at all for a one-to-one chat, so a
-  linked device is not told what a DM's timer is. The chooser says that rather
-  than showing "off". For a group the card can show it; carrying it into the
-  chooser is buildable and not built.
+- **Reading a chat's current timer.** For a group it is read and used: `t` asks
+  the group and the chooser opens on the timer it is on. whatsmeow reports
+  nothing at all for a one-to-one chat, so a linked device is not told what a
+  DM's timer is, and the chooser says that rather than showing "off".
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
 - **Poll vote counts.** Not a missing call: the update envelope does arrive
