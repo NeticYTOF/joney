@@ -674,6 +674,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         let mut start: Option<crate::app::LabelName> = None;
         let mut rename: Option<(String, String)> = None;
         let mut delete: Option<String> = None;
+        let mut notice: Option<&'static str> = None;
         match code {
             KeyCode::Esc => close = true,
             KeyCode::Up => picker.up(),
@@ -687,16 +688,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 close = true;
             }
             KeyCode::Char('r') => {
-                if let Some(label) = picker.current() {
-                    rename = Some((label.id.clone(), label.name.clone()));
-                    // The box takes over from here, so the chooser gets out of
-                    // the way of the keys that are about to be typed.
-                    close = true;
+                match picker.current() {
+                    Some(label) => {
+                        rename = Some((label.id.clone(), label.name.clone()));
+                        // The box takes over from here, so the chooser gets out
+                        // of the way of the keys that are about to be typed.
+                        close = true;
+                    }
+                    // "all chats" is a row, not a label: saying which row this
+                    // needs is better than a key that does nothing.
+                    None => notice = Some("move down to a label to rename it"),
                 }
             }
             KeyCode::Char('d') => {
-                if let Some(label) = picker.current() {
-                    delete = Some(label.id.clone());
+                match picker.current() {
+                    Some(label) => delete = Some(label.id.clone()),
+                    None => notice = Some("move down to a label to delete it"),
                 }
             }
             _ => {}
@@ -719,6 +726,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         if let Some(id) = delete {
             return Some(app.ask_label_delete(id));
+        }
+        if let Some(text) = notice {
+            app.status = String::from(text);
         }
         return Some(Outcome::None);
     }
@@ -3172,6 +3182,47 @@ mod tests {
         }
         assert!(!app.about_edit, "the box is a message box again");
         assert!(app.composer.is_empty(), "and it is empty");
+    }
+
+    #[test]
+    fn renaming_or_deleting_on_the_all_chats_row_says_which_row_it_needs() {
+        let mut app = App::default();
+        app.labels = vec![joney_protocol::Label {
+            id: String::from("7"),
+            name: String::from("Clients"),
+            color: None,
+        }];
+
+        // The cursor starts on "all chats", which is a filter rather than a
+        // label: r and d there say what they need instead of doing nothing.
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+        );
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('d'))),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.status.contains("move down to a label"),
+            "the status says what the key needs: {}",
+            app.status
+        );
+        assert!(
+            app.label_delete.is_none(),
+            "and nothing is waiting to be deleted"
+        );
+        handle_key(&mut app, key(KeyCode::Char('r')));
+        assert!(
+            app.status.contains("move down to a label"),
+            "and the same for a rename: {}",
+            app.status
+        );
+        assert!(app.label_name.is_none(), "and no name was taken");
+        assert!(
+            app.label_picker.is_some(),
+            "the chooser stays up for the row that is wanted"
+        );
     }
 
     #[test]
