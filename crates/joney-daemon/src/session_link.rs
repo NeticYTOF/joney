@@ -894,6 +894,15 @@ mod stream_tests {
             Box::pin(async { Ok(()) })
         }
 
+        fn edit_message(&self, jid: &str, id: &str, text: &str) -> SessionFuture<'_, ()> {
+            self.asks.lock().expect("asks").push((
+                String::from("edit"),
+                jid.to_string(),
+                format!("{id}:{text}"),
+            ));
+            Box::pin(async { Ok(()) })
+        }
+
         fn profile(&self) -> SessionFuture<'_, joney_session::SessionProfile> {
             Box::pin(async {
                 Ok(joney_session::SessionProfile {
@@ -947,15 +956,6 @@ mod stream_tests {
             Box::pin(async {
                 Err(joney_session::SessionError::unsupported(
                     "reacting to a message",
-                    "the scripted host writes nothing",
-                ))
-            })
-        }
-
-        fn edit_message(&self, _jid: &str, _id: &str, _text: &str) -> SessionFuture<'_, ()> {
-            Box::pin(async {
-                Err(joney_session::SessionError::unsupported(
-                    "editing a message",
                     "the scripted host writes nothing",
                 ))
             })
@@ -1581,6 +1581,50 @@ mod stream_tests {
             ],
             "every unread message is named, and one receipt per sender"
         );
+    }
+
+    #[tokio::test]
+    async fn an_edit_on_a_sidecar_session_reaches_the_session() {
+        let dir = scratch("edit-sidecar");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let mut message = joney_protocol::Message::new("m1", chat, 10);
+        message.from_me = true;
+        message.text = Some(String::from("teh words"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::Edit {
+                chat_jid: String::from(chat),
+                message_id: String::from("m1"),
+                text: String::from("the words"),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar took the edit");
+
+        let asks = host.asks.lock().expect("asks").clone();
+        assert!(
+            asks.contains(&(
+                String::from("edit"),
+                String::from(chat),
+                String::from("m1:the words"),
+            )),
+            "the edit went to the session, not to a bridge that is not there: {asks:?}"
+        );
+        let row = daemon
+            .store
+            .message("m1")
+            .expect("store")
+            .expect("the message");
+        assert_eq!(row.text.as_deref(), Some("the words"));
     }
 
     #[tokio::test]

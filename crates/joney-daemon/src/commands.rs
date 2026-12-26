@@ -498,9 +498,25 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
             text,
         } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            match client.message_edit(&message_id, &target, &text).await {
+            // An edit goes through whichever host holds the session: the
+            // sidecar builds it with whatsmeow, the bridge has its own call.
+            // This arm called the bridge client directly once, which meant an
+            // edit on the host this client actually runs never left the machine.
+            let result = if daemon.session.name() == "sidecar" {
+                daemon
+                    .session
+                    .edit_message(&chat_jid, &message_id, &text)
+                    .await
+                    .map_err(|e| e.to_string())
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                client
+                    .message_edit(&message_id, &target, &text)
+                    .await
+                    .map_err(|e| e.to_string())
+            };
+            match result {
                 Ok(()) => {
                     let at = now_ms();
                     let _ = daemon.store.edit_text(&message_id, &text, at);
@@ -513,7 +529,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e),
             }
         }
 
