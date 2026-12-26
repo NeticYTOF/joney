@@ -1271,12 +1271,23 @@ impl App {
                 error,
                 ..
             } => {
-                self.pending.remove(&client_id);
+                let unsent = self.pending.remove(&client_id);
                 if ok {
                     self.status.clear();
                 } else {
                     let why = error.unwrap_or_else(|| "not sent".into());
-                    self.status = format!("not sent · {why}");
+                    // A send that failed took the words out of the box and
+                    // cleared the draft, so they are given back: a message
+                    // nobody received is exactly the one still worth having.
+                    // New text in the box is not overwritten by it.
+                    match unsent {
+                        Some(text) if self.composer.is_empty() => {
+                            self.composer = text;
+                            self.status =
+                                format!("not sent · {why} · the text is back in the box");
+                        }
+                        _ => self.status = format!("not sent · {why}"),
+                    }
                 }
             }
             Event::Backlog { chat_jid, count } => {
@@ -2401,6 +2412,49 @@ mod tests {
             vec!["a@s.whatsapp.net"],
             "and not one from the inbox"
         );
+    }
+
+    #[test]
+    fn a_send_that_failed_gives_the_words_back() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.composer = "are we still on for seven".into();
+        app.focus = Focus::Composer;
+
+        let outcome = app.on_enter();
+        let client_id = match outcome {
+            Outcome::Send(Command::SendText { client_id, .. }) => client_id,
+            _ => panic!("expected a send"),
+        };
+        assert!(app.composer.is_empty(), "sending empties the box");
+
+        app.on_event(Event::SendResult {
+            client_id,
+            ok: false,
+            message_id: None,
+            error: Some("the session is not connected".into()),
+        });
+
+        assert_eq!(
+            app.composer, "are we still on for seven",
+            "the words come back rather than being lost"
+        );
+        assert!(
+            app.status.contains("not sent") && app.status.contains("back in the box"),
+            "and the line says what happened: {}",
+            app.status
+        );
+
+        // Typing something else first is not thrown away by the old text.
+        app.composer = "never mind".into();
+        app.on_event(Event::SendResult {
+            client_id: "local-9".into(),
+            ok: false,
+            message_id: None,
+            error: Some("the session is not connected".into()),
+        });
+        assert_eq!(app.composer, "never mind", "newer words are not overwritten");
     }
 
     #[test]
