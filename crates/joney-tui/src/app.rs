@@ -1365,9 +1365,25 @@ impl App {
         self.sort_chats();
     }
 
+    /// Put the list in order, keeping the cursor on the chat it was on.
+    ///
+    /// A message arriving in another chat reorders the list under a person who
+    /// is about to press a key on the chat they chose. The cursor is an index,
+    /// so without this it would silently point at a different chat and the next
+    /// `d` or `m` would land on the wrong one. The row under the cursor is
+    /// remembered by jid and found again after the sort.
     fn sort_chats(&mut self) {
+        let anchor = self.selected_chat().map(|chat| chat.jid.clone());
         self.chats
             .sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.last_message_at.cmp(&a.last_message_at)));
+        let position = anchor.and_then(|anchor| {
+            self.visible_chats()
+                .iter()
+                .position(|chat| chat.jid == anchor)
+        });
+        if let Some(position) = position {
+            self.selected = position;
+        }
     }
 
     fn toast(&mut self, text: &str) {
@@ -2403,6 +2419,36 @@ mod tests {
             last_message_at: ts,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_message_in_another_chat_leaves_the_cursor_on_its_own_chat() {
+        let mut app = App::default();
+        app.chats = vec![
+            chat("a@s.whatsapp.net", 300),
+            chat("b@s.whatsapp.net", 200),
+            chat("c@s.whatsapp.net", 100),
+        ];
+        app.sort_chats();
+        app.selected = 1;
+        assert_eq!(
+            app.selected_chat().map(|c| c.jid.as_str()),
+            Some("b@s.whatsapp.net")
+        );
+
+        app.on_event(Event::MessageNew {
+            message: Message::new("m1", "c@s.whatsapp.net", 400),
+        });
+
+        assert_eq!(
+            app.chats[0].jid, "c@s.whatsapp.net",
+            "the chat with the newest message rises to the top"
+        );
+        assert_eq!(
+            app.selected_chat().map(|c| c.jid.as_str()),
+            Some("b@s.whatsapp.net"),
+            "and the cursor stays on the chat it was on: d or m must not land on another one"
+        );
     }
 
     #[test]
