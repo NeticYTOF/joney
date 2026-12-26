@@ -286,6 +286,9 @@ pub struct SessionGroup {
     /// Who may add people: whatsmeow's own words, empty when the server did not
     /// say.
     pub member_add_mode: String,
+    /// How long the group's messages last, in seconds. Zero is off, and a
+    /// one-to-one chat has no such answer at all.
+    pub disappearing_secs: u32,
 }
 
 /// The account's privacy settings, in the transport's own words.

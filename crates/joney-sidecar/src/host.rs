@@ -1163,6 +1163,7 @@ impl SessionHost for SidecarHost {
                 announce: false,
                 join_approval: false,
                 member_add_mode: String::new(),
+                disappearing_secs: 0,
             })
         })
     }
@@ -1478,6 +1479,7 @@ impl SessionHost for SidecarHost {
                 announce: facts.rules.announce,
                 join_approval: facts.rules.join_approval,
                 member_add_mode: facts.rules.member_add_mode,
+                disappearing_secs: facts.disappearing_secs,
                 participants: facts
                     .participants
                     .into_iter()

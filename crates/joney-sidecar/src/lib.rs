@@ -101,6 +101,8 @@ pub struct GroupFacts {
     pub topic: String,
     pub participants: Vec<GroupParticipant>,
     pub rules: GroupRules,
+    /// How long the group's messages last, in seconds. Zero is off.
+    pub disappearing_secs: u32,
 }
 
 /// A group's own rules, as the sidecar reports them. False or empty means the
@@ -464,6 +466,9 @@ pub enum Frame {
         member_add_mode: String,
         #[serde(default)]
         topic: String,
+        /// The group's disappearing-message timer in seconds; zero is off.
+        #[serde(default)]
+        disappearing: i64,
     },
     /// An image decoded to a grid small enough to draw. `rgb` is row major,
     /// three bytes a pixel, and `width` x `height` pixels.
@@ -2326,6 +2331,7 @@ impl Sidecar {
                     join_approval,
                     member_add_mode,
                     topic,
+                    disappearing,
                 } => {
                     if answered != jid {
                         continue;
@@ -2341,6 +2347,7 @@ impl Sidecar {
                         topic,
                         participants,
                         rules,
+                        disappearing_secs: disappearing.max(0) as u32,
                     });
                 }
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),

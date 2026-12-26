@@ -75,8 +75,8 @@ async fn sidecar_group_info(daemon: &Daemon, jid: &str) -> Result<GroupInfo, Str
         is_join_approval_required: group.join_approval,
         member_add_mode: Some(group.member_add_mode.clone())
             .filter(|mode| !mode.is_empty()),
-        is_ephemeral: false,
-        disappearing_secs: 0,
+        is_ephemeral: group.disappearing_secs > 0,
+        disappearing_secs: i64::from(group.disappearing_secs),
         is_parent: false,
         linked_parent_jid: None,
         participants,

@@ -61,6 +61,8 @@ type Frame struct {
 	// label away rather than made it.
 	Color   int32 `json:"color,omitempty"`
 	Deleted bool  `json:"deleted,omitempty"`
+	// A group's disappearing-message timer, in seconds. Zero is off.
+	Disappearing int64 `json:"disappearing,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
 	// A group, as the group itself describes it.
 	Subject string `json:"subject,omitempty"`
@@ -1769,6 +1771,9 @@ func (s *session) groupInfo(ctx context.Context, jid string) {
 		JoinApproval: group.IsJoinApprovalRequired,
 		MemberAddMode: string(group.MemberAddMode),
 		Topic:         group.Topic,
+		// whatsmeow reports a group's timer; a one-to-one chat has none to
+		// report, which is why only this frame carries it.
+		Disappearing: int64(group.DisappearingTimer),
 	})
 }
 
