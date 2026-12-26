@@ -673,6 +673,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The new-chat box owns the keyboard while it is up: a number, enter opens
+    // the chat, escape leaves without one.
+    if app.new_chat.is_some() {
+        match code {
+            KeyCode::Esc => {
+                app.new_chat = None;
+                app.status.clear();
+            }
+            KeyCode::Enter => return Some(app.open_new_chat()),
+            KeyCode::Backspace => app.new_chat_backspace(),
+            KeyCode::Char(c) if !ctrl => app.new_chat_char(c),
+            _ => {}
+        }
+        return Some(Outcome::None);
+    }
+
     // The date box owns the keyboard while it is up: type a day, enter jumps.
     if app.jump.is_some() {
         let mut jump: Option<i64> = None;
@@ -1428,6 +1444,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('M') if !ctrl && app.focus == Focus::List => {
             app.on_chat_change(crate::app::ChatChange::MuteAlways)
         }
+        // n in the list starts a chat with a number that is not in the list:
+        // the only way to reach somebody this account has never talked to.
+        KeyCode::Char('n') if !ctrl && app.focus == Focus::List => {
+            app.begin_new_chat();
+            Outcome::None
+        }
         // a in the list looks at the archived chats, and again goes back: an
         // archived chat is out of the inbox, so without this it is gone.
         KeyCode::Char('a') if !ctrl && app.focus == Focus::List => app.toggle_archived(),
@@ -1772,6 +1794,72 @@ mod tests {
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
         }
+    }
+
+    #[test]
+    fn a_number_typed_into_the_new_chat_box_opens_that_chat() {
+        let mut app = App::default();
+        app.focus = Focus::List;
+
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('n'))),
+            Some(Outcome::None)
+        ));
+        assert_eq!(app.new_chat.as_deref(), Some(""), "the box is up and empty");
+
+        // The separators people type are dropped rather than making the number
+        // wrong.
+        for c in "+91 98765-43210".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert_eq!(app.new_chat.as_deref(), Some("919876543210"));
+        assert!(
+            app.status.contains("+919876543210"),
+            "the line shows the number being typed: {}",
+            app.status
+        );
+
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::LoadMessages { chat_jid, .. })) => {
+                assert_eq!(chat_jid, "919876543210@s.whatsapp.net");
+            }
+            _ => panic!("enter opens the chat with that number"),
+        }
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(open.jid, "919876543210@s.whatsapp.net");
+        assert_eq!(open.name, "+919876543210");
+        assert!(app.new_chat.is_none(), "the box closes once the chat opens");
+    }
+
+    #[test]
+    fn a_number_that_is_too_short_says_so_and_keeps_the_box() {
+        let mut app = App::default();
+        app.focus = Focus::List;
+        handle_key(&mut app, key(KeyCode::Char('n')));
+        for c in "12345".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Enter)),
+            Some(Outcome::None)
+        ));
+        assert_eq!(
+            app.new_chat.as_deref(),
+            Some("12345"),
+            "the box stays up with what was typed"
+        );
+        assert!(
+            app.status.contains("not a number yet"),
+            "and says why: {}",
+            app.status
+        );
+
+        // Escape leaves without opening anything.
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Esc)),
+            Some(Outcome::None)
+        ));
+        assert!(app.new_chat.is_none());
     }
 
     #[test]

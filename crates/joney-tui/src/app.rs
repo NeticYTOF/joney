@@ -197,6 +197,9 @@ pub struct App {
     /// would put there. A reply that says it failed gives both back, because
     /// the box was cleared for it and the edit target was taken.
     pub unsent_edit: Option<(String, String)>,
+    /// A number being typed for a chat that is not in the list yet: WhatsApp
+    /// Web's new chat. The digits typed so far, and nothing else.
+    pub new_chat: Option<String>,
     /// Whether the list is showing the archived chats rather than the inbox.
     /// Without a way in, an archived chat simply left the list and nothing could
     /// bring it back, which makes archiving a one-way door.
@@ -307,6 +310,7 @@ impl Default for App {
             last_receipt: None,
             pending_jump: None,
             unsent_edit: None,
+            new_chat: None,
             show_archived: false,
             typing_sent: false,
             typing_at: None,
@@ -1756,6 +1760,64 @@ impl App {
             asked: true,
             ..pending
         });
+    }
+
+    /// n in the list: start a chat with a number that is not in the list yet.
+    ///
+    /// The number is typed, not picked, which is the one way to reach somebody
+    /// whose chat this account has never had.
+    pub fn begin_new_chat(&mut self) {
+        self.new_chat = Some(String::new());
+        self.status = String::from("new chat · type a number, enter opens it, esc cancels");
+    }
+
+    /// One character in the new-chat box. Only digits are kept: the separators
+    /// people type between them would make a number that is not a number.
+    pub fn new_chat_char(&mut self, c: char) {
+        let Some(digits) = &mut self.new_chat else {
+            return;
+        };
+        if c.is_ascii_digit() {
+            digits.push(c);
+        }
+        self.new_chat_status();
+    }
+
+    /// Backspace in the new-chat box.
+    pub fn new_chat_backspace(&mut self) {
+        if let Some(digits) = &mut self.new_chat {
+            digits.pop();
+        }
+        self.new_chat_status();
+    }
+
+    fn new_chat_status(&mut self) {
+        let digits = self.new_chat.clone().unwrap_or_default();
+        self.status = if digits.is_empty() {
+            String::from("new chat · type a number, enter opens it, esc cancels")
+        } else {
+            format!("new chat · +{digits} · enter opens it, esc cancels")
+        };
+    }
+
+    /// Enter in the new-chat box: open the chat with that number.
+    ///
+    /// Nothing is checked against the server first. A number that is not on
+    /// WhatsApp answers with the real reason when the first message is sent,
+    /// and a box that waited on the network to say so would be slower and no
+    /// more true.
+    pub fn open_new_chat(&mut self) -> Outcome {
+        let Some(digits) = self.new_chat.clone() else {
+            return Outcome::None;
+        };
+        if digits.chars().count() < 7 {
+            self.status = String::from("that is not a number yet");
+            return Outcome::None;
+        }
+        self.new_chat = None;
+        let jid = format!("{digits}@s.whatsapp.net");
+        let name = format!("+{digits}");
+        self.open_chat(jid, name)
     }
 
     /// a in the list: look at the archived chats, or go back to the inbox.
