@@ -169,6 +169,9 @@ pub struct App {
     /// reply is about one message in one thread, so it is cleared by the send,
     /// by Escape, and by opening another chat.
     pub reply_to: Option<String>,
+    /// The message a read receipt was last sent up to, so opening a chat and
+    /// paging through it does not send the same receipt again.
+    pub last_receipt: Option<String>,
     /// Whether the other person is currently being told this account is typing.
     /// One notice per run of typing, not one per key.
     pub typing_sent: bool,
@@ -271,6 +274,7 @@ impl Default for App {
             actions: None,
             react: None,
             poll: None,
+            last_receipt: None,
             typing_sent: false,
             typing_at: None,
             settings: None,
@@ -680,6 +684,20 @@ impl App {
             open.has_more = page.has_more;
             open.loading = false;
             self.status.clear();
+            // Reading a chat is reading what is in it. Until now only a message
+            // that arrived while the chat was open was receipted, so a chat
+            // opened with unread messages stayed unread on the other person's
+            // phone. The newest message from someone else is receipted once.
+            if let Some(newest) = open.messages.last()
+                && !newest.from_me
+                && self.last_receipt.as_deref() != Some(newest.id.as_str())
+            {
+                self.last_receipt = Some(newest.id.clone());
+                self.outbox.push(Command::MarkRead {
+                    chat_jid: open.jid.clone(),
+                    up_to_message_id: Some(newest.id.clone()),
+                });
+            }
             return;
         }
         if let Ok(accounts) = serde_json::from_value::<Vec<Account>>(result.clone()) {
@@ -1522,6 +1540,8 @@ impl App {
         *self.view.borrow_mut() = View::default();
         self.index.borrow_mut().clear();
         self.status = "loading messages…".into();
+        // A receipt is about one chat's messages: the next chat starts fresh.
+        self.last_receipt = None;
         self.clear_unread(&jid);
         self.outbox.push(Command::MarkRead {
             chat_jid: jid.clone(),
@@ -2035,6 +2055,91 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::PresenceSubscribe { .. })),
             "a group is not a person: {sent:?}"
+        );
+    }
+
+    #[test]
+    fn opening_a_chat_with_unread_messages_receipts_the_newest_one() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        }];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+
+        // The page the daemon answers with: newest last, and not ours.
+        let mut older = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        older.text = Some("one".into());
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        newest.text = Some("two".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::MarkRead {
+                    up_to_message_id: Some(id),
+                    ..
+                } if id == "m2"
+            )),
+            "the newest message is receipted when the chat is opened: {queued:?}"
+        );
+
+        // Paging the same chat again does not send the same receipt twice.
+        let again = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        app.on_reply(Reply::ok(
+            "10",
+            joney_protocol::MessagePage {
+                messages: vec![again],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        let queued = app.drain_pending();
+        assert!(
+            !queued
+                .iter()
+                .any(|command| matches!(command, Command::MarkRead { .. })),
+            "one receipt per message, not one per page: {queued:?}"
+        );
+    }
+
+    #[test]
+    fn a_chat_whose_newest_message_is_ours_is_not_receipted() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            loading: true,
+            ..Default::default()
+        });
+        let mut mine = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        mine.from_me = true;
+        mine.text = Some("mine".into());
+        app.on_reply(Reply::ok(
+            "11",
+            joney_protocol::MessagePage {
+                messages: vec![mine],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        let queued = app.drain_pending();
+        assert!(
+            !queued
+                .iter()
+                .any(|command| matches!(command, Command::MarkRead { .. })),
+            "there is nothing to receipt for our own message: {queued:?}"
         );
     }
 
