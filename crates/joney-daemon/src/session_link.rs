@@ -2075,6 +2075,63 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_poll_on_a_session_that_cannot_make_one_says_so() {
+        let dir = scratch("poll-no-route");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let chat = "919800000001@s.whatsapp.net";
+        let mut rx = daemon.events.subscribe();
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::SendPoll {
+                chat_jid: String::from(chat),
+                question: String::from("where do we eat"),
+                options: vec![String::from("thai"), String::from("noodles")],
+                max_answers: 1,
+                client_id: String::from("local-poll"),
+            },
+        )
+        .await;
+        assert!(
+            reply.error.is_none(),
+            "the command is accepted; it is the poll that cannot be made"
+        );
+
+        let rows = daemon
+            .store
+            .messages(chat, None, 10)
+            .map(|(messages, _)| messages)
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 1, "the question is still in the thread");
+        assert_eq!(
+            rows[0].ack,
+            joney_protocol::Ack::Failed,
+            "and it says it never went out"
+        );
+
+        let mut said = None;
+        while let Ok(event) = rx.try_recv() {
+            if let joney_protocol::Event::SendResult {
+                ok: false, error, ..
+            } = event
+            {
+                said = error;
+            }
+        }
+        let said = said.expect("the send result carries the reason");
+        assert!(
+            said.contains("no way to create a poll"),
+            "the reason is the missing route, not the network: {said}"
+        );
+    }
+
+    #[tokio::test]
     async fn a_reply_cannot_quote_a_message_from_another_chat() {
         let dir = scratch("reply-other-chat");
         let mut config = crate::config::Config::default();

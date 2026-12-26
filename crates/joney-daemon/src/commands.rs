@@ -1543,17 +1543,62 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if options.len() < 2 {
                 return Reply::err(id, ErrorCode::BadRequest, "a poll needs at least two options");
             }
+            // The question is put in the thread before it is sent, the way a
+            // text message is: a poll that never goes out is still something the
+            // person wrote, and without this row it would vanish from the thread
+            // and leave only a status line behind.
+            let ts = now_ms();
+            let mut optimistic = Message::new(client_id.clone(), chat_jid.clone(), ts);
+            optimistic.from_me = true;
+            optimistic.kind = joney_protocol::MessageKind::Poll;
+            optimistic.text = Some(question.clone());
+            optimistic.poll = Some(joney_protocol::Poll {
+                question: question.clone(),
+                options: options
+                    .iter()
+                    .map(|o| joney_protocol::PollOption {
+                        name: o.clone(),
+                        votes: 0,
+                        voters: None,
+                    })
+                    .collect(),
+                max_answers,
+                my_votes: Vec::new(),
+            });
+            optimistic.ack = joney_protocol::Ack::Pending;
+            let _ = daemon.store.upsert_message(&optimistic);
             daemon.emit(Event::SendQueued {
                 client_id: client_id.clone(),
                 chat_jid: chat_jid.clone(),
             });
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            let result = client
-                .send_poll(&target, &question, options.clone(), max_answers)
-                .await;
+            // A poll goes through whichever host holds the session. The bridge
+            // has a call of its own; a sidecar session answers in words when it
+            // has no way to make one, instead of reaching for a bridge that is
+            // not there and reporting that as a transport failure.
+            let result = if daemon.session.name() == "bridge" {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                from_bridge(
+                    client
+                        .send_poll(&target, &question, options.clone(), max_answers)
+                        .await,
+                )
+            } else {
+                daemon
+                    .session
+                    .send_poll(
+                        &chat_jid,
+                        &question,
+                        options.clone(),
+                        max_answers,
+                        &client_id,
+                    )
+                    .await
+                    .map(|sent| SentId { id: sent.id })
+                    .map_err(|e| e.to_string())
+            };
             let row_jid = chat_jid.clone();
-            finish_send(&daemon, &client_id, &chat_jid, from_bridge(result), move |sent, ts| {
+            finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
                 let mut m = Message::new(sent.id.clone(), row_jid.clone(), ts);
                 m.from_me = true;
                 m.kind = joney_protocol::MessageKind::Poll;

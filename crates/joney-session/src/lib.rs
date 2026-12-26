@@ -666,6 +666,25 @@ pub trait SessionHost: Send + Sync {
         reply_text: &str,
         client_id: &str,
     ) -> SessionFuture<'_, SentText>;
+
+    /// Create a poll: a question, at least two answers, and how many of them one
+    /// person may pick. A host that cannot make one answers `Unsupported` with
+    /// its reason rather than sending a question with nothing under it.
+    fn send_poll(
+        &self,
+        _to: &str,
+        _question: &str,
+        _options: Vec<String>,
+        _max_answers: u32,
+        _client_id: &str,
+    ) -> SessionFuture<'_, SentText> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "a poll",
+                "this session has no way to create a poll",
+            ))
+        })
+    }
 }
 
 #[cfg(test)]
