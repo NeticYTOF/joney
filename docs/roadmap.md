@@ -139,7 +139,51 @@ with the members the server returned.
 numbers this account has blocked, with u to unblock one. Both cards redraw from
 the server's own list.
 
+**Voice notes** (10.8): a played receipt is sent by `p` on somebody else's voice
+note, or by choosing the row in the actions menu, and the thread's tick says
+played rather than repeating the read tick. The sidecar route is whatsmeow's
+receipt of type played; a terminal cannot hear a voice note, so the person who
+listened is the one who says it, and the key refuses anything that is not
+somebody else's voice note.
+
+**The thread says where a message got to.** An own message carries its tick on
+its own line (sent, delivered, read, played, or a cross when the send failed),
+the header counts messages that arrived below the fold and names G, and a new
+message follows the cursor when the cursor was on the newest one.
+
+**A message that failed to send** keeps its row, marked failed, instead of
+vanishing: the words go back into the box and the conversation keeps the place
+where the attempt was.
+
 ## Next, in order
+
+*Corrected 2026-12-26, from the code rather than from memory. Two of the items
+below were already built when this list was written: the group card has the four
+rules (locked, announce, join approval, member add mode), the topic, the photo and
+join requests, and the daemon routes each of them through the sidecar; and the
+sidecar has frames for react, unreact, revoke, poll vote, a played receipt and the
+chat flags (pin, mute, archive), with the daemon using them. What is genuinely left
+is under "Still open", and the original items are kept below it as they were
+written so the history of the list is not lost.*
+
+### Still open
+
+- **Editing a message on a sidecar session.** The route exists: whatsmeow's
+  `BuildEdit`, the sidecar's `editMessage`, the trait's `edit_message`. The daemon's
+  `Command::Edit` still calls the bridge client directly, so an edit on the real
+  host fails.
+- **The disappearing-message timer.** `Command::Disappearing` is bridge-only.
+  whatsmeow has `SetDisappearingTimer`, so this is a route, not a wall.
+- **The account profile card.** Reading is built (the sidecar's `profile_get`, the
+  protocol's `AccountProfile`, the daemon's `ProfileGet`); nothing in the terminal
+  asks for it yet.
+- **Label create, rename and delete.** Filtering by a label and listing labels work.
+- **Channel directory search.** Needs a cursor the sidecar has no route for.
+- **Business profiles.** `BusinessProfile` answers unsupported.
+- **Communities, channel rename and description, and calls.** Library-limited, as
+  the items below say.
+
+### As written before the correction
 
 1. **The rest of group management** (10.15): join requests, the group's other
    settings (locked and announce first: neither the frame nor `SessionGroup`
