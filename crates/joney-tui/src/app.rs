@@ -2213,13 +2213,34 @@ impl App {
 
     /// `r` on the open chat: mark it read and ask for anything newer.
     pub fn on_mark_read(&mut self) -> Outcome {
-        match &self.open {
-            Some(open) => Outcome::Send(Command::MarkRead {
-                chat_jid: open.jid.clone(),
-                up_to_message_id: open.messages.last().map(|m| m.id.clone()),
-            }),
-            None => Outcome::None,
+        // Which chat ctrl-r means is the one the person is looking at: the open
+        // chat in the thread, the chat under the cursor in the list. From the
+        // list it used to mark the open chat, which is a different chat from the
+        // row the cursor is on.
+        let (jid, up_to) = match self.focus {
+            Focus::List => match self.selected_chat() {
+                Some(chat) => (chat.jid.clone(), None),
+                None => {
+                    self.status = String::from("pick a chat first");
+                    return Outcome::None;
+                }
+            },
+            _ => match &self.open {
+                Some(open) => (
+                    open.jid.clone(),
+                    open.messages.last().map(|m| m.id.clone()),
+                ),
+                None => return Outcome::None,
+            },
+        };
+        self.clear_unread(&jid);
+        if self.focus == Focus::List {
+            self.status = String::from("marked read");
         }
+        Outcome::Send(Command::MarkRead {
+            chat_jid: jid,
+            up_to_message_id: up_to,
+        })
     }
 
     /// PageUp at the top of a thread: one more page, oldest-first cursor. In a

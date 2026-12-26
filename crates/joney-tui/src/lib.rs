@@ -1819,6 +1819,51 @@ mod tests {
     }
 
     #[test]
+    fn the_read_key_in_the_list_marks_the_chat_under_the_cursor() {
+        let mut app = App::default();
+        let mut one = joney_protocol::Chat {
+            jid: "a@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            last_message_at: 20,
+            ..Default::default()
+        };
+        one.unread = true;
+        one.unread_count = Some(2);
+        let mut two = joney_protocol::Chat {
+            jid: "b@s.whatsapp.net".into(),
+            name: "Ravi".into(),
+            last_message_at: 10,
+            ..Default::default()
+        };
+        two.unread = true;
+        two.unread_count = Some(3);
+        app.chats = vec![one, two];
+        // A chat is open from before, and it is not the one under the cursor.
+        app.open = Some(crate::app::OpenChat {
+            jid: "b@s.whatsapp.net".into(),
+            name: "Ravi".into(),
+            ..Default::default()
+        });
+        app.selected = 0;
+        app.focus = Focus::List;
+
+        match handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL)),
+        ) {
+            Some(Outcome::Send(Command::MarkRead { chat_jid, .. })) => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net", "the chat under the cursor");
+            }
+            _ => panic!("ctrl-r marks the chat under the cursor read"),
+        }
+        assert!(!app.chats[0].unread, "and its badge goes");
+        assert!(
+            app.chats[1].unread,
+            "the other chat is left as it was: the cursor was not on it"
+        );
+    }
+
+    #[test]
     fn a_page_key_moves_the_list_a_screen_at_a_time() {
         let mut app = App::default();
         app.chats = (0..15)
