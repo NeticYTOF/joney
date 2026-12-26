@@ -1442,12 +1442,32 @@ impl App {
                     up_to_message_id: Some(message.id.clone()),
                 });
             }
+            // A message that lands while the reader is sitting on the newest
+            // one belongs on screen under it, not below the fold. Anywhere else
+            // the reader has scrolled up to read, and the view stays where it is
+            // rather than yanking them down to every new line.
+            let at_newest = self
+                .open
+                .as_ref()
+                .map(|o| match o.messages.last() {
+                    Some(last) => self.cursor.as_deref() == Some(last.id.as_str()),
+                    None => true,
+                })
+                .unwrap_or(false);
             let open = self.open.as_mut().expect("checked");
+            let mut followed = None;
             if !open.messages.iter().any(|m| m.id == message.id) {
+                if at_newest {
+                    followed = Some(message.id.clone());
+                }
                 open.messages.push(message);
                 if open.messages.len() > WINDOW {
                     open.messages.drain(..open.messages.len() - WINDOW);
                 }
+            }
+            if let Some(id) = followed {
+                self.cursor = Some(id);
+                self.cursor_moved = true;
             }
         }
     }
@@ -2898,6 +2918,81 @@ mod tests {
         assert_eq!(
             app.chats[0].preview_kind,
             Some(joney_protocol::PreviewKind::Image)
+        );
+    }
+
+    #[test]
+    fn a_new_message_follows_the_cursor_when_it_was_on_the_newest() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 20)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut older = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        older.text = Some("one".into());
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        newest.text = Some("two".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        assert_eq!(app.cursor.as_deref(), Some("m2"));
+        app.cursor_moved = false;
+
+        // The next message arrives while the reader is sitting on the newest
+        // one, so it belongs on screen under it.
+        let mut fresh = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        fresh.text = Some("three".into());
+        app.on_event(Event::MessageNew { message: fresh });
+        assert_eq!(app.cursor.as_deref(), Some("m3"), "the cursor goes with it");
+        assert!(app.cursor_moved, "and the view follows it down");
+
+        // Which means a thread key works on what just arrived.
+        match app.toggle_star() {
+            Outcome::Send(Command::Star { message_id, .. }) => assert_eq!(message_id, "m3"),
+            _ => panic!("the star lands on the message that just arrived"),
+        }
+    }
+
+    #[test]
+    fn a_new_message_leaves_the_cursor_where_the_reader_scrolled_to() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 20)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut older = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        older.text = Some("one".into());
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        newest.text = Some("two".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        // Scrolled up to read the older message.
+        app.cursor = Some("m1".into());
+        app.cursor_moved = false;
+
+        let mut fresh = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        fresh.text = Some("three".into());
+        app.on_event(Event::MessageNew { message: fresh });
+
+        assert_eq!(
+            app.cursor.as_deref(),
+            Some("m1"),
+            "the cursor stays on the message being read"
+        );
+        assert!(!app.cursor_moved, "and the view is not yanked down to the new one");
+        assert_eq!(
+            app.open.as_ref().map(|o| o.messages.len()),
+            Some(3),
+            "while the message itself is in the thread, ready when the reader gets there"
         );
     }
 
