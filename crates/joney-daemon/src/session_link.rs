@@ -258,6 +258,33 @@ pub fn apply_arrived(daemon: &Arc<Daemon>, message: Message) {
     // chat's own last-message time, and the badge decision is about what the
     // chat knew before this one arrived.
     let chat_before = daemon.store.chat(&message.chat_jid).ok().flatten();
+    // A message can arrive from someone this client has never talked to. The
+    // chat row has to exist before the message can point at it, so it is made
+    // here the way the bridge path makes it: named after whoever wrote, or by
+    // the number when the session did not say.
+    if chat_before.is_none() {
+        let who = if message.sender_name.trim().is_empty() {
+            crate::link::display_fallback(&message.sender_jid)
+        } else {
+            message.sender_name.clone()
+        };
+        let chat = Chat {
+            jid: message.chat_jid.clone(),
+            kind: ChatKind::of_jid(&message.chat_jid),
+            name: if message.chat_jid.ends_with("@g.us") {
+                crate::link::display_fallback(&message.chat_jid)
+            } else {
+                who
+            },
+            last_message_at: message.ts,
+            // The message that made the chat is also the one nobody has read.
+            unread: !message.from_me,
+            unread_count: if message.from_me { None } else { Some(1) },
+            ..Default::default()
+        };
+        let _ = daemon.store.upsert_chat(&chat);
+        daemon.emit(Event::ChatUpsert { chat });
+    }
     if daemon.store.upsert_message(&message).is_err() {
         daemon.emit(Event::Notice {
             level: NoticeLevel::Warn,
@@ -1123,10 +1150,17 @@ mod stream_tests {
         let mut events = daemon.events.subscribe();
 
         let task = tokio::spawn(run(daemon.clone()));
-        let pushed = tokio::time::timeout(Duration::from_secs(10), events.recv())
-            .await
-            .expect("no event was pushed")
-            .expect("event");
+        // A chat row is made first when the chat is new, so the message event is
+        // what is waited for rather than the first event off the stream.
+        let pushed = loop {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("no event was pushed")
+                .expect("event");
+            if let Event::MessageNew { .. } = &event {
+                break event;
+            }
+        };
         match pushed {
             Event::MessageNew { message } => {
                 assert_eq!(message.id, "3EB1");
@@ -1155,6 +1189,54 @@ mod stream_tests {
             ts,
             push_name: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn the_first_message_from_someone_new_makes_the_chat() {
+        let dir = scratch("newchat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "918888888888@s.whatsapp.net";
+
+        // No conversation event: the message is the first this client hears of
+        // the person, which is how a new number starts.
+        let host = Scripted::as_sidecar(vec![SessionEvent::Message(SessionMessage {
+            chat: jid.into(),
+            id: "m1".into(),
+            from: jid.into(),
+            from_me: false,
+            text: "hello, is this the right number".into(),
+            ts: 500,
+            push_name: "Sana".into(),
+        })]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut made = None;
+        while made.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event
+                && chat.jid == jid
+            {
+                made = Some(chat);
+            }
+        }
+        let chat = made.expect("a chat");
+        assert_eq!(chat.name, "Sana", "named after whoever wrote");
+        assert_eq!(chat.last_message_at, 500);
+
+        let stored = daemon
+            .store
+            .chat(jid)
+            .expect("store read")
+            .expect("the chat is in the store, so the message has somewhere to live");
+        assert!(stored.unread, "and it is unread, because nobody has looked");
+        task.abort();
     }
 
     #[tokio::test]
