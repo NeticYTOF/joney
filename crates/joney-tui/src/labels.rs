@@ -180,7 +180,10 @@ impl LabelPicker {
 /// than guessed at.
 fn label_colour(hex: &str) -> ratatui::style::Color {
     let hex = hex.trim_start_matches('#');
-    if hex.len() != 6 {
+    // Slicing by bytes is only safe on ASCII. A colour with any other character
+    // in it is one this client cannot read, and slicing a character in half
+    // would panic the whole screen over a label's colour.
+    if hex.len() != 6 || !hex.is_ascii() {
         return palette::DIM;
     }
     let parse = |slice: &str| u8::from_str_radix(slice, 16).ok();
@@ -200,6 +203,19 @@ mod tests {
             name: name.into(),
             color: colour.map(str::to_string),
         }
+    }
+
+    #[test]
+    fn a_colour_that_is_not_ascii_hex_is_drawn_dim_rather_than_panicking() {
+        // Six bytes, but not six characters: this is what a malformed colour
+        // from the other side could look like, and slicing it would panic.
+        assert_eq!(label_colour("ééé"), palette::DIM);
+        assert_eq!(label_colour("#ééé"), palette::DIM);
+        // A real colour still reads.
+        assert_eq!(
+            label_colour("#ff8800"),
+            ratatui::style::Color::Rgb(255, 136, 0)
+        );
     }
 
     fn drawn(picker: &LabelPicker, width: u16, height: u16) -> String {
