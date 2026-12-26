@@ -1410,7 +1410,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             // A channel card is about the channel that is open, and a channel is
             // the only thing it can describe: a person's jid has no name or
             // follower count to ask for, and asking would be a made-up answer.
-            match app.open.as_ref().map(|open| open.jid.clone()) {
+            // The channel the person is looking at: the row under the cursor in
+            // the list, the open chat in the thread.
+            let looked_at = match app.focus {
+                Focus::List => app.selected_chat().map(|chat| chat.jid.clone()),
+                _ => app.open.as_ref().map(|open| open.jid.clone()),
+            };
+            match looked_at {
                 Some(jid) if jid.ends_with("@newsletter") => {
                     app.channel = Some(crate::channel::ChannelCard::loading(jid.clone()));
                     Outcome::Send(Command::ChannelInfo { id: jid })
@@ -1832,6 +1838,50 @@ mod tests {
                 _ => panic!("{letter} sent something other than a chat flag"),
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
+        }
+    }
+
+    #[test]
+    fn the_channel_key_opens_the_channel_under_the_cursor() {
+        let mut app = App::default();
+        app.chats = vec![
+            joney_protocol::Chat {
+                jid: "919999999999@s.whatsapp.net".into(),
+                name: "Meera".into(),
+                last_message_at: 20,
+                ..Default::default()
+            },
+            joney_protocol::Chat {
+                jid: "120363000000000001@newsletter".into(),
+                name: "A channel".into(),
+                last_message_at: 10,
+                ..Default::default()
+            },
+        ];
+        app.selected = 1;
+        app.focus = Focus::List;
+
+        match handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL)),
+        ) {
+            Some(Outcome::Send(Command::ChannelInfo { id })) => {
+                assert_eq!(id, "120363000000000001@newsletter", "the row's channel")
+            }
+            _ => panic!("the channel under the cursor is described"),
+        }
+
+        // On a person's row there is no channel to describe, so the same key
+        // lists the ones this account follows. The card that opened owns the
+        // keyboard until it is closed, so it is closed first.
+        app.channel = None;
+        app.selected = 0;
+        match handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL)),
+        ) {
+            Some(Outcome::Send(Command::ChannelDirectory { .. })) => {}
+            _ => panic!("with no channel under the cursor the list is offered"),
         }
     }
 
