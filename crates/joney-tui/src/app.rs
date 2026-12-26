@@ -2323,6 +2323,9 @@ impl App {
                 // The card comes back with the answer in it, so the new value is
                 // read off the account rather than assumed from the keypress.
                 self.settings = Some(crate::settings::Settings::loading());
+                // The card is what is on screen now, so the box behind it is not
+                // where a keypress should land.
+                self.focus = Focus::List;
                 self.outbox.push(Command::ProfileGet);
                 return Outcome::Send(Command::ProfileSet {
                     field,

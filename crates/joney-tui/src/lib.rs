@@ -3196,6 +3196,10 @@ mod tests {
         // The card comes back and asks the account what it says now, so the new
         // value is read rather than assumed.
         assert!(app.settings.is_some(), "the card is up again");
+        assert!(
+            matches!(app.focus, Focus::List),
+            "and the box behind it is not where a keypress lands"
+        );
         let queued = app.drain_pending();
         assert!(
             queued
