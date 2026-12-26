@@ -193,6 +193,10 @@ pub struct App {
     /// message, and the page a chat opens with is the newest one, which may not
     /// hold it.
     pub pending_jump: Option<PendingJump>,
+    /// An edit that is in flight: the message it changes and the words it
+    /// would put there. A reply that says it failed gives both back, because
+    /// the box was cleared for it and the edit target was taken.
+    pub unsent_edit: Option<(String, String)>,
     /// Whether the list is showing the archived chats rather than the inbox.
     /// Without a way in, an archived chat simply left the list and nothing could
     /// bring it back, which makes archiving a one-way door.
@@ -302,6 +306,7 @@ impl Default for App {
             cursor_moved: false,
             last_receipt: None,
             pending_jump: None,
+            unsent_edit: None,
             show_archived: false,
             typing_sent: false,
             typing_at: None,
@@ -405,6 +410,16 @@ impl App {
                 .unwrap_or_else(|| "something went wrong".into());
             self.status = what.clone();
             self.toast(&what);
+            // An edit that failed gives its words and its message back: the box
+            // was cleared for it, and the person was in the middle of fixing
+            // something. Text typed since is left alone.
+            if let Some((message_id, text)) = self.unsent_edit.take() {
+                if self.composer.is_empty() {
+                    self.composer = text;
+                }
+                self.editing = Some(message_id);
+                self.status = format!("{what} · the edit is still in the box");
+            }
             // A create that failed is no longer waiting for an answer that would
             // open its card.
             self.pending_group_create = false;
@@ -1179,6 +1194,10 @@ impl App {
                     message.text = Some(text);
                     message.edited_at = Some(edited_at);
                 }
+                // The edit landed, so a later failure elsewhere is not this one.
+                if self.unsent_edit.as_ref().map(|(id, _)| id.as_str()) == Some(id.as_str()) {
+                    self.unsent_edit = None;
+                }
             }
             Event::MessageDeleted { id, chat_jid } => {
                 // The thread that is open loses the message, and the cursor
@@ -1909,12 +1928,15 @@ impl App {
             let chat_jid = open.jid.clone();
             self.composer.clear();
             self.status = String::from("saving the edit…");
+            self.unsent_edit = Some((message_id.clone(), text.clone()));
             return Outcome::Send(Command::MessageEdit {
                 chat_jid,
                 message_id,
                 text,
             });
         }
+        // A new message means the edit was left behind.
+        self.unsent_edit = None;
         self.next_client_id += 1;
         let client_id = format!("local-{}", self.next_client_id);
         let chat_jid = open.jid.clone();
@@ -2412,6 +2434,64 @@ mod tests {
             vec!["a@s.whatsapp.net"],
             "and not one from the inbox"
         );
+    }
+
+    #[test]
+    fn an_edit_that_failed_gives_its_words_and_its_message_back() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.composer = "are we still on for eight".into();
+        app.editing = Some("m1".into());
+        app.focus = Focus::Composer;
+
+        match app.on_enter() {
+            Outcome::Send(Command::MessageEdit { message_id, .. }) => {
+                assert_eq!(message_id, "m1");
+            }
+            _ => panic!("expected an edit"),
+        }
+        assert!(app.composer.is_empty(), "the box is empty while it saves");
+
+        app.on_reply(Reply::err(
+                "7",
+                joney_protocol::ErrorCode::BridgeError,
+                "the session is not connected",
+            ));
+
+        assert_eq!(
+            app.composer, "are we still on for eight",
+            "the words come back"
+        );
+        assert_eq!(
+            app.editing.as_deref(),
+            Some("m1"),
+            "and the box is still editing that message"
+        );
+        assert!(
+            app.status.contains("still in the box"),
+            "and the line says so: {}",
+            app.status
+        );
+
+        // Once the edit lands, a later failure elsewhere does not bring the
+        // words back a second time.
+        app.composer.clear();
+        app.editing = Some("m1".into());
+        app.on_enter();
+        app.on_event(Event::MessageEdit {
+            id: "m1".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+            text: "are we still on for eight".into(),
+            edited_at: 5,
+        });
+        assert!(app.unsent_edit.is_none(), "the landed edit is not waiting");
+        app.on_reply(Reply::err(
+            "8",
+            joney_protocol::ErrorCode::Store,
+            "something else broke",
+        ));
+        assert!(app.composer.is_empty(), "an unrelated failure brings nothing back");
     }
 
     #[test]
