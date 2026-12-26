@@ -254,6 +254,12 @@ pub fn apply_media_file(daemon: &Arc<Daemon>, file: &SessionMediaFile) {
 /// first, so a sidecar account's chat list never showed a new preview or an
 /// unread badge for a chat that was not open.
 pub fn apply_arrived(daemon: &Arc<Daemon>, message: Message) {
+    // A sidecar sends again what it already sent when it reconnects. The same
+    // message twice would read as the person saying it again, and would raise
+    // the badge twice, so the second sight of one id is dropped.
+    if !daemon.first_sight(format!("message:{}", message.id)) {
+        return;
+    }
     // Read the chat before the message is written: storing a message moves the
     // chat's own last-message time, and the badge decision is about what the
     // chat knew before this one arrived.
@@ -1189,6 +1195,58 @@ mod stream_tests {
             ts,
             push_name: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn the_same_message_twice_is_one_message_and_one_unread() {
+        let dir = scratch("twice");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::as_sidecar(vec![
+            SessionEvent::Message(history_message(jid, "m1", "only once", 300)),
+            SessionEvent::Message(history_message(jid, "m1", "only once", 300)),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        // Two messages were fed; only one is announced.
+        let mut announced = 0;
+        let mut seen_second = false;
+        loop {
+            let event = tokio::time::timeout(Duration::from_millis(800), events.recv()).await;
+            match event {
+                Ok(Ok(Event::MessageNew { .. })) => {
+                    announced += 1;
+                    if announced == 1 {
+                        continue;
+                    }
+                }
+                Ok(Ok(_)) => continue,
+                // Quiet for a moment: the second copy would have arrived by now.
+                _ => {
+                    seen_second = true;
+                    break;
+                }
+            }
+        }
+        assert!(seen_second);
+        assert_eq!(announced, 1, "the same id is announced once");
+
+        let chat = daemon
+            .store
+            .chat(jid)
+            .expect("store read")
+            .expect("the chat was made");
+        assert_eq!(
+            chat.unread_count,
+            Some(1),
+            "one message, one unread, not two"
+        );
+        task.abort();
     }
 
     #[tokio::test]
