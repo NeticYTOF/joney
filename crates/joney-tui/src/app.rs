@@ -2218,8 +2218,30 @@ impl App {
         self.outbox.push(Command::DraftSet { chat_jid, text });
     }
 
+    /// Put the open chat's draft back in the box, once a setting has had its
+    /// say. What was being typed belongs to its chat, not to the label or the
+    /// about text that borrowed the box.
+    fn restore_draft(&mut self) {
+        let Some(open) = &self.open else {
+            self.composer.clear();
+            self.composer_caret = 0;
+            return;
+        };
+        let jid = open.jid.clone();
+        self.composer = self
+            .chats
+            .iter()
+            .find(|chat| chat.jid == jid)
+            .and_then(|chat| chat.draft.clone())
+            .unwrap_or_default();
+        self.caret_to_end();
+    }
+
     /// Take a label's name into the box: a new label, or the new name of one.
     pub fn begin_label_name(&mut self, kind: LabelName) {
+        // Half a message in the box belongs to its chat: it is saved before the
+        // box is taken, and comes back when the label is done with it.
+        self.save_draft();
         self.composer.clear();
         self.composer_caret = 0;
         self.label_delete = None;
@@ -2266,8 +2288,7 @@ impl App {
                 self.profile_ask = None;
                 self.about_edit = false;
                 self.name_edit = false;
-                self.composer.clear();
-                self.composer_caret = 0;
+                self.restore_draft();
                 self.status = format!("saving the {what}…");
                 return Outcome::Send(Command::ProfileSet {
                     field,
@@ -2281,8 +2302,7 @@ impl App {
         // A label's name is not a message either: it makes a label or renames
         // one, and the box is emptied either way.
         if let Some(kind) = self.label_name.take() {
-            self.composer.clear();
-            self.composer_caret = 0;
+            self.restore_draft();
             match kind {
                 LabelName::New => {
                     self.status = format!("making the label “{text}”…");
@@ -2358,16 +2378,14 @@ impl App {
         // The account's name in the box is let go the same way.
         if self.name_edit {
             self.name_edit = false;
-            self.composer.clear();
-            self.composer_caret = 0;
+            self.restore_draft();
             self.status = String::from("name left alone");
             return Outcome::None;
         }
         // A label name in the box is let go the same way the about text is.
         if self.label_name.is_some() {
             self.label_name = None;
-            self.composer.clear();
-            self.composer_caret = 0;
+            self.restore_draft();
             self.status = String::from("label name left alone");
             return Outcome::None;
         }
@@ -2375,8 +2393,7 @@ impl App {
         // most recent thing asked for, and Escape is how it is left alone.
         if self.about_edit {
             self.about_edit = false;
-            self.composer.clear();
-            self.composer_caret = 0;
+            self.restore_draft();
             self.status = String::from("about left alone");
             return Outcome::None;
         }

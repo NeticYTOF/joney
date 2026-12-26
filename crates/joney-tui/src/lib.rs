@@ -289,6 +289,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         {
             let name = profile.push_name.clone();
             app.settings = None;
+            app.save_draft();
             app.composer = name;
             app.caret_to_end();
             app.name_edit = true;
@@ -305,6 +306,8 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         {
             let about = profile.about.clone();
             app.settings = None;
+            // What was being typed belongs to its chat, not to this.
+            app.save_draft();
             app.composer = about;
             app.caret_to_end();
             app.about_edit = true;
@@ -3253,6 +3256,46 @@ mod tests {
         }
         assert!(!app.name_edit, "the box is a message box again");
         assert!(app.composer.is_empty(), "and it is empty");
+    }
+    #[test]
+    fn a_draft_survives_the_label_and_about_boxes_borrowing_the_composer() {
+        let mut app = a_thread_with_one_message();
+        // A chat in the list, that chat open, and the box ready: where a person
+        // is when they type. The draft is kept on the chat's own row, so the row
+        // has to be there for it to come back to.
+        app.chats.push(joney_protocol::Chat {
+            jid: String::from("c@s.whatsapp.net"),
+            ..Default::default()
+        });
+        app.open_chat(String::from("c@s.whatsapp.net"), String::from("Rahul"));
+        app.focus = Focus::Composer;
+        for c in "half a thought".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert_eq!(app.composer, "half a thought", "the words are in the box");
+
+        // The label chooser takes the box for a name, and gives it back.
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+        );
+        handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(app.composer.is_empty(), "the box is the label's now");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(
+            app.composer, "half a thought",
+            "the words that were being typed came back"
+        );
+
+        // The about text borrows it the same way.
+        a_card_with_a_profile(&mut app);
+        handle_key(&mut app, key(KeyCode::Char('a')));
+        assert_eq!(app.composer, "on the terminal", "the about text is in the box");
+        handle_key(&mut app, key(KeyCode::Esc));
+        assert_eq!(
+            app.composer, "half a thought",
+            "and the draft comes back again"
+        );
     }
     #[test]
     fn escape_leaves_the_about_text_alone() {
