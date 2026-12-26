@@ -357,6 +357,18 @@ pub enum Frame {
         id: String,
     },
     /// What this account says about itself.
+    /// A label, as it stands after an edit from any device.
+    #[serde(rename = "label")]
+    Label {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        color: i32,
+        #[serde(default)]
+        deleted: bool,
+    },
     #[serde(rename = "profile")]
     Profile {
         #[serde(default)]

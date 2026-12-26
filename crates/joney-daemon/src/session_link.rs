@@ -77,6 +77,24 @@ pub fn ack_from_receipt(kind: &str) -> Option<Ack> {
 }
 
 /// Apply one receipt: set the ack on every message it names, then tell the UI.
+/// Keep a label the account reported, or take it away when the edit deleted it.
+/// The list this client shows is built here: WhatsApp has no call that lists
+/// labels, so the edits are the only account of them there is.
+fn apply_label(daemon: &Daemon, label: &joney_session::SessionLabel) {
+    if label.deleted {
+        let _ = daemon.store.delete_label(&label.id);
+    } else {
+        let _ = daemon.store.upsert_label(&joney_protocol::Label {
+            id: label.id.clone(),
+            name: label.name.clone(),
+            color: label.color.clone(),
+        });
+    }
+    if let Ok(labels) = daemon.store.labels() {
+        daemon.emit(Event::LabelChanged { labels });
+    }
+}
+
 pub fn apply_receipt(daemon: &Arc<Daemon>, receipt: &SessionReceipt) {
     let Some(ack) = ack_from_receipt(&receipt.kind) else {
         return;
@@ -450,6 +468,7 @@ pub async fn run(daemon: Arc<Daemon>) {
             }
             // A state change with no account row to attach it to is not worth a
             // toast; the pairing screen reads state directly.
+            Ok(Some(SessionEvent::Label(label))) => apply_label(&daemon, &label),
             Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
             // A QR nobody asked for is also the pairing screen's business.
             Ok(Some(SessionEvent::Qr { .. })) => {}
@@ -1720,6 +1739,61 @@ mod stream_tests {
             "and no edit went out for it"
         );
     }
+
+    #[tokio::test]
+    async fn a_label_from_the_account_is_what_the_list_answers() {
+        let dir = scratch("labels-event");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        // WhatsApp sends the whole label with the edit, and that is the only
+        // account of the labels an account has: there is no call that lists them.
+        apply_label(
+            &daemon,
+            &joney_session::SessionLabel {
+                id: String::from("7"),
+                name: String::from("Clients"),
+                color: Some(String::from("4")),
+                deleted: false,
+            },
+        );
+        let labels = daemon.store.labels().expect("labels");
+        assert_eq!(labels.len(), 1, "the label is in the list: {labels:?}");
+        assert_eq!(labels[0].name, "Clients", "with the name it came with");
+
+        // A rename writes the row again rather than making a second one.
+        apply_label(
+            &daemon,
+            &joney_session::SessionLabel {
+                id: String::from("7"),
+                name: String::from("Customers"),
+                color: Some(String::from("4")),
+                deleted: false,
+            },
+        );
+        let labels = daemon.store.labels().expect("labels");
+        assert_eq!(labels.len(), 1, "still one label: {labels:?}");
+        assert_eq!(labels[0].name, "Customers", "under its new name");
+
+        // And an edit that deletes takes the row out.
+        apply_label(
+            &daemon,
+            &joney_session::SessionLabel {
+                id: String::from("7"),
+                name: String::new(),
+                color: None,
+                deleted: true,
+            },
+        );
+        assert!(
+            daemon.store.labels().expect("labels").is_empty(),
+            "a deleted label is gone from the list"
+        );
+    }
+
 
     #[tokio::test]
     async fn a_label_edit_on_a_bridge_session_says_the_bridge_cannot() {

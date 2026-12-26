@@ -57,6 +57,10 @@ type Frame struct {
 	Height int     `json:"height,omitempty"`
 	RGB    []uint8 `json:"rgb,omitempty"`
 	ID        string `json:"id,omitempty"`
+	// A label's colour, as WhatsApp numbers it, and whether the edit took the
+	// label away rather than made it.
+	Color   int32 `json:"color,omitempty"`
+	Deleted bool  `json:"deleted,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
 	// A group, as the group itself describes it.
 	Subject string `json:"subject,omitempty"`
@@ -1996,6 +2000,20 @@ func (s *session) handle(evt any) {
 	case *events.Disconnected:
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: s.paired(), Me: s.me()})
 	case *events.LoggedOut:
+	case *events.LabelEdit:
+		// A label was edited, here or on another device. WhatsApp sends the whole
+		// label with the edit, and there is no call that lists labels, so the list
+		// this client shows is kept from these events - the full sync at connect
+		// sends one per label.
+		name := ""
+		color := int32(0)
+		deleted := false
+		if v.Action != nil {
+			name = v.Action.GetName()
+			color = v.Action.GetColor()
+			deleted = v.Action.GetDeleted()
+		}
+		s.out.send(Frame{T: "label", ID: v.LabelID, Name: name, Color: color, Deleted: deleted})
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 	case *events.Message:
 		s.emitMessage(v)

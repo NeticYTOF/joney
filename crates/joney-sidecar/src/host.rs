@@ -978,6 +978,20 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         // An invite link and a group change answer commands, not events.
         | Frame::GroupInvite { .. } => None,
         | Frame::GroupSet { .. } => None,
+        // A label edit is account state the client keeps for itself.
+        Frame::Label {
+            id,
+            name,
+            color,
+            deleted,
+        } => Some(joney_session::SessionEvent::Label(
+            joney_session::SessionLabel {
+                id,
+                name,
+                color: Some(color.to_string()),
+                deleted,
+            },
+        )),
         | Frame::GroupRequests { .. }
         | Frame::ChatFlag { .. }
         | Frame::Edited { .. }

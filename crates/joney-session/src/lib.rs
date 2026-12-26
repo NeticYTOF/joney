@@ -162,11 +162,26 @@ pub enum SessionEvent {
     Reaction(SessionReaction),
     Revoked(SessionRevoked),
     Edited(SessionEdited),
+    /// A label, as it stands after an edit from any device. WhatsApp sends the
+    /// whole label with each edit, so this is the client's only way to know the
+    /// labels an account has: there is no call that lists them.
+    Label(SessionLabel),
     Presence(SessionPresence),
     ChatPresence(SessionChatPresence),
     State(SessionState),
     Paired { jid: String },
     Qr { code: String, expires_in: u32 },
+}
+
+/// A label, as the session reports it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionLabel {
+    pub id: String,
+    pub name: String,
+    /// WhatsApp's own number for the colour, as text, because that is the shape
+    /// the bridge gives a label's colour too.
+    pub color: Option<String>,
+    pub deleted: bool,
 }
 
 /// What WhatsApp said about a message that was accepted.

@@ -855,6 +855,28 @@ impl Store {
     }
 
 
+    /// Keep a label as the account last described it. WhatsApp sends the whole
+    /// label with every edit, so the row is simply written again.
+    pub fn upsert_label(&self, label: &Label) -> Result<()> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO labels (id, name, color) VALUES (?1, ?2, ?3)
+                 ON CONFLICT(id) DO UPDATE SET name = ?2, color = ?3",
+                rusqlite::params![label.id, label.name, label.color],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// Take a label out when the account says it is gone.
+    pub fn delete_label(&self, id: &str) -> Result<()> {
+        self.with(|c| {
+            c.execute("DELETE FROM labels WHERE id = ?1", [id])?;
+            Ok(())
+        })
+    }
+
+    /// Empty a chat's history, keeping the chat row itself.
     /// Empty a chat's history, keeping the chat row itself.
     pub fn clear_chat(&self, jid: &str) -> Result<usize> {
         self.with(|c| {
