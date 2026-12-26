@@ -916,6 +916,42 @@ impl App {
                 .get(index.saturating_sub(1))
                 .map(|message| message.id.clone());
         }
+        // A menu or a picker is about one message. When that message goes there
+        // is nothing left for it to act on, so it closes instead of sending a
+        // command about a message that is no longer there. A reply that quoted
+        // it goes the same way, so the box stops saying it is an answer.
+        let mut closed = false;
+        if self
+            .actions
+            .as_ref()
+            .is_some_and(|menu| menu.message_id == message_id)
+        {
+            self.actions = None;
+            closed = true;
+        }
+        if self
+            .react
+            .as_ref()
+            .is_some_and(|picker| picker.message_id == message_id)
+        {
+            self.react = None;
+            closed = true;
+        }
+        if self
+            .poll
+            .as_ref()
+            .is_some_and(|picker| picker.message_id == message_id)
+        {
+            self.poll = None;
+            closed = true;
+        }
+        if self.reply_to.as_deref() == Some(message_id) {
+            self.reply_to = None;
+            closed = true;
+        }
+        if closed {
+            self.status = String::from("that message was deleted");
+        }
     }
 
     /// The message being quoted, for the line above the box.
@@ -2000,6 +2036,57 @@ mod tests {
                 .any(|command| matches!(command, Command::PresenceSubscribe { .. })),
             "a group is not a person: {sent:?}"
         );
+    }
+
+    #[test]
+    fn a_menu_closes_when_the_message_it_is_about_is_deleted() {
+        let mut app = App::default();
+        let first = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        let second = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 2);
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![first, second],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+
+        // The menu is opened on m1, then m1 goes.
+        let mut menu = crate::actions::ActionsMenu::new("m1".into(), "hello".into(), false);
+        menu.mine = true;
+        app.actions = Some(menu);
+        app.reply_to = Some("m1".into());
+
+        app.on_event(Event::MessageDeleted {
+            id: "m1".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+        });
+
+        assert!(app.actions.is_none(), "the menu has nothing to act on");
+        assert_eq!(app.reply_to, None, "and the reply stops quoting it");
+        assert_eq!(app.cursor.as_deref(), Some("m2"), "the cursor moved on");
+        assert!(app.status.contains("deleted"), "{}", app.status);
+    }
+
+    #[test]
+    fn a_reaction_picker_closes_when_its_message_is_deleted() {
+        let mut app = App::default();
+        let message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.react = Some(crate::react::ReactPicker::new("m1".into()));
+
+        app.on_event(Event::MessageDeleted {
+            id: "m1".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+        });
+
+        assert!(app.react.is_none(), "a picker for a gone message closes");
     }
 
     #[test]
