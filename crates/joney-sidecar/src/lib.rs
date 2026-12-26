@@ -344,6 +344,12 @@ pub enum Frame {
         #[serde(default)]
         seconds: i64,
     },
+    /// The server took a change to what this account says about itself.
+    #[serde(rename = "profile_set")]
+    ProfileSet {
+        #[serde(default)]
+        about: String,
+    },
     /// What this account says about itself.
     #[serde(rename = "profile")]
     Profile {
@@ -740,6 +746,12 @@ pub enum Request {
     },
     /// Ask what this account says about itself.
     ProfileGet,
+    /// Change what this account says about itself. Only the about text can be
+    /// set from a linked device.
+    ProfileSet {
+        field: String,
+        value: String,
+    },
     /// Set the disappearing-message timer for one chat, in seconds.
     Disappearing {
         jid: String,
@@ -1846,6 +1858,34 @@ impl Sidecar {
                         return Ok(());
                     }
                 }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Change what this account says about itself, and wait for the server to
+    /// take it.
+    pub fn profile_set(
+        &mut self,
+        field: &str,
+        value: &str,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::ProfileSet {
+            field: field.to_string(),
+            value: value.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("profile_set".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::ProfileSet { .. } => return Ok(()),
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
                 Frame::Bye => return Err(SidecarError::Closed),

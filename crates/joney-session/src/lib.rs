@@ -464,6 +464,17 @@ pub trait SessionHost: Send + Sync {
         })
     }
 
+    /// Change what this account says about itself. Only the about text can be
+    /// set from a linked device; a host with no route says so in words.
+    fn profile_set(&self, _field: &str, _value: &str) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "this account's about text",
+                "this session has no way to change what the account says about itself",
+            ))
+        })
+    }
+
     /// What this account says about itself: its number, the name it goes by,
     /// its about text, and how many devices are linked.
     fn profile(&self) -> SessionFuture<'_, SessionProfile> {

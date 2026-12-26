@@ -315,6 +315,16 @@ func main() {
 				continue
 			}
 			go sess.markRead(ctx, body.JID, body.Ids, body.Sender, body.TS)
+		case "profile_set":
+			var body struct {
+				Field string `json:"field"`
+				Value string `json:"value"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "profile_set", Why: err.Error()})
+				continue
+			}
+			go sess.profileSet(ctx, body.Field, body.Value)
 		case "disappearing":
 			var body struct {
 				JID  string `json:"jid"`

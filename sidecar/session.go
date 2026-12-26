@@ -1309,6 +1309,32 @@ func (s *session) disappearing(ctx context.Context, jid string, secs int64) {
 	s.out.send(Frame{T: "disappearing_set", JID: jid, Seconds: secs})
 }
 
+// profileSet changes what this account says about itself. A linked device can
+// set the about text and nothing else: whatsmeow has no way to set the push name
+// or the account photo, so those say so instead of failing obscurely.
+func (s *session) profileSet(ctx context.Context, field, value string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "profile_set", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "profile_set", Why: "this store is not paired"})
+		return
+	}
+	switch field {
+	case "about":
+		text := strings.TrimSpace(value)
+		if err := s.client.SetStatusMessage(ctx, types.SetStatusInput{Text: &text}); err != nil {
+			fail(err.Error())
+			return
+		}
+		s.out.send(Frame{T: "profile_set", About: text})
+	case "pushname", "photo":
+		s.out.send(Frame{T: "unsupported", What: "profile_set", Why: "a linked device cannot change the push name or the account photo"})
+	default:
+		fail("a profile has nothing called " + field)
+	}
+}
+
 // profileGet reports what this account says about itself: the number, the name
 // it goes by, its about text and how many devices are linked. whatsmeow answers
 // this for the account's own jid, and the push name comes from the client's own

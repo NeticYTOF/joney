@@ -912,6 +912,15 @@ mod stream_tests {
             Box::pin(async { Ok(()) })
         }
 
+        fn profile_set(&self, field: &str, value: &str) -> SessionFuture<'_, ()> {
+            self.asks.lock().expect("asks").push((
+                String::from("profile_set"),
+                field.to_string(),
+                value.to_string(),
+            ));
+            Box::pin(async { Ok(()) })
+        }
+
         fn profile(&self) -> SessionFuture<'_, joney_session::SessionProfile> {
             Box::pin(async {
                 Ok(joney_session::SessionProfile {
@@ -1666,6 +1675,57 @@ mod stream_tests {
             .expect("store")
             .expect("the message");
         assert_eq!(row.text.as_deref(), Some("the words"));
+    }
+
+    #[tokio::test]
+    async fn the_about_text_is_set_through_the_session_and_nothing_else_is() {
+        let dir = scratch("about-set");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ProfileSet {
+                field: joney_protocol::ProfileField::About,
+                value: String::from("on the terminal"),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the sidecar took the about text");
+        let asks = host.asks.lock().expect("asks").clone();
+        assert!(
+            asks.contains(&(
+                String::from("profile_set"),
+                String::from("about"),
+                String::from("on the terminal"),
+            )),
+            "the about text went to the session: {asks:?}"
+        );
+
+        // A linked device cannot change the push name, and says so rather than
+        // sending it to a bridge that is not there.
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::ProfileSet {
+                field: joney_protocol::ProfileField::Pushname,
+                value: String::from("Aarav"),
+            },
+        )
+        .await;
+        let why = reply
+            .error
+            .as_ref()
+            .map(|e| e.message.clone())
+            .unwrap_or_default();
+        assert!(
+            why.contains("cannot change the push name"),
+            "the refusal says which part a linked device cannot change: {why}"
+        );
     }
 
     #[tokio::test]

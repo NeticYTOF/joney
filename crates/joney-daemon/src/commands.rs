@@ -2394,6 +2394,23 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::ProfileSet { field, value } => {
+            if daemon.session.name() == "sidecar" {
+                // A linked device can set the about text and nothing else: the
+                // push name and the account photo are the phone's to change.
+                return match field {
+                    joney_protocol::ProfileField::About => {
+                        match daemon.session.profile_set("about", &value).await {
+                            Ok(()) => Reply::ok_empty(id),
+                            Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                        }
+                    }
+                    _ => Reply::err(
+                        id,
+                        ErrorCode::Unsupported,
+                        "a linked device cannot change the push name or the account photo",
+                    ),
+                };
+            }
             let client = daemon.bridge_client();
             let result = match field {
                 joney_protocol::ProfileField::Pushname => client.set_pushname(&value).await,
