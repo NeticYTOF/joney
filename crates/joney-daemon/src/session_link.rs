@@ -1716,6 +1716,33 @@ mod stream_tests {
             host.plays.lock().expect("plays").is_empty(),
             "and nothing was sent with somebody else's sender on it"
         );
+
+        // The bridge route is refused for the same reason, before it reaches a
+        // client that would have taken the receipt to the wrong chat.
+        let dir = scratch("played-other-chat-bridge");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+        daemon.store.upsert_message(&note).expect("message");
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::MarkPlayed {
+                chat_jid: String::from("919800000002@s.whatsapp.net"),
+                message_id: String::from("m1"),
+            },
+        )
+        .await;
+        let why = reply
+            .error
+            .as_ref()
+            .map(|e| e.message.clone())
+            .unwrap_or_default();
+        assert!(
+            why.contains("not in that chat"),
+            "the bridge route is refused the same way: {why}"
+        );
     }
 
     #[tokio::test]

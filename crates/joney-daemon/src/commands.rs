@@ -859,27 +859,25 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
+            // A played receipt names one voice note, its sender and its time,
+            // and the id has to name a message in the chat the receipt is for:
+            // a command whose two halves disagree would put somebody else's
+            // sender on a receipt for a conversation it never came from. Both
+            // routes below take the same answer, so the check is here.
+            let (sender, ts) = match daemon.store.message(&message_id) {
+                Ok(Some(message)) if message.chat_jid == chat_jid => {
+                    (message.sender_jid, message.ts)
+                }
+                Ok(Some(_)) => {
+                    return Reply::err(
+                        id,
+                        ErrorCode::Store,
+                        String::from("that message is not in that chat"),
+                    );
+                }
+                _ => (String::new(), now_ms()),
+            };
             if daemon.session.name() == "sidecar" {
-                // A played receipt names the one voice note and who sent it:
-                // WhatsApp keeps one per message, per sender, the same as a
-                // read receipt.
-                // The id has to name a message in the chat the receipt is for.
-                // An id on its own is unique only inside its own conversation,
-                // so a command whose two halves disagree is refused rather than
-                // sent with somebody else's sender on it.
-                let (sender, ts) = match daemon.store.message(&message_id) {
-                    Ok(Some(message)) if message.chat_jid == chat_jid => {
-                        (message.sender_jid, message.ts)
-                    }
-                    Ok(Some(_)) => {
-                        return Reply::err(
-                            id,
-                            ErrorCode::Store,
-                            String::from("that message is not in that chat"),
-                        );
-                    }
-                    _ => (String::new(), now_ms()),
-                };
                 return match daemon
                     .session
                     .mark_played(&chat_jid, &message_id, &sender, ts)
