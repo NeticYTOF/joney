@@ -480,6 +480,16 @@ impl GroupCard {
                     Style::default().fg(palette::FAINT),
                 )));
             }
+            // How long the group's messages last. The daemon reads this from the
+            // group itself, so zero here really is off rather than "not told".
+            let expiry = match info.disappearing_secs {
+                0 => String::from("messages do not expire"),
+                secs => format!("messages last {}", spell_duration(secs)),
+            };
+            out.push(Line::from(Span::styled(
+                format!(" {}", truncate(&expiry, width)),
+                Style::default().fg(palette::FAINT),
+            )));
         }
         if let Some(topic) = self
             .info
@@ -779,6 +789,18 @@ impl GroupCard {
     }
 }
 
+/// A disappearing timer in the words the chooser uses. WhatsApp takes four
+/// answers and no others, so anything else is said in seconds rather than
+/// rounded into a word that would be wrong.
+fn spell_duration(secs: i64) -> String {
+    match secs {
+        86_400 => String::from("24 hours"),
+        604_800 => String::from("7 days"),
+        7_776_000 => String::from("90 days"),
+        other => format!("{other} seconds"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -817,6 +839,26 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn the_card_says_how_long_the_group_s_messages_last() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        let mut facts = info();
+        facts.disappearing_secs = 604_800;
+        card.set_info(facts);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(drawn.contains("messages last 7 days"), "{drawn}");
+
+        // And a group with no timer says so, because the answer is real now.
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        let drawn = text(&buf, 70, 24);
+        assert!(drawn.contains("messages do not expire"), "{drawn}");
     }
 
     #[test]
