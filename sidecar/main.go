@@ -315,6 +315,8 @@ func main() {
 				continue
 			}
 			go sess.markRead(ctx, body.JID, body.Ids, body.Sender, body.TS)
+		case "profile_get":
+			go sess.profileGet(ctx)
 		case "mark_played":
 			var body struct {
 				JID    string `json:"jid"`

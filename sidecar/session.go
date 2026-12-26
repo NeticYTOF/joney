@@ -85,6 +85,10 @@ type Frame struct {
 	StatusPosted bool `json:"status_posted,omitempty"`
 	// A group this account is no longer in.
 	GroupLeft bool `json:"group_left,omitempty"`
+	// What this account says about itself: its about text and how many devices
+	// are linked to it. The push name travels in the frame's own field.
+	About   string `json:"about,omitempty"`
+	Devices int    `json:"devices,omitempty"`
 	// Who the account's statuses go to.
 	StatusRule    string `json:"status_rule,omitempty"`
 	StatusListed  int    `json:"status_listed,omitempty"`
@@ -1274,6 +1278,34 @@ func (s *session) setChatFlag(ctx context.Context, jid, what string, on bool, un
 		return
 	}
 	s.out.send(Frame{T: "chat_flag", JID: jid, What: what, On: on})
+}
+
+// profileGet reports what this account says about itself: the number, the name
+// it goes by, its about text and how many devices are linked. whatsmeow answers
+// this for the account's own jid, and the push name comes from the client's own
+// store because UserInfo does not carry it.
+func (s *session) profileGet(ctx context.Context) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "profile_get", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "profile_get", Why: "this store is not paired"})
+		return
+	}
+	me := s.client.Store.ID.ToNonAD()
+	info, err := s.client.GetUserInfo(ctx, []types.JID{me})
+	if err != nil {
+		fail(err.Error())
+		return
+	}
+	user := info[me]
+	s.out.send(Frame{
+		T:        "profile",
+		JID:      me.String(),
+		PushName: s.client.Store.PushName,
+		About:    user.Status,
+		Devices:  len(user.Devices),
+	})
 }
 
 // groupInvite asks for a group's invite link, or for a new one when reset is
