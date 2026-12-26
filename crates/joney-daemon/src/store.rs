@@ -507,6 +507,27 @@ impl Store {
     }
 
     pub fn upsert_message(&self, m: &Message) -> Result<()> {
+        // A message can be written more than once: when it is sent or arrives,
+        // and again when a sync or a receipt reports it. The second write must
+        // not walk anything backwards. A delivered or read tick does not go back
+        // to a single one because a sync only knows the message was sent, and a
+        // row that already knows it carries a photo does not become plain text.
+        let mut merged = m.clone();
+        if let Ok(Some(old)) = self.message(&merged.id) {
+            merged.ack = Self::furthest_ack(old.ack, merged.ack);
+            if merged.kind == joney_protocol::MessageKind::Text
+                && old.kind != joney_protocol::MessageKind::Text
+            {
+                merged.kind = old.kind;
+            }
+            if merged.media.is_none() {
+                merged.media = old.media;
+            }
+            if merged.text.is_none() {
+                merged.text = old.text;
+            }
+        }
+        let m = &merged;
         let kind = serde_json::to_value(m.kind)
             .ok()
             .and_then(|v| v.as_str().map(str::to_string))
@@ -572,7 +593,32 @@ impl Store {
         })
     }
 
-    /// The window of a chat that ends at `ts`: the newest message at or before
+    /// Which of two acks is further along.
+///
+/// A failed send is the last thing known about that message, so it is not walked
+/// back to pending; a success after a failure is progress, and is taken.
+fn furthest_ack(old: joney_protocol::Ack, new: joney_protocol::Ack) -> joney_protocol::Ack {
+    use joney_protocol::Ack;
+    if new == Ack::Failed {
+        return Ack::Failed;
+    }
+    if old == Ack::Failed {
+        return new;
+    }
+    fn rank(ack: Ack) -> u8 {
+        match ack {
+            Ack::Pending => 0,
+            Ack::Sent => 1,
+            Ack::Delivered => 2,
+            Ack::Read => 3,
+            Ack::Played => 4,
+            Ack::Failed => 5,
+        }
+    }
+    if rank(new) >= rank(old) { new } else { old }
+}
+
+/// The window of a chat that ends at `ts`: the newest message at or before
     /// it, and the ones before that. This is what jump-to-date asks for, and it
     /// is the same shape as a page so the caller draws it the same way. A time
     /// with nothing before it gives an empty window rather than the newest

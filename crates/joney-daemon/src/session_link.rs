@@ -2595,6 +2595,41 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_message_reported_twice_does_not_lose_its_tick_or_its_photo() {
+        let dir = scratch("no-walk-back");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        // What this device knows: the message went out and was read, and it
+        // carries a photo.
+        let mut first = joney_protocol::Message::new("m1", chat, 100);
+        first.ack = joney_protocol::Ack::Read;
+        first.kind = joney_protocol::MessageKind::Image;
+        daemon.store.upsert_message(&first).expect("first write");
+
+        // What a sync says about the same message: sent, and no kind at all.
+        let mut again = joney_protocol::Message::new("m1", chat, 100);
+        again.ack = joney_protocol::Ack::Sent;
+        daemon.store.upsert_message(&again).expect("second write");
+
+        let row = daemon.store.message("m1").expect("read").expect("a row");
+        assert_eq!(
+            row.ack,
+            joney_protocol::Ack::Read,
+            "a read tick does not go back to a single one"
+        );
+        assert_eq!(
+            row.kind,
+            joney_protocol::MessageKind::Image,
+            "and a photo does not become plain text"
+        );
+    }
+
+    #[tokio::test]
     async fn a_conversation_from_a_sync_does_not_undo_what_this_device_set() {
         let dir = scratch("sync-keeps-flags");
         let mut config = crate::config::Config::default();
