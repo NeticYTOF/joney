@@ -645,6 +645,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     if let Some(picker) = &mut app.label_picker {
         let mut chosen: Option<Option<String>> = None;
         let mut close = false;
+        let mut start: Option<crate::app::LabelName> = None;
+        let mut rename: Option<(String, String)> = None;
+        let mut delete: Option<String> = None;
         match code {
             KeyCode::Esc => close = true,
             KeyCode::Up => picker.up(),
@@ -653,6 +656,23 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 chosen = Some(picker.chosen());
                 close = true;
             }
+            KeyCode::Char('n') => {
+                start = Some(crate::app::LabelName::New);
+                close = true;
+            }
+            KeyCode::Char('r') => {
+                if let Some(label) = picker.current() {
+                    rename = Some((label.id.clone(), label.name.clone()));
+                    // The box takes over from here, so the chooser gets out of
+                    // the way of the keys that are about to be typed.
+                    close = true;
+                }
+            }
+            KeyCode::Char('d') => {
+                if let Some(label) = picker.current() {
+                    delete = Some(label.id.clone());
+                }
+            }
             _ => {}
         }
         if close {
@@ -660,6 +680,19 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         if let Some(filter) = chosen {
             app.set_label_filter(filter);
+        }
+        if let Some(kind) = start {
+            app.begin_label_name(kind);
+            return Some(Outcome::None);
+        }
+        if let Some((id, name)) = rename {
+            app.begin_label_name(crate::app::LabelName::Rename(id));
+            app.composer = name;
+            app.caret_to_end();
+            return Some(Outcome::None);
+        }
+        if let Some(id) = delete {
+            return Some(app.ask_label_delete(id));
         }
         return Some(Outcome::None);
     }
@@ -1417,6 +1450,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             let mut picker = crate::labels::LabelPicker::new(app.labels.clone());
             picker.select_filter(app.label_filter.as_deref());
             app.label_picker = Some(picker);
+            app.status = String::from("labels · enter filters · n new · r rename · d delete");
             Outcome::None
         }
         KeyCode::Char('i') if ctrl && app.focus == Focus::List => {
@@ -3061,6 +3095,96 @@ mod tests {
         assert!(app.composer.is_empty(), "and it is empty");
     }
 
+    #[test]
+    fn the_label_chooser_makes_renames_and_deletes_labels() {
+        let mut app = App::default();
+        app.labels = vec![joney_protocol::Label {
+            id: String::from("7"),
+            name: String::from("Clients"),
+            color: None,
+        }];
+
+        // n takes a name into the box, and enter makes the label.
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+        );
+        assert!(app.label_picker.is_some(), "the chooser is up");
+        handle_key(&mut app, key(KeyCode::Char('n')));
+        assert!(
+            app.label_picker.is_none(),
+            "the chooser steps aside for the box"
+        );
+        for c in "Suppliers".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::LabelCreate { name, color })) => {
+                assert_eq!(name, "Suppliers");
+                assert!(color.is_none(), "a new label takes the first colour");
+            }
+            _ => panic!("enter makes the label"),
+        }
+        assert!(app.label_name.is_none(), "the box is a message box again");
+
+        // r puts the highlighted label's name in the box, and enter renames it.
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+        );
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Char('r')));
+        assert_eq!(app.composer, "Clients", "the name to change is in the box");
+        for _ in 0.."Clients".chars().count() {
+            handle_key(&mut app, key(KeyCode::Backspace));
+        }
+        for c in "Customers".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::LabelRename { id, name, .. })) => {
+                assert_eq!(id, "7");
+                assert_eq!(name, "Customers");
+            }
+            _ => panic!("enter renames the label"),
+        }
+
+        // d asks once and deletes on the second press, because a label that
+        // goes takes its chats out of that filter with it.
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+        );
+        handle_key(&mut app, key(KeyCode::Down));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('d'))),
+            Some(Outcome::None)
+        ));
+        assert_eq!(
+            app.label_delete.as_deref(),
+            Some("7"),
+            "the first press only asks"
+        );
+        match handle_key(&mut app, key(KeyCode::Char('d'))) {
+            Some(Outcome::Send(Command::LabelDelete { id })) => assert_eq!(id, "7"),
+            _ => panic!("the second press deletes"),
+        }
+        assert!(app.label_delete.is_none(), "and the ask is spent");
+
+        // Escape in the box leaves a label name alone.
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL)),
+        );
+        handle_key(&mut app, key(KeyCode::Char('n')));
+        handle_key(&mut app, key(KeyCode::Char('x')));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Esc)),
+            Some(Outcome::None)
+        ));
+        assert!(app.label_name.is_none(), "escape lets the name go");
+        assert!(app.composer.is_empty(), "and takes the words with it");
+    }
     #[test]
     fn escape_leaves_the_about_text_alone() {
         let mut app = App::default();

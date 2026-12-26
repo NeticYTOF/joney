@@ -69,6 +69,15 @@ impl LabelPicker {
             .map(|label| label.id.clone())
     }
 
+    /// The label under the cursor, when the cursor is on a label rather than on
+    /// "all chats".
+    pub fn current(&self) -> Option<&Label> {
+        if self.selected == 0 {
+            return None;
+        }
+        self.labels.get(self.selected - 1)
+    }
+
     /// Where the cursor goes when the chooser opens on a given filter, so
     /// reopening it shows the filter that is in force.
     pub fn select_filter(&mut self, filter: Option<&str>) {

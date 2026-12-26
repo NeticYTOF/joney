@@ -76,6 +76,14 @@ pub struct PendingJump {
 }
 
 /// The whole UI state.
+/// A label name in the box: one being made, or the new name of one being
+/// renamed.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LabelName {
+    New,
+    Rename(String),
+}
+
 pub struct App {
     pub chats: Vec<Chat>,
     pub selected: usize,
@@ -186,6 +194,10 @@ pub struct App {
     pub label_filter: Option<String>,
     /// The label chooser, when one is up.
     pub label_picker: Option<crate::labels::LabelPicker>,
+    /// A label name being typed, in the box where words are typed.
+    pub label_name: Option<LabelName>,
+    /// The label a delete was asked for, waiting for the second press.
+    pub label_delete: Option<String>,
     /// The message info card, when one is up. It is read-only and owns the
     /// keyboard while it is.
     pub info: Option<crate::info::InfoCard>,
@@ -345,6 +357,8 @@ impl Default for App {
             labels: Vec::new(),
             label_filter: None,
             label_picker: None,
+            label_name: None,
+            label_delete: None,
             info: None,
             cursor: None,
             reply_to: None,
@@ -2196,6 +2210,29 @@ impl App {
         self.outbox.push(Command::DraftSet { chat_jid, text });
     }
 
+    /// Take a label's name into the box: a new label, or the new name of one.
+    pub fn begin_label_name(&mut self, kind: LabelName) {
+        self.composer.clear();
+        self.composer_caret = 0;
+        self.label_delete = None;
+        self.label_name = Some(kind);
+        self.focus = Focus::Composer;
+        self.status = String::from("label name · enter saves · esc leaves it");
+    }
+
+    /// `d` on a label asks once and then deletes. A label that goes takes its
+    /// chats out of that filter with it, so one keypress is too easy.
+    pub fn ask_label_delete(&mut self, id: String) -> Outcome {
+        if self.label_delete.as_deref() == Some(id.as_str()) {
+            self.label_delete = None;
+            self.status = String::from("deleting the label…");
+            return Outcome::Send(Command::LabelDelete { id });
+        }
+        self.label_delete = Some(id);
+        self.status = String::from("press d again to delete this label");
+        Outcome::None
+    }
+
     fn send_composer(&mut self) -> Outcome {
         let text = self.composer.trim_end().to_string();
         if text.is_empty() {
@@ -2212,6 +2249,29 @@ impl App {
                 field: joney_protocol::ProfileField::About,
                 value: text,
             });
+        }
+        // A label's name is not a message either: it makes a label or renames
+        // one, and the box is emptied either way.
+        if let Some(kind) = self.label_name.take() {
+            self.composer.clear();
+            self.composer_caret = 0;
+            match kind {
+                LabelName::New => {
+                    self.status = format!("making the label “{text}”…");
+                    return Outcome::Send(Command::LabelCreate {
+                        name: text,
+                        color: None,
+                    });
+                }
+                LabelName::Rename(id) => {
+                    self.status = format!("renaming the label to “{text}”…");
+                    return Outcome::Send(Command::LabelRename {
+                        id,
+                        name: text,
+                        color: None,
+                    });
+                }
+            }
         }
         // The message is the end of the typing notice: nothing is being typed
         // once it has been sent.
@@ -2261,6 +2321,14 @@ impl App {
 
     /// Esc: back one level, never quit.
     pub fn on_escape(&mut self) -> Outcome {
+        // A label name in the box is let go the same way the about text is.
+        if self.label_name.is_some() {
+            self.label_name = None;
+            self.composer.clear();
+            self.composer_caret = 0;
+            self.status = String::from("label name left alone");
+            return Outcome::None;
+        }
         // An about text in the box is let go before anything else: it is the
         // most recent thing asked for, and Escape is how it is left alone.
         if self.about_edit {
