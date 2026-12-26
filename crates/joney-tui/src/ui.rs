@@ -1483,10 +1483,10 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
         head.push(Span::raw(" "));
         head.push(Span::styled(
             tick,
-            if matches!(message.ack, Ack::Read | Ack::Played) {
-                Style::default().fg(palette::ACCENT)
-            } else {
-                Style::default().fg(palette::DIM)
+            match message.ack {
+                Ack::Read | Ack::Played => Style::default().fg(palette::ACCENT),
+                Ack::Failed => Style::default().fg(palette::WARN),
+                _ => Style::default().fg(palette::DIM),
             },
         ));
     }
@@ -1658,10 +1658,10 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
     if message.from_me {
         // Played is past read, so it keeps the accent colour rather than
         // dropping back to dim as if it had only been delivered.
-        let style = if matches!(message.ack, Ack::Read | Ack::Played) {
-            Style::default().fg(palette::ACCENT)
-        } else {
-            Style::default().fg(palette::DIM)
+        let style = match message.ack {
+            Ack::Read | Ack::Played => Style::default().fg(palette::ACCENT),
+            Ack::Failed => Style::default().fg(palette::WARN),
+            _ => Style::default().fg(palette::DIM),
         };
         out.push(Line::from(Span::styled(
             format!("  {}", ack_glyph(message.ack)),

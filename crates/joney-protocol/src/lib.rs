@@ -293,6 +293,10 @@ pub enum Ack {
     Delivered,
     Read,
     Played,
+    /// The send failed: the row is still here, and it says so. The words went
+    /// back into the box, but a message that never went out is still something
+    /// the person wrote, and a hole in the thread says nothing at all.
+    Failed,
 }
 
 impl Default for Ack {

@@ -1573,6 +1573,48 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_send_that_failed_leaves_its_row_saying_so() {
+        let dir = scratch("failed-send");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::SendText {
+                chat_jid: String::from(chat),
+                text: String::from("hello"),
+                reply_to: None,
+                mentions: Vec::new(),
+                client_id: String::from("local-1"),
+            },
+        )
+        .await;
+        assert!(
+            reply.error.is_none(),
+            "the command is accepted; it is the send that fails"
+        );
+
+        let rows = daemon
+            .store
+            .messages(chat, None, 10)
+            .map(|(messages, _)| messages)
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 1, "the row is still in the thread");
+        assert_eq!(rows[0].id, "local-1");
+        assert_eq!(
+            rows[0].ack,
+            joney_protocol::Ack::Failed,
+            "and it says it never went out"
+        );
+        assert_eq!(rows[0].text.as_deref(), Some("hello"));
+    }
+
+    #[tokio::test]
     async fn a_reply_cannot_quote_a_message_from_another_chat() {
         let dir = scratch("reply-other-chat");
         let mut config = crate::config::Config::default();

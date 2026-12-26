@@ -54,6 +54,7 @@ impl InfoCard {
             Ack::Delivered => "delivered",
             Ack::Read => "read",
             Ack::Played => "played",
+Ack::Failed => "not sent",
         }
     }
 
@@ -92,6 +93,7 @@ impl InfoCard {
                 Style::default()
                     .fg(match info.ack {
                         Ack::Read | Ack::Played => palette::OK,
+Ack::Failed => palette::WARN,
                         Ack::Pending => palette::WARN,
                         _ => palette::TEXT,
                     })
@@ -213,6 +215,7 @@ mod tests {
     #[test]
     fn every_receipt_has_words_and_an_incoming_message_has_its_own() {
         assert_eq!(InfoCard::ack_words(Ack::Read), "read");
+        assert_eq!(InfoCard::ack_words(Ack::Failed), "not sent");
         assert_eq!(InfoCard::ack_words(Ack::Delivered), "delivered");
         assert_eq!(
             InfoCard::ack_words(Ack::Sent),

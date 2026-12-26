@@ -2491,7 +2491,15 @@ fn finish_send<F>(
             });
         }
         Err(err) => {
-            let _ = daemon.store.delete_message(client_id);
+            // The row stays, marked failed, instead of being deleted: a message
+            // that never went out is still something the person wrote, and a gap
+            // in the thread looks as if they had never typed it.
+            if let Ok(Some(mut row)) = daemon.store.message(client_id) {
+                row.ack = joney_protocol::Ack::Failed;
+                if daemon.store.upsert_message(&row).is_ok() {
+                    daemon.emit(Event::MessageNew { message: row });
+                }
+            }
             let _ = chat_jid;
             daemon.emit(Event::SendResult {
                 client_id: client_id.to_string(),
