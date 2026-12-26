@@ -1331,8 +1331,13 @@ impl App {
         // when a different chat is open.
         if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == message.chat_jid) {
             chat.last_message_at = chat.last_message_at.max(message.ts);
-            if message.text.is_some() || message.kind != MessageKind::Text {
-                chat.preview = message.text.clone().map(|t| joney_protocol::one_line(&t, 120));
+            // Only words are written here. A message with no text - a photo with
+            // no caption, a voice note - has a preview the daemon words itself
+            // ("photo", "voice note 0:04") and sends with the row, so writing
+            // this message's own empty text here would blank the row until the
+            // list was fetched again.
+            if let Some(text) = message.text.as_deref() {
+                chat.preview = Some(joney_protocol::one_line(text, 120));
                 chat.preview_kind = Some(preview_kind(message.kind));
             }
         }
@@ -2263,6 +2268,40 @@ mod tests {
             "older history goes above what was already read"
         );
         assert!(open.has_more, "and there may be more above that");
+    }
+
+    #[test]
+    fn a_photo_with_no_caption_leaves_the_row_preview_to_the_daemon() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 10);
+        row.preview = Some("the line before".into());
+        row.preview_kind = Some(joney_protocol::PreviewKind::Text);
+        app.chats = vec![row];
+
+        // A photo with no caption arrives. The daemon words the row ("photo")
+        // and sends it with the row; this event must not blank it first.
+        let mut photo = Message::new("m1", "c@s.whatsapp.net", 20);
+        photo.kind = MessageKind::Image;
+        app.on_event(Event::MessageNew { message: photo });
+
+        let row = &app.chats[0];
+        assert_eq!(
+            row.preview.as_deref(),
+            Some("the line before"),
+            "the row keeps a preview rather than losing it"
+        );
+        assert_eq!(row.last_message_at, 20, "and it moves to the newest message");
+
+        // The row the daemon sends for the same photo is what it ends up with.
+        let mut sent = chat("c@s.whatsapp.net", 20);
+        sent.preview = Some("photo".into());
+        sent.preview_kind = Some(joney_protocol::PreviewKind::Image);
+        app.on_event(Event::ChatUpsert { chat: sent });
+        assert_eq!(app.chats[0].preview.as_deref(), Some("photo"));
+        assert_eq!(
+            app.chats[0].preview_kind,
+            Some(joney_protocol::PreviewKind::Image)
+        );
     }
 
     #[test]
