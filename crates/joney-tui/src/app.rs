@@ -1427,6 +1427,12 @@ impl App {
             chat_jid: jid.clone(),
             up_to_message_id: None,
         });
+        // WhatsApp only reports that somebody is typing if it has been asked to
+        // watch them, and it is asked per person, so a group has nobody to ask
+        // for: its members are watched when their own chat is opened.
+        if jid.ends_with("@s.whatsapp.net") {
+            self.outbox.push(Command::PresenceSubscribe { jid: jid.clone() });
+        }
         Outcome::Send(Command::LoadMessages {
             chat_jid: jid,
             before: None,
@@ -1809,6 +1815,43 @@ mod tests {
     /// The three pushes that change a message somebody already has on screen: a
     /// reaction, an edit and a revoke. Each carries the chat it belongs to, and
     /// a message id is only an id inside its own conversation.
+    #[test]
+    fn opening_a_chat_asks_to_watch_that_person_for_typing() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: "9199@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        }];
+        let outcome = app.open_chat("9199@s.whatsapp.net".into(), "Meera".into());
+        assert!(matches!(outcome, Outcome::Send(Command::LoadMessages { .. })));
+
+        let sent = app.drain_pending();
+        assert!(
+            sent.iter().any(|command| matches!(
+                command,
+                Command::PresenceSubscribe { jid } if jid == "9199@s.whatsapp.net"
+            )),
+            "the chat that was opened is watched: {sent:?}"
+        );
+
+        // A group has no single person to watch, so nothing is asked for.
+        let mut group = App::default();
+        group.chats = vec![joney_protocol::Chat {
+            jid: "1203-456@g.us".into(),
+            name: "the flat".into(),
+            ..Default::default()
+        }];
+        group.open_chat("1203-456@g.us".into(), "the flat".into());
+        let sent = group.drain_pending();
+        assert!(
+            !sent
+                .iter()
+                .any(|command| matches!(command, Command::PresenceSubscribe { .. })),
+            "a group is not a person: {sent:?}"
+        );
+    }
+
     #[test]
     fn a_push_for_another_chat_leaves_the_open_thread_alone() {
         let mut app = App::default();
@@ -2243,8 +2286,11 @@ mod tests {
         assert!(!app.chats[0].unread, "the badge goes the moment it is opened");
         assert_eq!(app.chats[0].unread_count, None);
         let queued = app.drain_pending();
-        assert_eq!(queued.len(), 1, "{queued:?}");
-        match &queued[0] {
+        let receipt = queued
+            .iter()
+            .find(|command| matches!(command, Command::MarkRead { .. }))
+            .expect("the receipt is queued");
+        match receipt {
             Command::MarkRead {
                 chat_jid,
                 up_to_message_id,
@@ -2254,6 +2300,13 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::PresenceSubscribe { jid } if jid == "a@s.whatsapp.net"
+            )),
+            "and the person is watched for typing: {queued:?}"
+        );
     }
 
     #[test]
