@@ -120,20 +120,17 @@ impl PollPicker {
                 Style::default().fg(palette::TEXT)
             };
             let mark = if row.picked { "[x]" } else { "[ ]" };
-            let count = if row.votes == 1 {
-                String::from("1 vote")
-            } else {
-                format!("{} votes", row.votes)
-            };
+            // No count is drawn: a linked device is never told how many votes an
+            // option has, so "0 votes" would be a claim this client cannot make.
             out.push(Line::from(vec![
                 Span::styled(format!(" {mark} "), style),
-                Span::styled(
-                    truncate(&row.name, width.saturating_sub(16)),
-                    style,
-                ),
-                Span::styled(format!("  {count}"), style),
+                Span::styled(truncate(&row.name, width.saturating_sub(16)), style),
             ]));
         }
+        out.push(Line::from(Span::styled(
+            " this device is not told the vote counts",
+            Style::default().fg(palette::FAINT),
+        )));
         out.push(Line::from(Span::styled(
             format!(
                 " space picks · enter sends · esc closes · {} of {}",
@@ -192,6 +189,37 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_card_does_not_claim_a_vote_count_it_was_never_told() {
+        let poll = joney_protocol::Poll {
+            question: String::from("which day"),
+            options: vec![
+                joney_protocol::PollOption {
+                    name: String::from("friday"),
+                    votes: 0,
+                    voters: None,
+                },
+                joney_protocol::PollOption {
+                    name: String::from("saturday"),
+                    votes: 0,
+                    voters: None,
+                },
+            ],
+            my_votes: Vec::new(),
+            max_answers: 1,
+        };
+        let picker = PollPicker::new(String::from("m1"), &poll);
+        let card = drawn(&picker, 60, 20);
+        assert!(
+            !card.contains("0 votes"),
+            "a count this device was never told is not drawn: {card}"
+        );
+        assert!(
+            card.contains("not told the vote counts"),
+            "and the card says why there is no count: {card}"
+        );
+    }
+
     fn drawn(picker: &PollPicker, width: u16, height: u16) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
         picker.draw(&mut buf, Rect::new(0, 0, width, height));
@@ -206,13 +234,15 @@ mod tests {
     }
 
     #[test]
-    fn the_picker_draws_the_question_the_answers_and_the_counts() {
+    fn the_picker_draws_the_question_and_the_answers_and_says_what_it_is_not_told() {
         let picker = PollPicker::new("m1".into(), &poll(1, &["thai"]));
         let text = drawn(&picker, 60, 12);
         assert!(text.contains("where do we eat"), "{text}");
         assert!(text.contains("thai"), "{text}");
-        assert!(text.contains("2 votes"), "{text}");
-        assert!(text.contains("1 vote"), "{text}");
+        assert!(
+            !text.contains("votes"),
+            "no count is drawn, because this device is never told one: {text}"
+        );
         assert!(text.contains("[x]"), "the vote already cast is marked: {text}");
         assert!(text.contains("1 of 1"), "{text}");
     }
