@@ -1024,6 +1024,28 @@ func (s *session) editMessage(ctx context.Context, jid, id, text string) {
 	s.out.send(Frame{T: "edited", JID: jid, ID: id, TS: resp.Timestamp.UnixMilli()})
 }
 
+// presenceSubscribe asks WhatsApp to report when one person comes online and
+// when they type in a chat. Nothing arrives until it is asked for.
+func (s *session) presenceSubscribe(ctx context.Context, jid string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "presence_subscribe", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "presence_subscribe", Why: "this store is not paired"})
+		return
+	}
+	who, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	if err := s.client.SubscribePresence(ctx, who); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "presence_subscribed", JID: jid})
+}
+
 // markRead tells WhatsApp that messages have been read. A read receipt names
 // the messages it covers, and in a group it also names who sent them, because
 // WhatsApp keeps one receipt per sender.
@@ -1796,6 +1818,33 @@ func (s *session) handle(evt any) {
 		s.emitMessage(v)
 	case *events.Receipt:
 		s.emitReceipt(v)
+	case *events.Presence:
+		state := "available"
+		if v.Unavailable {
+			state = "unavailable"
+		}
+		s.out.send(Frame{
+			T:    "presence",
+			From: v.From.String(),
+			Kind: state,
+			TS:   v.LastSeen.UnixMilli(),
+		})
+	case *events.ChatPresence:
+		// WhatsApp says "composing" while someone types and "paused" when they
+		// stop; a voice note being recorded is composing with audio media.
+		state := "paused"
+		if v.State == types.ChatPresenceComposing {
+			state = "composing"
+			if v.Media == types.ChatPresenceMediaAudio {
+				state = "recording"
+			}
+		}
+		s.out.send(Frame{
+			T:    "chat_presence",
+			Chat: v.Chat.String(),
+			From: v.Sender.String(),
+			Kind: state,
+		})
 	case *events.HistorySync:
 		s.streamHistory(v)
 	}

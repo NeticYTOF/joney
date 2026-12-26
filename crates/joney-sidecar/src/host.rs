@@ -15,8 +15,8 @@ use std::time::Duration;
 
 use joney_session::{
     Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
-    SessionContact, SessionMedia, SessionMediaFile, SessionMessage, SessionReaction,
-    SessionReceipt, SessionState,
+    SessionChatPresence, SessionContact, SessionMedia, SessionMediaFile, SessionMessage,
+    SessionPresence, SessionReaction, SessionReceipt, SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -424,6 +424,21 @@ impl SidecarHost {
         .await
     }
 
+    /// Ask for one person's presence and typing.
+    pub async fn presence_subscribe(&self, jid: &str) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        self.with("presence_subscribe", move |sidecar| {
+            sidecar
+                .presence_subscribe(&jid, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Mark messages read. The sender and time are the last message's own.
     pub async fn mark_read(
         &self,
@@ -762,6 +777,12 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             emoji,
             ts,
         })),
+        Frame::Presence { from, state, ts } => {
+            Some(SessionEvent::Presence(SessionPresence { from, state, ts }))
+        }
+        Frame::ChatPresence { chat, from, state } => {
+            Some(SessionEvent::ChatPresence(SessionChatPresence { chat, from, state }))
+        }
         Frame::Conversation {
             chat,
             name,
@@ -854,7 +875,8 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Reacted { .. }
         | Frame::PollVoted { .. }
         | Frame::ReadMarked { .. }
-        | Frame::TypingSet { .. } => None,
+        | Frame::TypingSet { .. }
+        | Frame::PresenceSubscribed { .. } => None,
     }
 }
 
@@ -1081,6 +1103,11 @@ impl SessionHost for SidecarHost {
         let jid = jid.to_string();
         let id = id.to_string();
         Box::pin(async move { SidecarHost::revoke_message(self, &jid, &id).await })
+    }
+
+    fn presence_subscribe(&self, jid: &str) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        Box::pin(async move { SidecarHost::presence_subscribe(self, &jid).await })
     }
 
     fn mark_read(

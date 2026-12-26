@@ -9,11 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use joney_protocol::{
-    Ack, Chat, ChatKind, Event, Media, MediaKind, MediaState, Message, MessageKind, NoticeLevel,
+    Ack, Chat, ChatKind, ChatPresenceState, Event, Media, MediaKind, MediaState, Message,
+    MessageKind, NoticeLevel, PresenceState,
 };
 use joney_session::{
-    SessionChat, SessionEvent, SessionMedia, SessionMediaFile, SessionMessage, SessionReaction,
-    SessionReceipt,
+    SessionChat, SessionChatPresence, SessionEvent, SessionMedia, SessionMediaFile, SessionMessage,
+    SessionPresence, SessionReaction, SessionReceipt,
 };
 
 use crate::state::{Daemon, now_ms};
@@ -68,6 +69,38 @@ pub fn apply_receipt(daemon: &Arc<Daemon>, receipt: &SessionReceipt) {
         chat_jid: receipt.chat.clone(),
         kind: ack,
         from_jid: receipt.from.clone(),
+    });
+}
+
+/// Apply one typing notice: it is the other person's state, not a stored fact,
+/// so it goes straight to the UI.
+pub fn apply_chat_presence(daemon: &Arc<Daemon>, presence: &SessionChatPresence) {
+    let state = match presence.state.as_str() {
+        "composing" | "start" => ChatPresenceState::Typing,
+        "recording" => ChatPresenceState::Recording,
+        _ => ChatPresenceState::Paused,
+    };
+    daemon.emit(Event::ChatPresence {
+        jid: presence.chat.clone(),
+        state,
+    });
+}
+
+/// Apply one presence report: online or away, and when they were last seen.
+pub fn apply_presence(daemon: &Arc<Daemon>, presence: &SessionPresence) {
+    let state = if presence.state == "available" {
+        PresenceState::Available
+    } else {
+        PresenceState::Unavailable
+    };
+    daemon.emit(Event::Presence {
+        jid: presence.from.clone(),
+        state,
+        last_seen: if presence.ts > 0 {
+            Some(presence.ts)
+        } else {
+            None
+        },
     });
 }
 
@@ -208,6 +241,10 @@ pub async fn run(daemon: Arc<Daemon>) {
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
             Ok(Some(SessionEvent::Reaction(reaction))) => apply_reaction(&daemon, &reaction),
+            Ok(Some(SessionEvent::ChatPresence(presence))) => {
+                apply_chat_presence(&daemon, &presence)
+            }
+            Ok(Some(SessionEvent::Presence(presence))) => apply_presence(&daemon, &presence),
             Ok(Some(SessionEvent::Media(reported))) => apply_media(&daemon, &reported),
             Ok(Some(SessionEvent::MediaFile(file))) => apply_media_file(&daemon, &file),
             Ok(Some(SessionEvent::Contact(contact))) => {
@@ -618,6 +655,12 @@ mod stream_tests {
             })
         }
 
+        fn presence_subscribe(&self, jid: &str) -> SessionFuture<'_, ()> {
+            let ask = (String::from("presence"), jid.to_string(), String::new());
+            self.asks.lock().expect("asks").push(ask);
+            Box::pin(async { Ok(()) })
+        }
+
         fn mark_read(
             &self,
             jid: &str,
@@ -1024,6 +1067,48 @@ mod stream_tests {
             ts,
             push_name: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn a_typing_notice_from_the_sidecar_reaches_the_ui() {
+        let dir = scratch("typing");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::as_sidecar(vec![
+            SessionEvent::ChatPresence(joney_session::SessionChatPresence {
+                chat: jid.into(),
+                from: jid.into(),
+                state: "composing".into(),
+            }),
+            SessionEvent::Presence(joney_session::SessionPresence {
+                from: jid.into(),
+                state: "available".into(),
+                ts: 1_700_000_000_000,
+            }),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut typing = None;
+        let mut online = None;
+        while typing.is_none() || online.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            match event {
+                Event::ChatPresence { jid, state } => typing = Some((jid, state)),
+                Event::Presence { jid, state, .. } => online = Some((jid, state)),
+                _ => {}
+            }
+        }
+        assert_eq!(typing.expect("typing").1, ChatPresenceState::Typing);
+        assert_eq!(online.expect("presence").1, PresenceState::Available);
+        task.abort();
     }
 
     #[tokio::test]

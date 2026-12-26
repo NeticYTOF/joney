@@ -101,6 +101,15 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn presence_subscribe(&self, _jid: &str) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "presence",
+                "the bridge subscribes through the daemon's own client",
+            ))
+        })
+    }
+
     fn mark_read(
         &self,
         _jid: &str,

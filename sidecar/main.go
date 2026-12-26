@@ -294,6 +294,15 @@ func main() {
 				continue
 			}
 			go sess.editMessage(ctx, body.JID, body.ID, body.Text)
+		case "presence_subscribe":
+			var body struct {
+				JID string `json:"jid"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "presence_subscribe", Why: err.Error()})
+				continue
+			}
+			go sess.presenceSubscribe(ctx, body.JID)
 		case "mark_read":
 			var body struct {
 				JID    string   `json:"jid"`

@@ -274,6 +274,32 @@ pub enum Frame {
         #[serde(default)]
         options: Vec<String>,
     },
+    /// Someone came online or went away, and when they were last seen.
+    #[serde(rename = "presence")]
+    Presence {
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        state: String,
+        #[serde(default)]
+        ts: i64,
+    },
+    /// Someone is typing in a chat, recording a voice note, or has stopped.
+    #[serde(rename = "chat_presence")]
+    ChatPresence {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        state: String,
+    },
+    /// Presence for one person is now being reported.
+    #[serde(rename = "presence_subscribed")]
+    PresenceSubscribed {
+        #[serde(default)]
+        jid: String,
+    },
     /// The server took a read receipt for these messages.
     #[serde(rename = "read_marked")]
     ReadMarked {
@@ -631,6 +657,8 @@ pub enum Request {
         id: String,
         text: String,
     },
+    /// Ask WhatsApp to report one person's presence and typing.
+    PresenceSubscribe { jid: String },
     /// Mark messages read. The sender and time are the last message's own: a
     /// receipt is per chat, per sender and per moment.
     MarkRead {
@@ -1610,6 +1638,32 @@ impl Sidecar {
             match self.next_frame(left)? {
                 Frame::Revoked { id: answered, .. } => {
                     if answered == id {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Ask for one person's presence, and wait for the sidecar to say the
+    /// server took the request.
+    pub fn presence_subscribe(&mut self, jid: &str, timeout: Duration) -> Result<(), SidecarError> {
+        self.send(&Request::PresenceSubscribe {
+            jid: jid.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("presence_subscribe".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::PresenceSubscribed { jid: answered } => {
+                    if answered == jid {
                         return Ok(());
                     }
                 }

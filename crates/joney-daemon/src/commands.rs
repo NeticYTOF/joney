@@ -1446,6 +1446,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::PresenceSubscribe { jid } => {
+            if daemon.session.name() == "sidecar" {
+                return match daemon.session.presence_subscribe(&jid).await {
+                    Ok(()) => Reply::ok_empty(id),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                };
+            }
             let client = daemon.bridge_client();
             let phone = joney_bridge::phone_of(&jid);
             let phone = if phone.is_empty() { &jid } else { phone };

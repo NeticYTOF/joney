@@ -103,6 +103,24 @@ pub struct SessionContact {
     pub name: String,
 }
 
+/// Whether one person is online, and when they were last seen.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionPresence {
+    pub from: String,
+    /// `available` or `unavailable`.
+    pub state: String,
+    pub ts: i64,
+}
+
+/// Whether someone is typing in a chat, recording, or has stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionChatPresence {
+    pub chat: String,
+    pub from: String,
+    /// `composing`, `recording` or `paused`.
+    pub state: String,
+}
+
 /// One emoji on one message, from one person. An empty emoji means the
 /// reaction was taken off.
 #[derive(Debug, Clone, PartialEq)]
@@ -126,6 +144,8 @@ pub enum SessionEvent {
     MediaFile(SessionMediaFile),
     Receipt(SessionReceipt),
     Reaction(SessionReaction),
+    Presence(SessionPresence),
+    ChatPresence(SessionChatPresence),
     State(SessionState),
     Paired { jid: String },
     Qr { code: String, expires_in: u32 },
@@ -368,6 +388,9 @@ pub trait SessionHost: Send + Sync {
     /// Take a message back from everyone. WhatsApp replaces it with a tombstone
     /// for every recipient, which is what "delete for everyone" does.
     fn revoke_message(&self, jid: &str, id: &str) -> SessionFuture<'_, ()>;
+
+    /// Ask WhatsApp to report one person's presence and typing.
+    fn presence_subscribe(&self, jid: &str) -> SessionFuture<'_, ()>;
 
     /// Mark messages read, or a voice message played. The sender and time are
     /// the last message's own, because WhatsApp keeps a receipt per chat, per
@@ -759,6 +782,15 @@ mod tests {
             Box::pin(async {
                 Err(SessionError::unsupported(
                     "taking a message back",
+                    "this host is a fixture",
+                ))
+            })
+        }
+
+        fn presence_subscribe(&self, _jid: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "presence",
                     "this host is a fixture",
                 ))
             })
