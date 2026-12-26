@@ -335,6 +335,18 @@ func main() {
 				continue
 			}
 			go sess.disappearing(ctx, body.JID, body.Secs)
+		case "label_edit":
+			var body struct {
+				ID      string `json:"id"`
+				Name    string `json:"name"`
+				Color   int32  `json:"color"`
+				Deleted bool   `json:"deleted"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "label_edit", Why: err.Error()})
+				continue
+			}
+			go sess.labelEdit(ctx, body.ID, body.Name, body.Color, body.Deleted)
 		case "profile_get":
 			go sess.profileGet(ctx)
 		case "mark_played":

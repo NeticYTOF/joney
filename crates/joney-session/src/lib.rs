@@ -475,6 +475,27 @@ pub trait SessionHost: Send + Sync {
         })
     }
 
+    /// Create a label, rename one, or delete one. An empty id with a name
+    /// creates one; a delete takes the id alone. The colour is WhatsApp's own
+    /// number for it.
+    ///
+    /// A session with no route for it says so, rather than letting the call look
+    /// like the network went down.
+    fn label_edit(
+        &self,
+        _id: &str,
+        _name: &str,
+        _color: i32,
+        _deleted: bool,
+    ) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "a label",
+                "this session has no way to create, rename or delete a label",
+            ))
+        })
+    }
+
     /// What this account says about itself: its number, the name it goes by,
     /// its about text, and how many devices are linked.
     fn profile(&self) -> SessionFuture<'_, SessionProfile> {

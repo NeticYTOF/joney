@@ -1234,6 +1234,34 @@ func (s *session) reactMessage(ctx context.Context, jid, id, emoji string) {
 	s.out.send(Frame{T: "reacted", JID: jid, ID: id, Emoji: emoji, TS: resp.Timestamp.UnixMilli()})
 }
 
+// labelEdit creates a label, renames one, or deletes one. A label lives on the
+// account as an app-state patch, like a pin or a mute, so a second device sees
+// the same labels. An empty id is how a new label goes out: WhatsApp assigns it,
+// and the answer names the id this client sent rather than inventing one.
+func (s *session) labelEdit(ctx context.Context, id, name string, color int32, deleted bool) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "label_edit", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "label_edit", Why: "this store is not paired"})
+		return
+	}
+	if deleted && id == "" {
+		fail("there is no label to delete without an id")
+		return
+	}
+	if !deleted && name == "" {
+		fail("a label needs a name")
+		return
+	}
+	patch := appstate.BuildLabelEdit(id, name, color, deleted)
+	if err := s.client.SendAppState(ctx, patch); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "label_edit", ID: id, Name: name})
+}
+
 // setChatFlag pins a chat, archives it, or mutes it. These are app-state
 // patches rather than messages: WhatsApp keeps them on the account, so a second
 // device sees the same pin, and whatsmeow builds the patch.

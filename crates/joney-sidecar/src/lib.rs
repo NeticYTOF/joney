@@ -350,6 +350,12 @@ pub enum Frame {
         #[serde(default)]
         about: String,
     },
+    /// The server took a change to a label.
+    #[serde(rename = "label_edit")]
+    LabelEdit {
+        #[serde(default)]
+        id: String,
+    },
     /// What this account says about itself.
     #[serde(rename = "profile")]
     Profile {
@@ -751,6 +757,19 @@ pub enum Request {
     ProfileSet {
         field: String,
         value: String,
+    },
+    /// Create a label, rename one, or delete one. An empty id with a name
+    /// creates one; a delete takes the id alone. The colour is WhatsApp's own
+    /// number for it.
+    LabelEdit {
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        color: i32,
+        #[serde(default)]
+        deleted: bool,
     },
     /// Set the disappearing-message timer for one chat, in seconds.
     Disappearing {
@@ -1886,6 +1905,37 @@ impl Sidecar {
             }
             match self.next_frame(left)? {
                 Frame::ProfileSet { .. } => return Ok(()),
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Create, rename or delete a label, and wait for the server to take it.
+    pub fn label_edit(
+        &mut self,
+        id: &str,
+        name: &str,
+        color: i32,
+        deleted: bool,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::LabelEdit {
+            id: id.to_string(),
+            name: name.to_string(),
+            color,
+            deleted,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("label_edit".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::LabelEdit { .. } => return Ok(()),
                 Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
                 Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
                 Frame::Bye => return Err(SidecarError::Closed),

@@ -518,6 +518,28 @@ impl SidecarHost {
         .await
     }
 
+    /// Create, rename or delete a label.
+    pub async fn label_edit(
+        &self,
+        id: &str,
+        name: &str,
+        color: i32,
+        deleted: bool,
+    ) -> Result<(), SessionError> {
+        let id = id.to_string();
+        let name = name.to_string();
+        self.with("label_edit", move |sidecar| {
+            sidecar
+                .label_edit(&id, &name, color, deleted, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// What this account says about itself.
     pub async fn profile(&self) -> Result<joney_session::SessionProfile, SessionError> {
         self.with("profile_get", |sidecar| {
@@ -967,6 +989,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Profile { .. }
         | Frame::DisappearingSet { .. }
         | Frame::ProfileSet { .. }
+        | Frame::LabelEdit { .. }
         | Frame::TypingSet { .. }
         | Frame::PresenceSubscribed { .. } => None,
     }
@@ -1228,6 +1251,12 @@ impl SessionHost for SidecarHost {
 
     fn profile(&self) -> SessionFuture<'_, joney_session::SessionProfile> {
         Box::pin(async move { SidecarHost::profile(self).await })
+    }
+
+    fn label_edit(&self, id: &str, name: &str, color: i32, deleted: bool) -> SessionFuture<'_, ()> {
+        let id = id.to_string();
+        let name = name.to_string();
+        Box::pin(async move { SidecarHost::label_edit(self, &id, &name, color, deleted).await })
     }
 
     fn mark_played(&self, jid: &str, id: &str, sender: &str, ts: i64) -> SessionFuture<'_, ()> {
