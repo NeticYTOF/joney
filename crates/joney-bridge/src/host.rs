@@ -101,6 +101,31 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    fn mark_read(
+        &self,
+        _jid: &str,
+        _ids: &[String],
+        _sender: &str,
+        _ts: i64,
+    ) -> SessionFuture<'_, ()> {
+        // The daemon sends read receipts through the bridge client directly.
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "read receipts",
+                "the bridge sends them through the daemon's own client",
+            ))
+        })
+    }
+
+    fn typing(&self, _jid: &str, _state: &str) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "typing notices",
+                "the bridge sends them through the daemon's own client",
+            ))
+        })
+    }
+
     fn poll_vote(
         &self,
         _jid: &str,

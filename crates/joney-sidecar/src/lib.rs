@@ -274,6 +274,22 @@ pub enum Frame {
         #[serde(default)]
         options: Vec<String>,
     },
+    /// The server took a read receipt for these messages.
+    #[serde(rename = "read_marked")]
+    ReadMarked {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        ids: Vec<String>,
+    },
+    /// The account's typing state in a chat was sent.
+    #[serde(rename = "typing_set")]
+    TypingSet {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        state: String,
+    },
     /// A chat flag the account took: which chat, which flag, and whether it is
     /// now on.
     #[serde(rename = "chat_flag")]
@@ -614,6 +630,22 @@ pub enum Request {
         jid: String,
         id: String,
         text: String,
+    },
+    /// Mark messages read. The sender and time are the last message's own: a
+    /// receipt is per chat, per sender and per moment.
+    MarkRead {
+        jid: String,
+        #[serde(default)]
+        ids: Vec<String>,
+        #[serde(default)]
+        sender: String,
+        #[serde(default)]
+        ts: i64,
+    },
+    /// Say whether this account is typing in a chat.
+    Typing {
+        jid: String,
+        state: String,
     },
     /// Vote on a poll. The sender and time are the poll message's own, because
     /// WhatsApp identifies a poll by the message it arrived as.
@@ -1578,6 +1610,67 @@ impl Sidecar {
             match self.next_frame(left)? {
                 Frame::Revoked { id: answered, .. } => {
                     if answered == id {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Mark messages read, and wait for the sidecar to say the server took it.
+    pub fn mark_read(
+        &mut self,
+        jid: &str,
+        ids: &[String],
+        sender: &str,
+        ts: i64,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::MarkRead {
+            jid: jid.to_string(),
+            ids: ids.to_vec(),
+            sender: sender.to_string(),
+            ts,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("mark_read".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::ReadMarked { jid: answered, .. } => {
+                    if answered == jid {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Say whether this account is typing in a chat.
+    pub fn typing(&mut self, jid: &str, state: &str, timeout: Duration) -> Result<(), SidecarError> {
+        self.send(&Request::Typing {
+            jid: jid.to_string(),
+            state: state.to_string(),
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("typing".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::TypingSet { jid: answered, .. } => {
+                    if answered == jid {
                         return Ok(());
                     }
                 }

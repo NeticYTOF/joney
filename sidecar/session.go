@@ -1024,6 +1024,75 @@ func (s *session) editMessage(ctx context.Context, jid, id, text string) {
 	s.out.send(Frame{T: "edited", JID: jid, ID: id, TS: resp.Timestamp.UnixMilli()})
 }
 
+// markRead tells WhatsApp that messages have been read. A read receipt names
+// the messages it covers, and in a group it also names who sent them, because
+// WhatsApp keeps one receipt per sender.
+func (s *session) markRead(ctx context.Context, jid string, ids []string, sender string, ts int64) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "mark_read", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "mark_read", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	from := chat
+	if strings.TrimSpace(sender) != "" {
+		if parsed, err := types.ParseJID(normaliseJID(sender)); err == nil {
+			from = parsed
+		}
+	}
+	named := make([]types.MessageID, 0, len(ids))
+	for _, id := range ids {
+		if strings.TrimSpace(id) != "" {
+			named = append(named, types.MessageID(id))
+		}
+	}
+	if len(named) == 0 {
+		fail("a read receipt needs the messages it covers")
+		return
+	}
+	when := time.UnixMilli(ts)
+	if ts <= 0 {
+		when = time.Now()
+	}
+	if err := s.client.MarkRead(ctx, named, when, chat, from); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "read_marked", JID: jid, Ids: ids})
+}
+
+// typing tells the chat that this account is typing, or has stopped. WhatsApp
+// shows it to the other person and forgets it if nothing follows.
+func (s *session) typing(ctx context.Context, jid, state string) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "typing", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "typing", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	presence := types.ChatPresenceComposing
+	if state != "start" {
+		presence = types.ChatPresencePaused
+	}
+	if err := s.client.SendChatPresence(ctx, chat, presence, types.ChatPresenceMediaText); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "typing_set", JID: jid, Kind: state})
+}
+
 // pollVote votes on a poll, or withdraws this account's vote when the list is
 // empty. WhatsApp identifies the poll by the message it was sent as, so the
 // vote carries that message's sender and time as well as its id.

@@ -715,10 +715,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         // -- receipts ---------------------------------------------------
         Command::MarkRead {
             chat_jid,
-            up_to_message_id: _,
+            up_to_message_id,
         } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
             let at = now_ms();
             let _ = daemon.store.set_chat_flags(
                 &chat_jid,
@@ -729,7 +727,24 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Some(Some(0)),
                 Some(at),
             );
-            let _ = client.chat_read(&target, true).await;
+            // A read receipt names the messages it covers, so the sidecar needs
+            // the message that was read up to and who sent it. Without one there
+            // is nothing to receipt: the chat is cleared here and no claim is
+            // made to the server.
+            if daemon.session.name() == "sidecar" {
+                if let Some(up_to) = up_to_message_id.clone() {
+                    let (sender, ts) = match daemon.store.message(&up_to) {
+                        Ok(Some(message)) => (message.sender_jid, message.ts),
+                        _ => (String::new(), at),
+                    };
+                    let ids = vec![up_to];
+                    let _ = daemon.session.mark_read(&chat_jid, &ids, &sender, ts).await;
+                }
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                let _ = client.chat_read(&target, true).await;
+            }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
                 archived: None,
@@ -778,6 +793,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::Typing { chat_jid, state } => {
+            if daemon.session.name() == "sidecar" {
+                let state = match state {
+                    joney_protocol::TypingState::Start => "start",
+                    joney_protocol::TypingState::Stop => "stop",
+                };
+                return match daemon.session.typing(&chat_jid, state).await {
+                    Ok(()) => Reply::ok_empty(id),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                };
+            }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             let action = match state {

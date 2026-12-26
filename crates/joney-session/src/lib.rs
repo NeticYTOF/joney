@@ -369,6 +369,20 @@ pub trait SessionHost: Send + Sync {
     /// for every recipient, which is what "delete for everyone" does.
     fn revoke_message(&self, jid: &str, id: &str) -> SessionFuture<'_, ()>;
 
+    /// Mark messages read, or a voice message played. The sender and time are
+    /// the last message's own, because WhatsApp keeps a receipt per chat, per
+    /// sender and per moment.
+    fn mark_read(
+        &self,
+        jid: &str,
+        ids: &[String],
+        sender: &str,
+        ts: i64,
+    ) -> SessionFuture<'_, ()>;
+
+    /// Say whether this account is typing in a chat.
+    fn typing(&self, jid: &str, state: &str) -> SessionFuture<'_, ()>;
+
     /// Vote on a poll, or take this account's vote back with an empty list.
     /// The sender and time are the poll message's own: WhatsApp identifies a
     /// poll by the message it arrived as, not by its id alone.
@@ -745,6 +759,30 @@ mod tests {
             Box::pin(async {
                 Err(SessionError::unsupported(
                     "taking a message back",
+                    "this host is a fixture",
+                ))
+            })
+        }
+
+        fn mark_read(
+            &self,
+            _jid: &str,
+            _ids: &[String],
+            _sender: &str,
+            _ts: i64,
+        ) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "read receipts",
+                    "this host is a fixture",
+                ))
+            })
+        }
+
+        fn typing(&self, _jid: &str, _state: &str) -> SessionFuture<'_, ()> {
+            Box::pin(async {
+                Err(SessionError::unsupported(
+                    "typing notices",
                     "this host is a fixture",
                 ))
             })

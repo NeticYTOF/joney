@@ -424,6 +424,45 @@ impl SidecarHost {
         .await
     }
 
+    /// Mark messages read. The sender and time are the last message's own.
+    pub async fn mark_read(
+        &self,
+        jid: &str,
+        ids: &[String],
+        sender: &str,
+        ts: i64,
+    ) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let ids = ids.to_vec();
+        let sender = sender.to_string();
+        self.with("mark_read", move |sidecar| {
+            sidecar
+                .mark_read(&jid, &ids, &sender, ts, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
+    /// Say whether this account is typing in a chat.
+    pub async fn typing(&self, jid: &str, state: &str) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let state = state.to_string();
+        self.with("typing", move |sidecar| {
+            sidecar
+                .typing(&jid, &state, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Vote on a poll. The sender and time are the poll message's own.
     pub async fn poll_vote(
         &self,
@@ -813,7 +852,9 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Edited { .. }
         | Frame::Revoked { .. }
         | Frame::Reacted { .. }
-        | Frame::PollVoted { .. } => None,
+        | Frame::PollVoted { .. }
+        | Frame::ReadMarked { .. }
+        | Frame::TypingSet { .. } => None,
     }
 }
 
@@ -1040,6 +1081,25 @@ impl SessionHost for SidecarHost {
         let jid = jid.to_string();
         let id = id.to_string();
         Box::pin(async move { SidecarHost::revoke_message(self, &jid, &id).await })
+    }
+
+    fn mark_read(
+        &self,
+        jid: &str,
+        ids: &[String],
+        sender: &str,
+        ts: i64,
+    ) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let ids = ids.to_vec();
+        let sender = sender.to_string();
+        Box::pin(async move { SidecarHost::mark_read(self, &jid, &ids, &sender, ts).await })
+    }
+
+    fn typing(&self, jid: &str, state: &str) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let state = state.to_string();
+        Box::pin(async move { SidecarHost::typing(self, &jid, &state).await })
     }
 
     fn poll_vote(

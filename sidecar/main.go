@@ -294,6 +294,28 @@ func main() {
 				continue
 			}
 			go sess.editMessage(ctx, body.JID, body.ID, body.Text)
+		case "mark_read":
+			var body struct {
+				JID    string   `json:"jid"`
+				Ids    []string `json:"ids"`
+				Sender string   `json:"sender"`
+				TS     int64    `json:"ts"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "mark_read", Why: err.Error()})
+				continue
+			}
+			go sess.markRead(ctx, body.JID, body.Ids, body.Sender, body.TS)
+		case "typing":
+			var body struct {
+				JID   string `json:"jid"`
+				State string `json:"state"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "typing", Why: err.Error()})
+				continue
+			}
+			go sess.typing(ctx, body.JID, body.State)
 		case "poll_vote":
 			var body struct {
 				JID     string   `json:"jid"`

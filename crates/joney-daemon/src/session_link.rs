@@ -618,6 +618,28 @@ mod stream_tests {
             })
         }
 
+        fn mark_read(
+            &self,
+            jid: &str,
+            ids: &[String],
+            _sender: &str,
+            _ts: i64,
+        ) -> SessionFuture<'_, ()> {
+            let ask = (
+                String::from("mark_read"),
+                jid.to_string(),
+                ids.join(","),
+            );
+            self.asks.lock().expect("asks").push(ask);
+            Box::pin(async { Ok(()) })
+        }
+
+        fn typing(&self, jid: &str, state: &str) -> SessionFuture<'_, ()> {
+            let ask = (String::from("typing"), jid.to_string(), state.to_string());
+            self.asks.lock().expect("asks").push(ask);
+            Box::pin(async { Ok(()) })
+        }
+
         fn poll_vote(
             &self,
             _jid: &str,
@@ -898,6 +920,55 @@ mod stream_tests {
         assert!(
             why.contains("could not be read back"),
             "the photo was refused before it was sent: {why}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_read_receipt_and_a_typing_notice_reach_a_sidecar_host() {
+        let dir = scratch("receipts");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            "1".to_string(),
+            joney_protocol::Command::MarkRead {
+                chat_jid: "9199@s.whatsapp.net".to_string(),
+                up_to_message_id: Some("3EB1".to_string()),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "a read receipt is not refused");
+
+        let reply = crate::commands::handle(
+            daemon,
+            "2".to_string(),
+            joney_protocol::Command::Typing {
+                chat_jid: "9199@s.whatsapp.net".to_string(),
+                state: joney_protocol::TypingState::Start,
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "a typing notice is not refused");
+
+        assert_eq!(
+            *host.asks.lock().expect("asks"),
+            vec![
+                (
+                    String::from("mark_read"),
+                    String::from("9199@s.whatsapp.net"),
+                    String::from("3EB1"),
+                ),
+                (
+                    String::from("typing"),
+                    String::from("9199@s.whatsapp.net"),
+                    String::from("start"),
+                ),
+            ],
+            "both went to the host that holds the session, not to a bridge"
         );
     }
 
