@@ -1058,6 +1058,61 @@ mod anchor_tests {
     }
 
     #[test]
+    fn an_own_message_says_how_far_it_got() {
+        let mut app = App::default();
+        let mut mine = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        mine.from_me = true;
+        mine.sender_name = "Aarav".into();
+        mine.text = Some("on my way".into());
+        mine.ack = joney_protocol::Ack::Read;
+        let mut theirs = Message::new("m2", "c@s.whatsapp.net", 1_700_000_001_000);
+        theirs.sender_name = "Rahul".into();
+        theirs.text = Some("see you there".into());
+        theirs.ack = joney_protocol::Ack::Read;
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "The chat".into(),
+            messages: vec![mine, theirs],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 90, 30);
+        let own = frame
+            .iter()
+            .find(|row| row.contains("Aarav"))
+            .expect("the own message's line is drawn");
+        assert!(
+            own.contains("✓✓"),
+            "an own message says it was read: {own:?}"
+        );
+        let their = frame
+            .iter()
+            .find(|row| row.contains("Rahul"))
+            .expect("their message's line is drawn");
+        assert!(
+            !their.contains("✓"),
+            "and somebody else's message carries no tick: {their:?}"
+        );
+
+        // A played voice note says so on the same line rather than looking like
+        // a message that was only read.
+        if let Some(open) = app.open.as_mut() {
+            open.messages[0].kind = MessageKind::Voice;
+            open.messages[0].ack = joney_protocol::Ack::Played;
+        }
+        let frame = rows(&app, 90, 30);
+        let own = frame
+            .iter()
+            .find(|row| row.contains("Aarav"))
+            .expect("the own message's line is drawn");
+        assert!(
+            own.contains("✓✓♪"),
+            "a played voice note says so: {own:?}"
+        );
+    }
+
+    #[test]
     fn the_header_says_how_many_messages_are_below_the_fold() {
         let mut app = App::default();
         let mut first = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
@@ -1404,14 +1459,38 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
     // more room than the index measured for this message: a long name is cut so
     // the time stays on it.
     let when = message_time(message.ts);
+    // An own message says how far it got, the way WhatsApp does: the tick is
+    // the last thing on the line, so the name is cut to leave room for it.
+    let tick = if message.from_me {
+        ack_glyph(message.ack)
+    } else {
+        ""
+    };
+    let tick_room = if tick.is_empty() {
+        0
+    } else {
+        tick.chars().count() + 1
+    };
     let name_room = (width as usize)
-        .saturating_sub(2 + when.chars().count() + 2)
+        .saturating_sub(2 + when.chars().count() + 2 + tick_room)
         .max(6);
-    out.push(Line::from(vec![
+    let mut head = vec![
         Span::styled(format!(" {}", truncate(&message.sender_name, name_room)), name_style),
         Span::raw("  "),
         Span::styled(when, Style::default().fg(palette::DIM)),
-    ]));
+    ];
+    if !tick.is_empty() {
+        head.push(Span::raw(" "));
+        head.push(Span::styled(
+            tick,
+            if matches!(message.ack, Ack::Read | Ack::Played) {
+                Style::default().fg(palette::ACCENT)
+            } else {
+                Style::default().fg(palette::DIM)
+            },
+        ));
+    }
+    out.push(Line::from(head));
 
     if let Some(reply) = &message.reply_preview {
         out.push(Line::from(vec![
