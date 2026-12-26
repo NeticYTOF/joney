@@ -181,9 +181,11 @@ written so the history of the list is not lost.*
 
 ### Still open
 
-- **The timer a chat is on.** `t` in the list sets it, and the chooser says the
-  chat's current timer has not been told to it, because the chat row does not
-  carry it yet. Reading it into the row is the next piece.
+- **Reading a chat's current timer.** whatsmeow reports one for a group
+  (`GroupInfo.DisappearingTimer`) and nothing at all for a one-to-one chat, so a
+  linked device is not told what a DM's timer is. The chooser says that rather
+  than showing "off". For a group the card can show it; carrying it into the
+  chooser is buildable and not built.
 - **A key for the account profile's about text.** Reading it is built and the
   settings card draws it; `ProfileSet` for an about text is bridge-only, and
   whatsmeow's `SetStatusMessage` is the route it needs.

@@ -99,8 +99,11 @@ impl DisappearingPicker {
             out.push(Line::from(spans));
         }
         if self.now.is_none() {
+            // whatsmeow reports a group's timer and nothing for a one-to-one
+            // chat, so this is not "we have not asked": a linked device is not
+            // told. Saying that is better than a blank that looks like off.
             out.push(Line::from(Span::styled(
-                " this chat has not said what its timer is",
+                " a linked device is not told a 1:1 chat's timer",
                 Style::default().fg(palette::FAINT),
             )));
         }
