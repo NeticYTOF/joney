@@ -200,6 +200,10 @@ pub struct App {
     /// A number being typed for a chat that is not in the list yet: WhatsApp
     /// Web's new chat. The digits typed so far, and nothing else.
     pub new_chat: Option<String>,
+    /// Where the next character goes in the box, counted in characters from the
+    /// start. It sits at the end while a message is being written; a person who
+    /// moves it is fixing something in the middle rather than adding to the end.
+    pub composer_caret: usize,
     /// Whether the list is showing the archived chats rather than the inbox.
     /// Without a way in, an archived chat simply left the list and nothing could
     /// bring it back, which makes archiving a one-way door.
@@ -311,6 +315,7 @@ impl Default for App {
             pending_jump: None,
             unsent_edit: None,
             new_chat: None,
+            composer_caret: 0,
             show_archived: false,
             typing_sent: false,
             typing_at: None,
@@ -420,6 +425,7 @@ impl App {
             if let Some((message_id, text)) = self.unsent_edit.take() {
                 if self.composer.is_empty() {
                     self.composer = text;
+                    self.caret_to_end();
                 }
                 self.editing = Some(message_id);
                 self.status = format!("{what} · the edit is still in the box");
@@ -1306,6 +1312,7 @@ impl App {
                     match unsent {
                         Some(text) if self.composer.is_empty() => {
                             self.composer = text;
+                            self.caret_to_end();
                             self.status =
                                 format!("not sent · {why} · the text is back in the box");
                         }
@@ -1523,15 +1530,58 @@ impl App {
     /// A printable character. Only the composer takes these.
     pub fn on_char(&mut self, c: char) -> Outcome {
         if self.focus == Focus::Composer {
-            self.composer.push(c);
+            let at = self.caret();
+            let mut text: String = self.composer.chars().take(at).collect();
+            text.push(c);
+            text.extend(self.composer.chars().skip(at));
+            self.composer = text;
+            self.composer_caret = at + 1;
             self.note_typing();
         }
         Outcome::None
     }
 
+    /// The caret, kept inside the text whatever the text is now.
+    fn caret(&self) -> usize {
+        self.composer_caret.min(self.composer.chars().count())
+    }
+
+    /// ctrl-j in the box: a newline where the caret is, not always at the end.
+    pub fn on_newline(&mut self) -> Outcome {
+        if self.focus == Focus::Composer {
+            self.on_char('\n');
+        }
+        Outcome::None
+    }
+
+    /// Left and right in the box move the caret, not the focus.
+    pub fn move_caret(&mut self, by: isize) -> Outcome {
+        let len = self.composer.chars().count() as isize;
+        self.composer_caret = (self.caret() as isize + by).clamp(0, len) as usize;
+        Outcome::None
+    }
+
+    /// Home and end in the box.
+    pub fn caret_to(&mut self, end: bool) -> Outcome {
+        self.composer_caret = if end { self.composer.chars().count() } else { 0 };
+        Outcome::None
+    }
+
+    /// Put the caret at the end, which is where it belongs after the box is
+    /// filled from somewhere else: a draft, or words given back by a failure.
+    fn caret_to_end(&mut self) {
+        self.composer_caret = self.composer.chars().count();
+    }
+
     pub fn on_backspace(&mut self) -> Outcome {
         if self.focus == Focus::Composer {
-            self.composer.pop();
+            let at = self.caret();
+            if at > 0 {
+                let mut text: String = self.composer.chars().take(at - 1).collect();
+                text.extend(self.composer.chars().skip(at));
+                self.composer = text;
+                self.composer_caret = at - 1;
+            }
             if self.composer.is_empty() {
                 self.stop_typing();
             } else {
@@ -1668,6 +1718,7 @@ impl App {
             .find(|chat| chat.jid == jid)
             .and_then(|chat| chat.draft.clone())
             .unwrap_or_default();
+        self.caret_to_end();
         if let Some(index) = self.chats.iter().position(|c| c.jid == jid) {
             self.selected = index;
         }
@@ -1989,6 +2040,7 @@ impl App {
         if let Some(message_id) = self.editing.take() {
             let chat_jid = open.jid.clone();
             self.composer.clear();
+            self.composer_caret = 0;
             self.status = String::from("saving the edit…");
             self.unsent_edit = Some((message_id.clone(), text.clone()));
             return Outcome::Send(Command::MessageEdit {
@@ -2004,6 +2056,7 @@ impl App {
         let chat_jid = open.jid.clone();
         self.pending.insert(client_id.clone(), text.clone());
         self.composer.clear();
+        self.composer_caret = 0;
         // Sending is the end of the draft: what is left is nothing.
         self.outbox.push(Command::DraftSet {
             chat_jid: chat_jid.clone(),
@@ -2496,6 +2549,43 @@ mod tests {
             vec!["a@s.whatsapp.net"],
             "and not one from the inbox"
         );
+    }
+
+    #[test]
+    fn the_caret_puts_a_letter_where_it_is_and_takes_one_from_before_it() {
+        let mut app = App::default();
+        app.focus = Focus::Composer;
+        for c in "hello world".chars() {
+            app.on_char(c);
+        }
+        assert_eq!(app.composer_caret, 11, "typing leaves the caret at the end");
+
+        app.move_caret(-5);
+        app.on_char('X');
+        assert_eq!(
+            app.composer, "hello Xworld",
+            "a letter goes where the caret is, not at the end"
+        );
+        assert_eq!(app.composer_caret, 7, "and the caret follows it");
+
+        app.caret_to(false);
+        app.on_char('>');
+        assert_eq!(app.composer, ">hello Xworld", "home is the start of the text");
+
+        app.on_backspace();
+        assert_eq!(
+            app.composer, "hello Xworld",
+            "backspace takes the character before the caret, not the last one"
+        );
+        assert_eq!(app.composer_caret, 0);
+
+        // The caret cannot leave the text.
+        app.move_caret(-3);
+        assert_eq!(app.composer_caret, 0);
+        app.caret_to(true);
+        assert_eq!(app.composer_caret, 12, "end is the length of the text");
+        app.move_caret(9);
+        assert_eq!(app.composer_caret, 12);
     }
 
     #[test]

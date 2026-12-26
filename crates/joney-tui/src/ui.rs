@@ -500,6 +500,35 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         .map(|line| Line::from(Span::styled(line, composer_style)))
         .collect();
     frame.render_widget(Paragraph::new(lines), box_area);
+    if app.focus == Focus::Composer {
+        // The caret is the terminal's own cursor rather than a glyph: it is what
+        // a person reads as "typing here", and it sits where the next character
+        // will go. The text before it is wrapped on its own, so its last line is
+        // the line the caret is on, and the box shows the tail of a long message.
+        let room = (box_area.width as usize).saturating_sub(1).max(1);
+        let rows = (box_area.height as usize).saturating_sub(1).max(1);
+        let before: String = app.composer.chars().take(app.composer_caret).collect();
+        let before_lines = wrap_text(&before, room);
+        let caret_line = before_lines.len().saturating_sub(1);
+        let caret_col = before_lines
+            .last()
+            .map(|line| line.chars().count())
+            .unwrap_or(0);
+        let shown_from = wrap_text(&app.composer, room)
+            .len()
+            .max(1)
+            .saturating_sub(rows);
+        let x = box_area
+            .x
+            .saturating_add(1)
+            .saturating_add(caret_col as u16)
+            .min(box_area.x + box_area.width.saturating_sub(1));
+        let y = box_area
+            .y
+            .saturating_add(caret_line.saturating_sub(shown_from) as u16)
+            .min(box_area.y + box_area.height.saturating_sub(1));
+        frame.set_cursor_position((x, y));
+    }
     frame.render_widget(
         Paragraph::new(Span::styled(
             " enter send · ctrl-j newline · esc back · ctrl-q quit",
@@ -941,6 +970,37 @@ mod anchor_tests {
             frame.matches("muted").count() == 1,
             "an expired mute leaves no mark: {frame}"
         );
+    }
+
+    #[test]
+    fn the_box_draws_a_cursor_where_the_next_letter_goes() {
+        fn cursor_of(app: &App, width: u16, height: u16) -> (u16, u16) {
+            let mut terminal =
+                Terminal::new(TestBackend::new(width, height)).expect("terminal");
+            terminal.draw(|frame| draw(frame, app)).expect("draw");
+            let at = terminal.backend().cursor_position();
+            (at.x, at.y)
+        }
+
+        let mut app = app_with(2);
+        app.composer = "hello".into();
+        app.focus = Focus::Composer;
+        app.composer_caret = 5;
+
+        let at_end = cursor_of(&app, 90, 30);
+        app.composer_caret = 0;
+        let at_start = cursor_of(&app, 90, 30);
+        assert_eq!(at_start.1, at_end.1, "both are on the box's line");
+        assert_eq!(
+            at_end.0,
+            at_start.0 + 5,
+            "the cursor is five letters to the right at the end"
+        );
+
+        // A box that does not have the keys draws no cursor of its own.
+        app.focus = Focus::Thread;
+        let elsewhere = cursor_of(&app, 90, 30);
+        assert_ne!(elsewhere, at_start, "no cursor in the box while it is not typing");
     }
 
     #[test]

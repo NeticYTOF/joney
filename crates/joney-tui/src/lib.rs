@@ -1315,10 +1315,14 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     let outcome = match code {
         KeyCode::Char('q') if ctrl => Outcome::Quit,
         KeyCode::Char('c') if ctrl && app.focus != Focus::Composer => Outcome::Quit,
-        KeyCode::Char('j') if ctrl && app.focus == Focus::Composer => {
-            app.composer.push('\n');
-            Outcome::None
-        }
+        KeyCode::Char('j') if ctrl && app.focus == Focus::Composer => app.on_newline(),
+        // In the box the arrow keys move the caret rather than the focus: a typo
+        // in the middle of a sentence is fixed where it is, not by deleting the
+        // rest of the sentence first.
+        KeyCode::Left if app.focus == Focus::Composer => app.move_caret(-1),
+        KeyCode::Right if app.focus == Focus::Composer => app.move_caret(1),
+        KeyCode::Home if app.focus == Focus::Composer => app.caret_to(false),
+        KeyCode::End if app.focus == Focus::Composer => app.caret_to(true),
         // The key list and the unlink question. Neither is available while the
         // composer has the keys, where every character is text.
         KeyCode::Char('?') if !ctrl && app.focus != Focus::Composer => {
@@ -1794,6 +1798,29 @@ mod tests {
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
         }
+    }
+
+    #[test]
+    fn the_arrow_keys_move_the_caret_in_the_box() {
+        let mut app = App::default();
+        app.focus = Focus::Composer;
+        for c in "abc".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        assert_eq!(app.composer_caret, 3);
+
+        handle_key(&mut app, key(KeyCode::Left));
+        handle_key(&mut app, key(KeyCode::Left));
+        assert_eq!(app.composer_caret, 1, "left moves the caret, not the focus");
+        assert_eq!(app.focus, Focus::Composer);
+
+        handle_key(&mut app, key(KeyCode::Char('Z')));
+        assert_eq!(app.composer, "aZbc", "the letter lands at the caret");
+
+        handle_key(&mut app, key(KeyCode::Home));
+        assert_eq!(app.composer_caret, 0);
+        handle_key(&mut app, key(KeyCode::End));
+        assert_eq!(app.composer_caret, 4);
     }
 
     #[test]
