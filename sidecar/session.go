@@ -2092,6 +2092,28 @@ func (s *session) handle(evt any) {
 		}
 		s.out.send(Frame{T: "label", ID: v.LabelID, Name: name, Color: color, Deleted: deleted})
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+	case *events.GroupInfo:
+		// A group's subject can change on somebody else's phone, and this event is
+		// the only way the chat list hears about it: without it the row keeps the
+		// old name until a history sync happens to come along. It goes out as the
+		// same conversation frame a sync uses, so the backend has one shape for
+		// "this chat is called this".
+		if v.Name != nil && v.Name.Name != "" {
+			jid := v.JID.String()
+			s.mu.Lock()
+			chat := s.chats[jid]
+			chat.JID = jid
+			chat.Name = v.Name.Name
+			s.chats[jid] = chat
+			s.mu.Unlock()
+			s.out.send(Frame{
+				T:      "conversation",
+				Chat:   jid,
+				Name:   v.Name.Name,
+				Unread: chat.Unread,
+				TS:     chat.LastTS,
+			})
+		}
 	case *events.Message:
 		s.emitMessage(v)
 	case *events.Receipt:
