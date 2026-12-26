@@ -1371,6 +1371,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.label_picker = Some(picker);
             Outcome::None
         }
+        KeyCode::Char('i') if ctrl && app.focus == Focus::List => {
+            // Info is about one message, and the message it would be about is
+            // the one under the thread's cursor, which is not on screen here.
+            // Saying so is better than opening a card about something unseen.
+            app.status = String::from("open the chat to see a message's info");
+            Outcome::None
+        }
         KeyCode::Char('i') if ctrl => {
             // Info is about one message, so it needs the thread's cursor.
             match (app.open.as_ref().map(|open| open.jid.clone()), app.cursor.clone()) {
@@ -1815,6 +1822,47 @@ mod tests {
                 _ => panic!("{letter} sent something other than a chat flag"),
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
+        }
+    }
+
+    #[test]
+    fn the_info_key_in_the_list_says_which_chat_it_needs() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+        app.cursor = Some("m1".into());
+        app.focus = Focus::List;
+
+        assert!(matches!(
+            handle_key(
+                &mut app,
+                TermEvent::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::CONTROL)),
+            ),
+            Some(Outcome::None)
+        ));
+        assert!(
+            app.info.is_none(),
+            "no card about a message that is not on screen"
+        );
+        assert!(
+            app.status.contains("open the chat"),
+            "and the line says what it needs: {}",
+            app.status
+        );
+
+        // In the thread it opens the card for the message under the cursor.
+        app.focus = Focus::Thread;
+        match handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('i'), KeyModifiers::CONTROL)),
+        ) {
+            Some(Outcome::Send(Command::MessageInfo { message_id, .. })) => {
+                assert_eq!(message_id, "m1")
+            }
+            _ => panic!("the thread's cursor is what info is about"),
         }
     }
 
