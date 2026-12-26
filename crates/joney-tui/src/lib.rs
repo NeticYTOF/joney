@@ -317,6 +317,11 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         if let Some((field, value)) = set {
             app.status = String::from("changing a privacy setting…");
+            // The row shows the value that was asked for until the account
+            // answers. Asking for the rules again after the change means the
+            // card ends up drawing what is true, whether the change was taken or
+            // refused - a row that kept a refused value would be a lie.
+            app.outbox.push(Command::PrivacyGet);
             return Some(Outcome::Send(Command::PrivacySet {
                 field: field.to_string(),
                 value: value.to_string(),
@@ -3040,6 +3045,44 @@ mod tests {
             Some(Outcome::None)
         ));
         assert!(app.disappearing.is_none());
+    }
+
+    #[test]
+    fn a_privacy_change_is_answered_by_the_account_not_by_the_key() {
+        let mut app = App::default();
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
+        );
+        app.settings
+            .as_mut()
+            .expect("the card is up")
+            .set_privacy(joney_protocol::PrivacySettings {
+                last_seen: String::from("contacts"),
+                profile_photo: String::from("contacts"),
+                about: String::from("contacts"),
+                status: String::from("contacts"),
+                read_receipts: String::from("all"),
+                group_add: String::from("contacts"),
+                writable: true,
+            });
+        let _ = app.drain_pending();
+
+        // Enter on a row asks the account to change it, and asks what the rules
+        // are again, so the card draws the answer rather than the keypress.
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::PrivacySet { field, .. })) => {
+                assert!(!field.is_empty(), "a row was chosen");
+            }
+            _ => panic!("enter changes the row it is on"),
+        }
+        let queued = app.drain_pending();
+        assert!(
+            queued
+                .iter()
+                .any(|command| matches!(command, Command::PrivacyGet)),
+            "the rules are asked for again after the change: {queued:?}"
+        );
     }
 
     #[test]
