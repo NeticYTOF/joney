@@ -351,6 +351,31 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The disappearing chooser owns the keyboard while it is up. It is one
+    // answer about one chat, and nothing else.
+    if let Some(picker) = &mut app.disappearing {
+        let mut choose = false;
+        let mut close = false;
+        match code {
+            KeyCode::Esc => close = true,
+            KeyCode::Up => picker.prev(),
+            KeyCode::Down => picker.next(),
+            KeyCode::Enter => choose = true,
+            _ => {}
+        }
+        let chat_jid = picker.chat_jid.clone();
+        let chat_name = picker.chat_name.clone();
+        let (word, secs) = picker.chosen();
+        if choose || close {
+            app.disappearing = None;
+        }
+        if choose {
+            app.status = format!("{chat_name}: disappearing messages {word}");
+            return Some(Outcome::Send(Command::Disappearing { chat_jid, secs }));
+        }
+        return Some(Outcome::None);
+    }
+
     // The reaction picker owns the keyboard while it is up. It is one emoji on
     // the message it was opened on, and nothing else.
     if let Some(picker) = &mut app.react {
@@ -1511,6 +1536,27 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         // u in the list puts the unread badge back, which is the one chat flag
         // that needs no second press: it changes nothing anybody else sees.
         KeyCode::Char('u') if !ctrl && app.focus == Focus::List => app.on_mark_unread(),
+        // t in the list sets how long the chat's messages last. WhatsApp takes
+        // four answers and no others, so the key opens a short list rather than
+        // asking for a number.
+        KeyCode::Char('t') if !ctrl && app.focus == Focus::List => match app.selected_chat() {
+            Some(chat) => {
+                // The chat row does not carry the timer it is on, so the
+                // chooser says it has not been told rather than showing "off"
+                // as if that were the answer.
+                let picker = crate::disappearing::DisappearingPicker::new(
+                    chat.jid.clone(),
+                    chat.name.clone(),
+                    None,
+                );
+                app.disappearing = Some(picker);
+                Outcome::None
+            }
+            None => {
+                app.status = String::from("pick a chat first");
+                Outcome::None
+            }
+        },
         // The thread's own keys come before the catch-all: a printable
         // character only goes to the box when nothing else claims it, and these
         // are the thread's. (s, R and f sat after the catch-all once, which made
@@ -1610,6 +1656,7 @@ pub mod channel;
 pub mod index;
 pub mod jump;
 pub mod pairing;
+pub mod disappearing;
 pub mod diagnostics;
 pub mod actions;
 pub mod react;
@@ -2884,6 +2931,44 @@ mod tests {
             "and the line says why: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn t_sets_how_long_a_chats_messages_last() {
+        let mut app = App::default();
+        let mut chat = joney_protocol::Chat::default();
+        chat.jid = String::from("a@s.whatsapp.net");
+        chat.name = String::from("Meera");
+        app.chats = vec![chat];
+        app.selected = 0;
+        app.focus = Focus::List;
+
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('t'))),
+            Some(Outcome::None)
+        ));
+        let picker = app.disappearing.as_ref().expect("the chooser is up");
+        assert_eq!(picker.chat_jid, "a@s.whatsapp.net");
+
+        // Off is where it starts, because that is the chat's timer now; one
+        // step down is a day.
+        handle_key(&mut app, key(KeyCode::Down));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::Disappearing { chat_jid, secs })) => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net");
+                assert_eq!(secs, 86_400);
+            }
+            _ => panic!("enter sets the timer it is on"),
+        }
+        assert!(app.disappearing.is_none(), "and the chooser closes");
+
+        // Escape closes it and sends nothing.
+        handle_key(&mut app, key(KeyCode::Char('t')));
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Esc)),
+            Some(Outcome::None)
+        ));
+        assert!(app.disappearing.is_none());
     }
 
     #[test]

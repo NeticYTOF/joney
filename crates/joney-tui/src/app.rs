@@ -172,6 +172,9 @@ pub struct App {
     pub poll: Option<crate::poll::PollPicker>,
     /// The settings card, when one is up. It is read-only for now.
     pub settings: Option<crate::settings::Settings>,
+    /// The disappearing-message chooser, when one is up: it is about the chat
+    /// under the cursor in the list.
+    pub disappearing: Option<crate::disappearing::DisappearingPicker>,
     /// The diagnostics card, when one is up. It is read-only.
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
     /// The account's labels, as the store knows them.
@@ -333,6 +336,7 @@ impl Default for App {
             typing_sent: false,
             typing_at: None,
             settings: None,
+        disappearing: None,
             diagnostics: None,
             labels: Vec::new(),
             label_filter: None,

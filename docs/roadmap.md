@@ -163,6 +163,11 @@ it beside the privacy rules, saying it is asking until the answer arrives.
 to call the bridge client directly, which meant an edit on a sidecar session went
 to a bridge that is not there and failed.
 
+**Disappearing messages** (10.14): `t` in the list opens the four answers
+WhatsApp takes (off, 24 hours, 7 days, 90 days), the chosen one goes through the
+sidecar to `SetDisappearingTimer`, and the chooser starts on the timer the chat
+is on when it knows it.
+
 ## Next, in order
 
 *Corrected 2026-12-26, from the code rather than from memory. Two of the items
@@ -176,10 +181,9 @@ written so the history of the list is not lost.*
 
 ### Still open
 
-- **A key for the disappearing-message timer.** The route is built end to end
-  (whatsmeow's `SetDisappearingTimer`, the sidecar's `disappearing` frame, the
-  session trait's `disappearing`, the daemon's `Command::Disappearing`), and
-  nothing in the terminal sends it yet: a per-chat chooser is the next piece.
+- **The timer a chat is on.** `t` in the list sets it, and the chooser says the
+  chat's current timer has not been told to it, because the chat row does not
+  carry it yet. Reading it into the row is the next piece.
 - **A key for the account profile's about text.** Reading it is built and the
   settings card draws it; `ProfileSet` for an about text is bridge-only, and
   whatsmeow's `SetStatusMessage` is the route it needs.

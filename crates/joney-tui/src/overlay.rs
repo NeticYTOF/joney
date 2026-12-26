@@ -115,7 +115,7 @@ impl Overlay {
         let inner = width.saturating_sub(4).max(8) as usize;
         match self {
             Overlay::Help => {
-                let entries: [(&str, &str); 33] = [
+                let entries: [(&str, &str); 34] = [
                     ("enter", "open the chat under the cursor"),
                     ("esc", "leave the thread, or clear the box"),
                     ("left/right", "move the caret in the box"),
@@ -132,6 +132,7 @@ impl Overlay {
                     ("d / c", "delete a chat, or clear its history"),
                     ("a", "the archived chats, and back to the inbox"),
                     ("u", "mark the chat unread again"),
+        ("t", "how long the chat's messages last"),
                     ("n", "start a chat with a number"),
                     ("ctrl-x", "blocked numbers"),
                     ("ctrl-r", "mark the open chat read"),
