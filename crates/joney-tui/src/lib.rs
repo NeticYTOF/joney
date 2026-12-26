@@ -3193,6 +3193,16 @@ mod tests {
         }
         assert!(!app.about_edit, "the box is a message box again");
         assert!(app.composer.is_empty(), "and it is empty");
+        // The card comes back and asks the account what it says now, so the new
+        // value is read rather than assumed.
+        assert!(app.settings.is_some(), "the card is up again");
+        let queued = app.drain_pending();
+        assert!(
+            queued
+                .iter()
+                .any(|command| matches!(command, Command::ProfileGet)),
+            "and it asks for the profile: {queued:?}"
+        );
     }
 
     #[test]

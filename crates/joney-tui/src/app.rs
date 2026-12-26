@@ -2320,6 +2320,10 @@ impl App {
                 self.name_edit = false;
                 self.restore_draft();
                 self.status = format!("saving the {what}…");
+                // The card comes back with the answer in it, so the new value is
+                // read off the account rather than assumed from the keypress.
+                self.settings = Some(crate::settings::Settings::loading());
+                self.outbox.push(Command::ProfileGet);
                 return Outcome::Send(Command::ProfileSet {
                     field,
                     value: text,
