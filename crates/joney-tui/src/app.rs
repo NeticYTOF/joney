@@ -169,6 +169,10 @@ pub struct App {
     /// reply is about one message in one thread, so it is cleared by the send,
     /// by Escape, and by opening another chat.
     pub reply_to: Option<String>,
+    /// Whether the cursor moved since the last frame. The window follows the
+    /// cursor when it moves, and stays where a person put it when they scroll by
+    /// hand.
+    pub cursor_moved: bool,
     /// The message a read receipt was last sent up to, so opening a chat and
     /// paging through it does not send the same receipt again.
     pub last_receipt: Option<String>,
@@ -274,6 +278,7 @@ impl Default for App {
             actions: None,
             react: None,
             poll: None,
+            cursor_moved: false,
             last_receipt: None,
             typing_sent: false,
             typing_at: None,
@@ -791,6 +796,7 @@ impl App {
             .unwrap_or(false);
         if !alive {
             self.cursor = open.messages.last().map(|m| m.id.clone());
+            self.cursor_moved = true;
         }
     }
 
@@ -818,6 +824,7 @@ impl App {
             .unwrap_or(open.messages.len() - 1);
         let next = (current as isize + delta).clamp(0, open.messages.len() as isize - 1) as usize;
         self.cursor = Some(open.messages[next].id.clone());
+        self.cursor_moved = true;
         Outcome::None
     }
 
@@ -862,6 +869,7 @@ impl App {
             return Outcome::None;
         }
         self.cursor = Some(quoted);
+        self.cursor_moved = true;
         self.status = String::from("jumped to the message it replies to");
         Outcome::None
     }
@@ -1108,6 +1116,8 @@ impl App {
         self.ask_for_tiles();
         self.sync_cursor();
         self.check_typing(std::time::Instant::now());
+        // The frame has been drawn, so any move it followed has been followed.
+        self.cursor_moved = false;
     }
 
     /// Hand over the commands this state wants sent, and forget them.
@@ -1823,6 +1833,9 @@ impl App {
             view.from_bottom.saturating_sub((-delta) as usize)
         };
         view.anchor = None;
+        // Scrolling by hand is the person choosing where to look: the window is
+        // not dragged back to a cursor that has not moved.
+        self.cursor_moved = false;
     }
 
     /// `r` on the open chat: mark it read and ask for anything newer.

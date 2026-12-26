@@ -361,7 +361,8 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     // The cursor has to stay in sight. Jumping to a quoted message, or walking
     // the cursor past the edge of the window, would otherwise move a mark
     // nobody can see: the window follows it here, before anything is drawn.
-    if let Some(cursor) = app.cursor.as_deref()
+    if app.cursor_moved
+        && let Some(cursor) = app.cursor.as_deref()
         && let Some(first) = index.first_line_of(cursor)
     {
         let top = total.saturating_sub(height + from_bottom);
@@ -810,6 +811,7 @@ mod anchor_tests {
         );
 
         app.cursor = Some("m0".into());
+        app.cursor_moved = true;
         let frame = rows(&app, 90, 24);
         assert!(
             frame.iter().any(|row| row.contains('▸')),
@@ -819,6 +821,30 @@ mod anchor_tests {
             frame.iter().any(|row| row.contains("message 0")),
             "and so did the message it is on: {frame:?}"
         );
+    }
+
+    #[test]
+    fn scrolling_by_hand_is_not_dragged_back_to_the_cursor() {
+        let mut app = app_with(40);
+        app.after_draw();
+        let bottom = rows(&app, 90, 24);
+        assert!(
+            bottom.iter().any(|row| row.contains("message 39")),
+            "the newest message is on screen to begin with: {bottom:?}"
+        );
+
+        // Up in the thread scrolls towards the past without moving the cursor.
+        app.focus = Focus::Thread;
+        for _ in 0..8 {
+            app.on_up();
+        }
+        app.after_draw();
+        let scrolled = rows(&app, 90, 24);
+        assert!(
+            !scrolled.iter().any(|row| row.contains("message 39")),
+            "the window stayed where it was put: {scrolled:?}"
+        );
+
     }
 
     #[test]
