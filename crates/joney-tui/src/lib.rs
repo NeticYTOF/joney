@@ -1429,15 +1429,25 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         KeyCode::Char('g') if ctrl => {
             // The card asks the daemon and shows what comes back; it never
-            // claims a group before the server has described it.
-            match app.open.as_ref().map(|open| open.jid.clone()) {
-                Some(jid) => {
+            // claims a group before the server has described it. Which chat it
+            // describes is the one being looked at - the row under the cursor in
+            // the list, the open chat in the thread - not whatever was last
+            // opened, which may be a different conversation entirely.
+            let looked_at = match app.focus {
+                Focus::List => app.selected_chat().map(|chat| chat.jid.clone()),
+                _ => app.open.as_ref().map(|open| open.jid.clone()),
+            };
+            match looked_at {
+                Some(jid) if jid.ends_with("@g.us") => {
                     app.group = Some(crate::group::GroupCard::loading(jid.clone()));
                     Outcome::Send(Command::GroupInfo { jid })
                 }
+                Some(_) => {
+                    app.status = String::from("that is not a group");
+                    Outcome::None
+                }
                 None => {
-                    // With no group open there is nothing to describe, so the
-                    // same key offers to make one.
+                    // With nothing to describe the same key offers to make one.
                     app.group_create = Some(crate::groupcreate::GroupCreate::new());
                     Outcome::None
                 }
@@ -1822,6 +1832,51 @@ mod tests {
                 _ => panic!("{letter} sent something other than a chat flag"),
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
+        }
+    }
+
+    #[test]
+    fn the_group_key_describes_the_chat_the_cursor_is_on() {
+        let mut app = App::default();
+        app.chats = vec![
+            joney_protocol::Chat {
+                jid: "919999999999@s.whatsapp.net".into(),
+                name: "Meera".into(),
+                last_message_at: 20,
+                ..Default::default()
+            },
+            joney_protocol::Chat {
+                jid: "120363000000000000@g.us".into(),
+                name: "The group".into(),
+                last_message_at: 10,
+                ..Default::default()
+            },
+        ];
+        app.selected = 0;
+        app.focus = Focus::List;
+
+        // The row under the cursor is a person, so there is nothing to describe
+        // and it says so rather than describing the group behind it.
+        assert!(matches!(
+            handle_key(
+                &mut app,
+                TermEvent::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
+            ),
+            Some(Outcome::None)
+        ));
+        assert!(app.group.is_none());
+        assert!(app.status.contains("not a group"), "{}", app.status);
+
+        // On the group's row it asks about that group.
+        app.selected = 1;
+        match handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
+        ) {
+            Some(Outcome::Send(Command::GroupInfo { jid })) => {
+                assert_eq!(jid, "120363000000000000@g.us")
+            }
+            _ => panic!("the group under the cursor is described"),
         }
     }
 
