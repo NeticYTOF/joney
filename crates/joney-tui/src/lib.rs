@@ -1441,6 +1441,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         KeyCode::Char('s') if !ctrl && app.focus == Focus::Thread => app.toggle_star(),
         KeyCode::Char('R') if !ctrl && app.focus == Focus::Thread => app.reply_to_cursor(),
         KeyCode::Char('J') if !ctrl && app.focus == Focus::Thread => app.jump_to_quote(),
+        // G is the way back down: scrolling up anchors the view, and without
+        // this a long scroll needs a page-down for every page scrolled.
+        KeyCode::Char('G') if !ctrl && app.focus == Focus::Thread => app.jump_to_newest(),
         KeyCode::Char('o') if !ctrl && app.focus == Focus::Thread => app.fetch_media_cursor(),
         KeyCode::Char('f') if !ctrl && app.focus == Focus::Thread => {
             // Forwarding sends the message itself, so the only choice is where
@@ -1769,6 +1772,44 @@ mod tests {
             };
             assert_eq!(named, expected, "{letter} sends the flag it names");
         }
+    }
+
+    #[test]
+    fn the_newest_key_brings_a_scrolled_thread_back_to_the_bottom() {
+        let mut app = App::default();
+        let mut messages = Vec::new();
+        for i in 0..6 {
+            let mut message =
+                joney_protocol::Message::new(format!("m{i}"), "c@s.whatsapp.net", i as i64);
+            message.text = Some(format!("message {i}"));
+            messages.push(message);
+        }
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages,
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        {
+            let mut view = app.view.borrow_mut();
+            view.from_bottom = 40;
+            view.anchor = Some(("m0".into(), 0));
+        }
+
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('G'))),
+            Some(Outcome::None)
+        ));
+        let view = app.view.borrow();
+        assert_eq!(view.from_bottom, 0, "the newest line is the view again");
+        assert!(view.anchor.is_none(), "and nothing holds it up");
+        drop(view);
+        assert_eq!(
+            app.cursor.as_deref(),
+            Some("m5"),
+            "the cursor is on the newest message"
+        );
     }
 
     #[test]

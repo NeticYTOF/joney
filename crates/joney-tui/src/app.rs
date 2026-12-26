@@ -1998,6 +1998,29 @@ impl App {
         self.cursor_moved = false;
     }
 
+    /// G in the thread: go back to the newest message.
+    ///
+    /// Scrolling up leaves the view anchored where the person put it, and
+    /// nothing else brings it back down: a long scroll would otherwise need a
+    /// page-down for every page scrolled. The cursor goes to the newest message
+    /// too, so the next action is about what is at the bottom.
+    pub fn jump_to_newest(&mut self) -> Outcome {
+        let Some(open) = &self.open else {
+            return Outcome::None;
+        };
+        let newest = open.messages.last().map(|message| message.id.clone());
+        {
+            let mut view = self.view.borrow_mut();
+            view.from_bottom = 0;
+            view.anchor = None;
+        }
+        if newest.is_some() {
+            self.cursor = newest;
+            self.cursor_moved = true;
+        }
+        Outcome::None
+    }
+
     /// `r` on the open chat: mark it read and ask for anything newer.
     pub fn on_mark_read(&mut self) -> Outcome {
         match &self.open {
