@@ -159,6 +159,11 @@ where the attempt was.
 name, the about text and how many devices are linked) and the settings card draws
 it beside the privacy rules, saying it is asking until the answer arrives.
 
+**Editing the about text**: `a` on the settings card puts the about text in the
+box, where words are typed in this client. Enter saves it to the account through
+the sidecar (`SetStatusMessage`); escape leaves it alone. The box is a message
+box again either way.
+
 **Editing a message** now goes through whichever host holds the session. It used
 to call the bridge client directly, which meant an edit on a sidecar session went
 to a bridge that is not there and failed.
@@ -186,9 +191,6 @@ written so the history of the list is not lost.*
   linked device is not told what a DM's timer is. The chooser says that rather
   than showing "off". For a group the card can show it; carrying it into the
   chooser is buildable and not built.
-- **A key for the account profile's about text.** Reading it is built and the
-  settings card draws it; `ProfileSet` for an about text is bridge-only, and
-  whatsmeow's `SetStatusMessage` is the route it needs.
 - **Label create, rename and delete.** Filtering by a label and listing labels work.
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
