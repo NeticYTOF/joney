@@ -421,6 +421,28 @@ pub trait SessionHost: Send + Sync {
         ts: i64,
     ) -> SessionFuture<'_, ()>;
 
+    /// Say that a voice note has been played. WhatsApp sends this itself when a
+    /// voice note finishes playing, and a terminal cannot play one, so the
+    /// person who listened is the one who says it. The sender and time are the
+    /// voice note's own, the way a read receipt names them.
+    ///
+    /// A session with no route for it says so, rather than letting the call look
+    /// like the network went down.
+    fn mark_played(
+        &self,
+        _jid: &str,
+        _id: &str,
+        _sender: &str,
+        _ts: i64,
+    ) -> SessionFuture<'_, ()> {
+        Box::pin(async {
+            Err(SessionError::unsupported(
+                "a played voice note",
+                "this session has no way to say a voice note was played",
+            ))
+        })
+    }
+
     /// Say whether this account is typing in a chat.
     fn typing(&self, jid: &str, state: &str) -> SessionFuture<'_, ()>;
 

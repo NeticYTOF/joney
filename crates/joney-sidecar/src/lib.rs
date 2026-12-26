@@ -328,6 +328,14 @@ pub enum Frame {
         #[serde(default)]
         ids: Vec<String>,
     },
+    /// The server took a played receipt for this voice note.
+    #[serde(rename = "played_marked")]
+    PlayedMarked {
+        #[serde(default)]
+        jid: String,
+        #[serde(default)]
+        ids: Vec<String>,
+    },
     /// The account's typing state in a chat was sent.
     #[serde(rename = "typing_set")]
     TypingSet {
@@ -685,6 +693,17 @@ pub enum Request {
         jid: String,
         #[serde(default)]
         ids: Vec<String>,
+        #[serde(default)]
+        sender: String,
+        #[serde(default)]
+        ts: i64,
+    },
+    /// Say that a voice note was played. WhatsApp keeps a played receipt per
+    /// message, so this names the one message, its sender and its time.
+    MarkPlayed {
+        jid: String,
+        #[serde(default)]
+        id: String,
         #[serde(default)]
         sender: String,
         #[serde(default)]
@@ -1718,6 +1737,42 @@ impl Sidecar {
             }
             match self.next_frame(left)? {
                 Frame::ReadMarked { jid: answered, .. } => {
+                    if answered == jid {
+                        return Ok(());
+                    }
+                }
+                Frame::Unsupported { what, why } => return Err(SidecarError::Refused { what, why }),
+                Frame::Error { what, why, .. } => return Err(SidecarError::Failed { what, why }),
+                Frame::Bye => return Err(SidecarError::Closed),
+                _ => continue,
+            }
+        }
+    }
+
+    /// Say that a voice note was played, and wait for the sidecar to say the
+    /// server took it.
+    pub fn mark_played(
+        &mut self,
+        jid: &str,
+        id: &str,
+        sender: &str,
+        ts: i64,
+        timeout: Duration,
+    ) -> Result<(), SidecarError> {
+        self.send(&Request::MarkPlayed {
+            jid: jid.to_string(),
+            id: id.to_string(),
+            sender: sender.to_string(),
+            ts,
+        })?;
+        let deadline = Instant::now() + timeout;
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(SidecarError::Timeout("mark_played".into(), timeout));
+            }
+            match self.next_frame(left)? {
+                Frame::PlayedMarked { jid: answered, .. } => {
                     if answered == jid {
                         return Ok(());
                     }

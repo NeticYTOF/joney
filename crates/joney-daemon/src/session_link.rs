@@ -600,6 +600,9 @@ mod stream_tests {
         /// Every read receipt the daemon asked for, in the order it asked: the
         /// chat, who the messages were from, and which messages.
         reads: Mutex<Vec<(String, String, Vec<String>)>>,
+        /// Every played receipt the daemon asked for: the chat, the voice note,
+        /// and who sent it.
+        plays: Mutex<Vec<(String, String, String)>>,
     }
 
     impl Scripted {
@@ -609,6 +612,7 @@ mod stream_tests {
                 events: Mutex::new(events),
                 asks: Mutex::new(Vec::new()),
                 reads: Mutex::new(Vec::new()),
+                plays: Mutex::new(Vec::new()),
             })
         }
 
@@ -619,6 +623,7 @@ mod stream_tests {
                 events: Mutex::new(events),
                 asks: Mutex::new(Vec::new()),
                 reads: Mutex::new(Vec::new()),
+                plays: Mutex::new(Vec::new()),
             })
         }
     }
@@ -886,6 +891,21 @@ mod stream_tests {
                 .lock()
                 .expect("reads")
                 .push((jid.to_string(), sender.to_string(), ids.to_vec()));
+            Box::pin(async { Ok(()) })
+        }
+
+        fn mark_played(
+            &self,
+            jid: &str,
+            id: &str,
+            sender: &str,
+            _ts: i64,
+        ) -> SessionFuture<'_, ()> {
+            self.plays.lock().expect("plays").push((
+                jid.to_string(),
+                id.to_string(),
+                sender.to_string(),
+            ));
             Box::pin(async { Ok(()) })
         }
 
@@ -1549,6 +1569,44 @@ mod stream_tests {
                 ),
             ],
             "every unread message is named, and one receipt per sender"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_voice_note_played_is_sent_for_that_message_and_its_sender() {
+        let dir = scratch("played-receipt");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let chat_jid = "919800000001@s.whatsapp.net";
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let mut note = joney_protocol::Message::new("m1", chat_jid, 10);
+        note.sender_jid = chat_jid.into();
+        note.kind = joney_protocol::MessageKind::Voice;
+        daemon.store.upsert_message(&note).expect("message");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::MarkPlayed {
+                chat_jid: chat_jid.into(),
+                message_id: String::from("m1"),
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "a played receipt is not refused");
+
+        let plays = host.plays.lock().expect("plays").clone();
+        assert_eq!(
+            plays,
+            vec![(
+                String::from(chat_jid),
+                String::from("m1"),
+                String::from(chat_jid),
+            )],
+            "the receipt names the one voice note and who sent it"
         );
     }
 

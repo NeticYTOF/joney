@@ -463,6 +463,30 @@ impl SidecarHost {
         .await
     }
 
+    /// Say that a voice note was played. The sender and time are the voice
+    /// note's own.
+    pub async fn mark_played(
+        &self,
+        jid: &str,
+        id: &str,
+        sender: &str,
+        ts: i64,
+    ) -> Result<(), SessionError> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let sender = sender.to_string();
+        self.with("mark_played", move |sidecar| {
+            sidecar
+                .mark_played(&jid, &id, &sender, ts, CALL_TIMEOUT)
+                .map_err(|e| match e {
+                    crate::SidecarError::Refused { what, why } => SessionError::Refused { what, why },
+                    crate::SidecarError::Failed { what, why } => SessionError::Refused { what, why },
+                    other => SessionError::Transport(other.to_string()),
+                })
+        })
+        .await
+    }
+
     /// Say whether this account is typing in a chat.
     pub async fn typing(&self, jid: &str, state: &str) -> Result<(), SessionError> {
         let jid = jid.to_string();
@@ -890,6 +914,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         | Frame::Reacted { .. }
         | Frame::PollVoted { .. }
         | Frame::ReadMarked { .. }
+        | Frame::PlayedMarked { .. }
         | Frame::TypingSet { .. }
         | Frame::PresenceSubscribed { .. } => None,
     }
@@ -1136,6 +1161,13 @@ impl SessionHost for SidecarHost {
         let ids = ids.to_vec();
         let sender = sender.to_string();
         Box::pin(async move { SidecarHost::mark_read(self, &jid, &ids, &sender, ts).await })
+    }
+
+    fn mark_played(&self, jid: &str, id: &str, sender: &str, ts: i64) -> SessionFuture<'_, ()> {
+        let jid = jid.to_string();
+        let id = id.to_string();
+        let sender = sender.to_string();
+        Box::pin(async move { SidecarHost::mark_played(self, &jid, &id, &sender, ts).await })
     }
 
     fn typing(&self, jid: &str, state: &str) -> SessionFuture<'_, ()> {

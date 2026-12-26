@@ -847,15 +847,22 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
-            // The sidecar has no played receipt yet. Saying so is better than
-            // the transport error a call to a bridge that is not there would
-            // give, which reads as the network being down.
             if daemon.session.name() == "sidecar" {
-                return Reply::err(
-                    id,
-                    ErrorCode::Unsupported,
-                    String::from("the sidecar cannot say a voice note was played yet"),
-                );
+                // A played receipt names the one voice note and who sent it:
+                // WhatsApp keeps one per message, per sender, the same as a
+                // read receipt.
+                let (sender, ts) = match daemon.store.message(&message_id) {
+                    Ok(Some(message)) => (message.sender_jid, message.ts),
+                    _ => (String::new(), now_ms()),
+                };
+                return match daemon
+                    .session
+                    .mark_played(&chat_jid, &message_id, &sender, ts)
+                    .await
+                {
+                    Ok(()) => Reply::ok_empty(id),
+                    Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                };
             }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
