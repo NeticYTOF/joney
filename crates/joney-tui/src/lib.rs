@@ -522,7 +522,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     .and_then(|message| message.text.clone())
                     .unwrap_or_default();
                 app.composer = original;
-                app.editing = Some(message_id);
+                app.editing = app
+                    .open
+                    .as_ref()
+                    .map(|open| (open.jid.clone(), message_id.clone()));
                 app.focus = Focus::Composer;
                 app.status = String::from("editing · enter saves · esc cancels");
                 Some(Outcome::None)

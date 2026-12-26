@@ -202,10 +202,12 @@ pub struct App {
     /// message, and the page a chat opens with is the newest one, which may not
     /// hold it.
     pub pending_jump: Option<PendingJump>,
-    /// An edit that is in flight: the message it changes and the words it
-    /// would put there. A reply that says it failed gives both back, because
-    /// the box was cleared for it and the edit target was taken.
-    pub unsent_edit: Option<(String, String)>,
+    /// An edit that is in flight: the chat it belongs to, the message it
+    /// changes, and the words it would put there. A reply that says it failed
+    /// gives all three back, because the box was cleared for it and the edit
+    /// target was taken. The chat travels with the message id: an id names a
+    /// message only inside its own conversation.
+    pub unsent_edit: Option<(String, String, String)>,
     /// A number being typed for a chat that is not in the list yet: WhatsApp
     /// Web's new chat. The digits typed so far, and nothing else.
     pub new_chat: Option<String>,
@@ -224,8 +226,10 @@ pub struct App {
     /// taken back instead of left on the other person's screen.
     pub typing_at: Option<std::time::Instant>,
     /// The message whose text is in the box, when the box is editing one rather
-    /// than writing a new message.
-    pub editing: Option<String>,
+    /// than writing a new message: the chat, and the message in it. The chat is
+    /// carried so an edit begun in one conversation can never be sent to
+    /// another, where the same id would name a different message or none.
+    pub editing: Option<(String, String)>,
     /// The thread's inner width at the last frame. Drawing is the only thing
     /// that knows it, and asking for pixels happens after a frame for that
     /// reason.
@@ -435,12 +439,12 @@ impl App {
             // An edit that failed gives its words and its message back: the box
             // was cleared for it, and the person was in the middle of fixing
             // something. Text typed since is left alone.
-            if let Some((message_id, text)) = self.unsent_edit.take() {
+            if let Some((chat_jid, message_id, text)) = self.unsent_edit.take() {
                 if self.composer.is_empty() {
                     self.composer = text;
                     self.caret_to_end();
                 }
-                self.editing = Some(message_id);
+                self.editing = Some((chat_jid, message_id));
                 self.status = format!("{what} · the edit is still in the box");
             }
             // A create that failed is no longer waiting for an answer that would
@@ -1283,7 +1287,13 @@ impl App {
                     message.edited_at = Some(edited_at);
                 }
                 // The edit landed, so a later failure elsewhere is not this one.
-                if self.unsent_edit.as_ref().map(|(id, _)| id.as_str()) == Some(id.as_str()) {
+                // The chat is part of the match: an id on its own names a
+                // message only inside the conversation it arrived in.
+                let landed = self
+                    .unsent_edit
+                    .as_ref()
+                    .map(|(chat, id, _)| (chat.as_str(), id.as_str()));
+                if landed == Some((chat_jid.as_str(), id.as_str())) {
                     self.unsent_edit = None;
                 }
             }
@@ -1835,6 +1845,9 @@ impl App {
         self.focus = Focus::Thread;
         // A reply waiting in the last chat is about that chat's message.
         self.reply_to = None;
+        // An edit is the same: it names a message in the chat being left, and
+        // the box here belongs to another conversation now.
+        self.editing = None;
         *self.view.borrow_mut() = View::default();
         self.index.borrow_mut().clear();
         self.status = "loading messages…".into();
@@ -2148,12 +2161,14 @@ impl App {
         };
         // An edit is not a new message: it goes to the message it came from, and
         // the box empties either way.
-        if let Some(message_id) = self.editing.take() {
+        if let Some((edit_chat, message_id)) = self.editing.take()
+            && edit_chat == open.jid
+        {
             let chat_jid = open.jid.clone();
             self.composer.clear();
             self.composer_caret = 0;
             self.status = String::from("saving the edit…");
-            self.unsent_edit = Some((message_id.clone(), text.clone()));
+            self.unsent_edit = Some((chat_jid.clone(), message_id.clone(), text.clone()));
             return Outcome::Send(Command::MessageEdit {
                 chat_jid,
                 message_id,
@@ -2785,12 +2800,53 @@ mod tests {
     }
 
     #[test]
+    fn an_edit_begun_in_one_chat_is_never_sent_to_another() {
+        let mut app = App::default();
+        app.chats = vec![
+            chat("a@s.whatsapp.net", 10),
+            chat("b@s.whatsapp.net", 20),
+        ];
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        app.editing = Some(("a@s.whatsapp.net".into(), "m1".into()));
+        app.composer = String::from("the correction");
+        app.focus = Focus::Composer;
+
+        // The person leaves for another chat with the edit still in the box.
+        app.open_chat("b@s.whatsapp.net".into(), "Rahul".into());
+        app.drain_pending();
+        assert!(app.editing.is_none(), "the edit stays with the chat it began in");
+
+        app.composer = String::from("something else entirely");
+        app.focus = Focus::Composer;
+        match app.on_enter() {
+            Outcome::Send(Command::SendText { chat_jid, text, .. }) => {
+                assert_eq!(chat_jid, "b@s.whatsapp.net", "the words go to the chat on screen");
+                assert_eq!(text, "something else entirely");
+            }
+            _ => panic!("an edit from another chat is not sent here"),
+        }
+
+        // And if the box was still holding that edit, the id alone does not
+        // make it an edit in this chat: the chat has to match too.
+        app.editing = Some(("a@s.whatsapp.net".into(), "m1".into()));
+        app.composer = String::from("half typed");
+        app.focus = Focus::Composer;
+        match app.on_enter() {
+            Outcome::Send(Command::SendText { chat_jid, .. }) => {
+                assert_eq!(chat_jid, "b@s.whatsapp.net");
+            }
+            _ => panic!("the wrong chat's edit is not sent as an edit"),
+        }
+    }
+
+    #[test]
     fn an_edit_that_failed_gives_its_words_and_its_message_back() {
         let mut app = App::default();
         app.chats = vec![chat("c@s.whatsapp.net", 10)];
         app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
         app.composer = "are we still on for eight".into();
-        app.editing = Some("m1".into());
+        app.editing = Some(("c@s.whatsapp.net".into(), "m1".into()));
         app.focus = Focus::Composer;
 
         match app.on_enter() {
@@ -2812,7 +2868,7 @@ mod tests {
             "the words come back"
         );
         assert_eq!(
-            app.editing.as_deref(),
+            app.editing.as_ref().map(|(_, id)| id.as_str()),
             Some("m1"),
             "and the box is still editing that message"
         );
@@ -2825,7 +2881,7 @@ mod tests {
         // Once the edit lands, a later failure elsewhere does not bring the
         // words back a second time.
         app.composer.clear();
-        app.editing = Some("m1".into());
+        app.editing = Some(("c@s.whatsapp.net".into(), "m1".into()));
         app.on_enter();
         app.on_event(Event::MessageEdit {
             id: "m1".into(),
