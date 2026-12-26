@@ -2025,6 +2025,13 @@ impl App {
         };
         let chat_jid = open.jid.clone();
         let text = self.composer.trim_end().to_string();
+        // The row keeps it as well as the store. Coming back to a chat reads the
+        // draft from the row, and the daemon's answer would arrive after that
+        // read: without this, leaving a chat and coming back lost the words that
+        // were being typed in it.
+        if let Some(chat) = self.chats.iter_mut().find(|chat| chat.jid == chat_jid) {
+            chat.draft = if text.is_empty() { None } else { Some(text.clone()) };
+        }
         self.outbox.push(Command::DraftSet { chat_jid, text });
     }
 
@@ -2711,6 +2718,60 @@ mod tests {
             "something else broke",
         ));
         assert!(app.composer.is_empty(), "an unrelated failure brings nothing back");
+    }
+
+    #[test]
+    fn leaving_a_chat_and_coming_back_finds_the_words_still_there() {
+        let mut app = App::default();
+        let mut one = chat("a@s.whatsapp.net", 10);
+        one.name = "Meera".into();
+        let mut two = chat("b@s.whatsapp.net", 5);
+        two.name = "Ravi".into();
+        app.chats = vec![one, two];
+
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        app.composer = "half a thought".into();
+        app.drain_pending();
+
+        // Leave for the other chat and come back, which is what the arrow keys
+        // and enter do.
+        app.open_chat("b@s.whatsapp.net".into(), "Ravi".into());
+        assert!(app.composer.is_empty(), "the other chat starts empty");
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+
+        assert_eq!(
+            app.composer, "half a thought",
+            "the words are still in the chat they were typed in"
+        );
+    }
+
+    #[test]
+    fn quitting_keeps_the_draft_with_its_chat() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 10);
+        row.name = "Meera".into();
+        app.chats = vec![row];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        app.composer = "half a thought".into();
+        app.focus = Focus::Composer;
+
+        // What the event loop does before it stops.
+        app.save_draft();
+        let queued = app.drain_pending();
+
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::DraftSet { chat_jid, text } if chat_jid == "c@s.whatsapp.net" && text == "half a thought"
+            )),
+            "the words are written with the chat they were typed in: {queued:?}"
+        );
+        assert_eq!(
+            app.chats[0].draft.as_deref(),
+            Some("half a thought"),
+            "and the row keeps them for the next visit"
+        );
     }
 
     #[test]

@@ -90,7 +90,17 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
                             );
                             let _ = out.flush();
                         }
-                        Outcome::Quit => break Ok(()),
+                        Outcome::Quit => {
+                            // Words typed and not sent are kept with the chat they
+                            // were written in: quitting is not deleting. The draft
+                            // is a command like any other, so it is sent before the
+                            // loop ends rather than left in the outbox.
+                            app.save_draft();
+                            for command in app.drain_pending() {
+                                client.send(command).await;
+                            }
+                            break Ok(());
+                        }
                         Outcome::None => {}
                     }
                 }
@@ -112,6 +122,10 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
         }
 
         if app.quit {
+            app.save_draft();
+            for command in app.drain_pending() {
+                client.send(command).await;
+            }
             break Ok(());
         }
     };
