@@ -315,6 +315,18 @@ func main() {
 				continue
 			}
 			go sess.markRead(ctx, body.JID, body.Ids, body.Sender, body.TS)
+		case "mark_played":
+			var body struct {
+				JID    string `json:"jid"`
+				ID     string `json:"id"`
+				Sender string `json:"sender"`
+				TS     int64  `json:"ts"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "mark_played", Why: err.Error()})
+				continue
+			}
+			go sess.markPlayed(ctx, body.JID, body.ID, body.Sender, body.TS)
 		case "typing":
 			var body struct {
 				JID   string `json:"jid"`

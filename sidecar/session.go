@@ -1089,6 +1089,44 @@ func (s *session) markRead(ctx context.Context, jid string, ids []string, sender
 	s.out.send(Frame{T: "read_marked", JID: jid, Ids: ids})
 }
 
+// markPlayed tells WhatsApp that a voice note has been played. WhatsApp keeps
+// a played receipt per message, so this names the one message, and in a group
+// it names who sent it, the same way a read receipt does.
+func (s *session) markPlayed(ctx context.Context, jid, id, sender string, ts int64) {
+	fail := func(why string) {
+		s.out.send(Frame{T: "error", What: "mark_played", Why: why})
+	}
+	if !s.paired() {
+		s.out.send(Frame{T: "unsupported", What: "mark_played", Why: "this store is not paired"})
+		return
+	}
+	chat, err := types.ParseJID(normaliseJID(jid))
+	if err != nil {
+		fail("that is not a number or a jid: " + jid)
+		return
+	}
+	if strings.TrimSpace(id) == "" {
+		fail("a played receipt needs the message it covers")
+		return
+	}
+	from := chat
+	if strings.TrimSpace(sender) != "" {
+		if parsed, err := types.ParseJID(normaliseJID(sender)); err == nil {
+			from = parsed
+		}
+	}
+	when := time.UnixMilli(ts)
+	if ts <= 0 {
+		when = time.Now()
+	}
+	receipt := []types.MessageID{types.MessageID(id)}
+	if err := s.client.MarkRead(ctx, receipt, when, chat, from, types.ReceiptTypePlayed); err != nil {
+		fail(err.Error())
+		return
+	}
+	s.out.send(Frame{T: "played_marked", JID: jid, Ids: []string{id}})
+}
+
 // typing tells the chat that this account is typing, or has stopped. WhatsApp
 // shows it to the other person and forgets it if nothing follows.
 func (s *session) typing(ctx context.Context, jid, state string) {
