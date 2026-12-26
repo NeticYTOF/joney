@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use joney_session::{
     Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
-    SessionChatPresence, SessionContact, SessionMedia, SessionMediaFile, SessionMessage,
-    SessionPresence, SessionReaction, SessionReceipt, SessionState,
+    SessionChatPresence, SessionContact, SessionEdited, SessionMedia, SessionMediaFile,
+    SessionMessage, SessionPresence, SessionReaction, SessionReceipt, SessionRevoked,
+    SessionState,
 };
 use tokio::sync::Mutex;
 
@@ -775,6 +776,20 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             id,
             from,
             emoji,
+            ts,
+        })),
+        Frame::MessageRevoked { chat, id } => {
+            Some(SessionEvent::Revoked(SessionRevoked { chat, id }))
+        }
+        Frame::MessageEdited {
+            chat,
+            id,
+            text,
+            ts,
+        } => Some(SessionEvent::Edited(SessionEdited {
+            chat,
+            id,
+            text,
             ts,
         })),
         Frame::Presence { from, state, ts } => {

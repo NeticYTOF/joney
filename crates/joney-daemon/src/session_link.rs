@@ -13,8 +13,8 @@ use joney_protocol::{
     MessageKind, NoticeLevel, PresenceState,
 };
 use joney_session::{
-    SessionChat, SessionChatPresence, SessionEvent, SessionMedia, SessionMediaFile, SessionMessage,
-    SessionPresence, SessionReaction, SessionReceipt,
+    SessionChat, SessionChatPresence, SessionEdited, SessionEvent, SessionMedia, SessionMediaFile,
+    SessionMessage, SessionPresence, SessionReaction, SessionReceipt, SessionRevoked,
 };
 
 use crate::state::{Daemon, now_ms};
@@ -69,6 +69,36 @@ pub fn apply_receipt(daemon: &Arc<Daemon>, receipt: &SessionReceipt) {
         chat_jid: receipt.chat.clone(),
         kind: ack,
         from_jid: receipt.from.clone(),
+    });
+}
+
+/// Apply a revoke made somewhere else: the row keeps its place as a tombstone,
+/// which is what WhatsApp shows, and the UI is told.
+pub fn apply_revoked(daemon: &Arc<Daemon>, revoked: &SessionRevoked) {
+    if daemon.store.mark_revoked(&revoked.id).is_err() {
+        return;
+    }
+    daemon.emit(Event::MessageRevoked {
+        id: revoked.id.clone(),
+        chat_jid: revoked.chat.clone(),
+    });
+}
+
+/// Apply an edit made somewhere else: the new text replaces the old, and the
+/// message keeps the time it was edited at.
+pub fn apply_edited(daemon: &Arc<Daemon>, edited: &SessionEdited) {
+    if daemon
+        .store
+        .edit_text(&edited.id, &edited.text, edited.ts)
+        .is_err()
+    {
+        return;
+    }
+    daemon.emit(Event::MessageEdit {
+        id: edited.id.clone(),
+        chat_jid: edited.chat.clone(),
+        text: edited.text.clone(),
+        edited_at: edited.ts,
     });
 }
 
@@ -241,6 +271,8 @@ pub async fn run(daemon: Arc<Daemon>) {
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
             Ok(Some(SessionEvent::Reaction(reaction))) => apply_reaction(&daemon, &reaction),
+            Ok(Some(SessionEvent::Revoked(revoked))) => apply_revoked(&daemon, &revoked),
+            Ok(Some(SessionEvent::Edited(edited))) => apply_edited(&daemon, &edited),
             Ok(Some(SessionEvent::ChatPresence(presence))) => {
                 apply_chat_presence(&daemon, &presence)
             }
@@ -1067,6 +1099,60 @@ mod stream_tests {
             ts,
             push_name: String::new(),
         }
+    }
+
+    #[tokio::test]
+    async fn an_edit_and_a_revoke_from_the_phone_land_in_the_store() {
+        let dir = scratch("edits");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919999999999@s.whatsapp.net";
+
+        let host = Scripted::as_sidecar(vec![
+            SessionEvent::Message(history_message(jid, "m1", "the first go", 100)),
+            SessionEvent::Edited(joney_session::SessionEdited {
+                chat: jid.into(),
+                id: "m1".into(),
+                text: "the second go".into(),
+                ts: 200,
+            }),
+            SessionEvent::Revoked(joney_session::SessionRevoked {
+                chat: jid.into(),
+                id: "m1".into(),
+            }),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut edited = false;
+        let mut revoked = false;
+        while !(edited && revoked) {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            match event {
+                Event::MessageEdit { text, .. } => {
+                    assert_eq!(text, "the second go");
+                    edited = true;
+                }
+                Event::MessageRevoked { .. } => revoked = true,
+                _ => {}
+            }
+        }
+        let stored = daemon
+            .store
+            .message("m1")
+            .expect("store read")
+            .expect("the message was stored");
+        assert_eq!(
+            stored.kind,
+            joney_protocol::MessageKind::Revoked,
+            "the row is a tombstone, the way WhatsApp shows it"
+        );
+        task.abort();
     }
 
     #[tokio::test]

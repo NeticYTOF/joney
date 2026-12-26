@@ -103,6 +103,22 @@ pub struct SessionContact {
     pub name: String,
 }
 
+/// A message that was taken back somewhere else.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionRevoked {
+    pub chat: String,
+    pub id: String,
+}
+
+/// A message that was edited somewhere else, and its new text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionEdited {
+    pub chat: String,
+    pub id: String,
+    pub text: String,
+    pub ts: i64,
+}
+
 /// Whether one person is online, and when they were last seen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionPresence {
@@ -144,6 +160,8 @@ pub enum SessionEvent {
     MediaFile(SessionMediaFile),
     Receipt(SessionReceipt),
     Reaction(SessionReaction),
+    Revoked(SessionRevoked),
+    Edited(SessionEdited),
     Presence(SessionPresence),
     ChatPresence(SessionChatPresence),
     State(SessionState),

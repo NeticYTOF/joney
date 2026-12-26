@@ -274,6 +274,26 @@ pub enum Frame {
         #[serde(default)]
         options: Vec<String>,
     },
+    /// A message was taken back by whoever sent it, on another device.
+    #[serde(rename = "message_revoked")]
+    MessageRevoked {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+    },
+    /// A message was edited somewhere else, and this is its new text.
+    #[serde(rename = "message_edited")]
+    MessageEdited {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        ts: i64,
+    },
     /// Someone came online or went away, and when they were last seen.
     #[serde(rename = "presence")]
     Presence {

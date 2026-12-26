@@ -1641,6 +1641,42 @@ func describeMedia(msg *waE2E.Message) (kind, mime, caption string, size uint64,
 }
 
 func (s *session) emitMessage(v *events.Message) {
+	// Some events are not messages of their own. A reaction, a revoke and an
+	// edit each name a message that already exists, and reporting them as
+	// messages would leave an empty bubble behind every one of them.
+	if react := v.Message.GetReactionMessage(); react != nil {
+		s.out.send(Frame{
+			T:     "reaction",
+			Chat:  v.Info.Chat.String(),
+			ID:    react.GetKey().GetID(),
+			From:  v.Info.Sender.String(),
+			Emoji: react.GetText(),
+			TS:    v.Info.Timestamp.UnixMilli(),
+		})
+		return
+	}
+	if proto := v.Message.GetProtocolMessage(); proto != nil {
+		target := proto.GetKey().GetID()
+		switch proto.GetType() {
+		case waE2E.ProtocolMessage_REVOKE:
+			s.out.send(Frame{T: "message_revoked", Chat: v.Info.Chat.String(), ID: target})
+			return
+		case waE2E.ProtocolMessage_MESSAGE_EDIT:
+			edited := proto.GetEditedMessage()
+			text := edited.GetConversation()
+			if text == "" && edited.GetExtendedTextMessage() != nil {
+				text = edited.GetExtendedTextMessage().GetText()
+			}
+			s.out.send(Frame{
+				T:    "message_edited",
+				Chat: v.Info.Chat.String(),
+				ID:   target,
+				Text: text,
+				TS:   v.Info.Timestamp.UnixMilli(),
+			})
+			return
+		}
+	}
 	text := v.Message.GetConversation()
 	if text == "" {
 		if ext := v.Message.GetExtendedTextMessage(); ext != nil {
@@ -1657,18 +1693,6 @@ func (s *session) emitMessage(v *events.Message) {
 		TS:       v.Info.Timestamp.UnixMilli(),
 		PushName: v.Info.PushName,
 	})
-	// A reaction is not a message of its own: it names the message it is on.
-	if react := v.Message.GetReactionMessage(); react != nil {
-		s.out.send(Frame{
-			T:     "reaction",
-			Chat:  v.Info.Chat.String(),
-			ID:    react.GetKey().GetID(),
-			From:  v.Info.Sender.String(),
-			Emoji: react.GetText(),
-			TS:    v.Info.Timestamp.UnixMilli(),
-		})
-		return
-	}
 	// The descriptor comes after the message, because the backend writes the
 	// media onto a row that has to exist already.
 	if kind, mime, caption, size, ok := describeMedia(v.Message); ok {
