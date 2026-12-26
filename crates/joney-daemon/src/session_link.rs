@@ -146,7 +146,7 @@ pub fn refresh_preview(daemon: &Arc<Daemon>, chat_jid: &str) {
         .and_then(|(mut page, _)| page.pop());
     let (preview, kind) = match &newest {
         Some(message) => (
-            crate::link::preview_for(message, daemon.preview_chars()),
+            crate::link::preview_line(chat_jid, message, daemon.preview_chars()),
             crate::link::preview_kind_of(message),
         ),
         None => (String::new(), None),
@@ -363,7 +363,7 @@ pub fn apply_arrived(daemon: &Arc<Daemon>, message: Message) {
         return;
     }
     let preview_chars = daemon.preview_chars();
-    let preview = crate::link::preview_for(&message, preview_chars);
+    let preview = crate::link::preview_line(&message.chat_jid, &message, preview_chars);
     let _ = daemon.store.set_chat_preview(
         &message.chat_jid,
         &preview,
@@ -1477,6 +1477,48 @@ mod stream_tests {
             joney_protocol::MessageKind::Revoked,
             "the row is a tombstone, the way WhatsApp shows it"
         );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_group_message_lands_in_the_row_naming_who_wrote_it() {
+        let dir = scratch("group-preview");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let group = "120363000000000000@g.us";
+
+        let host = Scripted::new(vec![SessionEvent::Message(SessionMessage {
+            chat: group.into(),
+            id: "m1".into(),
+            from: "919812345678@s.whatsapp.net".into(),
+            from_me: false,
+            text: "meet at seven".into(),
+            ts: 100,
+            push_name: "Ravi Kumar".into(),
+        })]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut told = false;
+        while !told {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event
+                && chat.preview.as_deref() == Some("Ravi: meet at seven")
+            {
+                told = true;
+            }
+        }
+        let chat = daemon
+            .store
+            .chat(group)
+            .expect("store read")
+            .expect("the chat was made by the message");
+        assert_eq!(chat.preview.as_deref(), Some("Ravi: meet at seven"));
         task.abort();
     }
 

@@ -692,6 +692,29 @@ fn media_kind_of(media_type: &str) -> MediaKind {
     }
 }
 
+/// The line a chat row shows for a message.
+///
+/// In a group the list is the only place a message appears without its thread,
+/// so it says who wrote it: "Ravi: hello". A message this account sent is not
+/// named - the row is theirs - and a direct chat has only one other person in
+/// it, so naming them there would be noise.
+pub(crate) fn preview_line(chat_jid: &str, m: &Message, max: usize) -> String {
+    let body = preview_for(m, max);
+    if !chat_jid.ends_with("@g.us") || m.from_me {
+        return body;
+    }
+    let who = m
+        .sender_name
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .trim();
+    if who.is_empty() {
+        return body;
+    }
+    joney_protocol::one_line(&format!("{who}: {body}"), max)
+}
+
 /// The one-line summary a chat row shows. Documents and stickers get a word,
 /// because their "text" is a filename and the row is not the place for it.
 pub(crate) fn preview_for(m: &Message, max: usize) -> String {
@@ -838,6 +861,40 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(preview_for(&m, 120), "voice note 1:15");
+    }
+
+    #[test]
+    fn a_group_row_says_who_wrote_and_a_direct_one_does_not() {
+        let group = "120363000000000000@g.us";
+        let direct = "919999999999@s.whatsapp.net";
+        let mut theirs = Message::new("m1", group, 1);
+        theirs.sender_name = "Ravi Kumar".into();
+        theirs.text = Some("hello there".into());
+        assert_eq!(
+            preview_line(group, &theirs, 120),
+            "Ravi: hello there",
+            "the row says who in a group, by their first name"
+        );
+        assert_eq!(
+            preview_line(direct, &theirs, 120),
+            "hello there",
+            "a direct chat has one other person in it, so it does not"
+        );
+
+        let mut mine = Message::new("m2", group, 2);
+        mine.sender_name = "Aarav".into();
+        mine.from_me = true;
+        mine.text = Some("my own words".into());
+        assert_eq!(
+            preview_line(group, &mine, 120),
+            "my own words",
+            "a message this account sent is not named"
+        );
+
+        // A stranger with no name does not leave a stray colon.
+        let mut unnamed = Message::new("m3", group, 3);
+        unnamed.text = Some("who am i".into());
+        assert_eq!(preview_line(group, &unnamed, 120), "who am i");
     }
 
     #[test]
