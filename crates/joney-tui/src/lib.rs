@@ -801,6 +801,39 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The poll composer owns the keyboard while it is up: the question, then the
+    // answers one at a time, then how many may be picked, then the poll itself
+    // for a last look before it goes.
+    if app.poll_compose.is_some() {
+        let mut send = None;
+        let mut close = false;
+        if let Some(compose) = app.poll_compose.as_mut() {
+            match code {
+                KeyCode::Esc => close = compose.back(),
+                KeyCode::Backspace => compose.backspace(),
+                KeyCode::Enter => {
+                    if let Some(command) = compose.enter() {
+                        send = Some(command);
+                        close = true;
+                    }
+                }
+                KeyCode::Char(c) if !ctrl => compose.type_char(c),
+                _ => {}
+            }
+        }
+        let line = app.poll_compose.as_ref().map(|compose| compose.line());
+        if close {
+            app.poll_compose = None;
+            app.status.clear();
+        } else if let Some(line) = line {
+            app.status = line;
+        }
+        if let Some(command) = send {
+            return Some(Outcome::Send(command));
+        }
+        return Some(Outcome::None);
+    }
+
     // The new-chat box owns the keyboard while it is up: a number, enter opens
     // the chat, escape leaves without one.
     if app.new_chat.is_some() {
@@ -1622,6 +1655,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         // u in the list puts the unread badge back, which is the one chat flag
         // that needs no second press: it changes nothing anybody else sees.
         KeyCode::Char('u') if !ctrl && app.focus == Focus::List => app.on_mark_unread(),
+        // P in the list starts a poll in the selected chat. It is a capital
+        // because a poll is rare, and a stray key should not open a form.
+        KeyCode::Char('P') if !ctrl && app.focus == Focus::List => {
+            app.begin_poll();
+            Outcome::None
+        }
         // t in the list sets how long the chat's messages last. WhatsApp takes
         // four answers and no others, so the key opens a short list rather than
         // asking for a number.
@@ -1754,6 +1793,7 @@ pub mod index;
 pub mod jump;
 pub mod pairing;
 pub mod disappearing;
+pub mod poll_compose;
 pub mod diagnostics;
 pub mod actions;
 pub mod react;
@@ -3439,6 +3479,68 @@ mod tests {
             .as_ref()
             .expect("a poll");
         assert_eq!(poll.my_votes, vec![String::from("thai")], "unchanged");
+    }
+
+    #[test]
+    fn a_poll_is_typed_in_steps_and_goes_out_on_the_last_enter() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("Aarav"),
+            ..Default::default()
+        }];
+        app.selected = 0;
+
+        handle_key(&mut app, key(KeyCode::Char('P')));
+        assert!(app.poll_compose.is_some(), "P opens the composer");
+        assert!(app.status.contains("question"), "{}", app.status);
+
+        for c in "where do we eat".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.status.contains("answer 1"), "{}", app.status);
+
+        for c in "thai".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+        for c in "noodles".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.status.contains("answer 3"), "two answers are in: {}", app.status);
+
+        // An empty line says there are no more answers.
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(app.status.contains("how many"), "{}", app.status);
+
+        handle_key(&mut app, key(KeyCode::Char('1')));
+        handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            app.status.contains("where do we eat"),
+            "the last step shows the poll back: {}",
+            app.status
+        );
+        assert!(app.status.contains("enter sends it"), "{}", app.status);
+
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::SendPoll {
+                chat_jid,
+                question,
+                options,
+                max_answers,
+                client_id,
+            })) => {
+                assert_eq!(chat_jid, "919800000001@s.whatsapp.net");
+                assert_eq!(question, "where do we eat");
+                assert_eq!(options, vec![String::from("thai"), String::from("noodles")]);
+                assert_eq!(max_answers, 1);
+                assert!(client_id.starts_with("local-"));
+            }
+            _ => panic!("the last enter sends the poll"),
+        }
+        assert!(app.poll_compose.is_none(), "and the composer closes");
     }
 
     #[test]

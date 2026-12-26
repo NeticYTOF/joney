@@ -248,6 +248,9 @@ pub struct App {
     /// A number being typed for a chat that is not in the list yet: WhatsApp
     /// Web's new chat. The digits typed so far, and nothing else.
     pub new_chat: Option<String>,
+    /// The poll being typed, when one is: a question, its answers, and how
+    /// many of them one person may pick.
+    pub poll_compose: Option<crate::poll_compose::PollCompose>,
     /// Where the next character goes in the box, counted in characters from the
     /// start. It sits at the end while a message is being written; a person who
     /// moves it is fixing something in the middle rather than adding to the end.
@@ -366,6 +369,7 @@ impl Default for App {
             pending_jump: None,
             unsent_edit: None,
             new_chat: None,
+poll_compose: None,
             composer_caret: 0,
             show_archived: false,
             typing_sent: false,
@@ -2049,6 +2053,23 @@ impl App {
     pub fn begin_new_chat(&mut self) {
         self.new_chat = Some(String::new());
         self.status = String::from("new chat · type a number, enter opens it, esc cancels");
+    }
+
+    /// P in the list: start a poll in the selected chat.
+    ///
+    /// A poll is a message like any other, so it is composed against a chat and
+    /// not against the open thread: the row the cursor is on is the one it goes
+    /// to, and the status line names it so there is no guessing.
+    pub fn begin_poll(&mut self) {
+        let Some(chat) = self.selected_chat().map(|c| (c.jid.clone(), c.name.clone())) else {
+            self.status = String::from("pick a chat first");
+            return;
+        };
+        self.next_client_id += 1;
+        let client_id = format!("local-{}", self.next_client_id);
+        let compose = crate::poll_compose::PollCompose::new(chat.0, chat.1, client_id);
+        self.status = compose.line();
+        self.poll_compose = Some(compose);
     }
 
     /// One character in the new-chat box. Only digits are kept: the separators
