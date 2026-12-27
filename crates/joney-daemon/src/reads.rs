@@ -27,6 +27,22 @@ pub struct GroupRead {
     pub disappearing_timer: i64,
 }
 
+/// One device slot as the bridge lists it: enough to show which account this
+/// client is linked to, without the daemon knowing the bridge's own shapes.
+pub struct DeviceRead {
+    pub id: String,
+    pub jid: String,
+    pub phone: String,
+    pub display_name: String,
+    pub state: String,
+}
+
+/// What a slot's status adds to the listing, and only when it answers.
+pub struct DeviceStatusRead {
+    pub jid: String,
+    pub is_business: bool,
+}
+
 pub type ReadFuture<'a, T> = Pin<Box<dyn Future<Output = anyhow::Result<T>> + Send + 'a>>;
 
 /// The three reads, as the daemon asks for them.
@@ -34,6 +50,18 @@ pub trait Reads: Send + Sync {
     fn chat_page<'a>(&'a self, page_size: u32, offset: u32) -> ReadFuture<'a, ChatPage>;
     fn label_list<'a>(&'a self) -> ReadFuture<'a, Vec<Label>>;
     fn group_read<'a>(&'a self, jid: &'a str) -> ReadFuture<'a, GroupRead>;
+
+    /// The device slots the account has. A host that cannot ask says so rather
+    /// than answering an empty list, which would read as no account at all.
+    fn devices<'a>(&'a self) -> ReadFuture<'a, Vec<DeviceRead>> {
+        Box::pin(async { Err(anyhow::anyhow!("this host cannot list device slots")) })
+    }
+
+    /// One slot's status. `None` is a slot that did not answer, which is not the
+    /// same as a slot with nothing in it.
+    fn device_status<'a>(&'a self, _id: &'a str) -> ReadFuture<'a, Option<DeviceStatusRead>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 impl Reads for joney_bridge::Client {
@@ -58,6 +86,34 @@ impl Reads for joney_bridge::Client {
                     color: l.color,
                 })
                 .collect())
+        })
+    }
+
+    fn devices<'a>(&'a self) -> ReadFuture<'a, Vec<DeviceRead>> {
+        Box::pin(async move {
+            let devices = self.devices().await?;
+            Ok(devices
+                .into_iter()
+                .map(|d| DeviceRead {
+                    id: d.id,
+                    jid: d.jid,
+                    phone: d.phone_number,
+                    display_name: d.display_name,
+                    state: d.state,
+                })
+                .collect())
+        })
+    }
+
+    fn device_status<'a>(&'a self, id: &'a str) -> ReadFuture<'a, Option<DeviceStatusRead>> {
+        Box::pin(async move {
+            match self.device_status(id).await {
+                Ok(status) => Ok(Some(DeviceStatusRead {
+                    jid: status.jid,
+                    is_business: status.is_business,
+                })),
+                Err(_) => Ok(None),
+            }
         })
     }
 

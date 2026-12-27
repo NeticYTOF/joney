@@ -110,11 +110,11 @@ async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
 
 /// Ask the bridge for its slots and keep the local list in step.
 pub async fn refresh_accounts(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Account>> {
-    let client = daemon.bridge_client();
-    let devices = client.devices().await?;
+    let reads = daemon.reads();
+    let devices = reads.devices().await?;
     let mut out = Vec::with_capacity(devices.len());
     for d in devices {
-        let status = client.device_status(&d.id).await.ok();
+        let status = reads.device_status(&d.id).await.ok().flatten();
         out.push(Account {
             device_id: d.id.clone(),
             jid: status
@@ -122,7 +122,7 @@ pub async fn refresh_accounts(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Accoun
                 .map(|s| s.jid.clone())
                 .filter(|j| !j.is_empty())
                 .unwrap_or(d.jid),
-            phone: d.phone_number.clone(),
+            phone: d.phone.clone(),
             display_name: d.display_name.clone(),
             state: AccountState::parse(&d.state),
             is_business: status.map(|s| s.is_business).unwrap_or(false),

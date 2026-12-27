@@ -1563,6 +1563,141 @@ mod stream_tests {
         }
     }
 
+    /// Reads that answer the device list and nothing else.
+    struct DeviceReads {
+        devices: Vec<crate::reads::DeviceRead>,
+        status: Option<crate::reads::DeviceStatusRead>,
+    }
+
+    impl crate::reads::Reads for DeviceReads {
+        fn chat_page<'a>(
+            &'a self,
+            _page_size: u32,
+            _offset: u32,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::ChatPage> {
+            Box::pin(async { Err(anyhow::anyhow!("this stub has no chat list")) })
+        }
+
+        fn label_list<'a>(&'a self) -> crate::reads::ReadFuture<'a, Vec<joney_protocol::Label>> {
+            Box::pin(async { Err(anyhow::anyhow!("this stub has no labels")) })
+        }
+
+        fn group_read<'a>(
+            &'a self,
+            _jid: &'a str,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::GroupRead> {
+            Box::pin(async { Err(anyhow::anyhow!("this stub has no group read")) })
+        }
+
+        fn devices<'a>(&'a self) -> crate::reads::ReadFuture<'a, Vec<crate::reads::DeviceRead>> {
+            Box::pin(async move {
+                Ok(self
+                    .devices
+                    .iter()
+                    .map(|d| crate::reads::DeviceRead {
+                        id: d.id.clone(),
+                        jid: d.jid.clone(),
+                        phone: d.phone.clone(),
+                        display_name: d.display_name.clone(),
+                        state: d.state.clone(),
+                    })
+                    .collect())
+            })
+        }
+
+        fn device_status<'a>(
+            &'a self,
+            _id: &'a str,
+        ) -> crate::reads::ReadFuture<'a, Option<crate::reads::DeviceStatusRead>> {
+            Box::pin(async move {
+                Ok(self.status.as_ref().map(|s| crate::reads::DeviceStatusRead {
+                    jid: s.jid.clone(),
+                    is_business: s.is_business,
+                }))
+            })
+        }
+    }
+
+    fn one_device(jid: &str) -> Vec<crate::reads::DeviceRead> {
+        vec![crate::reads::DeviceRead {
+            id: String::from("dev-1"),
+            jid: String::from(jid),
+            phone: String::from("919800000001"),
+            display_name: String::from("Aarav's phone"),
+            state: String::from("logged_in"),
+        }]
+    }
+
+    fn daemon_over_reads(
+        name: &str,
+        reads: std::sync::Arc<dyn crate::reads::Reads>,
+    ) -> std::sync::Arc<Daemon> {
+        let dir = scratch(name);
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        Daemon::with_parts(config, Scripted::new(vec![]), reads).expect("daemon")
+    }
+
+    #[tokio::test]
+    async fn a_slot_whose_status_answers_takes_its_own_jid_and_business_flag() {
+        let daemon = daemon_over_reads(
+            "accounts-status",
+            std::sync::Arc::new(DeviceReads {
+                devices: one_device(""),
+                status: Some(crate::reads::DeviceStatusRead {
+                    jid: String::from("919800000001@s.whatsapp.net"),
+                    is_business: true,
+                }),
+            }),
+        );
+
+        let accounts = crate::link::refresh_accounts(&daemon)
+            .await
+            .expect("the device list answers");
+
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(
+            accounts[0].jid, "919800000001@s.whatsapp.net",
+            "the status knows the account's own jid when the listing does not"
+        );
+        assert!(accounts[0].is_business, "and whether it is a business account");
+        assert_eq!(
+            accounts[0].state,
+            joney_protocol::AccountState::LoggedIn,
+            "logged_in is the bridge's word for a linked device"
+        );
+        assert_eq!(
+            daemon.accounts.read().expect("accounts").len(),
+            1,
+            "and the daemon keeps the list the screen reads"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_slot_whose_status_is_silent_falls_back_to_the_listing() {
+        let daemon = daemon_over_reads(
+            "accounts-silent",
+            std::sync::Arc::new(DeviceReads {
+                devices: one_device("919800000001@s.whatsapp.net"),
+                status: None,
+            }),
+        );
+
+        let accounts = crate::link::refresh_accounts(&daemon)
+            .await
+            .expect("the device list answers");
+
+        assert_eq!(
+            accounts[0].jid, "919800000001@s.whatsapp.net",
+            "the listing's jid stands when the status says nothing"
+        );
+        assert!(
+            !accounts[0].is_business,
+            "and a silent status is not a claim that the account is a business one"
+        );
+    }
+
     #[tokio::test]
     async fn a_label_change_that_cannot_be_read_says_so_instead_of_going_quiet() {
         let dir = scratch("label-read-fails");
