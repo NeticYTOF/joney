@@ -225,7 +225,10 @@ written so the history of the list is not lost.*
 - **Reading a chat's current timer.** For a group it is read and used: `t` asks
   the group and the chooser opens on the timer it is on. whatsmeow reports
   nothing at all for a one-to-one chat, so a linked device is not told what a
-  DM's timer is, and the chooser says that rather than showing "off".
+  DM's timer is. The chooser now opens on the timer the chat's own row carries
+  when this device was told one; a row at zero cannot say whether the timer is
+  off or was never reported, so that case still says it was not told rather
+  than showing "off".
 - **Changes made on the phone.** A group's subject now arrives (whatsmeow's
   `GroupInfo` name change is carried as a conversation frame), and so does
   archiving or unarchiving a chat (`events.Archive`, carried as its own
