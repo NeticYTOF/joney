@@ -641,11 +641,6 @@ mod anchor_tests {
             .collect()
     }
 
-    /// The rail, the list and the thread are three panes with a gutter between
-    /// them, and at 64 columns - the narrowest the app draws - they are still
-    /// three panes. The list gives up its width so the thread keeps the 34
-    /// columns it needs, and the gutter column stays empty on every body row, so
-    /// the list's text can never read as part of the thread's.
     /// 64x16 is the narrowest screen the app draws, and a photo there is the
     /// tightest a media row ever gets. One message only, so the photo is the row
     /// on screen rather than scrolled off the top: the line naming it has to fit
@@ -804,6 +799,11 @@ mod anchor_tests {
         );
     }
 
+    /// The rail, the list and the thread are three panes with a gutter between
+    /// them, and at 64 columns - the narrowest the app draws - they are still
+    /// three panes. The list gives up its width so the thread keeps the 34
+    /// columns it needs, and the gutter column stays empty on every body row, so
+    /// the list's text can never read as part of the thread's.
     #[test]
     fn the_panes_stay_apart_at_the_minimum_width() {
         let app = app_with(2);
