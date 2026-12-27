@@ -767,6 +767,43 @@ mod anchor_tests {
         }
     }
 
+    /// The list pane is 24 columns wide at the smallest screen. A long name, a
+    /// long preview and an unread badge share those 24, and the time and the
+    /// count are the two things that must not be pushed off the row: a name can
+    /// lose its end, a number nobody can see cannot be acted on.
+    #[test]
+    fn the_list_keeps_its_time_and_badge_at_the_narrowest_panel() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: "919999999998@s.whatsapp.net".into(),
+            name: "Meera with a name far too long for the pane".into(),
+            preview: Some("a message long enough that the preview has to be cut".into()),
+            last_message_at: chrono::Local::now().timestamp_millis(),
+            unread: true,
+            unread_count: Some(7),
+            ..Default::default()
+        }];
+        app.focus = Focus::List;
+
+        let drawn = rows(&app, 64, 16);
+        let name_row = drawn
+            .iter()
+            .find(|row| row.contains("Meera"))
+            .unwrap_or_else(|| panic!("the name is on screen: {drawn:?}"));
+        assert!(
+            name_row.contains("am") || name_row.contains("pm"),
+            "the time stays on the row: {name_row:?}"
+        );
+        let preview_row = drawn
+            .iter()
+            .find(|row| row.contains("a message long"))
+            .unwrap_or_else(|| panic!("the preview is on screen: {drawn:?}"));
+        assert!(
+            preview_row.contains('7'),
+            "the unread count stays on the row: {preview_row:?}"
+        );
+    }
+
     #[test]
     fn the_panes_stay_apart_at_the_minimum_width() {
         let app = app_with(2);
