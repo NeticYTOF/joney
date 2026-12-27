@@ -207,11 +207,24 @@ pub fn to_plain(tile: &Tile) -> String {
 /// tile that arrives for a narrow pane from panicking: a decode sized for the
 /// wide layout still draws, it just loses its right edge.
 pub fn draw(buf: &mut Buffer, area: Rect, tile: &Tile) {
+    draw_from(buf, area, tile, 0);
+}
+
+/// Draw a tile into a buffer at the top left of `area`, starting `skip` rows
+/// into the picture and clipped to the area.
+///
+/// A photo taller than the pane it sits in is still a photo: starting a few rows
+/// in shows the part the person can actually see, instead of nothing at all
+/// where the picture was supposed to be.
+pub fn draw_from(buf: &mut Buffer, area: Rect, tile: &Tile, skip: u16) {
     let width = tile.width().min(area.width);
-    let height = tile.height().min(area.height);
+    let height = tile
+        .height()
+        .saturating_sub(skip)
+        .min(area.height);
     for y in 0..height {
         for x in 0..width {
-            let Some(source) = tile.cell(x, y) else {
+            let Some(source) = tile.cell(x, y + skip) else {
                 continue;
             };
             let Some(cell) = buf.cell_mut((area.x + x, area.y + y)) else {

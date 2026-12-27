@@ -646,6 +646,52 @@ mod anchor_tests {
     /// three panes. The list gives up its width so the thread keeps the 34
     /// columns it needs, and the gutter column stays empty on every body row, so
     /// the list's text can never read as part of the thread's.
+    /// 64x16 is the narrowest screen the app draws, and a photo there is the
+    /// tightest a media row ever gets. One message only, so the photo is the row
+    /// on screen rather than scrolled off the top: the line naming it has to fit
+    /// and the tile has to keep at least one row of half blocks.
+    #[test]
+    fn a_photo_draws_at_the_narrowest_screen() {
+        let mut app = app_with(1);
+        {
+            let open = app.open.as_mut().expect("open");
+            let message = &mut open.messages[0];
+            message.kind = MessageKind::Image;
+            message.text = Some("look at this one".into());
+            let mut media = joney_protocol::Media::default();
+            media.kind = joney_protocol::MediaKind::Image;
+            media.mime = "image/png".into();
+            media.state = MediaState::Ready;
+            media.local_path = Some("a.png".into());
+            message.media = Some(media);
+        }
+        let pixels: Vec<u8> = [255u8, 0, 0].repeat(32 * 24);
+        let tile = crate::tile::Tile::from_rgb(&pixels, 32, 24).expect("a tile");
+        app.tiles.borrow_mut().insert("a.png".to_string(), tile);
+
+        // At 80x24 there is room for the whole thing: the line naming it and the
+        // picture under it.
+        let roomy = rows(&app, 80, 24);
+        assert!(
+            roomy.iter().any(|row| row.contains("[photo]")),
+            "the photo line is on screen at 80x24: {roomy:?}"
+        );
+        assert!(
+            roomy.iter().any(|row| row.contains('\u{2580}')),
+            "the tile draws at 80x24: {roomy:?}"
+        );
+
+        // At 64x16 the pane is shorter than the picture, so the top of it is
+        // scrolled away. The part that fits is drawn anyway: blank rows where a
+        // photo was reserved read as a picture that failed to load.
+        let tight = rows(&app, 64, 16);
+        assert!(
+            tight.iter().any(|row| row.contains('\u{2580}')),
+            "the picture shows the part that fits at 64x16: {tight:?}"
+        );
+        assert_eq!(tight.len(), 16, "the frame is the size that was asked for");
+    }
+
     #[test]
     fn the_panes_stay_apart_at_the_minimum_width() {
         let app = app_with(2);
@@ -1868,17 +1914,25 @@ fn draw_tiles(
         // The name line and the [photo] line sit above the picture.
         let row = first + 2;
         let top = body.y as i32 + row as i32 - top_line as i32;
-        let height = tile.height().min(crate::app::TILE_ROWS).min(body.height);
-        if height == 0 || top < body.y as i32 || top as u16 + height > body.y + body.height {
+        let wanted = tile.height().min(crate::app::TILE_ROWS);
+        // A picture taller than the pane is drawn from wherever the pane starts,
+        // rather than dropped whole. Reserved rows left blank with a caption
+        // under them read as a photo that failed to load, which is a worse lie
+        // than showing the part of it that fits.
+        let skip = (body.y as i32 - top).max(0) as u16;
+        let visible_top = top.max(body.y as i32) as u16;
+        let room = (body.y + body.height).saturating_sub(visible_top);
+        let height = wanted.saturating_sub(skip).min(room);
+        if height == 0 || wanted == 0 {
             continue;
         }
         let area = Rect {
             x: body.x + 1,
-            y: top as u16,
+            y: visible_top,
             width: body.width.saturating_sub(2),
             height,
         };
-        crate::tile::draw(buf, area, tile);
+        crate::tile::draw_from(buf, area, tile, skip);
     }
 }
 
