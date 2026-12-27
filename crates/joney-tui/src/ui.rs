@@ -1639,6 +1639,34 @@ mod anchor_tests {
     }
 
     #[test]
+    fn a_call_and_a_banner_together_still_leave_the_panes_at_the_minimum_width() {
+        let mut app = App::default();
+        app.banner = Some(String::from("offline"));
+        app.call = Some(crate::app::IncomingCall {
+            call_id: String::from("c1"),
+            who: String::from("Meera"),
+            at: std::time::Instant::now(),
+        });
+
+        // 64x16 is the smallest screen the UI draws. Two notice rows come out of
+        // it, and the panes and the status bar still have to fit under them.
+        let frame = rows(&app, 64, 16);
+        assert_eq!(frame.len(), 16, "the screen is the screen");
+        let drawn = frame.join("\n");
+        assert!(drawn.contains("Meera is calling"), "{drawn}");
+        assert!(drawn.contains("offline"), "{drawn}");
+        assert!(
+            drawn.contains("pick a chat"),
+            "the panes are drawn under the two lines: {drawn}"
+        );
+        let last = frame.last().expect("a last row");
+        assert!(
+            !last.trim().is_empty(),
+            "and the status bar is the last row, not pushed off: {drawn}"
+        );
+    }
+
+    #[test]
     fn a_call_is_drawn_above_the_panes() {
         let mut app = App::default();
         app.call = Some(crate::app::IncomingCall {
