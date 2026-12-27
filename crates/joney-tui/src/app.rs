@@ -91,6 +91,10 @@ fn draft_for(chats: &[joney_protocol::Chat], jid: &str) -> String {
 /// refused for being twice its size.
 pub const MAX_MESSAGE_CHARS: usize = 65_536;
 
+/// The largest file WhatsApp takes: 2 GB, its own limit. A file over it would be
+/// uploaded and then refused, which costs the whole upload, so it stops here.
+pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+
 /// The most digits a phone number can have: WhatsApp's own limit. A number
 /// longer than this cannot belong to anybody, so the box stops taking them.
 pub const MAX_PHONE_DIGITS: usize = 15;
@@ -2075,6 +2079,19 @@ impl App {
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
+        // A file over the limit is refused before the attach, so nothing is
+        // uploaded for a send that cannot happen. A path that cannot be read is
+        // left to the upload to complain about: this is a limit, not a check
+        // that the file is there.
+        if let Ok(meta) = std::fs::metadata(&path)
+            && meta.len() > MAX_FILE_BYTES
+        {
+            self.status = format!(
+                "{name} is {} and WhatsApp takes files up to 2 GB",
+                crate::picker::bytes(meta.len())
+            );
+            return Outcome::None;
+        }
         let kind = Self::media_kind(&path);
         self.pending_file = Some((path.display().to_string(), kind));
         // The box is where the caption goes, so the keys belong to it now: a
@@ -3564,6 +3581,51 @@ mod tests {
             "and the line says why: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn a_file_over_the_size_limit_is_refused_before_it_is_attached() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        let dir = std::env::temp_dir().join("joney-size-test");
+        std::fs::create_dir_all(&dir).expect("a temp directory");
+
+        // A small file attaches, so the check is not refusing everything.
+        let small = dir.join("small.txt");
+        std::fs::write(&small, b"hello").expect("a file to attach");
+        app.attach_file(small.clone());
+        assert!(
+            app.pending_file.is_some(),
+            "a small file attaches: {}",
+            app.status
+        );
+        app.pending_file = None;
+
+        // A file over 2 GB is refused with its own size in the line, and nothing
+        // is attached. The file is made by its length, so no two gigabytes are
+        // written to the disk for the test.
+        let big = dir.join("big.bin");
+        let file = std::fs::File::create(&big).expect("a file to grow");
+        file.set_len(MAX_FILE_BYTES + 1)
+            .expect("a file over the limit");
+        drop(file);
+        app.attach_file(big.clone());
+        assert!(
+            app.pending_file.is_none(),
+            "a file over the limit is not attached"
+        );
+        assert!(
+            app.status.contains("2 GB"),
+            "and the line names the limit: {}",
+            app.status
+        );
+
+        let _ = std::fs::remove_file(&small);
+        let _ = std::fs::remove_file(&big);
+        let _ = std::fs::remove_dir(&dir);
     }
 
     #[test]
