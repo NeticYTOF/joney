@@ -61,6 +61,9 @@ type Frame struct {
 	// label away rather than made it.
 	Color   int32 `json:"color,omitempty"`
 	Deleted bool  `json:"deleted,omitempty"`
+	// Whether a chat is archived. A pointer, because false is an answer:
+	// unarchiving has to travel too, and omitempty would drop it.
+	Archived *bool `json:"archived,omitempty"`
 	// A group's disappearing-message timer, in seconds. Zero is off.
 	Disappearing int64 `json:"disappearing,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
@@ -154,6 +157,7 @@ type Chat struct {
 	Name   string `json:"name,omitempty"`
 	Unread int    `json:"unread,omitempty"`
 	LastTS int64  `json:"last_ts,omitempty"`
+	Archived bool `json:"archived,omitempty"`
 }
 
 type session struct {
@@ -2092,6 +2096,22 @@ func (s *session) handle(evt any) {
 		}
 		s.out.send(Frame{T: "label", ID: v.LabelID, Name: name, Color: color, Deleted: deleted})
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+	case *events.Archive:
+		// A chat archived or unarchived on another device. The chat list has no
+		// other way to hear about it, so without this a chat archived on the
+		// phone sits in this client's inbox.
+		if v.Action == nil {
+			return
+		}
+		jid := v.JID.String()
+		archived := v.Action.GetArchived()
+		s.mu.Lock()
+		chat := s.chats[jid]
+		chat.JID = jid
+		chat.Archived = archived
+		s.chats[jid] = chat
+		s.mu.Unlock()
+		s.out.send(Frame{T: "chat_archive", Chat: jid, Archived: &archived})
 	case *events.GroupInfo:
 		// A group's subject can change on somebody else's phone, and this event is
 		// the only way the chat list hears about it: without it the row keeps the

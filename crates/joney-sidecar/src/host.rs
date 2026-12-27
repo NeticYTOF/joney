@@ -929,6 +929,9 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             unread: Some(unread),
             last_ts: Some(ts),
         })),
+        Frame::ChatArchive { chat, archived } => {
+            Some(SessionEvent::Archived { jid: chat, archived })
+        }
         Frame::HistoryMessage {
             chat,
             id,

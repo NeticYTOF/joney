@@ -514,6 +514,26 @@ pub async fn run(daemon: Arc<Daemon>) {
             }
             // A state change with no account row to attach it to is not worth a
             // toast; the pairing screen reads state directly.
+            Ok(Some(SessionEvent::Archived { jid, archived })) => {
+                // A chat archived on the phone leaves this client's inbox too.
+                // A chat this client has never seen is still a real chat the
+                // person has, so it is made here rather than dropping the flag.
+                let mut chat = match daemon.store.chat(&jid) {
+                    Ok(Some(chat)) => chat,
+                    _ => Chat {
+                        jid: jid.clone(),
+                        kind: ChatKind::of_jid(&jid),
+                        name: crate::link::display_fallback(&jid),
+                        ..Default::default()
+                    },
+                };
+                if chat.archived != archived {
+                    chat.archived = archived;
+                    if daemon.store.upsert_chat(&chat).is_ok() {
+                        daemon.emit(Event::ChatUpsert { chat });
+                    }
+                }
+            }
             Ok(Some(SessionEvent::Label(label))) => apply_label(&daemon, &label),
             Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
             // A QR nobody asked for is also the pairing screen's business.
@@ -2627,6 +2647,56 @@ mod stream_tests {
             joney_protocol::MessageKind::Image,
             "and a photo does not become plain text"
         );
+    }
+
+    #[tokio::test]
+    async fn a_chat_archived_on_the_phone_leaves_the_inbox_here() {
+        let dir = scratch("archived-elsewhere");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919800000001@s.whatsapp.net";
+
+        let host = Scripted::new(vec![SessionEvent::Archived {
+            jid: jid.into(),
+            archived: true,
+        }]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: jid.into(),
+                name: String::from("Aarav"),
+                ..Default::default()
+            })
+            .expect("seed the chat");
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut updated = None;
+        while updated.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event {
+                updated = Some(chat);
+            }
+        }
+        let chat = updated.expect("the list is told");
+        assert!(chat.archived, "the chat is archived, so the inbox drops it");
+        assert_eq!(chat.name, "Aarav", "and nothing else about it changed");
+        assert!(
+            daemon
+                .store
+                .chat(jid)
+                .expect("store read")
+                .map(|c| c.archived)
+                .unwrap_or(false),
+            "the store agrees with what the list was told"
+        );
+        task.abort();
     }
 
     #[tokio::test]

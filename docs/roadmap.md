@@ -196,13 +196,12 @@ written so the history of the list is not lost.*
   nothing at all for a one-to-one chat, so a linked device is not told what a
   DM's timer is, and the chooser says that rather than showing "off".
 - **Changes made on the phone.** A group's subject now arrives (whatsmeow's
-  `GroupInfo` name change is carried as a conversation frame). Still not carried,
-  though the library does emit them: archiving or unarchiving a chat
-  (`events.Archive`), marking a whole chat read or unread (`events.MarkChatAsRead`),
-  clearing a chat (`events.ClearChat`) and deleting one (`events.DeleteChat`). The
-  wire has no field for an archived flag yet, so the archive one needs a frame
-  change as well as the handler. Until then a chat archived on the phone stays in
-  this client's inbox, and that is a visible difference from the phone.
+  `GroupInfo` name change is carried as a conversation frame), and so does
+  archiving or unarchiving a chat (`events.Archive`, carried as its own
+  `chat_archive` frame so the flag travels without inventing a name). Still not
+  carried, though the library does emit them: marking a whole chat read or unread
+  (`events.MarkChatAsRead`), clearing a chat (`events.ClearChat`) and deleting one
+  (`events.DeleteChat`).
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
 - **Poll vote counts.** Not a missing call: the update envelope does arrive

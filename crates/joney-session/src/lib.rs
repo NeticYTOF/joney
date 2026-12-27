@@ -168,6 +168,9 @@ pub enum SessionEvent {
     Label(SessionLabel),
     Presence(SessionPresence),
     ChatPresence(SessionChatPresence),
+    /// A chat archived or unarchived on another device. The flag travels
+    /// alone: it says nothing about the chat's name or its unread count.
+    Archived { jid: String, archived: bool },
     State(SessionState),
     Paired { jid: String },
     Qr { code: String, expires_in: u32 },

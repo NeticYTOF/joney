@@ -538,6 +538,15 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// A chat archived or unarchived from another device. It carries the flag
+    /// alone, so a chat this client has never seen is not invented here.
+    #[serde(rename = "chat_archive")]
+    ChatArchive {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        archived: bool,
+    },
     /// One message out of a history sync, in the order the sync was read.
     #[serde(rename = "history_message")]
     HistoryMessage {
