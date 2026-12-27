@@ -2209,7 +2209,15 @@ impl App {
             .and_then(|chat| chat.draft.clone())
             .unwrap_or_default();
         self.caret_to_end();
-        if let Some(index) = self.chats.iter().position(|c| c.jid == jid) {
+        // The selection indexes the rows on screen, and a label filter shortens
+        // that list: a chat the filter hides would leave the cursor on somebody
+        // else's row while the thread shows this one, so the filter is dropped
+        // rather than pointing at the wrong chat.
+        let visible = self.visible_chats().iter().position(|chat| chat.jid == jid);
+        if let Some(visible) = visible {
+            self.selected = visible;
+        } else if let Some(index) = self.chats.iter().position(|chat| chat.jid == jid) {
+            self.label_filter = None;
             self.selected = index;
         }
         self.open = Some(OpenChat {
@@ -3892,6 +3900,48 @@ mod tests {
         assert_eq!(
             app.chats[0].last_message_at, 100,
             "and the row's time does not go backwards"
+        );
+    }
+
+    #[test]
+    fn opening_a_chat_a_label_filter_hides_drops_the_filter() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 20)];
+        app.chats[0].labels = vec![String::from("work")];
+        app.labels = vec![joney_protocol::Label {
+            id: String::from("work"),
+            name: String::from("Work"),
+            color: None,
+        }];
+        app.set_label_filter(Some(String::from("work")));
+        assert_eq!(app.visible_chats().len(), 1, "the filter hides the other chat");
+
+        app.open_chat("b@s.whatsapp.net".into(), "Rahul".into());
+        assert!(
+            app.label_filter.is_none(),
+            "the filter that hides the chat being read is dropped"
+        );
+        assert_eq!(
+            app.selected_chat().map(|chat| chat.jid.clone()).as_deref(),
+            Some("b@s.whatsapp.net"),
+            "and the cursor is on the chat that was opened, not somebody else's row"
+        );
+
+        // A chat the filter keeps is selected where it sits in the filtered list.
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 20)];
+        app.chats[0].labels = vec![String::from("work")];
+        app.labels = vec![joney_protocol::Label {
+            id: String::from("work"),
+            name: String::from("Work"),
+            color: None,
+        }];
+        app.set_label_filter(Some(String::from("work")));
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        assert_eq!(
+            app.selected_chat().map(|chat| chat.jid.clone()).as_deref(),
+            Some("a@s.whatsapp.net"),
+            "a chat the filter keeps is the row under the cursor"
         );
     }
 
