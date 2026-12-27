@@ -1761,6 +1761,103 @@ mod stream_tests {
         );
     }
 
+    /// A stream that answers from a list and then ends.
+    struct ScriptedStream {
+        events: std::collections::VecDeque<joney_bridge::BridgeEvent>,
+    }
+
+    impl crate::sockets::EventStream for ScriptedStream {
+        fn next_event<'a>(
+            &'a mut self,
+        ) -> crate::sockets::StreamFuture<'a, Option<joney_bridge::BridgeEvent>> {
+            Box::pin(async move { Ok(self.events.pop_front()) })
+        }
+    }
+
+    /// An opener that hands out one scripted stream.
+    struct ScriptedSocket {
+        events: Vec<joney_bridge::BridgeEvent>,
+    }
+
+    impl crate::sockets::SocketOpener for ScriptedSocket {
+        fn open<'a>(
+            &'a self,
+            _device: &'a str,
+        ) -> crate::sockets::StreamFuture<'a, Box<dyn crate::sockets::EventStream>> {
+            Box::pin(async move {
+                let stream = ScriptedStream {
+                    events: self.events.iter().cloned().collect(),
+                };
+                Ok(Box::new(stream) as Box<dyn crate::sockets::EventStream>)
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_connect_path_applies_what_the_stream_sends_and_notices_when_it_ends() {
+        use joney_bridge::models::MessagePayload;
+
+        let dir = scratch("connect-pump");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let chat = "919812345678@s.whatsapp.net";
+        let daemon = Daemon::with_sockets(
+            config,
+            Scripted::new(vec![]),
+            std::sync::Arc::new(ConnectReads {
+                devices: one_device("dev-1"),
+            }),
+            std::sync::Arc::new(ScriptedSocket {
+                events: vec![joney_bridge::BridgeEvent::Message(MessagePayload {
+                    id: String::from("m1"),
+                    chat_id: String::from(chat),
+                    from: String::from(chat),
+                    timestamp: String::from("2026-12-27T10:00:00Z"),
+                    body: String::from("hello"),
+                    ..Default::default()
+                })],
+            }),
+        )
+        .expect("daemon");
+        let mut events = daemon.events.subscribe();
+
+        crate::link::connect_and_pump(daemon.clone())
+            .await
+            .expect("a connect that ran to the end of its stream");
+
+        let (rows, _) = daemon
+            .store
+            .messages(chat, None, 10)
+            .expect("read the chat back");
+        assert_eq!(rows.len(), 1, "the event the stream sent is in the store");
+        assert_eq!(rows[0].text.as_deref(), Some("hello"));
+
+        let (mut told_message, mut told_ok) = (false, false);
+        while let Ok(event) = events.try_recv() {
+            match event {
+                Event::MessageNew { .. } => told_message = true,
+                Event::BridgeState {
+                    state: joney_protocol::BridgeConnState::Ok,
+                    ..
+                } => told_ok = true,
+                _ => {}
+            }
+        }
+        assert!(told_message, "and the screen was told about it");
+        assert!(
+            told_ok,
+            "the connection is announced as ready only after the refetch"
+        );
+
+        let status = daemon.bridge_status();
+        assert!(
+            !status.ws_connected,
+            "a stream that ended is not a live connection"
+        );
+        assert_eq!(status.reconnects, 1, "and it counts as a reconnect");
+    }
+
     #[tokio::test]
     async fn a_bridge_with_no_slot_says_to_pair_one_instead_of_going_quiet() {
         let daemon = daemon_over_reads(

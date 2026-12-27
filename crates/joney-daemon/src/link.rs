@@ -77,10 +77,8 @@ pub(crate) async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> 
     if let Some(account) = accounts.iter().find(|a| a.device_id == device) {
         daemon.store.set_account(&account.jid);
     }
-    let client = daemon.bridge_client();
-
     // 3. Listen.
-    let mut socket = joney_bridge::Socket::connect(client.config(), &device).await?;
+    let mut stream = daemon.sockets().open(&device).await?;
     daemon.set_bridge_status(|s| s.ws_connected = true);
     tracing::info!(device = %device, accounts = accounts.len(), "bridge socket connected");
 
@@ -96,8 +94,17 @@ pub(crate) async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> 
     });
 
     // 5. Pump.
-    while let Some(event) = socket.next_event().await {
-        apply(&daemon, event).await;
+    loop {
+        match stream.next_event().await {
+            Ok(Some(event)) => apply(&daemon, event).await,
+            Ok(None) => break,
+            Err(err) => {
+                // A stream that fails is a stream that ended: the loop below
+                // records the disconnect and the caller backs off and retries.
+                tracing::warn!(error = %err, "the bridge stream failed");
+                break;
+            }
+        }
     }
     daemon.set_bridge_status(|s| {
         s.ws_connected = false;

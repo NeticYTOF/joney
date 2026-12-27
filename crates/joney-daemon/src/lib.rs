@@ -24,6 +24,7 @@ pub mod commands;
 pub mod config;
 pub mod link;
 pub mod reads;
+pub mod sockets;
 pub mod session_link;
 pub mod socket;
 pub mod state;

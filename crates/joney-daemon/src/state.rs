@@ -36,6 +36,9 @@ pub struct Daemon {
     /// The reads that keep the store in step with the account, behind a trait
     /// so a test can answer them without a phone, a bridge or a socket.
     pub reads: RwLock<std::sync::Arc<dyn crate::reads::Reads>>,
+    /// The event streams the daemon listens on, behind a trait for the same
+    /// reason: a test can drive the connect path without a socket.
+    pub sockets: RwLock<std::sync::Arc<dyn crate::sockets::SocketOpener>>,
     /// Whoever holds the session: the bridge or the sidecar. Everything
     /// session-level goes through this handle, and the daemon does not know
     /// which implementation is behind it.
@@ -69,7 +72,7 @@ impl Daemon {
         session: std::sync::Arc<dyn joney_session::SessionHost>,
     ) -> anyhow::Result<Arc<Daemon>> {
         let client = Client::new(config.bridge_config())?;
-        let reads: std::sync::Arc<dyn crate::reads::Reads> = std::sync::Arc::new(client);
+        let reads: std::sync::Arc<dyn crate::reads::Reads> = std::sync::Arc::new(client.clone());
         Daemon::with_parts(config, session, reads)
     }
 
@@ -82,6 +85,19 @@ impl Daemon {
         session: std::sync::Arc<dyn joney_session::SessionHost>,
         reads: std::sync::Arc<dyn crate::reads::Reads>,
     ) -> anyhow::Result<Arc<Daemon>> {
+        let sockets: std::sync::Arc<dyn crate::sockets::SocketOpener> =
+            std::sync::Arc::new(crate::sockets::BridgeSockets::new(config.bridge_config()));
+        Daemon::with_sockets(config, session, reads, sockets)
+    }
+
+    /// Build a daemon over a session host, a set of reads and an opener for the
+    /// event stream. The product builds all three from the config.
+    pub fn with_sockets(
+        config: Config,
+        session: std::sync::Arc<dyn joney_session::SessionHost>,
+        reads: std::sync::Arc<dyn crate::reads::Reads>,
+        sockets: std::sync::Arc<dyn crate::sockets::SocketOpener>,
+    ) -> anyhow::Result<Arc<Daemon>> {
         let store = Store::open(config.db_path())?;
         let client = Client::new(config.bridge_config())?;
         let (events, _) = tokio::sync::broadcast::channel(512);
@@ -91,6 +107,7 @@ impl Daemon {
             store,
             client: RwLock::new(client),
             reads: RwLock::new(reads),
+            sockets: RwLock::new(sockets),
             session,
             events,
             bridge: RwLock::new(BridgeStatus::default()),
@@ -161,6 +178,14 @@ impl Daemon {
     /// The reads the store keeps in step with, as the daemon sees them now.
     pub fn reads(&self) -> std::sync::Arc<dyn crate::reads::Reads> {
         self.reads
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// The opener the connect path asks for an event stream.
+    pub fn sockets(&self) -> std::sync::Arc<dyn crate::sockets::SocketOpener> {
+        self.sockets
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
