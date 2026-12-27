@@ -499,7 +499,8 @@ pub enum Frame {
     Sent {
         #[serde(default)]
         client_id: String,
-        #[serde(default)]
+        // Required, not defaulted: a send confirmed with a blank id looks sent
+        // until somebody tries to edit, revoke or react to that message later.
         id: String,
         #[serde(default)]
         jid: String,
@@ -3174,6 +3175,19 @@ mod tests {
     fn an_unknown_frame_is_an_error_not_a_shrug() {
         let err = serde_json::from_str::<Frame>(r#"{"t":"something_new"}"#).unwrap_err();
         assert!(err.to_string().contains("something_new"));
+    }
+
+    /// A send confirmed without a message id is a broken host, not a sent
+    /// message: the row would look delivered and have nothing to edit, revoke or
+    /// react to later. The frame fails to parse and the error names the field.
+    #[test]
+    fn a_sent_frame_without_a_message_id_is_refused() {
+        let line = r#"{"t":"sent","client_id":"c1","jid":"9199@s.whatsapp.net","ts":1}"#;
+        let err = serde_json::from_str::<Frame>(line).unwrap_err();
+        assert!(
+            err.to_string().contains("id"),
+            "the message should name the missing field, got: {err}"
+        );
     }
 
     #[test]
