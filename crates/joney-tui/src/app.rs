@@ -190,6 +190,12 @@ pub struct PendingJump {
     pub asked: bool,
 }
 
+/// What the status line says while somebody else is typing, and while they are
+/// recording a voice note. They are named once because the line is only cleared
+/// when it is holding one of them.
+pub const TYPING_LINE: &str = "typing…";
+pub const RECORDING_LINE: &str = "recording audio…";
+
 /// The whole UI state.
 /// The draft a chat is holding, or nothing. Free rather than a method so it can
 /// be read while the open chat is borrowed.
@@ -1696,11 +1702,23 @@ impl App {
             Event::ChatPresence { jid, state } => {
                 if self.open.as_ref().map(|o| o.jid.as_str()) == Some(jid.as_str()) {
                     let label = match state {
-                        joney_protocol::ChatPresenceState::Typing => "typing…",
-                        joney_protocol::ChatPresenceState::Recording => "recording audio…",
+                        joney_protocol::ChatPresenceState::Typing => TYPING_LINE,
+                        joney_protocol::ChatPresenceState::Recording => RECORDING_LINE,
                         joney_protocol::ChatPresenceState::Paused => "",
                     };
-                    self.status = label.to_string();
+                    // The status line carries other things too - a send that
+                    // failed, a file being fetched, the last thing that was done -
+                    // and somebody else's typing must not wipe one of those out.
+                    // A typing line replaces a typing line, and clears one.
+                    let was_typing =
+                        self.status == TYPING_LINE || self.status == RECORDING_LINE;
+                    if label.is_empty() {
+                        if was_typing {
+                            self.status.clear();
+                        }
+                    } else if self.status.is_empty() || was_typing {
+                        self.status = label.to_string();
+                    }
                 }
             }
             Event::SendQueued { .. } => {
@@ -4242,6 +4260,52 @@ mod tests {
         // coming in an hour after it stopped.
         app.check_call(std::time::Instant::now() + std::time::Duration::from_secs(61));
         assert!(app.call.is_none(), "the offer runs out");
+    }
+
+    #[test]
+    fn somebody_typing_does_not_wipe_a_line_that_matters() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+
+        // A send failed and the line says so. Somebody typing beside it is not
+        // a reason to throw that away: the person still has to know it did not
+        // go.
+        app.status = String::from("not sent \u{00b7} the network is down");
+        app.on_event(joney_protocol::Event::ChatPresence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::ChatPresenceState::Typing,
+        });
+        assert!(app.status.contains("not sent"), "{}", app.status);
+        app.on_event(joney_protocol::Event::ChatPresence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::ChatPresenceState::Paused,
+        });
+        assert!(app.status.contains("not sent"), "{}", app.status);
+
+        // An empty line is the typing indicator's to use, and it clears what it
+        // set rather than leaving it there.
+        app.status.clear();
+        app.on_event(joney_protocol::Event::ChatPresence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::ChatPresenceState::Recording,
+        });
+        assert_eq!(app.status, RECORDING_LINE);
+        app.on_event(joney_protocol::Event::ChatPresence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::ChatPresenceState::Paused,
+        });
+        assert!(app.status.is_empty(), "{}", app.status);
+
+        // And a chat that is not open has nothing to say about this line.
+        app.on_event(joney_protocol::Event::ChatPresence {
+            jid: "d@s.whatsapp.net".into(),
+            state: joney_protocol::ChatPresenceState::Typing,
+        });
+        assert!(app.status.is_empty(), "{}", app.status);
     }
 
     #[test]
