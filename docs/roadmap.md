@@ -303,6 +303,7 @@ codegen-units=1`.
 | The daemon, same store | same run | 12.7 MB / 3.6 MB |
 | Both, 20 s idle | second reading of the same two processes | unchanged |
 | Store size for 10,000 messages | `dir` on the seeded `joney.sqlite3` | 3,604,480 bytes (about 360 per message) |
+| Opening a thread: the newest 50 messages of a 10,000-message chat | the `time_window` example on the release build, five reads after one warm read | 0.29 to 0.72 ms per window |
 
 The fresh-home row is the larger of the two because that run created the config
 and the store and opened sqlite for the first time; the seeded run reused them.
@@ -317,6 +318,11 @@ Two numbers are still missing and are not claimed above: the working set with
 that 10k thread actually open (it needs a keystroke in a real terminal, which
 this measurement could not send) and the time to first frame (nothing has
 instrumented it yet).
+
+The speed row is what the window contract buys: ten thousand messages behind it
+and the window still comes back in well under a millisecond, because the store
+reads `limit + 1` rows and never the chat. `crates/joney-daemon/examples/` holds
+both tools, `seed_store` and `time_window`, so either number can be taken again.
 
 ## Testing posture
 
