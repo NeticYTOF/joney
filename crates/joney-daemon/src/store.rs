@@ -474,7 +474,12 @@ impl Store {
             .and_then(|v| v.as_str().map(str::to_string));
         self.with(|c| {
             c.execute(
-                "UPDATE chats SET preview = ?3, preview_kind = ?4,
+                // A message that arrives out of order is not the newest thing
+                // said: its words do not become the row's line, and the row's time
+                // still only moves forward.
+                "UPDATE chats SET
+                    preview = CASE WHEN ?5 >= last_message_at THEN ?3 ELSE preview END,
+                    preview_kind = CASE WHEN ?5 >= last_message_at THEN ?4 ELSE preview_kind END,
                     last_message_at = MAX(last_message_at, ?5)
                  WHERE account = ?1 AND jid = ?2",
                 params![self.account(), jid, preview, kind, last_message_at],
@@ -1259,6 +1264,32 @@ mod tests {
         let mut m = Message::new(id, jid, ts);
         m.text = Some(text.into());
         m
+    }
+
+    #[test]
+    fn an_older_preview_does_not_replace_a_newer_one() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.set_chat_preview("a@s.whatsapp.net", "the newest thing", None, 100)
+            .unwrap();
+
+        // A message from before it arrives late, as a retry can.
+        s.set_chat_preview("a@s.whatsapp.net", "something older", None, 50)
+            .unwrap();
+        let row = s.chat("a@s.whatsapp.net").unwrap().expect("the row");
+        assert_eq!(
+            row.preview.as_deref(),
+            Some("the newest thing"),
+            "the older words do not become the row's line"
+        );
+        assert_eq!(row.last_message_at, 100, "and the time does not go back");
+
+        // A newer one does replace it.
+        s.set_chat_preview("a@s.whatsapp.net", "newer still", None, 150)
+            .unwrap();
+        let row = s.chat("a@s.whatsapp.net").unwrap().expect("the row");
+        assert_eq!(row.preview.as_deref(), Some("newer still"));
+        assert_eq!(row.last_message_at, 150);
     }
 
     #[test]
