@@ -1783,6 +1783,21 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         // p in a thread says a voice note has been played. A terminal cannot
         // hear one, so the person who listened is the one who says so.
         KeyCode::Char('p') if !ctrl && app.focus == Focus::Thread => app.mark_played_cursor(),
+        // y sends a failed message's words again, the same as the menu's row, so
+        // the key works wherever the cursor is.
+        KeyCode::Char('y') if !ctrl && app.focus == Focus::Thread => {
+            let failed = app
+                .cursor_message()
+                .filter(|message| message.from_me && message.ack == joney_protocol::Ack::Failed)
+                .map(|message| message.id.clone());
+            match failed {
+                Some(id) => app.retry_failed(&id),
+                None => {
+                    app.status = String::from("only a message that failed can be sent again");
+                    Outcome::None
+                }
+            }
+        }
         KeyCode::Char('f') if !ctrl && app.focus == Focus::Thread => {
             // Forwarding sends the message itself, so the only choice is where
             // it goes, and the chooser is the chat list.
@@ -4616,6 +4631,48 @@ mod tests {
             "the line names the limit: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn y_in_the_thread_sends_a_failed_message_again() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        let mut failed = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        failed.from_me = true;
+        failed.ack = joney_protocol::Ack::Failed;
+        failed.text = Some(String::from("the words that did not go"));
+        app.open.as_mut().expect("open").messages.push(failed);
+        app.cursor = Some(String::from("m1"));
+        app.focus = Focus::Thread;
+
+        match handle_key(&mut app, key(KeyCode::Char('y'))) {
+            Some(Outcome::Send(Command::SendText { text, .. })) => {
+                assert_eq!(text, "the words that did not go")
+            }
+            _ => panic!("y sends the failed message's words again"),
+        }
+
+        // On a message that went, it says why it did nothing.
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        let mut sent = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 10);
+        sent.from_me = true;
+        sent.ack = joney_protocol::Ack::Sent;
+        sent.text = Some(String::from("this one went"));
+        app.open.as_mut().expect("open").messages.push(sent);
+        app.cursor = Some(String::from("m2"));
+        app.focus = Focus::Thread;
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('y'))),
+            Some(Outcome::None)
+        ));
+        assert!(app.status.contains("failed"), "{}", app.status);
     }
 
     #[test]
