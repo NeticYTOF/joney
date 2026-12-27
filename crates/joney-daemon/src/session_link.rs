@@ -2568,7 +2568,6 @@ mod stream_tests {
 
         // Two messages were fed; only one is announced.
         let mut announced = 0;
-        let mut seen_second = false;
         loop {
             let event = tokio::time::timeout(Duration::from_millis(800), events.recv()).await;
             match event {
@@ -2579,14 +2578,11 @@ mod stream_tests {
                     }
                 }
                 Ok(Ok(_)) => continue,
-                // Quiet for a moment: the second copy would have arrived by now.
-                _ => {
-                    seen_second = true;
-                    break;
-                }
+                // Quiet for a moment: the second copy would have arrived by now,
+                // so the count below is the answer.
+                _ => break,
             }
         }
-        assert!(seen_second);
         assert_eq!(announced, 1, "the same id is announced once");
 
         let chat = daemon
