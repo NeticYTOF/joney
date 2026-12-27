@@ -1359,6 +1359,7 @@ mod stream_tests {
     struct StubReads {
         chats: Vec<joney_protocol::Chat>,
         labels: Vec<joney_protocol::Label>,
+        group: Option<crate::reads::GroupRead>,
     }
 
     impl crate::reads::Reads for StubReads {
@@ -1383,7 +1384,16 @@ mod stream_tests {
             &'a self,
             _jid: &'a str,
         ) -> crate::reads::ReadFuture<'a, crate::reads::GroupRead> {
-            Box::pin(async { Err(anyhow::anyhow!("this stub has no group read")) })
+            Box::pin(async move {
+                match &self.group {
+                    Some(info) => Ok(crate::reads::GroupRead {
+                        name: info.name.clone(),
+                        is_ephemeral: info.is_ephemeral,
+                        disappearing_timer: info.disappearing_timer,
+                    }),
+                    None => Err(anyhow::anyhow!("this stub has no group read")),
+                }
+            })
         }
     }
 
@@ -1413,6 +1423,114 @@ mod stream_tests {
             .expect("daemon")
     }
 
+    fn group_read(name: &str, is_ephemeral: bool, disappearing_timer: i64) -> crate::reads::GroupRead {
+        crate::reads::GroupRead {
+            name: String::from(name),
+            is_ephemeral,
+            disappearing_timer,
+        }
+    }
+
+    fn a_group_row(name: &str, ephemeral_secs: i64) -> joney_protocol::Chat {
+        joney_protocol::Chat {
+            jid: String::from("120363000000000000@g.us"),
+            kind: joney_protocol::ChatKind::Group,
+            name: String::from(name),
+            ephemeral_secs,
+            ..Default::default()
+        }
+    }
+
+    /// Apply one group-info change to a daemon whose store already holds the row,
+    /// and answer every ChatUpsert it emitted for that group.
+    async fn group_change(
+        reads: StubReads,
+        changes: &[&str],
+        name: &str,
+        existing_secs: i64,
+    ) -> Vec<joney_protocol::Chat> {
+        let daemon = daemon_over(name, reads);
+        daemon
+            .store
+            .upsert_chat(&a_group_row("the row as it was", existing_secs))
+            .expect("seed the row");
+        let mut events = daemon.events.subscribe();
+        crate::link::apply(
+            &daemon,
+            joney_bridge::BridgeEvent::GroupInfo(joney_bridge::models::GroupInfoPayload {
+                group_id: String::from("120363000000000000@g.us"),
+                changes: changes.iter().map(|c| String::from(*c)).collect(),
+            }),
+        )
+        .await;
+        let mut seen = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Event::ChatUpsert { chat } = event {
+                seen.push(chat);
+            }
+        }
+        seen
+    }
+
+    #[tokio::test]
+    async fn a_group_rename_is_read_back_onto_the_chat_row() {
+        let seen = group_change(
+            StubReads {
+                chats: Vec::new(),
+                labels: Vec::new(),
+                group: Some(group_read("the new name", false, 0)),
+            },
+            &["subject"],
+            "group-rename",
+            0,
+        )
+        .await;
+        let row = seen.first().expect("the row is shown again with its new name");
+        assert_eq!(row.name, "the new name", "the name the account now carries");
+        assert_eq!(
+            row.ephemeral_secs, 0,
+            "and a rename says nothing about how long messages last"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_group_timer_change_is_read_back_and_leaves_the_name_alone() {
+        let seen = group_change(
+            StubReads {
+                chats: Vec::new(),
+                labels: Vec::new(),
+                group: Some(group_read("the row as it was", true, 86_400)),
+            },
+            &["ephemeral"],
+            "group-timer",
+            0,
+        )
+        .await;
+        let row = seen.first().expect("the row is shown again with its new timer");
+        assert_eq!(row.ephemeral_secs, 86_400, "one day, as the account says");
+        assert_eq!(row.name, "the row as it was", "and the name is untouched");
+    }
+
+    #[tokio::test]
+    async fn a_group_timer_that_is_off_is_zero_even_when_the_number_is_not() {
+        let seen = group_change(
+            StubReads {
+                chats: Vec::new(),
+                labels: Vec::new(),
+                group: Some(group_read("the row as it was", false, 86_400)),
+            },
+            &["disappearing_timer"],
+            "group-timer-off",
+            86_400,
+        )
+        .await;
+        let row = seen.first().expect("the row is shown again");
+        assert_eq!(
+            row.ephemeral_secs, 0,
+            "the flag decides: a timer that is off is zero seconds"
+        );
+    }
+
     #[tokio::test]
     async fn a_label_put_on_a_chat_refreshes_the_chat_rows_too() {
         let daemon = daemon_over(
@@ -1420,6 +1538,7 @@ mod stream_tests {
             StubReads {
                 chats: one_labelled_chat(),
                 labels: one_label(),
+                group: None,
             },
         );
         let mut events = daemon.events.subscribe();
@@ -1465,6 +1584,7 @@ mod stream_tests {
             StubReads {
                 chats: one_labelled_chat(),
                 labels: one_label(),
+                group: None,
             },
         );
         let mut events = daemon.events.subscribe();
