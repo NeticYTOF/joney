@@ -313,7 +313,7 @@ codegen-units=1`.
 | The daemon, same store | same run | 12.7 MB / 3.6 MB |
 | Both, 20 s idle | second reading of the same two processes | unchanged |
 | Store size for 10,000 messages | `dir` on the seeded `joney.sqlite3` | 3,604,480 bytes (about 360 per message) |
-| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, two runs | 612 ms and 604 ms |
+| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, two runs, taken again after the night's render and wire work | 562 ms and 566 ms |
 | Opening a thread: the newest 50 messages of a 10,000-message chat | the `time_window` example on the release build, five reads after one warm read | 0.29 to 0.72 ms per window |
 | The UI with that 10,000-message thread open | the real binary in a terminal, thread opened by pressing enter on the row, working set and private bytes before and after | 23.3 to 23.6 MB working set, 3.8 to 4.2 MB private, then flat for 20 s |
 
@@ -330,7 +330,13 @@ Both numbers that were missing are here now. The thread-open row was taken by
 running the real binary in a terminal and pressing enter on the row: the thread
 really was open, showing messages 9991 to 9999 of the ten thousand, and the step
 is the whole cost of it. The first-frame row comes from one line of
-instrumentation in the UI, off unless `JONEY_FIRST_FRAME` is set.
+instrumentation in the UI, off unless `JONEY_FIRST_FRAME` is set. It was taken
+again on 27 December, after the render and wire work of that night, and came out
+at 562 and 566 ms against the 612 and 604 measured before it, so the changes did
+not cost startup time. Both times the run was a real console window on the seeded
+home with no sidecar, which is the only way this number means anything: run with
+its output redirected the UI has no terminal to draw into, and the number it
+reports measures nothing.
 
 The speed row is what the window contract buys: ten thousand messages behind it
 and the window still comes back in well under a millisecond, because the store
