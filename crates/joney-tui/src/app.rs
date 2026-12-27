@@ -1669,6 +1669,7 @@ impl App {
         if !known && !belongs {
             return;
         }
+        let renamed = (chat.jid.clone(), chat.name.clone());
         match self.chats.iter_mut().find(|c| c.jid == chat.jid) {
             Some(existing) => {
                 let pinned = existing.pinned;
@@ -1680,6 +1681,14 @@ impl App {
                 existing.draft = draft;
             }
             None => self.chats.push(chat),
+        }
+        // The open thread's header carries the chat's name, so a rename that
+        // reached the list has to reach the thread too: otherwise the row says
+        // one name and the header above the messages says another.
+        if let Some(open) = self.open.as_mut()
+            && open.jid == renamed.0
+        {
+            open.name = renamed.1;
         }
         self.sort_chats();
     }

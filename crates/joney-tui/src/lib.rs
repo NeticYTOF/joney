@@ -3482,6 +3482,37 @@ mod tests {
     }
 
     #[test]
+    fn a_renamed_chat_is_renamed_in_the_thread_header_too() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("+91 98000 00001"),
+            ..Default::default()
+        }];
+        app.selected = 0;
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("+91 98000 00001"),
+            ..Default::default()
+        });
+
+        app.on_event(joney_protocol::Event::ChatUpsert {
+            chat: joney_protocol::Chat {
+                jid: String::from("919800000001@s.whatsapp.net"),
+                name: String::from("Aarav Singh"),
+                ..Default::default()
+            },
+        });
+
+        assert_eq!(app.chats[0].name, "Aarav Singh", "the row is renamed");
+        assert_eq!(
+            app.open.as_ref().map(|open| open.name.clone()),
+            Some(String::from("Aarav Singh")),
+            "and so is the header above the messages"
+        );
+    }
+
+    #[test]
     fn a_poll_is_typed_in_steps_and_goes_out_on_the_last_enter() {
         let mut app = App::default();
         app.chats = vec![joney_protocol::Chat {
