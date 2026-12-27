@@ -181,6 +181,31 @@ pub fn timer_changed(changes: &[String]) -> bool {
     })
 }
 
+/// Read the account's labels from the bridge and store them.
+///
+/// The list the bridge gives is what the client shows; if it cannot be kept, the
+/// screen is told rather than left drawing a list a later read would find empty.
+async fn refresh_labels(daemon: &Arc<Daemon>) {
+    let Ok(labels) = daemon.bridge_client().labels().await else {
+        return;
+    };
+    let mapped: Vec<joney_protocol::Label> = labels
+        .into_iter()
+        .map(|l| joney_protocol::Label {
+            id: l.id,
+            name: l.name,
+            color: l.color,
+        })
+        .collect();
+    match daemon.store.replace_labels(&mapped) {
+        Ok(()) => daemon.emit(Event::LabelChanged { labels: mapped }),
+        Err(e) => daemon.emit(Event::Notice {
+            level: NoticeLevel::Warn,
+            text: format!("the labels could not be stored: {e}"),
+        }),
+    }
+}
+
 pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
     let client = daemon.bridge_client();
     let page_size = daemon
@@ -457,26 +482,18 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
                 fields: g.changes,
             });
         }
-        BridgeEvent::LabelEdit | BridgeEvent::LabelAssociation { .. } => {
-            if let Ok(labels) = daemon.bridge_client().labels().await {
-                let mapped: Vec<joney_protocol::Label> = labels
-                    .into_iter()
-                    .map(|l| joney_protocol::Label {
-                        id: l.id,
-                        name: l.name,
-                        color: l.color,
-                    })
-                    .collect();
-                // The list the bridge just gave is what the client shows; if it
-                // cannot be kept, say so rather than drawing a list that a later
-                // read would find empty.
-                match daemon.store.replace_labels(&mapped) {
-                    Ok(()) => daemon.emit(Event::LabelChanged { labels: mapped }),
-                    Err(e) => daemon.emit(Event::Notice {
-                        level: NoticeLevel::Warn,
-                        text: format!("the labels could not be stored: {e}"),
-                    }),
-                }
+        BridgeEvent::LabelEdit => refresh_labels(&daemon).await,
+        BridgeEvent::LabelAssociation { .. } => {
+            refresh_labels(&daemon).await;
+            // A label that was put on a chat changes that chat's own list of
+            // labels, and the bridge has no read for one chat's labels, so the
+            // chat list is refreshed the way it is refreshed anywhere else. A
+            // label edit that touched no chat costs nothing extra.
+            if let Err(e) = refresh_chats(&daemon).await {
+                daemon.emit(Event::Notice {
+                    level: NoticeLevel::Warn,
+                    text: format!("the chat labels could not be refreshed: {e}"),
+                });
             }
         }
         BridgeEvent::NewsletterMessage { id } => {
