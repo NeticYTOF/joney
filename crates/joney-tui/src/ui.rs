@@ -688,6 +688,30 @@ mod anchor_tests {
         );
     }
 
+    /// An audio file sent as a file keeps its name on the row: "audio" alone does
+    /// not say what the thing is.
+    #[test]
+    fn an_audio_file_draws_its_name() {
+        let mut app = app_with(2);
+        {
+            let open = app.open.as_mut().expect("open");
+            open.messages[0].kind = MessageKind::Audio;
+            let mut media = joney_protocol::Media::default();
+            media.filename = Some(String::from("song.mp3"));
+            open.messages[0].media = Some(media);
+            open.messages[1].kind = MessageKind::Audio;
+        }
+        let shown = rows(&app, 90, 30).join("\n");
+        assert!(
+            shown.contains("[audio] song.mp3"),
+            "the file's name is drawn: {shown}"
+        );
+        assert!(
+            shown.matches("[audio]").count() == 2,
+            "and the file with no name still says it is audio: {shown}"
+        );
+    }
+
     /// A place and a contact card carry the words that name them, and a row that
     /// said only what kind of thing it is threw the one thing a person needs away.
     #[test]
@@ -2107,7 +2131,13 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
                 }
             )
         }
-        MessageKind::Audio => "[audio]".to_string(),
+        // An audio file sent as a file keeps its name: it is what a person needs
+        // to know what they are looking at, and the row was saying only that it
+        // was audio.
+        MessageKind::Audio => with_words(
+            "[audio]",
+            message.media.as_ref().and_then(|m| m.filename.as_deref()),
+        ),
         MessageKind::Document => format!(
             "[{}]",
             message
