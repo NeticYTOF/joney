@@ -91,6 +91,14 @@ fn draft_for(chats: &[joney_protocol::Chat], jid: &str) -> String {
 /// refused for being twice its size.
 pub const MAX_MESSAGE_CHARS: usize = 65_536;
 
+/// The most characters the account's about line can carry: WhatsApp's own
+/// limit, counted in characters rather than bytes.
+pub const MAX_ABOUT_CHARS: usize = 139;
+
+/// The most characters the account's own name can carry: WhatsApp's own limit,
+/// counted in characters rather than bytes.
+pub const MAX_PROFILE_NAME_CHARS: usize = 25;
+
 /// A label name in the box: one being made, or the new name of one being
 /// renamed.
 #[derive(Debug, Clone, PartialEq)]
@@ -2511,6 +2519,20 @@ impl App {
                 joney_protocol::ProfileField::About => "about text",
                 _ => "name",
             };
+            // A value over WhatsApp's limit would be saved and refused, with
+            // the box already emptied: it stops here, with the words still in
+            // the box and the number in the line.
+            let limit = match field {
+                joney_protocol::ProfileField::About => MAX_ABOUT_CHARS,
+                _ => MAX_PROFILE_NAME_CHARS,
+            };
+            let length = text.chars().count();
+            if length > limit {
+                self.status = format!(
+                    "that {what} is {length} characters, and WhatsApp takes at most {limit}"
+                );
+                return Outcome::None;
+            }
             if self.profile_ask.as_ref() == Some(&(field, text.clone())) {
                 self.profile_ask = None;
                 self.about_edit = false;
@@ -3341,6 +3363,56 @@ mod tests {
         assert!(
             matches!(app.bridge, joney_protocol::BridgeConnState::LoggedOut),
             "and the state says why nothing else is here"
+        );
+    }
+
+    #[test]
+    fn an_about_text_or_name_over_the_limit_is_refused_before_the_second_press() {
+        let mut app = App::default();
+        app.focus = Focus::Composer;
+        app.about_edit = true;
+        app.composer = "a".repeat(MAX_ABOUT_CHARS + 1);
+        assert!(
+            matches!(app.on_enter(), Outcome::None),
+            "an about line over the limit goes nowhere"
+        );
+        assert!(
+            app.profile_ask.is_none(),
+            "and nothing is waiting for a second press"
+        );
+        assert_eq!(
+            app.composer.chars().count(),
+            MAX_ABOUT_CHARS + 1,
+            "the words stay in the box"
+        );
+        assert!(
+            app.status.contains("139"),
+            "the line names the limit: {}",
+            app.status
+        );
+
+        // The limit itself is a value it will ask about.
+        app.composer = "a".repeat(MAX_ABOUT_CHARS);
+        assert!(matches!(app.on_enter(), Outcome::None));
+        assert!(app.profile_ask.is_some(), "the first press asks");
+        app.profile_ask = None;
+
+        // The name is a shorter field than the about line.
+        app.about_edit = false;
+        app.name_edit = true;
+        app.composer = "n".repeat(MAX_PROFILE_NAME_CHARS + 1);
+        assert!(
+            matches!(app.on_enter(), Outcome::None),
+            "a name over the limit goes nowhere"
+        );
+        assert!(
+            app.profile_ask.is_none(),
+            "and it is not asked about either"
+        );
+        assert!(
+            app.status.contains("25"),
+            "the line names the limit: {}",
+            app.status
         );
     }
 
