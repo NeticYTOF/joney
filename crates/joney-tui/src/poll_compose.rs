@@ -11,6 +11,13 @@ use joney_protocol::Command;
 /// WhatsApp's own limit on how many answers one poll may offer.
 pub const MAX_ANSWERS: usize = 12;
 
+/// WhatsApp's own limit on the question, counted in characters rather than
+/// bytes.
+pub const MAX_QUESTION_CHARS: usize = 255;
+
+/// WhatsApp's own limit on one answer, counted in characters rather than bytes.
+pub const MAX_ANSWER_CHARS: usize = 100;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
     Question,
@@ -29,6 +36,9 @@ pub struct PollCompose {
     pub step: Step,
     pub max_answers: u32,
     pub client_id: String,
+    /// Why the last enter did nothing, when it did: the words were over a limit
+    /// WhatsApp sets, and they are still in the line.
+    pub note: Option<String>,
 }
 
 impl PollCompose {
@@ -42,13 +52,14 @@ impl PollCompose {
             step: Step::Question,
             max_answers: 1,
             client_id,
+            note: None,
         }
     }
 
     /// What the status line says: which step is up, what has been typed, and
     /// what enter does next.
     pub fn line(&self) -> String {
-        match self.step {
+        let base = match self.step {
             Step::Question => format!(
                 "poll to {} · question: {} · enter goes to the answers, esc cancels",
                 self.chat_name, self.buffer
@@ -75,10 +86,15 @@ impl PollCompose {
                     "up to two"
                 }
             ),
+        };
+        match &self.note {
+            Some(note) => format!("{note} \u{b7} {base}"),
+            None => base,
         }
     }
 
     pub fn type_char(&mut self, c: char) {
+        self.note = None;
         match self.step {
             // The count is one key, not a line of text. "2" needs two answers to
             // mean anything, so it is ignored on a poll that has only one.
@@ -96,6 +112,7 @@ impl PollCompose {
     }
 
     pub fn backspace(&mut self) {
+        self.note = None;
         if self.step != Step::Count {
             self.buffer.pop();
         }
@@ -110,6 +127,16 @@ impl PollCompose {
                 if question.is_empty() {
                     return None;
                 }
+                // A question longer than WhatsApp takes would be a poll that
+                // failed after every answer had been typed, so it stops here
+                // with the words still in the line.
+                let length = question.chars().count();
+                if length > MAX_QUESTION_CHARS {
+                    self.note = Some(format!(
+                        "that question is {length} characters, and a poll question takes at most {MAX_QUESTION_CHARS}"
+                    ));
+                    return None;
+                }
                 self.question = question;
                 self.buffer.clear();
                 self.step = Step::Answer;
@@ -117,6 +144,13 @@ impl PollCompose {
             }
             Step::Answer => {
                 let answer = self.buffer.trim().to_string();
+                if !answer.is_empty() && answer.chars().count() > MAX_ANSWER_CHARS {
+                    self.note = Some(format!(
+                        "that answer is {} characters, and an answer takes at most {MAX_ANSWER_CHARS}",
+                        answer.chars().count()
+                    ));
+                    return None;
+                }
                 if !answer.is_empty() {
                     if self.answers.len() < MAX_ANSWERS {
                         self.answers.push(answer);
@@ -190,6 +224,48 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn a_question_or_answer_over_the_limit_stays_in_the_line_and_says_so() {
+        let mut poll = composer();
+        type_line(&mut poll, &"q".repeat(MAX_QUESTION_CHARS + 1));
+        assert!(poll.enter().is_none(), "a question too long goes nowhere");
+        assert_eq!(poll.step, Step::Question, "the question step stays up");
+        assert_eq!(
+            poll.buffer.chars().count(),
+            MAX_QUESTION_CHARS + 1,
+            "with the words still in the line"
+        );
+        assert!(
+            poll.line().contains("255"),
+            "and the line names the limit: {}",
+            poll.line()
+        );
+
+        // Exactly the limit is a question.
+        let mut poll = composer();
+        type_line(&mut poll, &"q".repeat(MAX_QUESTION_CHARS));
+        poll.enter();
+        assert_eq!(poll.step, Step::Answer, "255 characters is a question");
+
+        // An answer over the limit is not added, and the step stays where it is.
+        type_line(&mut poll, &"a".repeat(MAX_ANSWER_CHARS + 1));
+        assert!(poll.enter().is_none(), "the step does not move on");
+        assert!(
+            poll.answers.is_empty(),
+            "and the answer was not added to the poll"
+        );
+        assert_eq!(
+            poll.buffer.chars().count(),
+            MAX_ANSWER_CHARS + 1,
+            "the words stay in the line"
+        );
+        assert!(
+            poll.line().contains("100"),
+            "the line names the limit: {}",
+            poll.line()
+        );
+    }
+
     fn a_question_and_two_answers_become_a_poll() {
         let mut poll = composer();
         type_line(&mut poll, "where do we eat");
