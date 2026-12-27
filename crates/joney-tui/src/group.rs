@@ -27,6 +27,22 @@ pub const MAX_GROUP_NAME_CHARS: usize = 100;
 /// counted in characters rather than bytes.
 pub const MAX_GROUP_TOPIC_CHARS: usize = 512;
 
+/// What to call one member: the name the server sent, or their number when it
+/// sent none. A raw jid is a wire address - "9199...@s.whatsapp.net" - and a
+/// person reading the list wants the number, not the server it lives on.
+fn member_name(person: &joney_protocol::GroupParticipant) -> String {
+    let name = person.name.trim();
+    if !name.is_empty() {
+        return name.to_string();
+    }
+    let bare = person.jid.split('@').next().unwrap_or(&person.jid);
+    if bare.is_empty() {
+        person.jid.clone()
+    } else {
+        bare.to_string()
+    }
+}
+
 /// The card, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct GroupCard {
@@ -738,11 +754,7 @@ impl GroupCard {
             } else {
                 Style::default().fg(palette::TEXT)
             };
-            let name = if person.name.trim().is_empty() {
-                person.jid.clone()
-            } else {
-                person.name.clone()
-            };
+            let name = member_name(person);
             let mark = if person.is_admin || person.is_super_admin {
                 "admin"
             } else {
@@ -812,6 +824,26 @@ fn spell_duration(secs: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_member_with_no_name_is_named_by_their_number_not_their_wire_address() {
+        let mut person = joney_protocol::GroupParticipant {
+            jid: String::from("91995550123@s.whatsapp.net"),
+            name: String::new(),
+            is_admin: false,
+            is_super_admin: false,
+        };
+        assert_eq!(member_name(&person), "91995550123");
+
+        // A name the server did send is used, trimmed.
+        person.name = String::from("  Meera ");
+        assert_eq!(member_name(&person), "Meera");
+
+        // A jid with nothing to strip is still something to show.
+        person.name.clear();
+        person.jid = String::from("no-server-part");
+        assert_eq!(member_name(&person), "no-server-part");
+    }
+
     use joney_protocol::GroupParticipant;
 
     fn person(jid: &str, name: &str, admin: bool) -> GroupParticipant {
@@ -892,8 +924,8 @@ mod tests {
         assert!(drawn.contains("Aarav"), "a member: {drawn}");
         assert!(drawn.contains("admin"), "the mark: {drawn}");
         assert!(
-            drawn.contains("8@s.whatsapp.net"),
-            "a member with no name is shown by its jid: {drawn}"
+            !drawn.contains("@s.whatsapp.net"),
+            "a member with no name is shown by their number, not their wire address: {drawn}"
         );
         assert!(drawn.contains("what this is for"), "the topic: {drawn}");
     }
