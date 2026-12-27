@@ -408,14 +408,17 @@ pub fn apply_arrived(daemon: &Arc<Daemon>, message: Message) {
         && chat.last_message_at < message.ts
         && chat.last_read_at.unwrap_or(0) < message.ts
     {
-        let count = chat.unread_count.unwrap_or(0) + 1;
+        // A count nobody has is not zero. A chat whose unread count was never
+        // reported stays without one, so the badge says unread without a number
+        // instead of claiming exactly one.
+        let count = chat.unread_count.map(|count| count + 1);
         let _ = daemon.store.set_chat_flags(
             &message.chat_jid,
             None,
             None,
             None,
             Some(true),
-            Some(Some(count)),
+            Some(count),
             None,
         );
         daemon.emit(Event::ChatFlagChanged {
@@ -424,7 +427,7 @@ pub fn apply_arrived(daemon: &Arc<Daemon>, message: Message) {
             pinned: None,
             muted_until: None,
             unread: Some(true),
-            unread_count: Some(Some(count)),
+            unread_count: Some(count),
         });
     }
 
@@ -4464,6 +4467,55 @@ mod stream_tests {
         assert_eq!(stored_media.state, MediaState::Ready);
         assert_eq!(stored_media.local_path.as_deref(), Some("fetched.jpg"));
         task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_message_does_not_invent_an_unread_count() {
+        let dir = scratch("no-invented-count");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let counted = "919900000001@s.whatsapp.net";
+        let unknown = "919900000002@s.whatsapp.net";
+
+        let host = Scripted::new(vec![
+            SessionEvent::Message(history_message(unknown, "u1", "hello", 100)),
+            SessionEvent::Message(history_message(counted, "c1", "hello", 100)),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        for (jid, count) in [(counted, Some(1)), (unknown, None)] {
+            daemon
+                .store
+                .upsert_chat(&joney_protocol::Chat {
+                    jid: jid.into(),
+                    name: String::from("Somebody"),
+                    unread: true,
+                    unread_count: count,
+                    last_message_at: 50,
+                    ..Default::default()
+                })
+                .expect("seed the chat");
+        }
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+        let mut counts = Vec::new();
+        while counts.len() < 2 {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatFlagChanged { unread_count, .. } = event {
+                counts.push(unread_count);
+            }
+        }
+        task.abort();
+
+        // A chat that had a count has one more of them. A chat that had none
+        // still has none: a count nobody reported is not one, and the badge
+        // says unread without a number rather than claiming exactly one.
+        assert!(counts.contains(&Some(Some(2))), "{counts:?}");
+        assert!(counts.contains(&Some(None)), "{counts:?}");
     }
 
     #[tokio::test]
