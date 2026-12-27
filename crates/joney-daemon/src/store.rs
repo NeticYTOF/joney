@@ -731,11 +731,15 @@ fn furthest_ack(old: joney_protocol::Ack, new: joney_protocol::Ack) -> joney_pro
         self.with(|c| {
             let tx = c.unchecked_transaction()?;
             for id in ids {
-                // a late "delivered" must never downgrade a "read"
+                // A late receipt must never walk a message backwards: a
+                // delivered does not undo a read, and neither of them undoes the
+                // played mark a voice note earns. The order here is the same one
+                // the store uses when a message is written twice.
                 tx.execute(
                     "UPDATE messages SET ack = ?2
                      WHERE account = ?3 AND id = ?1
-                       AND NOT (ack = 'read' AND ?2 IN ('delivered','sent'))",
+                       AND NOT (ack = 'read' AND ?2 IN ('delivered','sent'))
+                       AND NOT (ack = 'played' AND ?2 IN ('read','delivered','sent'))",
                     params![id, ack, self.account()],
                 )?;
             }

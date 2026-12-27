@@ -2684,6 +2684,45 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_played_voice_note_is_not_walked_back_by_a_late_receipt() {
+        let dir = scratch("ack-order");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let mut m = joney_protocol::Message::new("m1", chat, 100);
+        m.kind = joney_protocol::MessageKind::Voice;
+        daemon.store.upsert_message(&m).expect("the message");
+
+        let ids = vec![String::from("m1")];
+        daemon
+            .store
+            .set_ack(&ids, joney_protocol::Ack::Played)
+            .expect("played");
+        daemon
+            .store
+            .set_ack(&ids, joney_protocol::Ack::Delivered)
+            .expect("late delivered");
+        assert_eq!(
+            daemon.store.message("m1").expect("read").expect("a row").ack,
+            joney_protocol::Ack::Played,
+            "a late delivered does not undo the played mark"
+        );
+        daemon
+            .store
+            .set_ack(&ids, joney_protocol::Ack::Read)
+            .expect("late read");
+        assert_eq!(
+            daemon.store.message("m1").expect("read").expect("a row").ack,
+            joney_protocol::Ack::Played,
+            "and a read after played keeps the played mark"
+        );
+    }
+
+    #[tokio::test]
     async fn an_older_reaction_does_not_replace_a_newer_one() {
         let dir = scratch("reaction-order");
         let mut config = crate::config::Config::default();
