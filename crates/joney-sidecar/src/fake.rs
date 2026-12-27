@@ -37,6 +37,11 @@ fn main() {
     if mode == "noise" {
         send(&mut out, r#"{"t":"something_new","value":1}"#.into());
     }
+    if mode == "die" {
+        // A sidecar that says it is ready and then exits: the host has to notice
+        // the pipe is gone rather than wait on it forever.
+        return;
+    }
 
     let stdin = io::stdin();
     for line in stdin.lock().lines() {
