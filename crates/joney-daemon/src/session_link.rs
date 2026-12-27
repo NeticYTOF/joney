@@ -555,11 +555,34 @@ pub async fn run(daemon: Arc<Daemon>) {
                 // drops those and keeps what arrived after the clear.
                 match daemon.store.clear_chat_before(&jid, before_ts) {
                     Ok(ids) => {
+                        let cleared = !ids.is_empty();
                         for id in ids {
                             daemon.emit(Event::MessageDeleted {
                                 id,
                                 chat_jid: jid.clone(),
                             });
+                        }
+                        // A badge counts messages, so a chat left with none has
+                        // nothing to count: without this the list would keep
+                        // saying three unread about a thread that is empty.
+                        let empty = daemon
+                            .store
+                            .messages(&jid, None, 1)
+                            .map(|(page, _)| page.is_empty())
+                            .unwrap_or(false);
+                        if empty && cleared {
+                            let _ = daemon.store.set_chat_flags(
+                                &jid,
+                                None,
+                                None,
+                                None,
+                                Some(false),
+                                Some(Some(0)),
+                                None,
+                            );
+                            if let Ok(Some(chat)) = daemon.store.chat(&jid) {
+                                daemon.emit(Event::ChatUpsert { chat });
+                            }
                         }
                     }
                     Err(e) => daemon.emit(Event::Notice {
@@ -2742,6 +2765,54 @@ mod stream_tests {
                 .unwrap_or(false),
             "the store agrees with what the list was told"
         );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_clear_that_empties_a_chat_clears_its_badge() {
+        let dir = scratch("clear-badge");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919800000001@s.whatsapp.net";
+
+        let host = Scripted::new(vec![SessionEvent::ChatCleared {
+            jid: jid.into(),
+            before_ts: 300,
+        }]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: jid.into(),
+                name: String::from("Aarav"),
+                unread: true,
+                unread_count: Some(3),
+                ..Default::default()
+            })
+            .expect("seed the chat");
+        for (id, ts) in [("a", 100), ("b", 200)] {
+            let mut m = joney_protocol::Message::new(id, jid, ts);
+            m.text = Some(String::from("something"));
+            daemon.store.upsert_message(&m).expect("seed the message");
+        }
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut chat = None;
+        while chat.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat: updated } = event {
+                chat = Some(updated);
+            }
+        }
+        let chat = chat.expect("the list is told");
+        assert!(!chat.unread, "an empty chat has nothing unread");
+        assert_eq!(chat.unread_count, Some(0), "and nothing to count");
         task.abort();
     }
 
