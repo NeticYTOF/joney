@@ -3178,8 +3178,10 @@ pub fn ack_glyph(ack: Ack) -> &'static str {
         // A voice note that has been played is past read, so it says so: the
         // two were the same glyph, which made a played note look unread.
         Ack::Played => "✓✓♪",
-        // Not a tick: nothing left this device.
-        Ack::Failed => "✕",
+        // Not a tick: nothing left this device. The row says so in words as well,
+        // because a cross alone does not tell a person whether the message went
+        // and the tick is wrong, or never went at all.
+        Ack::Failed => "✕ not sent",
     }
 }
 
@@ -3195,8 +3197,8 @@ fn a_played_voice_note_does_not_look_the_same_as_one_that_was_only_read() {
     assert_ne!(ack_glyph(Ack::Played), ack_glyph(Ack::Read));
     assert_eq!(
         ack_glyph(Ack::Failed),
-        "✕",
-        "a send that failed is not a tick at all"
+        "✕ not sent",
+        "a send that failed is not a tick at all, and says so in words"
     );
 }
 
