@@ -641,6 +641,51 @@ mod anchor_tests {
             .collect()
     }
 
+    /// The rail, the list and the thread are three panes with a gutter between
+    /// them, and at 64 columns - the narrowest the app draws - they are still
+    /// three panes. The list gives up its width so the thread keeps the 34
+    /// columns it needs, and the gutter column stays empty on every body row, so
+    /// the list's text can never read as part of the thread's.
+    #[test]
+    fn the_panes_stay_apart_at_the_minimum_width() {
+        let app = app_with(2);
+        for (width, height) in [(64u16, 16u16), (72, 20), (80, 24)] {
+            let area = Rect::new(0, 0, width, height);
+            let cols = Layout::default()
+                .direction(Direction::Horizontal)
+                .constraints([
+                    Constraint::Length(5),
+                    Constraint::Length(32),
+                    Constraint::Length(1),
+                    Constraint::Min(34),
+                ])
+                .split(area);
+            assert_eq!(cols[0].width, 5, "the rail keeps its column at {width}");
+            assert!(
+                cols[3].width >= 34,
+                "the thread keeps 34 columns at {width}, got {}",
+                cols[3].width
+            );
+            assert!(
+                cols[1].width <= 32,
+                "the list never grows past 32 at {width}, got {}",
+                cols[1].width
+            );
+
+            let drawn = rows(&app, width, height);
+            let gutter = cols[2].x as usize;
+            for (y, row) in drawn.iter().enumerate().take(height as usize - 1) {
+                let cells: Vec<char> = row.chars().collect();
+                let cell = cells.get(gutter).copied().unwrap_or(' ');
+                assert!(
+                    cell == ' ',
+                    "row {y} at {width} has {:?} in the gutter column {gutter}: {row:?}",
+                    cell
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_terminal_below_the_minimum_says_so_and_above_it_draws_the_thread() {
         let mut app = app_with(2);
