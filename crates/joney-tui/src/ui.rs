@@ -291,7 +291,14 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
             Some(draft) if !draft.trim().is_empty() => {
                 format!("Draft: {}", draft.replace('\n', " "))
             }
-            _ => chat.preview.clone().unwrap_or_default(),
+            // A row whose last line the daemon has not sent yet has no preview,
+            // and an empty line under a name reads as an empty conversation. The
+            // protocol keeps this apart from a chat that really is empty, so the
+            // words say which one this is.
+            _ => chat
+                .preview
+                .clone()
+                .unwrap_or_else(|| String::from("no preview yet")),
         };
         let badge_room = if chat.unread { 4 } else { 0 };
         let preview_room = (area.width as usize)
@@ -1681,6 +1688,30 @@ mod anchor_tests {
             frame.contains("pick a chat"),
             "the panes are still drawn under it: {frame}"
         );
+    }
+
+    #[test]
+    fn a_row_with_no_preview_yet_says_so_instead_of_a_blank_line() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("a@s.whatsapp.net"),
+            name: String::from("Meera"),
+            last_message_at: 1_700_000_000_000,
+            ..Default::default()
+        }];
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(frame.contains("Meera"), "{frame}");
+        assert!(
+            frame.contains("no preview yet"),
+            "a line nobody sent is not an empty chat: {frame}"
+        );
+
+        // A row that does have a line shows it, and not the words for a missing
+        // one.
+        app.chats[0].preview = Some(String::from("see you at seven"));
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(frame.contains("see you at seven"), "{frame}");
+        assert!(!frame.contains("no preview yet"), "{frame}");
     }
 
     #[test]
