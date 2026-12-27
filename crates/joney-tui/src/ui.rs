@@ -754,6 +754,28 @@ mod anchor_tests {
 
     /// A recording whose length nobody has told us says what it is and leaves the
     /// time out. "0:00" is a length, and it would be wrong for every recording
+    /// A message that did not go says so on its own row, and at the narrowest
+    /// screen the words do not push the name off the line.
+    #[test]
+    fn a_failed_message_says_so_on_its_row_at_the_narrowest_screen() {
+        let mut app = app_with(1);
+        {
+            let open = app.open.as_mut().expect("open");
+            open.messages[0].from_me = true;
+            open.messages[0].ack = joney_protocol::Ack::Failed;
+            open.messages[0].sender_name = String::from("Aarav Singh");
+        }
+        let shown = rows(&app, 64, 16).join("\n");
+        assert!(
+            shown.contains("not sent"),
+            "the row says the message did not go: {shown}"
+        );
+        assert!(
+            shown.contains("Aarav"),
+            "and the name is still on the line: {shown}"
+        );
+    }
+
     /// but an empty one.
     #[test]
     fn a_voice_note_with_no_known_length_shows_no_time() {
