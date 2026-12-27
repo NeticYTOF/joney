@@ -193,6 +193,7 @@ pub struct PendingJump {
 /// What the status line says while somebody else is typing, and while they are
 /// recording a voice note. They are named once because the line is only cleared
 /// when it is holding one of them.
+pub const SENDING_LINE: &str = "sending…";
 pub const TYPING_LINE: &str = "typing…";
 pub const RECORDING_LINE: &str = "recording audio…";
 
@@ -1722,7 +1723,7 @@ impl App {
                 }
             }
             Event::SendQueued { .. } => {
-                self.status = "sending…".into();
+                self.status = SENDING_LINE.to_string();
             }
             Event::SendResult {
                 client_id,
@@ -1732,7 +1733,13 @@ impl App {
             } => {
                 let unsent = self.pending.remove(&client_id);
                 if ok {
-                    self.status.clear();
+                    // Only the line this send put up is cleared. Something else
+                    // may have said something while it was in flight - a file that
+                    // failed to store, a notice - and a send that worked is not a
+                    // reason to take that away.
+                    if self.status == SENDING_LINE {
+                        self.status.clear();
+                    }
                 } else {
                     let why = error.unwrap_or_else(|| "not sent".into());
                     // A send that failed took the words out of the box and
@@ -4270,6 +4277,35 @@ mod tests {
         // coming in an hour after it stopped.
         app.check_call(std::time::Instant::now() + std::time::Duration::from_secs(61));
         assert!(app.call.is_none(), "the offer runs out");
+    }
+
+    #[test]
+    fn a_send_that_worked_clears_its_own_line_and_no_other() {
+        let mut app = App::default();
+        app.pending.insert(String::from("c1"), String::from("hi"));
+        app.on_event(joney_protocol::Event::SendQueued {
+            client_id: String::from("c1"),
+            chat_jid: String::from("a@s.whatsapp.net"),
+        });
+        assert_eq!(app.status, SENDING_LINE);
+        app.on_event(joney_protocol::Event::SendResult {
+            client_id: String::from("c1"),
+            ok: true,
+            message_id: None,
+            error: None,
+        });
+        assert!(app.status.is_empty(), "{}", app.status);
+
+        // A line that is not the send's own is left alone.
+        app.status = String::from("a conversation could not be stored");
+        app.pending.insert(String::from("c2"), String::from("hi"));
+        app.on_event(joney_protocol::Event::SendResult {
+            client_id: String::from("c2"),
+            ok: true,
+            message_id: Some(String::from("m1")),
+            error: None,
+        });
+        assert!(app.status.contains("could not be stored"), "{}", app.status);
     }
 
     #[test]
