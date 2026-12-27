@@ -2686,6 +2686,20 @@ fn finish_send<F>(
 {
     match result {
         Ok(sent) => {
+            // A send confirmed with no id did go out: the bridge said WhatsApp
+            // accepted it. So the row is kept and shown as sent rather than
+            // called a failure, which would invite a second try at a message
+            // that already landed. It cannot be named to WhatsApp again, though,
+            // so the reason is written to the log once, where somebody asking
+            // why that row has no edit will find it.
+            if sent.id.trim().is_empty() {
+                daemon.emit(Event::Notice {
+                    level: joney_protocol::NoticeLevel::Warn,
+                    text: String::from(
+                        "the bridge confirmed a send with no message id: it was sent, and it cannot be edited or taken back",
+                    ),
+                });
+            }
             // The bridge does not echo what we send through it, so this row is
             // the only record until someone refetches.
             let message = build(&sent, now_ms());

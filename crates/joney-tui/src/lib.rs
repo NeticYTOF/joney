@@ -514,6 +514,18 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         if chosen.is_some() || close {
             app.actions = None;
         }
+        // A message the bridge confirmed without an id is still a message that
+        // went out, so it stays on screen. Nothing that has to name it on the
+        // wire can work, though, and pressing the key anyway says so instead of
+        // sending a request with an empty id that could never land.
+        if let Some(action) = chosen
+            && action.needs_id()
+            && message_id.trim().is_empty()
+        {
+            app.status =
+                String::from("this message went out with no id, so it cannot be named to WhatsApp");
+            return Some(Outcome::None);
+        }
         return match chosen {
             Some(crate::actions::Action::Reply) => {
                 // The same thing R does: the box takes the focus, because the

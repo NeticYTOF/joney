@@ -117,6 +117,14 @@ impl Action {
         matches!(self, Action::Vote)
     }
 
+    /// Whether it has to name the message to WhatsApp. A message the bridge
+    /// confirmed without an id can still be read, forwarded and copied, but
+    /// nothing that goes out as "about that message" has an id to name, so
+    /// those rows are not offered at all rather than failing when pressed.
+    pub fn needs_id(self) -> bool {
+        !matches!(self, Action::Forward | Action::Copy)
+    }
+
     /// Whether it only makes sense for somebody else's voice note. A terminal
     /// cannot play one, so the person who listened is the one who says so.
     pub fn voice_only(self) -> bool {
@@ -200,6 +208,7 @@ impl ActionsMenu {
             .filter(|action| !action.poll_only() || self.poll)
             .filter(|action| !action.voice_only() || self.voice)
             .filter(|action| *action != Action::Copy || self.copy != CopyTarget::Nothing)
+            .filter(|action| !action.needs_id() || !self.message_id.trim().is_empty())
             .collect()
     }
 
@@ -241,6 +250,12 @@ impl ActionsMenu {
             "─".repeat(width),
             Style::default().fg(palette::LINE),
         )));
+        if self.message_id.trim().is_empty() {
+            out.push(Line::from(Span::styled(
+                " this message went out with no id, so only forward and copy are here",
+                Style::default().fg(palette::DIM),
+            )));
+        }
         if self.confirm {
             out.push(Line::from(Span::styled(
                 format!(
@@ -335,6 +350,35 @@ fn base64(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A message the bridge confirmed without an id can be read, forwarded and
+    /// copied, and that is all: every other row would have to name it on the
+    /// wire and has nothing to name.
+    #[test]
+    fn a_message_without_an_id_is_only_offered_forward_and_copy() {
+        let mut menu = ActionsMenu::new(String::new(), "went out unnamed".into(), false);
+        menu.mine = true;
+        menu.quoted = true;
+        menu.remote = true;
+        menu.poll = true;
+        menu.voice = true;
+        assert_eq!(menu.rows(), vec![Action::Forward, Action::Copy]);
+        assert!(Action::Reply.needs_id(), "a quote names the message it quotes");
+        assert!(!Action::Forward.needs_id());
+        assert!(!Action::Copy.needs_id());
+    }
+
+    /// And the menu says why the rest are missing, so a person is not left
+    /// wondering where edit went.
+    #[test]
+    fn the_menu_says_when_a_message_has_no_id() {
+        let menu = ActionsMenu::new(String::new(), "went out unnamed".into(), false);
+        let screen = drawn(&menu, 46, 12);
+        assert!(
+            screen.contains("no id"),
+            "the menu should say why rows are missing: {screen}"
+        );
+    }
 
     fn drawn(menu: &ActionsMenu, width: u16, height: u16) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
