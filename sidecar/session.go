@@ -2099,6 +2099,16 @@ func (s *session) handle(evt any) {
 		}
 		s.out.send(Frame{T: "label", ID: v.LabelID, Name: name, Color: color, Deleted: deleted})
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+	case *events.ClearChat:
+		// A chat cleared on another device. WhatsApp's clear takes everything
+		// older than the moment it happened and keeps what came after, so the
+		// moment travels rather than a bare "clear it".
+		if v.Action == nil {
+			return
+		}
+		jid := v.JID.String()
+		before := v.Timestamp.UnixMilli()
+		s.out.send(Frame{T: "chat_clear", Chat: jid, TS: before})
 	case *events.MarkChatAsRead:
 		// A whole chat read or unread on another device. Without this a chat
 		// read on the phone keeps its badge here until a sync arrives.

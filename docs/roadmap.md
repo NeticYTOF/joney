@@ -201,8 +201,11 @@ written so the history of the list is not lost.*
   `chat_archive` frame so the flag travels without inventing a name), and so does
   marking a whole chat read or unread (`events.MarkChatAsRead`, as a `chat_read`
   frame; a chat marked unread comes back with no count, so the badge says unread
-  without a number). Still not carried, though the library does emit them:
-  clearing a chat (`events.ClearChat`) and deleting one (`events.DeleteChat`).
+  without a number), and so does clearing a chat (`events.ClearChat`, as a
+  `chat_clear` frame carrying the moment it happened - WhatsApp's clear takes
+  everything older than that and keeps what came after, so the client deletes
+  exactly those rows and names each one to the screen). Still not carried, though
+  the library does emit it: deleting a chat (`events.DeleteChat`).
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
 - **Poll vote counts.** Not a missing call: the update envelope does arrive

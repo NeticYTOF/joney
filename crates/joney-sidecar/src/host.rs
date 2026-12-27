@@ -933,6 +933,10 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             Some(SessionEvent::Archived { jid: chat, archived })
         }
         Frame::ChatRead { chat, read } => Some(SessionEvent::ChatRead { jid: chat, read }),
+        Frame::ChatClear { chat, ts } => Some(SessionEvent::ChatCleared {
+            jid: chat,
+            before_ts: ts,
+        }),
         Frame::HistoryMessage {
             chat,
             id,

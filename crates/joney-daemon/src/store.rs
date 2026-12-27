@@ -923,7 +923,6 @@ fn furthest_ack(old: joney_protocol::Ack, new: joney_protocol::Ack) -> joney_pro
     }
 
     /// Empty a chat's history, keeping the chat row itself.
-    /// Empty a chat's history, keeping the chat row itself.
     pub fn clear_chat(&self, jid: &str) -> Result<usize> {
         self.with(|c| {
             let account = self.account();
@@ -937,6 +936,37 @@ fn furthest_ack(old: joney_protocol::Ack, new: joney_protocol::Ack) -> joney_pro
                 params![account, jid],
             )?;
             Ok(n)
+        })
+    }
+
+    /// Empty the part of a chat's history that is older than a moment, which is
+    /// what WhatsApp's own "clear chat" does: the chat stays, and anything that
+    /// arrived after the clear is still there. The ids of what went are returned
+    /// so the screen can drop exactly those rows.
+    pub fn clear_chat_before(&self, jid: &str, before_ts: i64) -> Result<Vec<String>> {
+        self.with(|c| {
+            let account = self.account();
+            let mut ids = Vec::new();
+            {
+                let mut st = c.prepare(
+                    "SELECT id FROM messages
+                     WHERE account = ?1 AND chat_jid = ?2 AND ts < ?3",
+                )?;
+                let rows = st.query_map(params![account, jid, before_ts], |row| {
+                    row.get::<_, String>(0)
+                })?;
+                for row in rows {
+                    ids.push(row?);
+                }
+            }
+            if !ids.is_empty() {
+                c.execute(
+                    "DELETE FROM messages
+                     WHERE account = ?1 AND chat_jid = ?2 AND ts < ?3",
+                    params![account, jid, before_ts],
+                )?;
+            }
+            Ok(ids)
         })
     }
 

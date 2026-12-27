@@ -538,6 +538,14 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// A chat cleared from another device, up to a moment.
+    #[serde(rename = "chat_clear")]
+    ChatClear {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        ts: i64,
+    },
     /// A whole chat marked read or unread from another device.
     #[serde(rename = "chat_read")]
     ChatRead {

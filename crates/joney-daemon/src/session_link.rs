@@ -549,6 +549,25 @@ pub async fn run(daemon: Arc<Daemon>) {
                     }
                 }
             }
+            Ok(Some(SessionEvent::ChatCleared { jid, before_ts })) => {
+                // A clear from the phone took everything older than that moment.
+                // Each row that went is named to the screen, so the open thread
+                // drops those and keeps what arrived after the clear.
+                match daemon.store.clear_chat_before(&jid, before_ts) {
+                    Ok(ids) => {
+                        for id in ids {
+                            daemon.emit(Event::MessageDeleted {
+                                id,
+                                chat_jid: jid.clone(),
+                            });
+                        }
+                    }
+                    Err(e) => daemon.emit(Event::Notice {
+                        level: NoticeLevel::Warn,
+                        text: format!("a clear from the phone could not be applied: {e}"),
+                    }),
+                }
+            }
             Ok(Some(SessionEvent::Label(label))) => apply_label(&daemon, &label),
             Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
             // A QR nobody asked for is also the pairing screen's business.
@@ -2710,6 +2729,50 @@ mod stream_tests {
                 .map(|c| c.archived)
                 .unwrap_or(false),
             "the store agrees with what the list was told"
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_chat_cleared_on_the_phone_takes_only_what_came_before() {
+        let dir = scratch("cleared-elsewhere");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919800000001@s.whatsapp.net";
+
+        let host = Scripted::new(vec![SessionEvent::ChatCleared {
+            jid: jid.into(),
+            before_ts: 300,
+        }]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        for (id, ts) in [("old", 100), ("new", 500)] {
+            let mut m = joney_protocol::Message::new(id, jid, ts);
+            m.text = Some(String::from("something"));
+            daemon.store.upsert_message(&m).expect("seed the message");
+        }
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut removed = Vec::new();
+        while removed.is_empty() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::MessageDeleted { id, .. } = event {
+                removed.push(id);
+            }
+        }
+        assert_eq!(removed, vec![String::from("old")], "only the older one went");
+        assert!(
+            daemon.store.message("old").expect("read").is_none(),
+            "and it is gone from the store"
+        );
+        assert!(
+            daemon.store.message("new").expect("read").is_some(),
+            "while what arrived after the clear is still here"
         );
         task.abort();
     }
