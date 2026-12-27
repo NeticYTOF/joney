@@ -1793,6 +1793,68 @@ mod stream_tests {
         }
     }
 
+    /// An opener that never gets a stream, the way a bridge that is not running
+    /// answers.
+    struct AlwaysFails;
+
+    impl crate::sockets::SocketOpener for AlwaysFails {
+        fn open<'a>(
+            &'a self,
+            _device: &'a str,
+        ) -> crate::sockets::StreamFuture<'a, Box<dyn crate::sockets::EventStream>> {
+            Box::pin(async { Err(anyhow::anyhow!("the bridge is not listening")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bridge_that_will_not_listen_is_retried_with_a_growing_pause() {
+        let dir = scratch("reconnect-backoff");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_sockets(
+            config,
+            Scripted::new(vec![]),
+            std::sync::Arc::new(ConnectReads {
+                devices: one_device("dev-1"),
+            }),
+            std::sync::Arc::new(AlwaysFails),
+        )
+        .expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(crate::link::run(daemon.clone()));
+
+        let mut waits: Vec<String> = Vec::new();
+        while waits.len() < 3 {
+            let event = tokio::time::timeout(Duration::from_secs(15), events.recv())
+                .await
+                .expect("the reconnect loop went quiet")
+                .expect("an event");
+            if let Event::BridgeState {
+                state: joney_protocol::BridgeConnState::Reconnecting,
+                detail: Some(text),
+            } = event
+            {
+                waits.push(text);
+            }
+        }
+        task.abort();
+
+        assert_eq!(
+            waits,
+            vec![
+                String::from("retrying in 1s"),
+                String::from("retrying in 2s"),
+                String::from("retrying in 4s"),
+            ],
+            "each failed attempt waits twice as long as the one before it"
+        );
+        assert!(
+            !daemon.bridge_status().reachable,
+            "and a bridge that will not listen is not marked reachable"
+        );
+    }
+
     #[tokio::test]
     async fn the_connect_path_applies_what_the_stream_sends_and_notices_when_it_ends() {
         use joney_bridge::models::MessagePayload;
