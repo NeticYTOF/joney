@@ -4349,6 +4349,93 @@ mod tests {
         assert!(app.react.is_none(), "escape closes the picker");
     }
 
+    /// The poll picker says "space picks · enter votes · esc cancels", and a poll
+    /// that takes one answer refuses a second pick instead of quietly sending two.
+    #[test]
+    fn the_poll_picker_picks_one_and_says_why_it_cannot_pick_two() {
+        let poll = joney_protocol::Poll {
+            question: String::from("where"),
+            options: vec![
+                joney_protocol::PollOption {
+                    name: String::from("canteen"),
+                    votes: 0,
+                    voters: None,
+                },
+                joney_protocol::PollOption {
+                    name: String::from("terrace"),
+                    votes: 0,
+                    voters: None,
+                },
+            ],
+            max_answers: 1,
+            my_votes: vec![],
+        };
+
+        let mut app = App::default();
+        app.open_chat(String::from("c@s.whatsapp.net"), String::from("Rahul"));
+        app.poll = Some(crate::poll::PollPicker::new(String::from("m1"), &poll));
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::PollVote {
+                options, message_id, ..
+            })) => {
+                assert_eq!(options, vec![String::from("terrace")], "the row that was picked");
+                assert_eq!(message_id, "m1");
+            }
+            _ => panic!("enter votes with what was picked"),
+        }
+
+        // A poll that takes one answer replaces what was picked rather than
+        // sending two: picking a second row leaves only the second.
+        app.poll = Some(crate::poll::PollPicker::new(String::from("m1"), &poll));
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::PollVote { options, .. })) => {
+                assert_eq!(options, vec![String::from("terrace")], "one answer, the later pick")
+            }
+            _ => panic!("enter votes"),
+        }
+
+        // A poll that takes two refuses a third pick, and the line says why
+        // rather than dropping it without a word.
+        let two = joney_protocol::Poll {
+            question: String::from("which"),
+            options: vec![
+                joney_protocol::PollOption {
+                    name: String::from("one"),
+                    votes: 0,
+                    voters: None,
+                },
+                joney_protocol::PollOption {
+                    name: String::from("two"),
+                    votes: 0,
+                    voters: None,
+                },
+                joney_protocol::PollOption {
+                    name: String::from("three"),
+                    votes: 0,
+                    voters: None,
+                },
+            ],
+            max_answers: 2,
+            my_votes: vec![],
+        };
+        app.poll = Some(crate::poll::PollPicker::new(String::from("m1"), &two));
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        handle_key(&mut app, key(KeyCode::Down));
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert!(
+            app.status.contains("takes 2 answer"),
+            "the status says why the third pick did nothing: {:?}",
+            app.status
+        );
+    }
+
     #[test]
     fn escape_leaves_the_about_text_alone() {
         let mut app = App::default();
