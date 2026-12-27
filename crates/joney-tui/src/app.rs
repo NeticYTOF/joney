@@ -1997,6 +1997,51 @@ impl App {
         }
     }
 
+    /// ctrl-v: send the attached recording as a voice note.
+    ///
+    /// A voice note is a recording, not a file with a name: it goes with no
+    /// caption and WhatsApp draws it as something to play rather than a
+    /// document to open. The attach has to be audio, and anything else says so
+    /// instead of going out as the wrong thing.
+    pub fn send_voice_note(&mut self) -> Outcome {
+        let Some((path, kind)) = self.pending_file.clone() else {
+            self.status =
+                String::from("attach a recording first: ctrl-o picks a file, then ctrl-v sends it");
+            return Outcome::None;
+        };
+        if kind != joney_protocol::MediaKind::Audio {
+            self.status = String::from("a voice note is a recording, and that file is not audio");
+            return Outcome::None;
+        }
+        let Some(open) = self.open.as_ref() else {
+            return Outcome::None;
+        };
+        let chat_jid = open.jid.clone();
+        let name = std::path::Path::new(&path)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.clone());
+        self.pending_file = None;
+        self.composer.clear();
+        self.composer_caret = 0;
+        self.outbox.push(Command::DraftSet {
+            chat_jid: chat_jid.clone(),
+            text: String::new(),
+        });
+        self.next_client_id += 1;
+        self.status = format!("sending {name} as a voice note…");
+        Outcome::Send(Command::SendMedia {
+            chat_jid,
+            path,
+            kind,
+            caption: None,
+            reply_to: None,
+            voice_note: true,
+            view_once: false,
+            client_id: format!("local-{}-{name}", self.next_client_id),
+        })
+    }
+
     /// The kind of media a path looks like, from its extension. A file whose
     /// type is unknown is a document: WhatsApp sends it as a file, which is what
     /// it is, rather than guessing that it is a picture.
@@ -3519,6 +3564,49 @@ mod tests {
             "and the line says why: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn a_recording_goes_as_a_voice_note_and_other_files_do_not() {
+        use std::path::Path;
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+
+        // Nothing attached: the line says how to get one.
+        assert!(matches!(app.send_voice_note(), Outcome::None));
+        assert!(app.status.contains("ctrl-o"), "{}", app.status);
+
+        // A photo is not a recording, and does not go out as one.
+        app.attach_file(Path::new("a.png").into());
+        assert!(matches!(app.send_voice_note(), Outcome::None));
+        assert!(
+            app.pending_file.is_some(),
+            "the attach stays, so it can still be sent as a file"
+        );
+        assert!(app.status.contains("not audio"), "{}", app.status);
+
+        // A recording does, with no caption and marked as a voice note.
+        app.pending_file = None;
+        app.attach_file(Path::new("a.opus").into());
+        match app.send_voice_note() {
+            Outcome::Send(Command::SendMedia {
+                path,
+                voice_note,
+                caption,
+                kind,
+                ..
+            }) => {
+                assert_eq!(path, "a.opus");
+                assert!(voice_note, "it goes as a voice note");
+                assert_eq!(caption, None, "a voice note carries no caption");
+                assert_eq!(kind, joney_protocol::MediaKind::Audio);
+            }
+            _ => panic!("a recording goes out"),
+        }
+        assert!(app.pending_file.is_none(), "and the attach is spent");
     }
 
     #[test]

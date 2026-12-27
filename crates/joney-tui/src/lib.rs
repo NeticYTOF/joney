@@ -1680,6 +1680,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.picker = Some(crate::picker::Picker::open(crate::picker::Picker::starting_dir()));
             Outcome::None
         }
+        KeyCode::Char('v') if ctrl => app.send_voice_note(),
         KeyCode::Char('l') if ctrl => {
             app.open_overlay(crate::overlay::Overlay::confirm_logout());
             Outcome::None

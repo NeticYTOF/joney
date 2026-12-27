@@ -115,7 +115,7 @@ impl Overlay {
         let inner = width.saturating_sub(4).max(8) as usize;
         match self {
             Overlay::Help => {
-                let entries: [(&str, &str); 35] = [
+                let entries: [(&str, &str); 36] = [
                     ("enter", "open the chat under the cursor"),
                     ("esc", "leave the thread, or clear the box"),
                     ("left/right", "move the caret in the box"),
@@ -144,6 +144,7 @@ impl Overlay {
                     ("ctrl-k", "a channel, or the ones you follow"),
                     ("ctrl-i", "who received the cursor's message"),
                     ("ctrl-o", "send a file"),
+                    ("ctrl-v", "send the attached recording as a voice note"),
                     ("ctrl-p", "privacy settings, and change them"),
                     ("ctrl-t", "post a text status"),
                     ("ctrl-j", "jump to the last message of a day"),
