@@ -1539,6 +1539,87 @@ mod stream_tests {
         }
     }
 
+    /// Reads that refuse, the way a bridge having a bad minute does.
+    struct FailingReads;
+
+    impl crate::reads::Reads for FailingReads {
+        fn chat_page<'a>(
+            &'a self,
+            _page_size: u32,
+            _offset: u32,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::ChatPage> {
+            Box::pin(async { Err(anyhow::anyhow!("the bridge did not answer")) })
+        }
+
+        fn label_list<'a>(&'a self) -> crate::reads::ReadFuture<'a, Vec<joney_protocol::Label>> {
+            Box::pin(async { Err(anyhow::anyhow!("the bridge did not answer")) })
+        }
+
+        fn group_read<'a>(
+            &'a self,
+            _jid: &'a str,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::GroupRead> {
+            Box::pin(async { Err(anyhow::anyhow!("the bridge did not answer")) })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_label_change_that_cannot_be_read_says_so_instead_of_going_quiet() {
+        let dir = scratch("label-read-fails");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_parts(
+            config,
+            Scripted::new(vec![]),
+            std::sync::Arc::new(FailingReads),
+        )
+        .expect("daemon");
+        daemon
+            .store
+            .upsert_chat(&a_chat("919800000001@s.whatsapp.net", "still here"))
+            .expect("seed");
+        let mut events = daemon.events.subscribe();
+
+        crate::link::apply(
+            &daemon,
+            joney_bridge::BridgeEvent::LabelAssociation {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+            },
+        )
+        .await;
+
+        let mut told = false;
+        let mut removed = false;
+        while let Ok(event) = events.try_recv() {
+            match event {
+                Event::Notice { text, .. } => {
+                    if text.contains("could not be refreshed") {
+                        told = true;
+                    }
+                }
+                Event::ChatRemoved { .. } => removed = true,
+                _ => {}
+            }
+        }
+        assert!(
+            told,
+            "a chat list that could not be read is said out loud, not swallowed"
+        );
+        assert!(
+            !removed,
+            "and a failed read is not taken as the account having no chats"
+        );
+        assert!(
+            daemon
+                .store
+                .chat("919800000001@s.whatsapp.net")
+                .expect("read")
+                .is_some(),
+            "the list keeps what it had while the read is failing"
+        );
+    }
+
     #[tokio::test]
     async fn a_chat_the_account_no_longer_lists_is_taken_off_the_list() {
         let daemon = daemon_over(
