@@ -692,6 +692,37 @@ mod anchor_tests {
         assert_eq!(tight.len(), 16, "the frame is the size that was asked for");
     }
 
+    /// A photo whose bytes have not arrived yet reserves blank rows. On a short
+    /// pane the [photo] line above those rows is scrolled away, so the first row
+    /// that is visible says what is coming: a gap with no reason for it reads as
+    /// a broken picture.
+    #[test]
+    fn a_photo_still_loading_says_so_when_its_label_scrolled_away() {
+        let mut app = app_with(1);
+        {
+            let open = app.open.as_mut().expect("open");
+            let message = &mut open.messages[0];
+            message.kind = MessageKind::Image;
+            message.text = None;
+            let mut media = joney_protocol::Media::default();
+            media.kind = joney_protocol::MediaKind::Image;
+            media.mime = "image/png".into();
+            media.state = MediaState::Ready;
+            media.local_path = Some("a.png".into());
+            message.media = Some(media);
+        }
+        // No tile in the cache: the daemon has not answered with the pixels yet.
+        let drawn = rows(&app, 64, 16);
+        assert!(
+            drawn.iter().any(|row| row.contains("[photo]")),
+            "the pane says a photo is coming at 64x16: {drawn:?}"
+        );
+        assert!(
+            !drawn.iter().any(|row| row.contains('\u{2580}')),
+            "and draws no half blocks before the pixels arrive: {drawn:?}"
+        );
+    }
+
     #[test]
     fn the_panes_stay_apart_at_the_minimum_width() {
         let app = app_with(2);
@@ -1905,16 +1936,12 @@ fn draw_tiles(
         let Some(path) = message.media.as_ref().and_then(|m| m.local_path.as_deref()) else {
             continue;
         };
-        let Some(tile) = tiles.peek(path) else {
-            continue;
-        };
         let Some(first) = index.first_line_of(&message.id) else {
             continue;
         };
         // The name line and the [photo] line sit above the picture.
         let row = first + 2;
         let top = body.y as i32 + row as i32 - top_line as i32;
-        let wanted = tile.height().min(crate::app::TILE_ROWS);
         // A picture taller than the pane is drawn from wherever the pane starts,
         // rather than dropped whole. Reserved rows left blank with a caption
         // under them read as a photo that failed to load, which is a worse lie
@@ -1922,6 +1949,31 @@ fn draw_tiles(
         let skip = (body.y as i32 - top).max(0) as u16;
         let visible_top = top.max(body.y as i32) as u16;
         let room = (body.y + body.height).saturating_sub(visible_top);
+        if room == 0 {
+            continue;
+        }
+        let Some(tile) = tiles.peek(path) else {
+            // The bytes have not arrived. The rows are reserved and blank, and on
+            // a short pane the [photo] line above them is scrolled away, so the
+            // first row that is visible says what is coming instead of leaving a
+            // gap with no reason for it.
+            if skip > 0 {
+                let mut x = body.x + 1;
+                for ch in "[photo]".chars() {
+                    if let Some(cell) = buf.cell_mut((x, visible_top)) {
+                        let mut glyph = [0u8; 4];
+                        cell.set_symbol(ch.encode_utf8(&mut glyph));
+                        cell.set_fg(palette::DIM);
+                    }
+                    x = x.saturating_add(1);
+                    if x >= body.x + body.width {
+                        break;
+                    }
+                }
+            }
+            continue;
+        };
+        let wanted = tile.height().min(crate::app::TILE_ROWS);
         let height = wanted.saturating_sub(skip).min(room);
         if height == 0 || wanted == 0 {
             continue;
