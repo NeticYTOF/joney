@@ -327,6 +327,25 @@ and the window still comes back in well under a millisecond, because the store
 reads `limit + 1` rows and never the chat. `crates/joney-daemon/examples/` holds
 both tools, `seed_store` and `time_window`, so either number can be taken again.
 
+### Rendering at the minimum width
+
+64x16 is the smallest screen the UI draws, and it is where the layout is
+tightest. The three panes are measured, not guessed: at 64 columns the rail takes
+5, the list gives up its width down to 24, the gutter takes 1, and the thread
+keeps the 34 columns it needs. The list never grows past 32, and the gutter
+column is empty on every body row above the status line, so the list's text and
+the thread's cannot read as one run of text. A test pins all four numbers and the
+empty gutter at 64, 72 and 80 columns.
+
+A photo is the one row that can be taller than the pane. The thread reserves
+`TILE_ROWS` lines for it whether or not the pixels have arrived, so a late tile
+cannot shift the lines under it. Two things follow from that, and both are tested
+at 64x16: a picture taller than the pane is drawn from wherever the pane starts
+rather than dropped whole, because blank reserved rows with a caption under them
+read as a picture that failed to load; and a picture still loading says `[photo]`
+on the first reserved row that is visible, for the same reason when the label
+above it has scrolled away.
+
 ## Testing posture
 
 No WhatsApp account has been paired to this repo, ever. So no real chat list, no
