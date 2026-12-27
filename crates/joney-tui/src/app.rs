@@ -1813,6 +1813,16 @@ impl App {
                 }
             }
             Event::Notice { level, text } => {
+                // The one notice the screen can act on: the daemon says events
+                // were dropped because this UI fell behind, so the list it is
+                // showing may be missing some. Asking for the list again is what
+                // makes the words true; saying it and doing nothing would promise
+                // a refresh that never happens.
+                if text.starts_with("missed ") && text.contains("events") {
+                    self.outbox.push(Command::ChatsList {
+                        archived: self.show_archived,
+                    });
+                }
                 self.status = text.clone();
                 if matches!(level, joney_protocol::NoticeLevel::Error) {
                     self.toast(&text);
@@ -4260,6 +4270,29 @@ mod tests {
         // coming in an hour after it stopped.
         app.check_call(std::time::Instant::now() + std::time::Duration::from_secs(61));
         assert!(app.call.is_none(), "the offer runs out");
+    }
+
+    #[test]
+    fn a_notice_that_events_were_missed_asks_for_the_list_again() {
+        let mut app = App::default();
+        app.on_event(joney_protocol::Event::Notice {
+            level: joney_protocol::NoticeLevel::Warn,
+            text: String::from("missed 12 events while the UI was busy; refreshing"),
+        });
+        let sent = app.drain_pending();
+        assert!(
+            sent.iter()
+                .any(|command| matches!(command, Command::ChatsList { .. })),
+            "the refresh the line promises is asked for: {sent:?}"
+        );
+        assert!(app.status.contains("missed"), "{}", app.status);
+
+        // Every other notice is only words.
+        app.on_event(joney_protocol::Event::Notice {
+            level: joney_protocol::NoticeLevel::Warn,
+            text: String::from("a conversation could not be stored"),
+        });
+        assert!(app.drain_pending().is_empty(), "nothing to ask for");
     }
 
     #[test]
