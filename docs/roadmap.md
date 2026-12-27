@@ -287,6 +287,37 @@ written so the history of the list is not lost.*
 - Anything that reads messages with a model.
 - A theme system: one dark palette, and later one light one for accessibility.
 
+## Measured on the laptop
+
+Numbers, not adjectives. Every row says what was run and what it cost, and a
+claim with no number here is a claim this file does not make. Machine: NitroV15
+(Acer Nitro V 15), Windows, release build with `-C debuginfo=0 -C
+codegen-units=1`.
+
+| What | How it was measured | Number |
+| --- | --- | --- |
+| Release binary | `dir target\release\joney.exe` | 13,682,688 bytes (13.05 MiB) |
+| The UI, fresh home, 0 chats | the real `joney.exe ui` against a scratch `JONEY_HOME`, working set and private bytes at 8 s | 22.5 MB / 3.6 MB |
+| The daemon it started | same run | 23.3 MB / 3.2 MB |
+| The UI, a 10k-message thread in the store, thread not opened | same, with the store seeded with 10,000 messages in one chat | 11.3 MB / 3.1 MB |
+| The daemon, same store | same run | 12.7 MB / 3.6 MB |
+| Both, 20 s idle | second reading of the same two processes | unchanged |
+| Store size for 10,000 messages | `dir` on the seeded `joney.sqlite3` | 3,604,480 bytes (about 360 per message) |
+
+The fresh-home row is the larger of the two because that run created the config
+and the store and opened sqlite for the first time; the seeded run reused them.
+Both are the real binary.
+
+The 10k row is the one that matters: a chat with ten thousand messages costs the
+UI nothing while the thread is shut, because the store hands out a window of
+`limit + 1` rows (`docs/memory.md`, section 2) and a list row carries only the
+one-line preview.
+
+Two numbers are still missing and are not claimed above: the working set with
+that 10k thread actually open (it needs a keystroke in a real terminal, which
+this measurement could not send) and the time to first frame (nothing has
+instrumented it yet).
+
 ## Testing posture
 
 No WhatsApp account has been paired to this repo, ever. So no real chat list, no
