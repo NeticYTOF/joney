@@ -4436,6 +4436,62 @@ mod tests {
         );
     }
 
+    /// A search hit names a chat of its own, and a message id means nothing
+    /// outside the conversation it arrived in. Opening a hit must open the hit's
+    /// chat, not the one that happens to be on screen, and the message it named
+    /// goes along to be landed on.
+    #[test]
+    fn a_search_hit_in_another_chat_opens_that_chat() {
+        let mut app = App::default();
+        app.chats = vec![
+            joney_protocol::Chat {
+                jid: String::from("a@s.whatsapp.net"),
+                name: String::from("A"),
+                ..Default::default()
+            },
+            joney_protocol::Chat {
+                jid: String::from("b@s.whatsapp.net"),
+                name: String::from("B"),
+                ..Default::default()
+            },
+        ];
+        app.open_chat(String::from("a@s.whatsapp.net"), String::from("A"));
+        app.drain_pending();
+
+        let mut search = crate::search::Search::new(None);
+        for c in "hi".chars() {
+            search.push(c);
+        }
+        let mut found = joney_protocol::Message::new("m5", "b@s.whatsapp.net", 5);
+        found.text = Some(String::from("hi there"));
+        search.set_hits(
+            vec![joney_protocol::SearchHit {
+                chat_jid: String::from("b@s.whatsapp.net"),
+                chat_name: String::from("B"),
+                message: found,
+            }],
+            Some(2),
+        );
+        app.search = Some(search);
+
+        let outcome = handle_key(&mut app, key(KeyCode::Enter));
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(
+            open.jid, "b@s.whatsapp.net",
+            "the hit's chat is the one that opens"
+        );
+        assert!(
+            app.pending_jump.is_some(),
+            "and the message it named is waiting to be landed on"
+        );
+        match outcome {
+            Some(Outcome::Send(Command::LoadMessages { chat_jid, .. })) => {
+                assert_eq!(chat_jid, "b@s.whatsapp.net", "the page asked for is that chat's")
+            }
+            _ => panic!("opening a chat asks for its messages"),
+        }
+    }
+
     #[test]
     fn escape_leaves_the_about_text_alone() {
         let mut app = App::default();
