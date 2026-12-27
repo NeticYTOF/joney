@@ -2684,6 +2684,42 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_revoked_message_does_not_get_its_words_back_from_a_sync() {
+        let dir = scratch("revoke-stays-revoked");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let mut m = joney_protocol::Message::new("m1", chat, 100);
+        m.text = Some(String::from("forget I said that"));
+        daemon.store.upsert_message(&m).expect("first write");
+        daemon.store.mark_revoked("m1").expect("revoked");
+
+        // A sync hands the same id over again, words and all.
+        let mut again = joney_protocol::Message::new("m1", chat, 100);
+        again.text = Some(String::from("forget I said that"));
+        daemon.store.upsert_message(&again).expect("second write");
+
+        let row = daemon.store.message("m1").expect("read").expect("a row");
+        assert_eq!(row.kind, joney_protocol::MessageKind::Revoked);
+        assert_eq!(
+            row.text, None,
+            "the words somebody took back are not put back by a sync"
+        );
+        assert!(
+            daemon
+                .store
+                .search(None, "forget", 10)
+                .expect("search")
+                .is_empty(),
+            "and search does not find them either"
+        );
+    }
+
+    #[tokio::test]
     async fn a_message_reported_twice_does_not_lose_its_tick_or_its_photo() {
         let dir = scratch("no-walk-back");
         let mut config = crate::config::Config::default();

@@ -515,16 +515,27 @@ impl Store {
         let mut merged = m.clone();
         if let Ok(Some(old)) = self.message(&merged.id) {
             merged.ack = Self::furthest_ack(old.ack, merged.ack);
-            if merged.kind == joney_protocol::MessageKind::Text
-                && old.kind != joney_protocol::MessageKind::Text
-            {
+            if old.kind == joney_protocol::MessageKind::Revoked {
+                // A message taken back stays taken back. A sync can hand over the
+                // same id again with the words still in it, and writing those back
+                // would restore what somebody deleted for everyone: the row would
+                // draw as a tombstone while the words sat in the store and turned
+                // up in search.
                 merged.kind = old.kind;
-            }
-            if merged.media.is_none() {
-                merged.media = old.media;
-            }
-            if merged.text.is_none() {
-                merged.text = old.text;
+                merged.text = None;
+                merged.media = None;
+            } else {
+                if merged.kind == joney_protocol::MessageKind::Text
+                    && old.kind != joney_protocol::MessageKind::Text
+                {
+                    merged.kind = old.kind;
+                }
+                if merged.media.is_none() {
+                    merged.media = old.media;
+                }
+                if merged.text.is_none() {
+                    merged.text = old.text;
+                }
             }
         }
         let m = &merged;
