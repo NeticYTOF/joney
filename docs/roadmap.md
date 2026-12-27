@@ -223,6 +223,14 @@ written so the history of the list is not lost.*
   and the sidecar builds it with whatsmeow's `BuildPollCreation`. The one part no
   test here proves is the send itself: that needs a paired account, and this
   client must not write to the real one.
+- **A send the bridge confirms with no message id.** The message really did go,
+  so it is kept and shown as sent rather than called a failure, which would invite
+  a second try at something that already landed. It cannot be named to WhatsApp
+  again, so the message menu drops reply, star, info, react, download, vote,
+  played, jump, edit, delete and revoke on that row and says why above the list,
+  and the daemon writes the reason to its log. Forward and copy stay, because
+  neither has to name the message on the wire. Nothing here can recover the id:
+  the bridge either names the message or it does not.
 - **Communities, channel rename and description, and calls.** Library-limited, as
   the items below say.
 
