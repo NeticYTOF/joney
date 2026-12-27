@@ -168,6 +168,10 @@ pub enum SessionEvent {
     Label(SessionLabel),
     Presence(SessionPresence),
     ChatPresence(SessionChatPresence),
+    /// A whole chat marked read or unread on another device. `read` alone: the
+    /// count a chat marked unread comes back with is not in this event, so a
+    /// client must not invent one.
+    ChatRead { jid: String, read: bool },
     /// A chat archived or unarchived on another device. The flag travels
     /// alone: it says nothing about the chat's name or its unread count.
     Archived { jid: String, archived: bool },

@@ -64,6 +64,9 @@ type Frame struct {
 	// Whether a chat is archived. A pointer, because false is an answer:
 	// unarchiving has to travel too, and omitempty would drop it.
 	Archived *bool `json:"archived,omitempty"`
+	// Whether a whole chat was marked read. A pointer for the same reason:
+	// marking a chat unread has to travel, and that is a false.
+	Read *bool `json:"read,omitempty"`
 	// A group's disappearing-message timer, in seconds. Zero is off.
 	Disappearing int64 `json:"disappearing,omitempty"`
 	TS        int64  `json:"ts,omitempty"`
@@ -2096,6 +2099,15 @@ func (s *session) handle(evt any) {
 		}
 		s.out.send(Frame{T: "label", ID: v.LabelID, Name: name, Color: color, Deleted: deleted})
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+	case *events.MarkChatAsRead:
+		// A whole chat read or unread on another device. Without this a chat
+		// read on the phone keeps its badge here until a sync arrives.
+		if v.Action == nil {
+			return
+		}
+		jid := v.JID.String()
+		read := v.Action.GetRead()
+		s.out.send(Frame{T: "chat_read", Chat: jid, Read: &read})
 	case *events.Archive:
 		// A chat archived or unarchived on another device. The chat list has no
 		// other way to hear about it, so without this a chat archived on the

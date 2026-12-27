@@ -534,6 +534,21 @@ pub async fn run(daemon: Arc<Daemon>) {
                     }
                 }
             }
+            Ok(Some(SessionEvent::ChatRead { jid, read })) => {
+                // A chat read on the phone is read here too. A chat marked
+                // unread comes back with no count, so the badge says "unread"
+                // without a number rather than inventing one.
+                if let Ok(Some(mut chat)) = daemon.store.chat(&jid) {
+                    let count = if read { Some(0) } else { None };
+                    if chat.unread != !read || chat.unread_count != count {
+                        chat.unread = !read;
+                        chat.unread_count = count;
+                        if daemon.store.upsert_chat(&chat).is_ok() {
+                            daemon.emit(Event::ChatUpsert { chat });
+                        }
+                    }
+                }
+            }
             Ok(Some(SessionEvent::Label(label))) => apply_label(&daemon, &label),
             Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
             // A QR nobody asked for is also the pairing screen's business.
@@ -2695,6 +2710,60 @@ mod stream_tests {
                 .map(|c| c.archived)
                 .unwrap_or(false),
             "the store agrees with what the list was told"
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_chat_read_on_the_phone_is_read_here() {
+        let dir = scratch("read-elsewhere");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919800000001@s.whatsapp.net";
+
+        let host = Scripted::new(vec![
+            SessionEvent::ChatRead {
+                jid: jid.into(),
+                read: true,
+            },
+            SessionEvent::ChatRead {
+                jid: jid.into(),
+                read: false,
+            },
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: jid.into(),
+                name: String::from("Aarav"),
+                unread: true,
+                unread_count: Some(3),
+                ..Default::default()
+            })
+            .expect("seed the chat");
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut seen = Vec::new();
+        while seen.len() < 2 {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatUpsert { chat } = event {
+                seen.push(chat);
+            }
+        }
+        assert!(!seen[0].unread, "read on the phone means read here");
+        assert_eq!(seen[0].unread_count, Some(0), "and nothing is left unread");
+        assert_eq!(seen[0].name, "Aarav", "nothing else about it changed");
+        assert!(seen[1].unread, "marked unread comes back");
+        assert_eq!(
+            seen[1].unread_count, None,
+            "with no count invented for it, because the event carries none"
         );
         task.abort();
     }

@@ -198,10 +198,11 @@ written so the history of the list is not lost.*
 - **Changes made on the phone.** A group's subject now arrives (whatsmeow's
   `GroupInfo` name change is carried as a conversation frame), and so does
   archiving or unarchiving a chat (`events.Archive`, carried as its own
-  `chat_archive` frame so the flag travels without inventing a name). Still not
-  carried, though the library does emit them: marking a whole chat read or unread
-  (`events.MarkChatAsRead`), clearing a chat (`events.ClearChat`) and deleting one
-  (`events.DeleteChat`).
+  `chat_archive` frame so the flag travels without inventing a name), and so does
+  marking a whole chat read or unread (`events.MarkChatAsRead`, as a `chat_read`
+  frame; a chat marked unread comes back with no count, so the badge says unread
+  without a number). Still not carried, though the library does emit them:
+  clearing a chat (`events.ClearChat`) and deleting one (`events.DeleteChat`).
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
 - **Poll vote counts.** Not a missing call: the update envelope does arrive

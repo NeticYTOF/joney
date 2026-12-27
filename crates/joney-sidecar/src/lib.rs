@@ -538,6 +538,14 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// A whole chat marked read or unread from another device.
+    #[serde(rename = "chat_read")]
+    ChatRead {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        read: bool,
+    },
     /// A chat archived or unarchived from another device. It carries the flag
     /// alone, so a chat this client has never seen is not invented here.
     #[serde(rename = "chat_archive")]
