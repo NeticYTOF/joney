@@ -72,7 +72,8 @@ async fn an_unpaired_store_says_it_is_not_paired() {
         !state.paired,
         "the fake's ready frame says it is not paired, and the host passes that on"
     );
-    // What `me` holds here is the host's business, not the ready frame's: an
-    // unpaired store may still have a jid remembered from a previous pairing.
-    // The promise that matters is the flag.
+    assert!(
+        state.me.is_empty(),
+        "an unpaired session names no account, even if the sidecar still remembers one"
+    );
 }

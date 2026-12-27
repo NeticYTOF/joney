@@ -1757,7 +1757,10 @@ impl SessionHost for SidecarHost {
                             return Ok(SessionState {
                                 paired: logged_in,
                                 connected,
-                                me,
+                                // An unpaired session has no account to name. A jid
+                                // that survived an unlink would otherwise show up
+                                // as the account this terminal is logged into.
+                                me: if logged_in { me } else { String::new() },
                             });
                         }
                         Frame::Error { what, why, .. } => {
