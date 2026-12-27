@@ -42,6 +42,52 @@ pub struct View {
     pub anchor: Option<(String, usize)>,
 }
 
+/// What the header says about the person on the other end: whether they are
+/// online, or when they were last seen.
+///
+/// Only a direct chat has one. WhatsApp reports presence per person, so a group
+/// header has nothing to put here and says nothing.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Presence {
+    pub online: bool,
+    pub last_seen: Option<Timestamp>,
+}
+
+impl Presence {
+    /// The words for the header.
+    ///
+    /// A person who is not online and whose last-seen this device was never told
+    /// has nothing to say, and says nothing: a guessed time is worse than a
+    /// blank, because it reads as something the other side said.
+    pub fn line(&self, now: Timestamp) -> String {
+        if self.online {
+            return String::from("online");
+        }
+        let Some(ts) = self.last_seen.filter(|ts| *ts > 0) else {
+            return String::new();
+        };
+        let (Some(t), Some(n)) = (
+            chrono::DateTime::from_timestamp_millis(ts),
+            chrono::DateTime::from_timestamp_millis(now),
+        ) else {
+            return String::new();
+        };
+        let local = t.with_timezone(&chrono::Local);
+        let today = n.with_timezone(&chrono::Local).date_naive();
+        if local.date_naive() == today {
+            // The same day is the clock alone, the way the thread's own times
+            // read: "last seen 12:40 am".
+            return format!("last seen {}", message_time(ts));
+        }
+        let day = chat_time(ts, now);
+        if day.is_empty() {
+            String::new()
+        } else {
+            format!("last seen {}", day.to_lowercase())
+        }
+    }
+}
+
 /// One open conversation.
 #[derive(Debug, Default)]
 pub struct OpenChat {
@@ -60,6 +106,10 @@ pub struct OpenChat {
     /// thread header says the number, so a chat that keeps arriving while
     /// someone reads back does not grow where they cannot see it.
     pub below_fold: usize,
+    /// Whether the person on the other end is online, or when they were last
+    /// seen. Kept with the chat rather than with the row, because it is the
+    /// header of the open chat that shows it.
+    pub presence: Presence,
 }
 
 /// A message a search result asked to land on, waiting for the page that
@@ -1624,6 +1674,13 @@ impl App {
                 {
                     m.media = Some(media);
                 }
+                // The percent the status line was showing is now wrong: the
+                // file is here, so the line stops counting and says so.
+                if self.open.as_ref().map(|open| open.jid.as_str()) == Some(chat_jid.as_str())
+                    && self.status.starts_with("downloading")
+                {
+                    self.status = String::from("the file is on this device");
+                }
                 self.ask_for_tiles();
             }
             Event::TileReady {
@@ -1667,6 +1724,61 @@ impl App {
                 self.status = text.clone();
                 if matches!(level, joney_protocol::NoticeLevel::Error) {
                     self.toast(&text);
+                }
+            }
+            Event::LabelChanged { labels } => {
+                // A label added, renamed or deleted on the phone arrives here
+                // and nowhere else: the box reads the account's labels once at
+                // startup, so without this push it keeps the ones the account
+                // had then. The filter is checked against the new set, because
+                // a label deleted elsewhere leaves a list with nothing in it,
+                // which reads as an account with no chats at all.
+                self.labels = labels;
+                if self.label_filter.is_some() && self.label_name().is_none() {
+                    self.label_filter = None;
+                    self.selected = 0;
+                    self.status = String::from("that label is gone; showing every chat");
+                }
+                if self.label_picker.is_some() {
+                    // The box on screen would keep listing the old labels, so it
+                    // is built again from the new ones with the cursor left on
+                    // the filter that is still in force.
+                    let mut picker = crate::labels::LabelPicker::new(self.labels.clone());
+                    picker.select_filter(self.label_filter.as_deref());
+                    self.label_picker = Some(picker);
+                }
+            }
+            Event::MediaProgress {
+                message_id,
+                chat_jid,
+                percent,
+            } => {
+                // A file being fetched has no other sign of progress: the row
+                // says what it is and nothing says how far along it is until
+                // the bytes are all there. The chat and the message are both
+                // checked, so a download in another chat moves nothing here.
+                if let Some(open) = &self.open
+                    && open.jid == chat_jid
+                    && open.messages.iter().any(|m| m.id == message_id)
+                {
+                    self.status = format!("downloading {percent}%");
+                }
+            }
+            Event::Presence {
+                jid,
+                state,
+                last_seen,
+            } => {
+                // Presence is the one thing in the header that changes with no
+                // message behind it. Without this arm the line beside the name
+                // said nothing however long the chat stayed open.
+                if let Some(open) = &mut self.open
+                    && open.jid == jid
+                {
+                    open.presence = Presence {
+                        online: matches!(state, joney_protocol::PresenceState::Available),
+                        last_seen,
+                    };
                 }
             }
             _ => {}
@@ -3910,6 +4022,172 @@ mod tests {
             app.chats[0].last_message_at, 100,
             "and the row's time does not go backwards"
         );
+    }
+
+    #[test]
+    fn presence_is_the_headers_and_only_for_the_chat_that_is_open() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+
+        app.on_event(joney_protocol::Event::Presence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::PresenceState::Available,
+            last_seen: None,
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert!(open.presence.online, "the header has them online");
+        assert_eq!(open.presence.line(1_700_000_000_000), "online");
+
+        // Another chat's presence is not this chat's.
+        app.on_event(joney_protocol::Event::Presence {
+            jid: "d@s.whatsapp.net".into(),
+            state: joney_protocol::PresenceState::Available,
+            last_seen: None,
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(open.presence.line(1_700_000_000_000), "online");
+
+        // Going offline with a last-seen gives the time, on the same day.
+        let now = 1_700_000_000_000;
+        app.on_event(joney_protocol::Event::Presence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::PresenceState::Unavailable,
+            last_seen: Some(now - 60_000),
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert!(!open.presence.online);
+        let line = open.presence.line(now);
+        assert!(line.starts_with("last seen "), "{line}");
+        assert!(line.contains(':'), "a time today is the clock: {line}");
+
+        // A day earlier is named rather than given as a clock time that would
+        // read as today.
+        let line = open.presence.line(now + 86_400_000);
+        assert_eq!(line, "last seen yesterday", "{line}");
+
+        // Offline with no last-seen says nothing at all.
+        app.on_event(joney_protocol::Event::Presence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::PresenceState::Unavailable,
+            last_seen: None,
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(open.presence.line(now), "", "no time is not a time to guess");
+    }
+
+    #[test]
+    fn a_label_deleted_on_the_phone_takes_its_filter_with_it() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 20)];
+        app.chats[0].labels = vec![String::from("work")];
+        app.labels = vec![joney_protocol::Label {
+            id: String::from("work"),
+            name: String::from("Work"),
+            color: None,
+        }];
+        app.set_label_filter(Some(String::from("work")));
+        assert_eq!(app.visible_chats().len(), 1, "the filter keeps one chat");
+
+        // The label is deleted on the phone. Nothing else carries that news,
+        // and a filter left on it would show an empty list for ever.
+        app.on_event(joney_protocol::Event::LabelChanged { labels: Vec::new() });
+        assert!(app.labels.is_empty(), "the box has the account's labels");
+        assert!(
+            app.label_filter.is_none(),
+            "and the filter goes with the label"
+        );
+        assert_eq!(app.visible_chats().len(), 2, "so every chat is back");
+        assert!(app.status.contains("gone"), "{}", app.status);
+        assert_eq!(app.selected, 0, "with the cursor on a row that exists");
+    }
+
+    #[test]
+    fn the_label_box_learns_a_label_added_on_the_phone() {
+        let mut app = App::default();
+        app.labels = vec![joney_protocol::Label {
+            id: String::from("work"),
+            name: String::from("Work"),
+            color: None,
+        }];
+        app.label_picker = Some(crate::labels::LabelPicker::new(app.labels.clone()));
+
+        app.on_event(joney_protocol::Event::LabelChanged {
+            labels: vec![
+                joney_protocol::Label {
+                    id: String::from("work"),
+                    name: String::from("Work"),
+                    color: None,
+                },
+                joney_protocol::Label {
+                    id: String::from("trips"),
+                    name: String::from("Trips"),
+                    color: None,
+                },
+            ],
+        });
+        let picker = app.label_picker.as_ref().expect("the box is still open");
+        assert_eq!(
+            picker.labels.len(),
+            2,
+            "the label added on the phone is in the box on screen"
+        );
+        assert_eq!(picker.labels[1].name, "Trips");
+    }
+
+    #[test]
+    fn a_download_says_how_far_along_it_is_and_stops_saying_it() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        message.kind = joney_protocol::MessageKind::Video;
+        message.media = Some(joney_protocol::Media::default());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+
+        app.on_event(joney_protocol::Event::MediaProgress {
+            message_id: "m1".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+            percent: 42,
+        });
+        assert_eq!(app.status, "downloading 42%");
+
+        // A download in another chat has no line here to move, and neither has
+        // one for a message this thread does not hold.
+        app.status.clear();
+        app.on_event(joney_protocol::Event::MediaProgress {
+            message_id: "m9".into(),
+            chat_jid: "d@s.whatsapp.net".into(),
+            percent: 80,
+        });
+        assert!(app.status.is_empty(), "{}", app.status);
+        app.on_event(joney_protocol::Event::MediaProgress {
+            message_id: "m9".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+            percent: 80,
+        });
+        assert!(app.status.is_empty(), "{}", app.status);
+
+        // The bytes land, and the percent goes with them rather than sitting
+        // at whatever it last said.
+        app.status = String::from("downloading 99%");
+        app.on_event(joney_protocol::Event::MediaReady {
+            message_id: "m1".into(),
+            chat_jid: "c@s.whatsapp.net".into(),
+            media: joney_protocol::Media {
+                state: joney_protocol::MediaState::Ready,
+                local_path: Some(String::from("C:/joney/media/video.mp4")),
+                ..Default::default()
+            },
+        });
+        assert!(!app.status.contains("downloading"), "{}", app.status);
+        assert!(app.status.contains("on this device"), "{}", app.status);
     }
 
     #[test]

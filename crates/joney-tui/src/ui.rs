@@ -352,7 +352,14 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         ),
         Span::raw("  "),
         Span::styled(
-            if open.loading { "loading…" } else { "" },
+            if open.loading {
+                String::from("loading…")
+            } else {
+                // The header's dim slot carries presence when there is nothing
+                // to say about loading, which is where WhatsApp Web puts it.
+                open.presence
+                    .line(chrono::Utc::now().timestamp_millis())
+            },
             Style::default().fg(palette::DIM),
         ),
     ]);
@@ -1614,6 +1621,35 @@ mod anchor_tests {
             own.contains("✓✓♪"),
             "a played voice note says so: {own:?}"
         );
+    }
+
+    #[test]
+    fn the_header_says_whether_the_person_is_online() {
+        let mut app = App::default();
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        first.text = Some("hello".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![first],
+            presence: crate::app::Presence {
+                online: true,
+                last_seen: None,
+            },
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(frame.contains("online"), "the header says so: {frame}");
+        assert!(frame.contains("Meera"), "beside the name: {frame}");
+
+        // Nothing known says nothing, rather than leaving a made-up line.
+        if let Some(open) = app.open.as_mut() {
+            open.presence = crate::app::Presence::default();
+        }
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(!frame.contains("online"), "{frame}");
     }
 
     #[test]
