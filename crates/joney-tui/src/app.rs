@@ -1686,7 +1686,25 @@ impl App {
             // this message's own empty text here would blank the row until the
             // list was fetched again.
             if let Some(text) = message.text.as_deref() {
-                chat.preview = Some(joney_protocol::one_line(text, 120));
+                // In a group the list is the only place a message appears without
+                // its thread, so the row says who wrote it, by the same rule the
+                // daemon's own preview line uses. A direct chat has one other
+                // person in it and a message of this account's is the row's own.
+                let who = message
+                    .sender_name
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim();
+                let line = if message.chat_jid.ends_with("@g.us")
+                    && !message.from_me
+                    && !who.is_empty()
+                {
+                    joney_protocol::one_line(&format!("{who}: {text}"), 120)
+                } else {
+                    joney_protocol::one_line(text, 120)
+                };
+                chat.preview = Some(line);
                 chat.preview_kind = Some(preview_kind(message.kind));
             }
         }
