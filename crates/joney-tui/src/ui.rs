@@ -596,9 +596,12 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             Some(_) => String::from("them"),
             None => String::from("a message that has gone"),
         };
+        // The quoted message is named by the same words the thread draws, so a
+        // reply to a photo with no caption says what is being answered instead of
+        // showing the name and then nothing at all.
         let said = app
             .quoted()
-            .and_then(|quoted| quoted.text.clone())
+            .map(body_text)
             .unwrap_or_default()
             .replace('\n', " ");
         let room = (composer.width as usize).saturating_sub(who.chars().count() + 4);
@@ -1742,6 +1745,30 @@ mod anchor_tests {
             !last.trim().is_empty(),
             "and the status bar is the last row, not pushed off: {drawn}"
         );
+    }
+
+    #[test]
+    fn a_reply_to_a_photo_with_no_words_says_what_is_being_answered() {
+        let mut app = App::default();
+        let mut photo = Message::new("m1", "c@s.whatsapp.net", 1);
+        photo.kind = MessageKind::Image;
+        photo.sender_name = String::from("Meera");
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![photo],
+            ..Default::default()
+        });
+        app.reply_to = Some(String::from("m1"));
+        app.focus = Focus::Composer;
+
+        let frame = rows(&app, 90, 30);
+        let quote = frame
+            .iter()
+            .find(|row| row.contains('\u{21b3}'))
+            .expect("the quote line is drawn");
+        assert!(quote.contains("Meera"), "{quote}");
+        assert!(quote.contains("[photo]"), "and says what it is: {quote}");
     }
 
     #[test]
