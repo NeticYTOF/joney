@@ -723,6 +723,50 @@ mod anchor_tests {
         );
     }
 
+    /// The index counts rows with its own wrapper and the thread draws them with
+    /// ratatui's Paragraph. If the two ever disagree by a row, the scroll
+    /// position, the cursor row and the photo offsets all drift by that much, so
+    /// they are compared here at the thread's narrowest width: one case that has
+    /// to break mid-word, one that has words and double spaces to break at.
+    #[test]
+    fn the_index_wraps_the_same_way_the_paragraph_draws() {
+        let width = 34u16;
+        let cases = [
+            "A".repeat(200),
+            String::from(
+                "the  quick brown fox  jumped over the lazy dog and kept running until the line ran out of room",
+            ),
+        ];
+        for text in cases {
+            let mut message = message(1);
+            message.text = Some(text.clone());
+            let logical = message_lines(&message, width, "Aarav".into());
+            // The thread draws the index's own wrapped lines, so this is the pair
+            // that has to agree: the wrapped lines, and the rows the Paragraph
+            // makes of them.
+            let wrapped = crate::index::wrap_lines(logical, width);
+            let counted = wrapped
+                .iter()
+                .filter(|line| line.to_string().chars().any(|c| !c.is_whitespace()))
+                .count();
+
+            let mut buf = ratatui::buffer::Buffer::empty(Rect::new(0, 0, width, 60));
+            let paragraph = Paragraph::new(wrapped).wrap(Wrap { trim: false });
+            ratatui::widgets::Widget::render(paragraph, Rect::new(0, 0, width, 60), &mut buf);
+            let mut drawn = 0;
+            for y in 0..60u16 {
+                let has = (0..width).any(|x| !buf[(x, y)].symbol().trim().is_empty());
+                if has {
+                    drawn += 1;
+                }
+            }
+            assert_eq!(
+                drawn, counted,
+                "the index counts the rows the paragraph draws for {text:?}"
+            );
+        }
+    }
+
     #[test]
     fn the_panes_stay_apart_at_the_minimum_width() {
         let app = app_with(2);
