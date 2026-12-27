@@ -934,7 +934,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             match code {
                 KeyCode::Esc => close = true,
                 KeyCode::Enter => {
-                    if composer.can_post() {
+                    if composer.too_long() {
+                        composer.set_error(format!(
+                            "that is {} characters, and a status takes at most {}",
+                            composer.text.trim().chars().count(),
+                            crate::status::MAX_STATUS_CHARS
+                        ));
+                    } else if composer.can_post() {
                         post = true;
                     } else {
                         composer.set_error(String::from("a status needs some text"));
@@ -4490,6 +4496,38 @@ mod tests {
             }
             _ => panic!("opening a chat asks for its messages"),
         }
+    }
+
+    #[test]
+    fn a_status_over_the_limit_says_so_instead_of_posting() {
+        let mut app = App::default();
+        app.status_composer = Some(crate::status::StatusComposer::new());
+        app.status_composer.as_mut().expect("open").text = "a".repeat(700);
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Enter)),
+                Some(Outcome::Send(Command::SendStatus { .. }))
+            ),
+            "exactly the limit posts"
+        );
+
+        // One character over is not a status, and the card says why with the
+        // number rather than letting the post fail on the other end.
+        app.status_composer = Some(crate::status::StatusComposer::new());
+        app.status_composer.as_mut().expect("open").text = "a".repeat(701);
+        let outcome = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(outcome, Some(Outcome::None)),
+            "nothing is posted"
+        );
+        let composer = app.status_composer.as_ref().expect("the card stays");
+        assert_eq!(
+            composer.text.chars().count(),
+            701,
+            "with the words still in it"
+        );
+        let error = composer.error.as_deref().unwrap_or_default();
+        assert!(error.contains("700"), "and the line names the limit: {error}");
     }
 
     #[test]

@@ -15,6 +15,11 @@ use crate::overlay::wrap;
 use crate::tile::centred;
 use crate::ui::{overlay_block, palette, truncate};
 
+/// The most characters one text status can carry: WhatsApp's own limit,
+/// counted in characters rather than bytes, so a status of two-byte characters
+/// is not refused for being twice its size.
+pub const MAX_STATUS_CHARS: usize = 700;
+
 /// The composer, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct StatusComposer {
@@ -44,6 +49,11 @@ impl StatusComposer {
     /// status, and a status of spaces is not a status at all.
     pub fn can_post(&self) -> bool {
         !self.text.trim().is_empty() || self.path.is_some()
+    }
+
+    /// Whether the words are longer than one status can carry.
+    pub fn too_long(&self) -> bool {
+        self.text.trim().chars().count() > MAX_STATUS_CHARS
     }
 
     pub fn attach(&mut self, path: std::path::PathBuf) {
