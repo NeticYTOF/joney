@@ -340,12 +340,18 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
 /// number, and a group or a channel keeps its own id. A wire address is not
 /// something a person should read on screen.
 pub fn bare_jid(jid: &str) -> String {
-    let bare = jid.split('@').next().unwrap_or(jid);
-    if bare.is_empty() {
-        String::from(jid)
-    } else {
-        String::from(bare)
+    let user = jid.split('@').next().unwrap_or(jid);
+    let host = jid.split('@').nth(1).unwrap_or("");
+    if user.is_empty() {
+        return String::from(jid);
     }
+    // A phone jid is a number and reads with its plus, which is the rule the
+    // daemon's own fallback already uses for a chat it was not given a name
+    // for. A group or a channel keeps its id.
+    if host.starts_with("s.whatsapp.net") || host == "c.us" {
+        return format!("+{user}");
+    }
+    String::from(user)
 }
 
 /// What one message says on the rows under its name: the kind of thing it is,

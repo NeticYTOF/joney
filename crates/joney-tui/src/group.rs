@@ -827,7 +827,11 @@ mod tests {
             is_admin: false,
             is_super_admin: false,
         };
-        assert_eq!(member_name(&person), "91995550123");
+        assert_eq!(
+            member_name(&person),
+            "+91995550123",
+            "a phone number reads with its plus, the way the list names one"
+        );
 
         // A name the server did send is used, trimmed.
         person.name = String::from("  Meera ");
