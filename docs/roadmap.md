@@ -100,8 +100,22 @@ of these answers with what the server returned rather than with what the key
 asked for, so a screen cannot show a change that did not happen. Every write that
 changes the account asks for a second press first.
 
-**Sending files** (10.9): a picker that walks the filesystem and a `send_file`
-path that names the media kind, proven through the sidecar's upload.
+**Sending files** (10.9): a picker that walks the filesystem and an `attach_file`
+path that names the media kind, proven through the sidecar's upload. WhatsApp
+Web's attach is the same box as a message, so a file waits for its caption: what
+is typed goes with it, an empty box sends it with none, escape lets it go, and an
+attach stays with the chat it was made in rather than following the person to the
+next one. The caption reaches the sidecar's own `Caption` field and the row kept
+here carries it as the message's text.
+
+**The limits WhatsApp sets**: a message over 65,536 characters, a caption over
+1,024, a text status over 700, a poll question over 255, an answer over 100, a
+group name over 100, a group description over 512, an about line over 139, this
+account's own name over 25, and a phone number over 15 digits are refused before
+anything is sent, with the number in the line and the words left where they were.
+Each counts characters rather than bytes, so a message of two-byte characters is
+not refused at half its length. The numbers are WhatsApp's published limits rather
+than guesses.
 
 **Search** (10.6): the store's full-text index, in the open chat first and across
 chats second, with the count of what was searched shown rather than implied.
