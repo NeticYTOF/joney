@@ -138,6 +138,19 @@ impl Action {
     }
 }
 
+/// The mark on an id that names a row on this device and nothing on the wire.
+/// A send the bridge confirmed without an id is kept under one of these, so two
+/// such messages do not merge into one row in a store that keys by id.
+pub const LOCAL_ID_PREFIX: &str = "local:";
+
+/// Whether an id is one WhatsApp can be told about. Everything that would have to
+/// name the message on the wire asks this, so a locally-named row is treated the
+/// same as one with no id at all.
+pub fn names_a_wire_id(id: &str) -> bool {
+    let id = id.trim();
+    !id.is_empty() && !id.starts_with(LOCAL_ID_PREFIX)
+}
+
 /// What the copy row would put on the clipboard. A photo has no text to
 /// copy, but the file it was saved as has a path, and that path is the thing a
 /// person can paste somewhere else.
@@ -209,7 +222,7 @@ impl ActionsMenu {
             .filter(|action| !action.poll_only() || self.poll)
             .filter(|action| !action.voice_only() || self.voice)
             .filter(|action| *action != Action::Copy || self.copy != CopyTarget::Nothing)
-            .filter(|action| !action.needs_id() || !self.message_id.trim().is_empty())
+            .filter(|action| !action.needs_id() || names_a_wire_id(&self.message_id))
             .collect()
     }
 
@@ -364,6 +377,17 @@ mod tests {
         menu.poll = true;
         menu.voice = true;
         assert_eq!(menu.rows(), vec![Action::Copy]);
+
+        // The same for a row kept under a local id, which is how a send with no
+        // id is stored so that two of them do not become one.
+        let local = ActionsMenu::new(
+            format!("{}client-1", LOCAL_ID_PREFIX),
+            "went out unnamed".into(),
+            false,
+        );
+        assert_eq!(local.rows(), vec![Action::Copy]);
+        assert!(!names_a_wire_id(&format!("{}client-1", LOCAL_ID_PREFIX)));
+        assert!(names_a_wire_id("3EB0A1B2C3"));
         assert!(Action::Reply.needs_id(), "a quote names the message it quotes");
         assert!(
             Action::Forward.needs_id(),

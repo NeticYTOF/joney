@@ -1737,7 +1737,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             if app.focus == Focus::Thread
                 && app
                     .cursor_message()
-                    .map(|message| message.id.trim().is_empty())
+                    .map(|message| !crate::actions::names_a_wire_id(&message.id))
                     .unwrap_or(false) =>
         {
             app.status = String::from(

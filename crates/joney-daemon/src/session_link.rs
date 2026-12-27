@@ -2692,8 +2692,12 @@ mod stream_tests {
             }
         }
         assert!(
-            daemon.store.message("").ok().flatten().is_some(),
-            "the message went out, so its row stays even with no id to name it"
+            daemon.store.message("local:client-1").ok().flatten().is_some(),
+            "the message went out, so its row stays, under a local id that names nothing on the wire"
+        );
+        assert!(
+            daemon.store.message("").ok().flatten().is_none(),
+            "and nothing is filed under an empty id, where a second send would merge into it"
         );
     }
 

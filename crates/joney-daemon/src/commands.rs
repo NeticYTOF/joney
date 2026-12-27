@@ -2685,7 +2685,7 @@ pub(crate) fn finish_send<F>(
     F: FnOnce(&SentId, Timestamp) -> Message,
 {
     match result {
-        Ok(sent) => {
+        Ok(mut sent) => {
             // A send confirmed with no id did go out: the bridge said WhatsApp
             // accepted it. So the row is kept and shown as sent rather than
             // called a failure, which would invite a second try at a message
@@ -2693,6 +2693,11 @@ pub(crate) fn finish_send<F>(
             // so the reason is written to the log once, where somebody asking
             // why that row has no edit will find it.
             if sent.id.trim().is_empty() {
+                // The store keys rows by id, so two sends with no id would merge
+                // into one and the second would replace the first: a message the
+                // person wrote would vanish. A local id keeps them apart and says
+                // on its face that it names nothing on WhatsApp.
+                sent.id = format!("local:{client_id}");
                 daemon.emit(Event::Notice {
                     level: joney_protocol::NoticeLevel::Warn,
                     text: String::from(
