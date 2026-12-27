@@ -688,6 +688,29 @@ mod anchor_tests {
         );
     }
 
+    /// A place and a contact card carry the words that name them, and a row that
+    /// said only what kind of thing it is threw the one thing a person needs away.
+    #[test]
+    fn a_place_and_a_contact_card_draw_what_they_name() {
+        let mut app = app_with(2);
+        {
+            let open = app.open.as_mut().expect("open");
+            open.messages[0].kind = MessageKind::Location;
+            open.messages[0].text = Some(String::from("Cafe Coffee Day"));
+            open.messages[1].kind = MessageKind::Contact;
+            open.messages[1].text = Some(String::from("Meera"));
+        }
+        let shown = rows(&app, 90, 30).join("\n");
+        assert!(
+            shown.contains("[location] Cafe Coffee Day"),
+            "the place is named: {shown}"
+        );
+        assert!(
+            shown.contains("[contact] Meera"),
+            "and so is the person: {shown}"
+        );
+    }
+
     /// A gif can carry words like any other media, and the row draws them rather
     /// than saying only what kind of thing it is.
     #[test]
@@ -2054,6 +2077,15 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
         return out;
     }
 
+    // What a media row says: the kind of thing it is, then the words it came
+    // with when it has any.
+    fn with_words(what: &str, words: Option<&str>) -> String {
+        match words.map(str::trim).filter(|words| !words.is_empty()) {
+            Some(words) => format!("{what} {words}"),
+            None => String::from(what),
+        }
+    }
+
     let text = match message.kind {
         MessageKind::Text => message.text.clone().unwrap_or_default(),
         MessageKind::Revoked => "this message was deleted".to_string(),
@@ -2061,15 +2093,7 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
         MessageKind::Video => format!("[video] {}", message.text.clone().unwrap_or_default()),
         // A gif can carry words like any other media, and they were being
         // dropped: the row said gif and nothing else.
-        MessageKind::Gif => match message
-            .text
-            .as_deref()
-            .map(str::trim)
-            .filter(|text| !text.is_empty())
-        {
-            Some(caption) => format!("[gif] {caption}"),
-            None => String::from("[gif]"),
-        },
+        MessageKind::Gif => with_words("[gif]", message.text.as_deref()),
         MessageKind::Voice => {
             // A length nobody has told us is not zero: a recording whose length
             // is unknown says what it is and leaves the time out, rather than
@@ -2093,8 +2117,15 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
                 .unwrap_or_else(|| "document".into())
         ),
         MessageKind::Sticker => "[sticker]".to_string(),
-        MessageKind::Location | MessageKind::LiveLocation => "[location]".to_string(),
-        MessageKind::Contact | MessageKind::Contacts => "[contact]".to_string(),
+        // A place and a contact card carry the words that name them, and a row
+        // that said only "[location]" or "[contact]" threw the one thing a person
+        // needs away.
+        MessageKind::Location | MessageKind::LiveLocation => {
+            with_words("[location]", message.text.as_deref())
+        }
+        MessageKind::Contact | MessageKind::Contacts => {
+            with_words("[contact]", message.text.as_deref())
+        }
         MessageKind::Poll => format!(
             "[poll] {}",
             message
