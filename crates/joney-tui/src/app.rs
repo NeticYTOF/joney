@@ -1621,9 +1621,12 @@ impl App {
                     BridgeConnState::Reconnecting => {
                         Some(format!("reconnecting · {}", detail.unwrap_or_default()))
                     }
-                    BridgeConnState::LoggedOut => Some(
-                        detail.unwrap_or_else(|| "this account was logged out".into()),
-                    ),
+                    BridgeConnState::LoggedOut => {
+                        // The phone has thrown this device out, so what the
+                        // account said goes with it and only the banner stays.
+                        self.forget_the_previous_account();
+                        Some(detail.unwrap_or_else(|| "this account was logged out".into()))
+                    }
                 };
             }
             Event::AccountState { account } => {
@@ -2069,6 +2072,77 @@ impl App {
             before: None,
             limit: 50,
         })
+    }
+
+    /// A device that has been unlinked leaves nothing of the account behind.
+    ///
+    /// The banner and the account row stay, because they are how the person
+    /// knows what happened and which number it happened to. Everything that
+    /// holds what was said goes: the list, the previews, the open thread, the
+    /// words in the box, the pictures, and every card that quotes a message.
+    /// A logged-out account should not keep reading on the screen after the
+    /// phone has thrown it out, which is what WhatsApp Web does for the same
+    /// reason.
+    fn forget_the_previous_account(&mut self) {
+        self.chats.clear();
+        self.selected = 0;
+        self.open = None;
+        self.cursor = None;
+        self.cursor_moved = true;
+        self.reply_to = None;
+        self.editing = None;
+        self.unsent_edit = None;
+        self.pending.clear();
+        self.composer.clear();
+        self.composer_caret = 0;
+        self.search = None;
+        self.overlay = None;
+        self.actions = None;
+        self.react = None;
+        self.poll = None;
+        self.poll_compose = None;
+        self.forward = None;
+        self.starred = None;
+        self.info = None;
+        self.jump = None;
+        self.new_chat = None;
+        self.status_composer = None;
+        self.group = None;
+        self.channel = None;
+        self.channels = None;
+        self.group_create = None;
+        self.disappearing = None;
+        self.label_picker = None;
+        self.label_name = None;
+        self.label_filter = None;
+        self.label_delete = None;
+        self.labels.clear();
+        self.blocked = None;
+        self.picker = None;
+        self.settings = None;
+        self.diagnostics = None;
+        self.pairing = None;
+        self.about_edit = false;
+        self.name_edit = false;
+        self.profile_ask = None;
+        self.pending_status = None;
+        self.pending_group_create = false;
+        self.pending_photo = false;
+        self.pending_disappearing = None;
+        self.pending_requests = false;
+        self.pending_jump = None;
+        self.last_receipt = None;
+        self.block_ask = None;
+        self.danger_ask = None;
+        self.chat_ask = None;
+        self.show_archived = false;
+        self.typing_sent = false;
+        self.typing_at = None;
+        self.tiles.borrow_mut().clear();
+        self.tile_asks.borrow_mut().clear();
+        *self.view.borrow_mut() = View::default();
+        self.index.borrow_mut().clear();
+        self.status = String::from("this account is logged out; link a device again to use it");
     }
 
     /// Open a chat at one message: what a search result asks for.
@@ -3220,6 +3294,42 @@ mod tests {
     }
 
     #[test]
+    fn a_logged_out_device_leaves_nothing_of_the_account_on_screen() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        message.text = Some("what the phone has just taken away".into());
+        app.open.as_mut().expect("open").messages.push(message);
+        app.cursor = Some("m1".into());
+        app.composer = String::from("half a reply");
+        app.reply_to = Some("m1".into());
+        app.search = Some(crate::search::Search::new(None));
+
+        // The phone unlinks this device.
+        app.on_event(Event::BridgeState {
+            state: joney_protocol::BridgeConnState::LoggedOut,
+            detail: Some("this account was logged out on the phone".into()),
+        });
+
+        assert!(app.chats.is_empty(), "the list goes with the account");
+        assert!(app.open.is_none(), "and so does the thread it was reading");
+        assert!(app.composer.is_empty(), "the box held words for that account");
+        assert!(app.reply_to.is_none(), "a reply was about a message in it");
+        assert!(app.search.is_none(), "a search box is words about messages");
+        assert_eq!(
+            app.banner.as_deref(),
+            Some("this account was logged out on the phone"),
+            "the banner stays, because it is how the person knows what happened"
+        );
+        assert!(
+            matches!(app.bridge, joney_protocol::BridgeConnState::LoggedOut),
+            "and the state says why nothing else is here"
+        );
+    }
+
+    #[test]
     fn a_logged_out_account_keeps_the_words_in_the_box() {
         let mut app = App::default();
         app.chats = vec![chat("c@s.whatsapp.net", 10)];
@@ -3227,11 +3337,10 @@ mod tests {
         app.drain_pending();
         app.composer = String::from("are you there");
         app.focus = Focus::Composer;
-        // The phone logs this device out while the words are being typed.
-        app.on_event(Event::BridgeState {
-            state: joney_protocol::BridgeConnState::LoggedOut,
-            detail: None,
-        });
+        // The phone logs this device out while the words are being typed. The
+        // state is set straight rather than sent as an event: the event also
+        // clears the screen, which is the next test's job.
+        app.bridge = joney_protocol::BridgeConnState::LoggedOut;
 
         match app.on_enter() {
             Outcome::None => {}

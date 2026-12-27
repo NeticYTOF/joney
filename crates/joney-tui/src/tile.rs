@@ -298,6 +298,13 @@ impl TileCache {
         self.bytes
     }
 
+    /// Throw every picture away. A device that has been unlinked keeps none of
+    /// the account's pictures, in memory or on the screen.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+        self.bytes = 0;
+    }
+
     pub fn insert(&mut self, key: impl Into<String>, tile: Tile) {
         let key = key.into();
         self.clock += 1;
