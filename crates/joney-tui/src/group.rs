@@ -19,6 +19,14 @@ use crate::ui::{overlay_block, palette, truncate};
 /// How many members are on screen at once.
 pub const VISIBLE: usize = 14;
 
+/// The most characters a group's name can carry: WhatsApp's own limit,
+/// counted in characters rather than bytes.
+pub const MAX_GROUP_NAME_CHARS: usize = 100;
+
+/// The most characters a group's description can carry: WhatsApp's own limit,
+/// counted in characters rather than bytes.
+pub const MAX_GROUP_TOPIC_CHARS: usize = 512;
+
 /// The card, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct GroupCard {

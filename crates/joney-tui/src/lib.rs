@@ -1159,14 +1159,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 KeyCode::Esc => card.topic_edit = None,
                 KeyCode::Enter => {
                     if let Some(topic) = card.topic_to_set() {
-                        let jid = card.jid.clone();
-                        card.topic_edit = None;
-                        status = Some(String::from("changing the group's topic…"));
-                        change = Some(Command::GroupSet {
-                            jid,
-                            field: joney_protocol::GroupField::Topic,
-                            value: topic,
-                        });
+                        let length = topic.chars().count();
+                        if length > crate::group::MAX_GROUP_TOPIC_CHARS {
+                            status = Some(format!(
+                                "that topic is {length} characters, and a group's description takes at most {}",
+                                crate::group::MAX_GROUP_TOPIC_CHARS
+                            ));
+                        } else {
+                            let jid = card.jid.clone();
+                            card.topic_edit = None;
+                            status = Some(String::from("changing the group's topic…"));
+                            change = Some(Command::GroupSet {
+                                jid,
+                                field: joney_protocol::GroupField::Topic,
+                                value: topic,
+                            });
+                        }
                     }
                 }
                 KeyCode::Backspace => card.backspace_topic(),
@@ -1179,14 +1187,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 KeyCode::Esc => card.naming = None,
                 KeyCode::Enter => {
                     if let Some(name) = card.name_to_set() {
-                        let jid = card.jid.clone();
-                        card.naming = None;
-                        status = Some(String::from("renaming the group…"));
-                        change = Some(Command::GroupSet {
-                            jid,
-                            field: joney_protocol::GroupField::Name,
-                            value: name,
-                        });
+                        let length = name.chars().count();
+                        if length > crate::group::MAX_GROUP_NAME_CHARS {
+                            status = Some(format!(
+                                "that name is {length} characters, and a group's name takes at most {}",
+                                crate::group::MAX_GROUP_NAME_CHARS
+                            ));
+                        } else {
+                            let jid = card.jid.clone();
+                            card.naming = None;
+                            status = Some(String::from("renaming the group…"));
+                            change = Some(Command::GroupSet {
+                                jid,
+                                field: joney_protocol::GroupField::Name,
+                                value: name,
+                            });
+                        }
                     }
                 }
                 KeyCode::Backspace => card.backspace_name(),
@@ -4528,6 +4544,60 @@ mod tests {
         );
         let error = composer.error.as_deref().unwrap_or_default();
         assert!(error.contains("700"), "and the line names the limit: {error}");
+    }
+
+    #[test]
+    fn a_group_name_or_topic_over_the_limit_is_refused_before_it_goes() {
+        let mut app = App::default();
+        let mut card = crate::group::GroupCard::loading("1@g.us".into());
+        card.naming = Some("n".repeat(crate::group::MAX_GROUP_NAME_CHARS + 1));
+        app.group = Some(card);
+        let outcome = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(outcome, Some(Outcome::None)),
+            "a name over the limit goes nowhere"
+        );
+        assert!(
+            app.group.as_ref().expect("the card stays").naming.is_some(),
+            "and the name is still being typed"
+        );
+        assert!(
+            app.status.contains("100"),
+            "the line names the limit: {}",
+            app.status
+        );
+
+        // The limit itself is a name.
+        app.group.as_mut().expect("card").naming =
+            Some("n".repeat(crate::group::MAX_GROUP_NAME_CHARS));
+        let outcome = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(outcome, Some(Outcome::Send(Command::GroupSet { .. }))),
+            "the limit itself goes"
+        );
+
+        // The description is the longer field, and it is refused the same way.
+        let mut card = crate::group::GroupCard::loading("1@g.us".into());
+        card.topic_edit = Some("t".repeat(crate::group::MAX_GROUP_TOPIC_CHARS + 1));
+        app.group = Some(card);
+        let outcome = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(
+            matches!(outcome, Some(Outcome::None)),
+            "a topic over the limit goes nowhere"
+        );
+        assert!(
+            app.group
+                .as_ref()
+                .expect("the card stays")
+                .topic_edit
+                .is_some(),
+            "and the topic is still being typed"
+        );
+        assert!(
+            app.status.contains("512"),
+            "the line names the limit: {}",
+            app.status
+        );
     }
 
     #[test]
