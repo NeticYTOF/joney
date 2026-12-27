@@ -2660,8 +2660,8 @@ fn sent_media_row(
 }
 
 /// One send that landed: the id the host gave it.
-struct SentId {
-    id: String,
+pub(crate) struct SentId {
+    pub(crate) id: String,
 }
 
 /// The bridge's own answer, in the one shape `finish_send` takes.
@@ -2675,7 +2675,7 @@ fn from_bridge(
         .map_err(|e| e.to_string())
 }
 
-fn finish_send<F>(
+pub(crate) fn finish_send<F>(
     daemon: &Arc<Daemon>,
     client_id: &str,
     chat_jid: &str,

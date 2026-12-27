@@ -2650,6 +2650,53 @@ mod stream_tests {
         task.abort();
     }
 
+    /// A send the bridge confirms without naming a message did go out. The row
+    /// stays and is shown as sent, because calling it a failure would invite a
+    /// second try at a message that already landed; the daemon says why the row
+    /// cannot be edited or taken back.
+    #[tokio::test]
+    async fn a_send_confirmed_with_no_id_is_kept_and_warned_about() {
+        let dir = scratch("noid");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "915555555555@s.whatsapp.net";
+        let host = Scripted::as_sidecar(vec![]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+
+        crate::commands::finish_send(
+            &daemon,
+            "client-1",
+            jid,
+            Ok(crate::commands::SentId { id: String::new() }),
+            |sent, ts| {
+                let mut m = Message::new(sent.id.clone(), jid.to_string(), ts);
+                m.from_me = true;
+                m.text = Some("hello".into());
+                m.ack = joney_protocol::Ack::Sent;
+                m
+            },
+        );
+
+        let mut warned = false;
+        while !warned {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::Notice { text, .. } = event
+                && text.contains("no message id")
+            {
+                warned = true;
+            }
+        }
+        assert!(
+            daemon.store.message("").ok().flatten().is_some(),
+            "the message went out, so its row stays even with no id to name it"
+        );
+    }
+
     /// A frame that names no chat has nowhere to go, so it is dropped with a
     /// warning instead of inventing a conversation under an empty address. The
     /// good message behind it still lands, which is what says the stream kept
