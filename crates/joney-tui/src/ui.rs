@@ -641,6 +641,53 @@ mod anchor_tests {
             .collect()
     }
 
+    /// The screen is what the person reads, so the proof that a logged-out
+    /// device keeps nothing is the frame itself: the thread's words, the row's
+    /// preview and the half-written reply are drawn before the logout and are
+    /// nowhere in the frame after it, while the banner saying why is.
+    #[test]
+    fn a_logged_out_frame_shows_none_of_the_words_it_was_reading() {
+        let mut app = app_with(2);
+        app.chats = vec![joney_protocol::Chat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            preview: Some("a preview nobody should read".into()),
+            ..Default::default()
+        }];
+        app.composer = String::from("half a reply");
+        app.focus = Focus::Composer;
+
+        let before = rows(&app, 90, 30).join("\n");
+        assert!(
+            before.contains("message 0"),
+            "the thread is on screen to start with: {before}"
+        );
+        assert!(
+            before.contains("a preview nobody should read"),
+            "and so is the row's preview: {before}"
+        );
+
+        app.on_event(joney_protocol::Event::BridgeState {
+            state: joney_protocol::BridgeConnState::LoggedOut,
+            detail: Some("this account was logged out on the phone".into()),
+        });
+
+        let after = rows(&app, 90, 30).join("\n");
+        assert!(
+            !after.contains("message 0"),
+            "the thread's words are gone: {after}"
+        );
+        assert!(
+            !after.contains("a preview nobody"),
+            "so is the row's preview: {after}"
+        );
+        assert!(!after.contains("half a reply"), "and the box: {after}");
+        assert!(
+            after.contains("logged out"),
+            "the banner says why the screen is empty: {after}"
+        );
+    }
+
     /// 64x16 is the narrowest screen the app draws, and a photo there is the
     /// tightest a media row ever gets. One message only, so the photo is the row
     /// on screen rather than scrolled off the top: the line naming it has to fit
