@@ -1440,7 +1440,18 @@ impl App {
                 }
             }
             Event::ChatUpsert { chat } => self.upsert_chat(chat),
-            Event::ChatRemoved { jid } => self.chats.retain(|c| c.jid != jid),
+            Event::ChatRemoved { jid } => {
+                self.chats.retain(|c| c.jid != jid);
+                // A chat deleted on the phone can be the one on screen. Leaving
+                // the thread open would keep showing messages that no longer
+                // exist anywhere, and the next key would act on a chat that is
+                // gone, so the thread closes and says why.
+                if self.open.as_ref().map(|open| open.jid == jid).unwrap_or(false) {
+                    self.open = None;
+                    self.focus = Focus::List;
+                    self.status = String::from("that chat was deleted on the phone");
+                }
+            }
             Event::ChatFlagChanged {
                 jid,
                 archived,

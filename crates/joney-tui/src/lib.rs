@@ -3482,6 +3482,35 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_deleted_while_it_is_open_closes_the_thread() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("Aarav"),
+            ..Default::default()
+        }];
+        app.selected = 0;
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("Aarav"),
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        app.on_event(joney_protocol::Event::ChatRemoved {
+            jid: String::from("919800000001@s.whatsapp.net"),
+        });
+
+        assert!(app.open.is_none(), "the thread of a deleted chat closes");
+        assert!(app.chats.is_empty(), "and the row is gone");
+        assert!(
+            app.status.contains("deleted on the phone"),
+            "with a word about why: {}",
+            app.status
+        );
+    }
+
+    #[test]
     fn a_renamed_chat_is_renamed_in_the_thread_header_too() {
         let mut app = App::default();
         app.chats = vec![joney_protocol::Chat {
