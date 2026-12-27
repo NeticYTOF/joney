@@ -116,6 +116,39 @@ impl Presence {
     }
 }
 
+/// A disappearing timer in words: the three WhatsApp offers by name, and any
+/// other timer in the unit that fits it exactly, so a timer nobody expected is
+/// stated rather than rounded into one of the three. A timer that is not a
+/// timer says nothing.
+pub fn timer_words(secs: i64) -> String {
+    match secs {
+        0 => String::new(),
+        86_400 => String::from("24h"),
+        604_800 => String::from("7d"),
+        7_776_000 => String::from("90d"),
+        n if n > 0 && n % 3600 == 0 => format!("{}h", n / 3600),
+        n if n > 0 && n % 60 == 0 => format!("{}m", n / 60),
+        n if n > 0 => format!("{n}s"),
+        _ => String::new(),
+    }
+}
+
+impl OpenChat {
+    /// The header's dim slot: what is known about the person, and whether this
+    /// chat's messages disappear. Both can be true at once in a direct chat with
+    /// a timer, so the line carries both rather than one hiding the other.
+    pub fn header_note(&self, now: Timestamp) -> String {
+        let presence = self.presence.line(now);
+        let timer = timer_words(self.ephemeral_secs);
+        match (presence.is_empty(), timer.is_empty()) {
+            (true, true) => String::new(),
+            (false, true) => presence,
+            (true, false) => format!("disappearing {timer}"),
+            (false, false) => format!("{presence} \u{00b7} disappearing {timer}"),
+        }
+    }
+}
+
 /// One open conversation.
 #[derive(Debug, Default)]
 pub struct OpenChat {
@@ -138,6 +171,10 @@ pub struct OpenChat {
     /// seen. Kept with the chat rather than with the row, because it is the
     /// header of the open chat that shows it.
     pub presence: Presence,
+    /// How long this chat's messages last, in seconds; 0 is off. The daemon
+    /// sends it with the chat, and the header says it, because a message that
+    /// vanishes with no warning on screen reads as a bug in this client.
+    pub ephemeral_secs: i64,
 }
 
 /// A message a search result asked to land on, waiting for the page that
@@ -1958,6 +1995,14 @@ impl App {
     /// moved to the other one leaves this list rather than sitting in it with a
     /// flag that says otherwise.
     fn upsert_chat(&mut self, chat: Chat) {
+        // A timer turned on or off on the phone arrives with the chat row, and
+        // a thread open on that chat has to hear it: the header would otherwise
+        // keep saying messages disappear in a chat that has stopped doing that.
+        if let Some(open) = &mut self.open
+            && open.jid == chat.jid
+        {
+            open.ephemeral_secs = chat.ephemeral_secs;
+        }
         let belongs = chat.archived == self.show_archived;
         let known = self.chats.iter().any(|c| c.jid == chat.jid);
         if known && !belongs {
@@ -2441,10 +2486,19 @@ impl App {
             self.label_filter = None;
             self.selected = index;
         }
+        // A chat's disappearing timer comes with its row, so the thread knows
+        // before its first page arrives whether what it shows will last.
+        let ephemeral_secs = self
+            .chats
+            .iter()
+            .find(|chat| chat.jid == jid)
+            .map(|chat| chat.ephemeral_secs)
+            .unwrap_or(0);
         self.open = Some(OpenChat {
             jid: jid.clone(),
             name,
             loading: true,
+            ephemeral_secs,
             ..Default::default()
         });
         self.focus = Focus::Thread;
@@ -4188,6 +4242,47 @@ mod tests {
         // coming in an hour after it stopped.
         app.check_call(std::time::Instant::now() + std::time::Duration::from_secs(61));
         assert!(app.call.is_none(), "the offer runs out");
+    }
+
+    #[test]
+    fn a_chat_whose_messages_disappear_says_so_and_for_how_long() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 10)];
+        app.chats[0].ephemeral_secs = 86_400;
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(open.ephemeral_secs, 86_400, "the timer comes with the chat");
+        assert_eq!(open.header_note(0), "disappearing 24h");
+
+        // Online and disappearing are both true at once, and the line says both
+        // rather than one hiding the other.
+        app.on_event(joney_protocol::Event::Presence {
+            jid: "a@s.whatsapp.net".into(),
+            state: joney_protocol::PresenceState::Available,
+            last_seen: None,
+        });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(open.header_note(0), "online \u{00b7} disappearing 24h");
+
+        // A timer turned off on the phone reaches the open thread.
+        let mut row = app.chats[0].clone();
+        row.ephemeral_secs = 0;
+        app.on_event(joney_protocol::Event::ChatUpsert { chat: row });
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(open.ephemeral_secs, 0, "the thread hears the change");
+        assert!(!open.header_note(0).contains("disappearing"));
+
+        // The three timers WhatsApp offers by name, and a timer that is none of
+        // them stated in its own unit rather than rounded into one.
+        assert_eq!(timer_words(604_800), "7d");
+        assert_eq!(timer_words(7_776_000), "90d");
+        assert_eq!(timer_words(3_600), "1h");
+        assert_eq!(timer_words(120), "2m");
+        // A timer that is not a whole minute is not rounded into one.
+        assert_eq!(timer_words(90), "90s");
+        assert_eq!(timer_words(45), "45s");
+        assert_eq!(timer_words(0), "");
+        assert_eq!(timer_words(-5), "", "a timer that is not a timer");
     }
 
     #[test]

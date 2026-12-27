@@ -377,10 +377,10 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             if open.loading {
                 String::from("loading…")
             } else {
-                // The header's dim slot carries presence when there is nothing
-                // to say about loading, which is where WhatsApp Web puts it.
-                open.presence
-                    .line(chrono::Utc::now().timestamp_millis())
+                // The header's dim slot carries what is known about the person
+                // and whether this chat's messages disappear, which is where
+                // WhatsApp Web puts both.
+                open.header_note(chrono::Utc::now().timestamp_millis())
             },
             Style::default().fg(palette::DIM),
         ),
@@ -1712,6 +1712,33 @@ mod anchor_tests {
         let frame = rows(&app, 90, 30).join("\n");
         assert!(frame.contains("see you at seven"), "{frame}");
         assert!(!frame.contains("no preview yet"), "{frame}");
+    }
+
+    #[test]
+    fn the_header_says_when_this_chats_messages_disappear() {
+        let mut app = App::default();
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_700_000_000_000);
+        first.text = Some("hello".into());
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![first],
+            ephemeral_secs: 86_400,
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(
+            frame.contains("disappearing 24h"),
+            "a message that will vanish says so before it does: {frame}"
+        );
+
+        // No timer, no words about one.
+        if let Some(open) = app.open.as_mut() {
+            open.ephemeral_secs = 0;
+        }
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(!frame.contains("disappearing"), "{frame}");
     }
 
     #[test]
