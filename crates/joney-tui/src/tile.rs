@@ -542,6 +542,53 @@ mod tests {
         assert!(cache.get("b").is_none());
     }
 
+    fn a_tile_32x24() -> Tile {
+        let pixels: Vec<u8> = [10u8, 20, 30].repeat(32 * 24);
+        Tile::from_rgb(&pixels, 32, 24).expect("a tile")
+    }
+
+    /// The screen's cache is capped at 24 MB and 64 entries, and those caps are
+    /// what keeps a thread full of photos from growing the process without a
+    /// limit. The budget is checked rather than trusted: a cache that overshoots
+    /// by one tile overshoots by every tile after it.
+    #[test]
+    fn the_cache_stays_inside_its_budget() {
+        let mut probe = TileCache::new(64 * 1024 * 1024, 64);
+        probe.insert("k", a_tile_32x24());
+        let per = probe.bytes();
+        assert!(per > 0, "a decoded tile is worth something");
+
+        let budget = per * 4;
+        let mut cache = TileCache::new(budget, 64);
+        for i in 0..20 {
+            cache.insert(format!("k{i}"), a_tile_32x24());
+        }
+        assert!(
+            cache.bytes() <= budget,
+            "the cache holds {} bytes against a budget of {budget}",
+            cache.bytes()
+        );
+        assert!(
+            cache.peek("k19").is_some(),
+            "the tile just inserted is the one kept"
+        );
+        assert!(
+            cache.peek("k0").is_none(),
+            "and the one nobody has looked at in a while is gone"
+        );
+
+        // The entry cap holds on its own, whatever the bytes say.
+        let mut small = TileCache::new(24 * 1024 * 1024, 3);
+        for i in 0..10 {
+            small.insert(format!("k{i}"), a_tile_32x24());
+        }
+        assert!(
+            small.len() <= 3,
+            "the entry cap holds, the cache has {}",
+            small.len()
+        );
+    }
+
     #[test]
     fn retain_drops_everything_that_is_not_kept() {
         let mut cache = TileCache::new(usize::MAX, 64);
