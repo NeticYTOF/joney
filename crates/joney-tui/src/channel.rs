@@ -213,7 +213,7 @@ impl ChannelCard {
             .as_ref()
             .map(|info| info.name.clone())
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| self.id.clone());
+            .unwrap_or_else(|| crate::ui::bare_jid(&self.id));
         let block = overlay_block(&title);
         let inner = block.inner(rect);
         block.render(rect, buf);
@@ -347,7 +347,7 @@ impl ChannelList {
                 Style::default().fg(palette::TEXT)
             };
             let name = if channel.name.trim().is_empty() {
-                channel.id.clone()
+                crate::ui::bare_jid(&channel.id)
             } else {
                 channel.name.clone()
             };
@@ -434,7 +434,10 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
         card.draw(&mut buf, Rect::new(0, 0, 70, 20));
         let drawn = text(&buf, 70, 20);
-        assert!(drawn.contains("1203630@newsletter"), "the id is the title: {drawn}");
+        assert!(
+            !drawn.contains("@newsletter"),
+            "the title is not a wire address: {drawn}"
+        );
         assert!(drawn.contains("asking the server"), "{drawn}");
     }
 
@@ -614,7 +617,7 @@ mod list_tests {
         assert!(drawn.contains("one"), "{drawn}");
         assert!(drawn.contains("4200 followers"), "{drawn}");
         assert!(
-            drawn.contains("2@newsletter"),
+            !drawn.contains("@newsletter"),
             "a channel with no name is shown by its id: {drawn}"
         );
         assert!(drawn.contains("1 follower"), "{drawn}");

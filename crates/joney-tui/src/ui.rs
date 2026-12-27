@@ -336,6 +336,18 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/// A jid with its server part taken off: "9199...@s.whatsapp.net" becomes the
+/// number, and a group or a channel keeps its own id. A wire address is not
+/// something a person should read on screen.
+pub fn bare_jid(jid: &str) -> String {
+    let bare = jid.split('@').next().unwrap_or(jid);
+    if bare.is_empty() {
+        String::from(jid)
+    } else {
+        String::from(bare)
+    }
+}
+
 /// What one message says on the rows under its name: the kind of thing it is,
 /// then the words it came with when it has any.
 ///

@@ -35,12 +35,7 @@ fn member_name(person: &joney_protocol::GroupParticipant) -> String {
     if !name.is_empty() {
         return name.to_string();
     }
-    let bare = person.jid.split('@').next().unwrap_or(&person.jid);
-    if bare.is_empty() {
-        person.jid.clone()
-    } else {
-        bare.to_string()
-    }
+    crate::ui::bare_jid(&person.jid)
 }
 
 /// The card, as the screen holds it.
@@ -801,7 +796,7 @@ impl GroupCard {
             .as_ref()
             .map(|info| info.name.clone())
             .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| self.jid.clone());
+            .unwrap_or_else(|| crate::ui::bare_jid(&self.jid));
         let block = overlay_block(&title);
         let inner = block.inner(rect);
         block.render(rect, buf);
@@ -908,7 +903,10 @@ mod tests {
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
         card.draw(&mut buf, Rect::new(0, 0, 70, 20));
         let drawn = text(&buf, 70, 20);
-        assert!(drawn.contains("1@g.us"), "the jid is the title: {drawn}");
+        assert!(
+            !drawn.contains("@g.us"),
+            "the title is not a wire address: {drawn}"
+        );
         assert!(drawn.contains("asking the server"), "{drawn}");
     }
 
