@@ -1729,6 +1729,22 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
             }
         }
+        // A message the bridge confirmed with no id is still a message that went
+        // out, but nothing that has to name it on the wire can work. The menu
+        // leaves those rows out; these are the thread's own keys, and they are
+        // the other way in, so they say why rather than sending an empty id.
+        KeyCode::Char('s' | 'R' | 'J' | 'o' | 'p')
+            if app.focus == Focus::Thread
+                && app
+                    .cursor_message()
+                    .map(|message| message.id.trim().is_empty())
+                    .unwrap_or(false) =>
+        {
+            app.status = String::from(
+                "this message went out with no id, so it cannot be named to WhatsApp",
+            );
+            Outcome::None
+        }
         // The thread's own keys come before the catch-all: a printable
         // character only goes to the box when nothing else claims it, and these
         // are the thread's. (s, R and f sat after the catch-all once, which made
@@ -4224,6 +4240,46 @@ mod tests {
             "the words that were being typed are back after the edit went"
         );
     }
+    /// A message the bridge confirmed with no id is still on screen. The menu
+    /// leaves out every row that would have to name it on the wire, and these
+    /// thread keys are the other way in, so they say why instead of sending an
+    /// empty id that could never land.
+    #[test]
+    fn a_thread_key_on_a_message_with_no_id_says_why() {
+        let mut app = App::default();
+        app.open_chat(String::from("c@s.whatsapp.net"), String::from("Rahul"));
+        app.focus = Focus::Thread;
+        let mut message = joney_protocol::Message::new(
+            "",
+            "c@s.whatsapp.net",
+            1_700_000_000_000,
+        );
+        message.from_me = true;
+        message.text = Some(String::from("went out unnamed"));
+        app.open
+            .as_mut()
+            .expect("open")
+            .messages
+            .push(message);
+        app.cursor = Some(String::new());
+
+        for key_char in ['s', 'p', 'o', 'R', 'J'] {
+            app.status.clear();
+            match handle_key(&mut app, key(KeyCode::Char(key_char))) {
+                Some(Outcome::Send(command)) => {
+                    panic!("{key_char} sent a command about a message with no id: {command:?}")
+                }
+                Some(Outcome::Copy(_)) => panic!("{key_char} copied something"),
+                _ => {}
+            }
+            assert!(
+                app.status.contains("no id"),
+                "{key_char} should say why it cannot act: {:?}",
+                app.status
+            );
+        }
+    }
+
     #[test]
     fn escape_leaves_the_about_text_alone() {
         let mut app = App::default();
