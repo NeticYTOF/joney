@@ -2028,6 +2028,11 @@ impl App {
             .unwrap_or_else(|| path.display().to_string());
         let kind = Self::media_kind(&path);
         self.pending_file = Some((path.display().to_string(), kind));
+        // The box is where the caption goes, so the keys belong to it now: a
+        // file attached from the thread would otherwise wait for an enter that
+        // the thread's own keys never send.
+        self.focus = Focus::Composer;
+        self.caret_to_end();
         self.status = format!("{name} is ready; enter sends it with the box, esc cancels");
         Outcome::None
     }
@@ -2115,6 +2120,7 @@ impl App {
         self.pending.clear();
         self.composer.clear();
         self.composer_caret = 0;
+        self.pending_file = None;
         self.search = None;
         self.overlay = None;
         self.actions = None;
@@ -3524,6 +3530,10 @@ mod tests {
         assert!(
             app.drain_pending().is_empty(),
             "nothing goes before the caption"
+        );
+        assert!(
+            matches!(app.focus, Focus::Composer),
+            "the box is where the caption goes, so the keys belong to it"
         );
 
         app.composer = String::from("look at this");
