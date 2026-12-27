@@ -3723,6 +3723,58 @@ mod tests {
     }
 
     #[test]
+    fn a_group_row_names_who_spoke_when_the_message_is_pushed() {
+        let mut app = App::default();
+        app.chats = vec![chat("1@g.us", 10), chat("c@s.whatsapp.net", 10)];
+
+        let mut message = joney_protocol::Message::new("m1", "1@g.us", 10);
+        message.sender_name = String::from("Ravi Kumar");
+        message.text = Some(String::from("hello"));
+        app.on_message(message);
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("Ravi: hello"),
+            "a group row says who wrote it, by the first word of the name"
+        );
+
+        // This account's own message is the row's own, so it is not named.
+        let mut mine = joney_protocol::Message::new("m2", "1@g.us", 20);
+        mine.from_me = true;
+        mine.sender_name = String::from("Aarav Singh");
+        mine.text = Some(String::from("mine"));
+        app.on_message(mine);
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("mine"),
+            "the row is theirs: no name"
+        );
+
+        // A direct chat has one other person in it, so naming them is noise.
+        let mut direct = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        direct.sender_name = String::from("Meera");
+        direct.text = Some(String::from("hi"));
+        app.on_message(direct);
+        // By jid, not by place: the list is sorted by the newest message, so the
+        // rows have moved since they were made.
+        let preview = |app: &App, jid: &str| {
+            app.chats
+                .iter()
+                .find(|chat| chat.jid == jid)
+                .and_then(|chat| chat.preview.clone())
+        };
+        assert_eq!(
+            preview(&app, "c@s.whatsapp.net").as_deref(),
+            Some("hi"),
+            "a direct row does not name the only other person"
+        );
+        assert_eq!(
+            preview(&app, "1@g.us").as_deref(),
+            Some("mine"),
+            "and the group row still holds its own last message"
+        );
+    }
+
+    #[test]
     fn a_file_attached_in_one_chat_does_not_go_to_another() {
         use std::path::Path;
         let mut app = App::default();
