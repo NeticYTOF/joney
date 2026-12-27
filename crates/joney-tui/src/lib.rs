@@ -929,7 +929,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     }
                 }
                 KeyCode::Backspace => composer.backspace(),
-                KeyCode::Char('a') => {
+                // ctrl-a, not a: the letter has to be typeable in a status,
+                // and "a" is the first letter of most sentences.
+                KeyCode::Char('a') if ctrl => {
                     attach = true;
                 }
                 KeyCode::Char(c) => composer.type_char(c),
@@ -2183,6 +2185,122 @@ mod tests {
             }
             _ => panic!("the second p demotes the admin"),
         }
+    }
+
+    fn ctrl_key(c: char) -> TermEvent {
+        TermEvent::Key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL))
+    }
+
+    #[test]
+    fn a_starts_the_add_prompt_and_enter_adds_the_number_that_was_typed() {
+        let mut app = a_group_card();
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Char('a'))),
+                Some(Outcome::None)
+            ),
+            "a opens the numbers prompt and sends nothing yet"
+        );
+        for c in "9876543210".chars() {
+            assert!(matches!(
+                handle_key(&mut app, key(KeyCode::Char(c))),
+                Some(Outcome::None)
+            ));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::GroupAdd {
+                jid,
+                participants,
+                send_invite,
+            })) => {
+                assert_eq!(jid, "1@g.us");
+                assert_eq!(participants.len(), 1, "one number typed is one person");
+                assert!(
+                    participants[0].contains("9876543210"),
+                    "and it is the number that was typed, got {:?}",
+                    participants
+                );
+                assert!(!send_invite, "the plain add carries no invite");
+            }
+            _ => panic!("enter adds the number that was typed"),
+        }
+    }
+
+    #[test]
+    fn v_before_enter_sends_the_group_link_instead_of_an_add() {
+        let mut app = a_group_card();
+        handle_key(&mut app, key(KeyCode::Char('a')));
+        for c in "9876543210".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        handle_key(&mut app, key(KeyCode::Char('v')));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::GroupInvitePeople { jid, participants })) => {
+                assert_eq!(jid, "1@g.us");
+                assert_eq!(participants.len(), 1, "the link goes to the number typed");
+            }
+            _ => panic!("with the invite chosen, enter sends the group link"),
+        }
+    }
+
+    #[test]
+    fn ctrl_t_and_enter_posts_the_status_that_was_typed() {
+        let mut app = a_thread_with_one_message();
+        app.focus = Focus::List;
+        assert!(
+            matches!(handle_key(&mut app, ctrl_key('t')), Some(Outcome::None)),
+            "ctrl-t opens the status composer and posts nothing by itself"
+        );
+        assert!(
+            app.status_composer.is_some(),
+            "the composer is open, so the next keys are its own"
+        );
+        // The first letter of the sentence is a letter, not a command.
+        handle_key(&mut app, key(KeyCode::Char('a')));
+        assert_eq!(
+            app.status_composer.as_ref().map(|c| c.text.as_str()),
+            Some("a"),
+            "a types the letter a instead of opening the file picker"
+        );
+        for c in "t the shop".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::SendStatus { kind, text, path, .. })) => {
+                assert_eq!(kind, joney_protocol::StatusKind::Text);
+                assert_eq!(text.as_deref(), Some("at the shop"));
+                assert!(path.is_none(), "a text status carries no file");
+            }
+            _ => panic!("enter posts the status"),
+        }
+        assert!(app.status_composer.is_none(), "and the composer closes");
+        assert!(
+            app.pending_status.is_some(),
+            "with the post tracked until the daemon answers"
+        );
+    }
+
+    #[test]
+    fn enter_on_an_empty_status_keeps_the_composer_open() {
+        let mut app = a_thread_with_one_message();
+        app.focus = Focus::List;
+        handle_key(&mut app, ctrl_key('t'));
+        assert!(app.status_composer.is_some(), "the composer is open");
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Enter)),
+                Some(Outcome::None)
+            ),
+            "an empty status is not posted"
+        );
+        let composer = app
+            .status_composer
+            .as_ref()
+            .expect("the composer stays where it is");
+        assert!(
+            !composer.can_post(),
+            "and it cannot post until there is something to say"
+        );
     }
 
     #[test]

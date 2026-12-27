@@ -115,7 +115,7 @@ impl StatusComposer {
         // Said on its own line, because the box is 56 cells wide and a longer
         // line would be cut off at the exact word that matters.
         out.push(Line::from(Span::styled(
-            " a attach a photo or a video",
+            " ctrl-a attach a photo or a video",
             Style::default().fg(palette::FAINT),
         )));
         out
@@ -169,7 +169,7 @@ mod tests {
         assert!(drawn.contains("post a status"), "{drawn}");
         assert!(drawn.contains("type your status"), "{drawn}");
         assert!(drawn.contains("esc cancel"), "{drawn}");
-        assert!(drawn.contains("a attach a photo or a video"), "{drawn}");
+        assert!(drawn.contains("ctrl-a attach a photo or a video"), "{drawn}");
     }
 
     #[test]
