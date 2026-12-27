@@ -842,10 +842,16 @@ fn furthest_ack(old: joney_protocol::Ack, new: joney_protocol::Ack) -> joney_pro
         ts: Timestamp,
     ) -> Result<()> {
         self.with(|c| {
+            // A reaction carries the moment it was made, and a sync can hand over
+            // an older one after a newer one has arrived - somebody changing their
+            // mind, then the sync replaying the first choice. Only a reaction at
+            // least as new as the one held is applied, so the last word stays the
+            // last word.
             if emoji.is_empty() {
                 c.execute(
-                    "DELETE FROM reactions WHERE account = ?3 AND message_id = ?1 AND sender_jid = ?2",
-                    params![message_id, sender_jid, self.account()],
+                    "DELETE FROM reactions WHERE account = ?3 AND message_id = ?1
+                       AND sender_jid = ?2 AND ts <= ?4",
+                    params![message_id, sender_jid, self.account(), ts],
                 )?;
             } else {
                 c.execute(
@@ -853,7 +859,8 @@ fn furthest_ack(old: joney_protocol::Ack, new: joney_protocol::Ack) -> joney_pro
                      VALUES (?1,?2,?3,?4,?5,?6)
                      ON CONFLICT(account, message_id, sender_jid) DO UPDATE SET
                         emoji = excluded.emoji, sender_name = excluded.sender_name,
-                        ts = excluded.ts",
+                        ts = excluded.ts
+                     WHERE excluded.ts >= reactions.ts",
                     params![message_id, sender_jid, emoji, sender_name, ts, self.account()],
                 )?;
             }

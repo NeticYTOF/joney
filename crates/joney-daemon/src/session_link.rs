@@ -2684,6 +2684,51 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn an_older_reaction_does_not_replace_a_newer_one() {
+        let dir = scratch("reaction-order");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+        let from = "919800000002@s.whatsapp.net";
+
+        let mut m = joney_protocol::Message::new("m1", chat, 100);
+        m.text = Some(String::from("hello"));
+        daemon.store.upsert_message(&m).expect("the message");
+
+        // They liked it, then changed to a heart, and a sync replays the like.
+        daemon
+            .store
+            .set_reaction("m1", from, "Aarav", "like", 200)
+            .expect("first");
+        daemon
+            .store
+            .set_reaction("m1", from, "Aarav", "love", 300)
+            .expect("changed");
+        daemon
+            .store
+            .set_reaction("m1", from, "Aarav", "like", 250)
+            .expect("replayed");
+
+        let reactions = daemon.store.reactions("m1").expect("read");
+        assert_eq!(reactions.len(), 1, "one person, one reaction");
+        assert_eq!(reactions[0].emoji, "love", "the last word stands");
+
+        // And an old unreact does not take a newer reaction away.
+        daemon
+            .store
+            .set_reaction("m1", from, "Aarav", "", 100)
+            .expect("old unreact");
+        assert_eq!(
+            daemon.store.reactions("m1").expect("read").len(),
+            1,
+            "a removal older than the reaction does not remove it"
+        );
+    }
+
+    #[tokio::test]
     async fn an_edit_survives_a_sync_that_hands_over_the_original_words() {
         let dir = scratch("edit-survives-sync");
         let mut config = crate::config::Config::default();
