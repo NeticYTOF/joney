@@ -3482,6 +3482,42 @@ mod tests {
     }
 
     #[test]
+    fn a_membership_change_makes_an_open_group_card_ask_again() {
+        let mut app = App::default();
+        let group = String::from("120363000000000000@g.us");
+        app.group = Some(crate::group::GroupCard::loading(group.clone()));
+
+        // A change in a different group leaves this card alone.
+        app.on_event(joney_protocol::Event::GroupParticipantsChanged {
+            group_jid: String::from("120363999999999999@g.us"),
+            added: Vec::new(),
+            removed: vec![String::from("919800000002@s.whatsapp.net")],
+            promoted: Vec::new(),
+            demoted: Vec::new(),
+        });
+        assert!(
+            !app.outbox
+                .iter()
+                .any(|command| matches!(command, Command::GroupInfo { .. })),
+            "another group's change does not make this card ask"
+        );
+
+        app.on_event(joney_protocol::Event::GroupParticipantsChanged {
+            group_jid: group,
+            added: Vec::new(),
+            removed: vec![String::from("919800000001@s.whatsapp.net")],
+            promoted: Vec::new(),
+            demoted: Vec::new(),
+        });
+        assert!(
+            app.outbox
+                .iter()
+                .any(|command| matches!(command, Command::GroupInfo { .. })),
+            "this group's change makes the card ask for the members again"
+        );
+    }
+
+    #[test]
     fn a_chat_archived_while_it_is_open_says_where_it_went() {
         let mut app = App::default();
         app.chats = vec![joney_protocol::Chat {

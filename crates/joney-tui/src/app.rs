@@ -1439,6 +1439,20 @@ impl App {
                     }
                 }
             }
+            Event::GroupParticipantsChanged { group_jid, .. } => {
+                // A group card on screen lists who is in the group. Somebody
+                // added or removed on the phone makes that list wrong, and it
+                // would keep showing names of people who have left, so the card
+                // asks the group again rather than being left as it was.
+                if self
+                    .group
+                    .as_ref()
+                    .map(|card| card.jid == group_jid)
+                    .unwrap_or(false)
+                {
+                    self.outbox.push(Command::GroupInfo { jid: group_jid });
+                }
+            }
             Event::ChatUpsert { chat } => self.upsert_chat(chat),
             Event::ChatRemoved { jid } => {
                 self.chats.retain(|c| c.jid != jid);
