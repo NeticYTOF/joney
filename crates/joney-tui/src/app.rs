@@ -1025,17 +1025,23 @@ impl App {
                 // when its page arrived. It is worked out once and kept: a line
                 // that vanished the moment the chat was read would be no use.
                 if open.unread_from.is_none() {
+                    // The line goes where reading stopped, which is only known when
+                    // the chat says where it stopped. With no such answer the line is
+                    // not drawn at all: putting it at the first incoming message would
+                    // call messages that were read unread, and a wrong line is worse
+                    // than none.
                     let read_to = self
                         .chats
                         .iter()
                         .find(|chat| chat.jid == open.jid)
-                        .and_then(|chat| chat.last_read_at)
-                        .unwrap_or(0);
-                    open.unread_from = open
-                        .messages
-                        .iter()
-                        .find(|message| !message.from_me && message.ts > read_to)
-                        .map(|message| message.id.clone());
+                        .and_then(|chat| chat.last_read_at);
+                    if let Some(read_to) = read_to {
+                        open.unread_from = open
+                            .messages
+                            .iter()
+                            .find(|message| !message.from_me && message.ts > read_to)
+                            .map(|message| message.id.clone());
+                    }
                 }
             }
             open.has_more = page.has_more;
@@ -5364,6 +5370,37 @@ mod tests {
             },
         ));
         assert_eq!(app.cursor.as_deref(), Some("m2"));
+    }
+
+    #[test]
+    fn no_unread_line_when_the_chat_never_said_where_reading_stopped() {
+        let mut app = App::default();
+        let mut row = chat("c@s.whatsapp.net", 30);
+        row.name = "Meera".into();
+        row.last_read_at = None;
+        app.chats = vec![row];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+
+        let mut unread = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        unread.text = Some("after".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![unread],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+
+        // The line claims the messages under it were not read. Nobody told this
+        // device where reading stopped, so there is nothing to place it against
+        // and it is not drawn.
+        let open = app.open.as_ref().expect("a chat is open");
+        assert_eq!(
+            open.unread_from, None,
+            "no line rather than a line in the wrong place"
+        );
     }
 
     #[test]
