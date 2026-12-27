@@ -2147,6 +2147,45 @@ mod tests {
     }
 
     #[test]
+    fn the_admin_key_demotes_an_admin_after_asking_once() {
+        let mut app = App::default();
+        let mut card = crate::group::GroupCard::loading("1@g.us".into());
+        let mut info = joney_protocol::GroupInfo {
+            jid: "1@g.us".into(),
+            name: "the group".into(),
+            ..Default::default()
+        };
+        info.participants = vec![joney_protocol::GroupParticipant {
+            jid: "9@s.whatsapp.net".into(),
+            name: "Ravi".into(),
+            is_admin: true,
+            is_super_admin: false,
+        }];
+        info.participant_count = 1;
+        card.set_info(info);
+        app.group = Some(card);
+
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Char('p'))),
+                Some(Outcome::None)
+            ),
+            "the first p only asks, because taking someone's admin away is not a slip"
+        );
+        match handle_key(&mut app, key(KeyCode::Char('p'))) {
+            Some(Outcome::Send(Command::GroupDemote { jid, participants })) => {
+                assert_eq!(jid, "1@g.us");
+                assert_eq!(
+                    participants,
+                    vec!["9@s.whatsapp.net".to_string()],
+                    "the admin under the cursor is the one demoted"
+                );
+            }
+            _ => panic!("the second p demotes the admin"),
+        }
+    }
+
+    #[test]
     fn the_group_key_describes_the_chat_the_cursor_is_on() {
         let mut app = App::default();
         app.chats = vec![
