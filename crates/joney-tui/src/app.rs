@@ -2476,6 +2476,15 @@ impl App {
                 }
             }
         }
+        // Nothing can be sent with no account paired, and the words in the box
+        // are the one thing here that cannot be got back from anywhere else. The
+        // box keeps them and the line says why nothing happened.
+        if matches!(self.bridge, joney_protocol::BridgeConnState::LoggedOut) {
+            self.status = String::from(
+                "this account is logged out, so nothing can be sent; link a device again first",
+            );
+            return Outcome::None;
+        }
         // The message is the end of the typing notice: nothing is being typed
         // once it has been sent.
         self.stop_typing();
@@ -3208,6 +3217,35 @@ mod tests {
             Outcome::Send(Command::SendText { text, .. }) => assert_eq!(text, "the words"),
             _ => panic!("the words go out as a new message, not an edit"),
         }
+    }
+
+    #[test]
+    fn a_logged_out_account_keeps_the_words_in_the_box() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        app.composer = String::from("are you there");
+        app.focus = Focus::Composer;
+        // The phone logs this device out while the words are being typed.
+        app.on_event(Event::BridgeState {
+            state: joney_protocol::BridgeConnState::LoggedOut,
+            detail: None,
+        });
+
+        match app.on_enter() {
+            Outcome::None => {}
+            _ => panic!("nothing can go out with no account paired"),
+        }
+        assert_eq!(
+            app.composer, "are you there",
+            "the words stay where they can go once a device is linked again"
+        );
+        assert!(
+            app.status.contains("logged out"),
+            "and the line says why nothing happened: {}",
+            app.status
+        );
     }
 
     #[test]
