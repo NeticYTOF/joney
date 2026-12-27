@@ -91,6 +91,10 @@ fn draft_for(chats: &[joney_protocol::Chat], jid: &str) -> String {
 /// refused for being twice its size.
 pub const MAX_MESSAGE_CHARS: usize = 65_536;
 
+/// The most digits a phone number can have: WhatsApp's own limit. A number
+/// longer than this cannot belong to anybody, so the box stops taking them.
+pub const MAX_PHONE_DIGITS: usize = 15;
+
 /// The most characters a caption can carry with a photo, video or file:
 /// WhatsApp's own limit, counted in characters rather than bytes.
 pub const MAX_CAPTION_CHARS: usize = 1_024;
@@ -2259,10 +2263,19 @@ impl App {
     /// One character in the new-chat box. Only digits are kept: the separators
     /// people type between them would make a number that is not a number.
     pub fn new_chat_char(&mut self, c: char) {
-        let Some(digits) = &mut self.new_chat else {
+        let Some(length) = self.new_chat.as_ref().map(|digits| digits.chars().count()) else {
             return;
         };
-        if c.is_ascii_digit() {
+        if !c.is_ascii_digit() {
+            return;
+        }
+        // A sixteenth digit cannot belong to a number, so the box says why it
+        // is not taken rather than swallowing the key.
+        if length >= MAX_PHONE_DIGITS {
+            self.status = format!("a number is at most {MAX_PHONE_DIGITS} digits");
+            return;
+        }
+        if let Some(digits) = &mut self.new_chat {
             digits.push(c);
         }
         self.new_chat_status();
@@ -3478,6 +3491,32 @@ mod tests {
         assert!(
             app.status.contains("25"),
             "the line names the limit: {}",
+            app.status
+        );
+    }
+
+    #[test]
+    fn a_number_stops_at_fifteen_digits_and_says_so() {
+        let mut app = App::default();
+        app.begin_new_chat();
+        for c in "999999999999999".chars() {
+            app.new_chat_char(c);
+        }
+        assert_eq!(
+            app.new_chat.as_deref(),
+            Some("999999999999999"),
+            "fifteen digits are all a number has"
+        );
+
+        app.new_chat_char('9');
+        assert_eq!(
+            app.new_chat.as_deref(),
+            Some("999999999999999"),
+            "the sixteenth digit is not taken"
+        );
+        assert!(
+            app.status.contains("15"),
+            "and the line says why: {}",
             app.status
         );
     }
