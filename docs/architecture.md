@@ -121,3 +121,31 @@ a plain send leaves through whatsmeow rather than the bridge. A send with a repl
 or with mentions stays on the bridge client, because the seam's shape is one
 text to one chat; the code says so at the arm instead of pretending the two
 paths are the same.
+
+## The reads seam, and the stream seam
+
+The session trait covers what a host does with a session. It does not cover the
+three things the daemon needs to keep its store in step with the account - the
+chat list, the account's labels, one group's name and timer - nor the device
+slots, nor the bridge's own version. Those sat on the bridge client directly,
+which meant a test of the event handler needed a bridge. They now sit behind two
+small traits in the daemon, `reads::Reads` and `sockets::SocketOpener`, with the
+bridge client as the only implementation outside tests.
+
+The rule is the session seam's rule: a host that cannot answer says so. Each read
+that can be missing has a default that returns an error, not an empty list, so a
+failed read cannot be mistaken for an empty account. `device_status` answers
+`Option`, because "this slot did not answer" and "this slot says nothing" are
+different facts and the code treats them differently.
+
+`Daemon::with_parts` and `Daemon::with_sockets` are the doors a test comes in
+by: the product builds both from the config, and a test supplies a stub. What
+that buys is the paths a user would notice: the label list and the chat rows a
+label change refreshes, a group's name and timer read back onto its row, which
+chats a refresh takes off the list, which slot the client speaks for, what a
+connect does when the bridge has no slot, and what it does with the events a
+stream sends before it ends.
+
+The opener holds the bridge's address and token and never the device, because the
+device is what `open` is asked for. That is why choosing an account does not have
+to rebuild it, and why a test's stream survives the choice.
