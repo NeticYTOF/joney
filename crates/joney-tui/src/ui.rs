@@ -642,6 +642,48 @@ mod anchor_tests {
     }
 
     #[test]
+    fn a_terminal_below_the_minimum_says_so_and_above_it_draws_the_thread() {
+        let mut app = app_with(2);
+        // A photo as it arrives before its bytes do: the kind says image, the
+        // media is not there yet, and the thread still has to draw a row for it.
+        if let Some(open) = &mut app.open {
+            let mut photo = message(9);
+            photo.kind = MessageKind::Image;
+            photo.text = None;
+            open.messages.push(photo);
+        }
+
+        // Below the minimum the screen does not try: it says what it needs, with
+        // the size it has, rather than drawing a broken layout.
+        for (width, height) in [(40u16, 12u16), (63, 16), (64, 15)] {
+            let drawn = rows(&app, width, height);
+            let text = drawn.join(" ");
+            assert!(
+                text.contains("at least") && text.contains("Now"),
+                "at {width}x{height} the screen says what it needs: {drawn:?}"
+            );
+        }
+
+        // A terminal too small to hold even that sentence draws something, and
+        // does not fall over: what it shows is cut off, not broken.
+        let tiny = rows(&app, 20, 8);
+        assert!(
+            tiny.iter().any(|row| !row.trim().is_empty()),
+            "even 20x8 draws: {tiny:?}"
+        );
+
+        // At the minimum and above, the thread draws and its text is legible,
+        // photo row and all.
+        for (width, height) in [(64u16, 16u16), (80, 24), (120, 40)] {
+            let drawn = rows(&app, width, height);
+            assert!(
+                drawn.iter().any(|row| row.contains("message 1")),
+                "a message is legible at {width}x{height}: {drawn:?}"
+            );
+        }
+    }
+
+    #[test]
     fn a_reply_is_named_above_the_box_before_it_is_sent() {
         let mut app = app_with(2);
         app.reply_to = Some("m1".into());
