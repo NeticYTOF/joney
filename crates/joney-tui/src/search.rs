@@ -51,6 +51,14 @@ impl Search {
     pub fn backspace(&mut self) {
         self.query.pop();
         self.selected = 0;
+        // An empty box is not a search. The hits under it were the answer to
+        // words that are no longer there, and enter on one would open a message
+        // the query does not match, so they go with the words.
+        if self.query.trim().is_empty() {
+            self.hits.clear();
+            self.waiting = false;
+            return;
+        }
         self.waiting = true;
     }
 
@@ -202,6 +210,29 @@ impl Search {
 mod tests {
     use super::*;
     use joney_protocol::Message;
+
+    /// Emptying the box empties the results. A list still sitting under "type to
+    /// search" is an answer to a question nobody is asking, and enter on it would
+    /// open a message the query no longer matches.
+    #[test]
+    fn emptying_the_box_drops_the_hits() {
+        let mut search = Search::new(None);
+        for c in "hi".chars() {
+            search.push(c);
+        }
+        search.set_hits(vec![hit("m1", "c@s.whatsapp.net", "hi there")], Some(1));
+        assert_eq!(search.hits.len(), 1, "the answer is there to start with");
+
+        search.backspace();
+        search.backspace();
+        assert!(search.query.is_empty(), "the box is empty");
+        assert!(search.hits.is_empty(), "the results went with the words");
+        assert!(
+            search.selected_hit().is_none(),
+            "so enter has nothing to open"
+        );
+        assert!(!search.waiting, "and nothing is being waited for");
+    }
 
     fn hit(id: &str, chat: &str, text: &str) -> SearchHit {
         let mut message = Message::new(id, chat, 1);
