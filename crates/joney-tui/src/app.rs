@@ -1699,7 +1699,6 @@ impl App {
             if arrived_below {
                 open.below_fold += 1;
             }
-            drop(open);
             self.keep_cursor_in_window();
             if let Some(id) = followed {
                 self.cursor = Some(id);
