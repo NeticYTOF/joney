@@ -124,11 +124,17 @@ impl Starred {
             } else {
                 Style::default().fg(palette::TEXT)
             };
-            let text = hit.message.text.clone().unwrap_or_else(|| "[no text]".into());
+            // A starred message may be a photo with no caption, and "[no text]"
+            // says the wrong thing about it: it has no words, not no message.
+            // The words are the ones the thread draws, flattened to one row, so a
+            // starred photo says "[photo]" and a starred paragraph with newlines
+            // in it does not break the list.
+            let words = crate::ui::body_text(&hit.message);
             let room = width.saturating_sub(hit.chat_name.chars().count() + 6);
+            let text = joney_protocol::one_line(&words, room);
             out.push(Line::from(vec![
                 Span::styled(format!(" {} ", truncate(&hit.chat_name, 18)), style),
-                Span::styled(truncate(&text, room), style),
+                Span::styled(text, style),
             ]));
         }
         out
@@ -161,6 +167,33 @@ impl Starred {
 mod tests {
     use super::*;
     use joney_protocol::Message;
+
+    #[test]
+    fn a_starred_photo_says_what_it_is_instead_of_no_text() {
+        let mut photo = Message::new("m1", "a@s.whatsapp.net", 1);
+        photo.kind = joney_protocol::MessageKind::Image;
+        let mut list = Starred::loading();
+        list.set_hits(vec![SearchHit {
+            chat_jid: "a@s.whatsapp.net".into(),
+            chat_name: "Aarav".into(),
+            message: photo,
+        }]);
+        let drawn = text_of(&list, 70, 20);
+        assert!(drawn.contains("[photo]"), "a starred photo says so: {drawn}");
+        assert!(!drawn.contains("[no text]"), "{drawn}");
+
+        // Words with a newline in them are still one row: a starred paragraph
+        // must not push the other starred messages off the list.
+        let mut list = Starred::loading();
+        list.set_hits(vec![hit("m2", "b@s.whatsapp.net", "one\ntwo\nthree")]);
+        let drawn = text_of(&list, 70, 20);
+        let rows: Vec<&str> = drawn
+            .lines()
+            .filter(|row| row.contains("one") || row.contains("two") || row.contains("three"))
+            .collect();
+        assert_eq!(rows.len(), 1, "one row, not three: {drawn}");
+        assert!(rows[0].contains("one two three"), "{drawn}");
+    }
 
     fn hit(id: &str, chat: &str, text: &str) -> SearchHit {
         let mut message = Message::new(id, chat, 1);
