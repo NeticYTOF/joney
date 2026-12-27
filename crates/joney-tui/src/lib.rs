@@ -1733,7 +1733,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         // out, but nothing that has to name it on the wire can work. The menu
         // leaves those rows out; these are the thread's own keys, and they are
         // the other way in, so they say why rather than sending an empty id.
-        KeyCode::Char('s' | 'R' | 'J' | 'o' | 'p')
+        KeyCode::Char('s' | 'R' | 'J' | 'o' | 'p' | 'f')
             if app.focus == Focus::Thread
                 && app
                     .cursor_message()

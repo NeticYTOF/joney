@@ -228,8 +228,10 @@ written so the history of the list is not lost.*
   a second try at something that already landed. It cannot be named to WhatsApp
   again, so the message menu drops reply, star, info, react, download, vote,
   played, jump, edit, delete and revoke on that row and says why above the list,
-  and the daemon writes the reason to its log. Forward and copy stay, because
-  neither has to name the message on the wire. Nothing here can recover the id:
+  the thread's own keys say the same, and the daemon writes the reason to its
+  log. Copy stays, because it takes the text on screen and names nothing.
+  Forward does not: the daemon looks the message up in its store by id, and two
+  messages with no id cannot be told apart. Nothing here can recover the id:
   the bridge either names the message or it does not.
 - **Communities, channel rename and description, and calls.** Library-limited, as
   the items below say.

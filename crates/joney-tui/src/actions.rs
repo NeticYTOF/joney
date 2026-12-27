@@ -117,12 +117,13 @@ impl Action {
         matches!(self, Action::Vote)
     }
 
-    /// Whether it has to name the message to WhatsApp. A message the bridge
-    /// confirmed without an id can still be read, forwarded and copied, but
-    /// nothing that goes out as "about that message" has an id to name, so
-    /// those rows are not offered at all rather than failing when pressed.
+    /// Whether it has to name the message to WhatsApp, or look it up again on
+    /// this side. A message the bridge confirmed without an id can still be read
+    /// and copied, and nothing else: forwarding looks the row up by its id in the
+    /// daemon's store, and two messages with no id cannot be told apart, so the
+    /// row is not offered rather than forwarding the wrong one.
     pub fn needs_id(self) -> bool {
-        !matches!(self, Action::Forward | Action::Copy)
+        !matches!(self, Action::Copy)
     }
 
     /// Whether it only makes sense for somebody else's voice note. A terminal
@@ -351,20 +352,23 @@ fn base64(bytes: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    /// A message the bridge confirmed without an id can be read, forwarded and
-    /// copied, and that is all: every other row would have to name it on the
-    /// wire and has nothing to name.
+    /// A message the bridge confirmed without an id can be read and copied, and
+    /// that is all: every other row would have to name it, and two messages with
+    /// no id cannot be told apart - forwarding one would be a guess about which.
     #[test]
-    fn a_message_without_an_id_is_only_offered_forward_and_copy() {
+    fn a_message_without_an_id_is_only_offered_copy() {
         let mut menu = ActionsMenu::new(String::new(), "went out unnamed".into(), false);
         menu.mine = true;
         menu.quoted = true;
         menu.remote = true;
         menu.poll = true;
         menu.voice = true;
-        assert_eq!(menu.rows(), vec![Action::Forward, Action::Copy]);
+        assert_eq!(menu.rows(), vec![Action::Copy]);
         assert!(Action::Reply.needs_id(), "a quote names the message it quotes");
-        assert!(!Action::Forward.needs_id());
+        assert!(
+            Action::Forward.needs_id(),
+            "forwarding looks the message up by id, and an empty id is not a lookup"
+        );
         assert!(!Action::Copy.needs_id());
     }
 
