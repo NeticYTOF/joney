@@ -664,6 +664,20 @@ mod anchor_tests {
             );
         }
 
+        // A narrow terminal is refused whatever its height: 40 columns is still
+        // too narrow for the thread, however many rows there are, and the
+        // sentence naming the size has to fit in 40 columns whole rather than
+        // being cut off mid-word.
+        for (width, height) in [(40u16, 24u16), (40, 40), (63, 40)] {
+            let drawn = rows(&app, width, height);
+            let text = drawn.join(" ");
+            assert!(
+                text.contains("at least 64x16")
+                    && text.contains(&format!("Now {width}x{height}")),
+                "at {width}x{height} the whole sentence is there: {drawn:?}"
+            );
+        }
+
         // A terminal too small to hold even that sentence draws something, and
         // does not fall over: what it shows is cut off, not broken.
         let tiny = rows(&app, 20, 8);
