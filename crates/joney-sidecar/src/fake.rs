@@ -13,10 +13,13 @@ use std::io::{self, BufRead, Write};
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    // The mode comes from the command line, or from the environment when a test
+    // reaches the fake through a host that spawns it with no arguments.
     let mode = args
         .iter()
         .position(|a| a == "-mode")
         .and_then(|i| args.get(i + 1).cloned())
+        .or_else(|| std::env::var("JONEY_FAKE_MODE").ok())
         .unwrap_or_else(|| "unpaired".into());
     let mut paired = mode == "paired";
 
