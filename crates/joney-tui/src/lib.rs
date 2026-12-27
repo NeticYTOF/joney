@@ -1729,21 +1729,25 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             // borrowed from it cannot outlive that.
             let picked = app
                 .selected_chat()
-                .map(|chat| (chat.jid.clone(), chat.name.clone()));
+                .map(|chat| (chat.jid.clone(), chat.name.clone(), chat.ephemeral_secs));
             match picked {
                 // A group knows its own timer, so the chooser asks the group
                 // before it opens: a group on seven days should open on seven
                 // days, not on "not told".
-                Some((jid, name)) if jid.ends_with("@g.us") => {
+                Some((jid, name, _)) if jid.ends_with("@g.us") => {
                     app.pending_disappearing = Some((jid.clone(), name));
                     app.status = String::from("asking the group for its timer…");
                     Outcome::Send(Command::GroupInfo { jid })
                 }
-                // A one-to-one chat has no such answer from the library, and the
-                // chooser says that rather than showing "off" as if it were one.
-                Some((jid, name)) => {
+                // A one-to-one chat has no such answer from the library, but its
+                // own row carries a timer when this device was told one. A row at
+                // zero cannot say whether the timer is off or was never reported
+                // here, so that case keeps saying it was not told rather than
+                // showing "off" as if it were known.
+                Some((jid, name, secs)) => {
+                    let now = (secs > 0).then_some(secs);
                     app.disappearing = Some(crate::disappearing::DisappearingPicker::new(
-                        jid, name, None,
+                        jid, name, now,
                     ));
                     Outcome::None
                 }
@@ -4202,6 +4206,41 @@ mod tests {
         let picker = app.disappearing.as_ref().expect("the chooser is up");
         assert_eq!(picker.now, Some(604_800), "on the timer the group is on");
         assert!(app.pending_disappearing.is_none(), "and the wait is over");
+    }
+
+    #[test]
+    fn a_direct_chat_opens_the_disappearing_chooser_on_the_timer_its_row_carries() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("9199@s.whatsapp.net"),
+            name: String::from("Meera"),
+            ephemeral_secs: 86_400,
+            ..Default::default()
+        }];
+        app.selected = 0;
+
+        // A direct chat's timer is on its own row, so nothing has to be asked
+        // before the chooser opens on it.
+        match handle_key(&mut app, key(KeyCode::Char('t'))) {
+            Some(Outcome::None) => {}
+            _ => panic!("the row already carries the timer"),
+        }
+        let picker = app.disappearing.as_ref().expect("the chooser is up");
+        assert_eq!(picker.now, Some(86_400), "on the timer the row carries");
+
+        // A row at zero cannot say whether the timer is off or was never
+        // reported here, so the chooser keeps saying it was not told rather
+        // than claiming the chat is off.
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("9199@s.whatsapp.net"),
+            name: String::from("Meera"),
+            ..Default::default()
+        }];
+        app.selected = 0;
+        handle_key(&mut app, key(KeyCode::Char('t')));
+        let picker = app.disappearing.as_ref().expect("the chooser is up");
+        assert_eq!(picker.now, None, "a zero is not a timer this device was told");
     }
     #[test]
     fn a_draft_survives_the_label_and_about_boxes_borrowing_the_composer() {
