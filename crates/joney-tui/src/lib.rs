@@ -2303,6 +2303,63 @@ mod tests {
         );
     }
 
+    fn a_channel_card() -> App {
+        let mut app = App::default();
+        app.channel = Some(crate::channel::ChannelCard::loading("1203630@newsletter".into()));
+        app
+    }
+
+    #[test]
+    fn f_follows_a_channel_after_asking_once_and_u_unfollows_it() {
+        let mut app = a_channel_card();
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Char('f'))),
+                Some(Outcome::None)
+            ),
+            "the first f only asks"
+        );
+        match handle_key(&mut app, key(KeyCode::Char('f'))) {
+            Some(Outcome::Send(Command::ChannelFollow { id, on })) => {
+                assert_eq!(id, "1203630@newsletter");
+                assert!(on, "the second f follows");
+            }
+            _ => panic!("the second f follows the channel"),
+        }
+
+        let mut app = a_channel_card();
+        assert!(matches!(
+            handle_key(&mut app, key(KeyCode::Char('u'))),
+            Some(Outcome::None)
+        ));
+        match handle_key(&mut app, key(KeyCode::Char('u'))) {
+            Some(Outcome::Send(Command::ChannelFollow { id, on })) => {
+                assert_eq!(id, "1203630@newsletter");
+                assert!(!on, "the second u stops following it");
+            }
+            _ => panic!("the second u unfollows the channel"),
+        }
+    }
+
+    #[test]
+    fn m_mutes_a_channel_after_asking_once() {
+        let mut app = a_channel_card();
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Char('m'))),
+                Some(Outcome::None)
+            ),
+            "the first m only asks"
+        );
+        match handle_key(&mut app, key(KeyCode::Char('m'))) {
+            Some(Outcome::Send(Command::ChannelMute { id, on })) => {
+                assert_eq!(id, "1203630@newsletter");
+                assert!(on, "a channel whose mute state is unknown is muted, not unmuted");
+            }
+            _ => panic!("the second m mutes the channel"),
+        }
+    }
+
     #[test]
     fn the_group_key_describes_the_chat_the_cursor_is_on() {
         let mut app = App::default();
