@@ -2361,6 +2361,42 @@ mod tests {
     }
 
     #[test]
+    fn n_in_the_channel_list_asks_for_a_name_and_enter_creates_it() {
+        let mut app = App::default();
+        app.channels = Some(crate::channel::ChannelList::loading());
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Char('n'))),
+                Some(Outcome::None)
+            ),
+            "n opens the name prompt and creates nothing yet"
+        );
+        for c in "the workshop".chars() {
+            assert!(matches!(
+                handle_key(&mut app, key(KeyCode::Char(c))),
+                Some(Outcome::None)
+            ));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::ChannelCreate { name, description })) => {
+                assert_eq!(name, "the workshop", "the channel is made with the name typed");
+                assert!(
+                    description.is_none(),
+                    "and nothing it was never asked for"
+                );
+            }
+            _ => panic!("enter creates the channel that was named"),
+        }
+        assert!(
+            app.channels
+                .as_ref()
+                .map(|list| list.creating.is_none())
+                .unwrap_or(false),
+            "and the prompt closes"
+        );
+    }
+
+    #[test]
     fn the_group_key_describes_the_chat_the_cursor_is_on() {
         let mut app = App::default();
         app.chats = vec![
