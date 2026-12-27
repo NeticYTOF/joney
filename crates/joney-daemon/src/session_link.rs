@@ -1531,6 +1531,107 @@ mod stream_tests {
         );
     }
 
+    fn a_chat(jid: &str, name: &str) -> joney_protocol::Chat {
+        joney_protocol::Chat {
+            jid: String::from(jid),
+            name: String::from(name),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_chat_the_account_no_longer_lists_is_taken_off_the_list() {
+        let daemon = daemon_over(
+            "chat-removal",
+            StubReads {
+                chats: vec![a_chat("919800000001@s.whatsapp.net", "still here")],
+                labels: Vec::new(),
+                group: None,
+            },
+        );
+        daemon
+            .store
+            .upsert_chat(&a_chat("919800000001@s.whatsapp.net", "still here"))
+            .expect("seed");
+        daemon
+            .store
+            .upsert_chat(&a_chat("919800000002@s.whatsapp.net", "gone on the phone"))
+            .expect("seed");
+        let mut events = daemon.events.subscribe();
+
+        crate::link::refresh_chats(&daemon)
+            .await
+            .expect("a refresh the account answers");
+
+        let mut removed = Vec::new();
+        while let Ok(event) = events.try_recv() {
+            if let Event::ChatRemoved { jid } = event {
+                removed.push(jid);
+            }
+        }
+        assert_eq!(
+            removed,
+            vec![String::from("919800000002@s.whatsapp.net")],
+            "only the chat the account stopped listing is taken off"
+        );
+        assert!(
+            daemon
+                .store
+                .chat("919800000001@s.whatsapp.net")
+                .expect("read")
+                .is_some(),
+            "the one it still lists stays"
+        );
+        assert!(
+            daemon
+                .store
+                .chat("919800000002@s.whatsapp.net")
+                .expect("read")
+                .is_none(),
+            "and the other is gone from the store, not just from the screen"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_empty_page_from_the_account_removes_nothing() {
+        let daemon = daemon_over(
+            "chat-empty-page",
+            StubReads {
+                chats: Vec::new(),
+                labels: Vec::new(),
+                group: None,
+            },
+        );
+        daemon
+            .store
+            .upsert_chat(&a_chat("919800000001@s.whatsapp.net", "still here"))
+            .expect("seed");
+        let mut events = daemon.events.subscribe();
+
+        crate::link::refresh_chats(&daemon)
+            .await
+            .expect("a refresh the account answers with nothing");
+
+        let mut removed = false;
+        while let Ok(event) = events.try_recv() {
+            if let Event::ChatRemoved { .. } = event {
+                removed = true;
+            }
+        }
+        assert!(
+            !removed,
+            "an empty page is not the account saying every chat is gone"
+        );
+        assert!(
+            daemon
+                .store
+                .chat("919800000001@s.whatsapp.net")
+                .expect("read")
+                .is_some(),
+            "so the list keeps what it had"
+        );
+    }
+
     #[tokio::test]
     async fn a_label_put_on_a_chat_refreshes_the_chat_rows_too() {
         let daemon = daemon_over(
