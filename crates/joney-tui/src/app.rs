@@ -2017,6 +2017,13 @@ impl App {
             self.status = String::from("a voice note is a recording, and that file is not audio");
             return Outcome::None;
         }
+        // A voice note carries no caption, so words in the box would be thrown
+        // away by the send. They stay where they are and the line says why.
+        if !self.composer.trim().is_empty() {
+            self.status =
+                String::from("a voice note carries no caption; clear the box to send it as one");
+            return Outcome::None;
+        }
         let Some(open) = self.open.as_ref() else {
             return Outcome::None;
         };
@@ -3650,9 +3657,22 @@ mod tests {
         );
         assert!(app.status.contains("not audio"), "{}", app.status);
 
-        // A recording does, with no caption and marked as a voice note.
+        // Words in the box are not thrown away by a voice note: it carries no
+        // caption, so the send waits until the box is empty.
         app.pending_file = None;
         app.attach_file(Path::new("a.opus").into());
+        app.composer = String::from("a caption that has nowhere to go");
+        assert!(matches!(app.send_voice_note(), Outcome::None));
+        assert!(
+            !app.composer.is_empty(),
+            "the words stay in the box rather than being dropped"
+        );
+        assert!(
+            app.pending_file.is_some(),
+            "and the attach is still there"
+        );
+        assert!(app.status.contains("no caption"), "{}", app.status);
+        app.composer.clear();
         match app.send_voice_note() {
             Outcome::Send(Command::SendMedia {
                 path,
