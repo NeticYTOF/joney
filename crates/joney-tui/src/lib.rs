@@ -4307,6 +4307,48 @@ mod tests {
         );
     }
 
+    /// The reaction picker draws a number under each quick emoji and says "1-6
+    /// quick · enter sends · esc closes". This presses those keys and checks what
+    /// leaves: the number picks that emoji, the last row takes a reaction back
+    /// rather than putting one on, and escape sends nothing.
+    #[test]
+    fn the_react_picker_does_what_its_hint_says() {
+        let mut app = App::default();
+        app.open_chat(String::from("c@s.whatsapp.net"), String::from("Rahul"));
+        app.react = Some(crate::react::ReactPicker::new(String::from("m1")));
+        let third = crate::react::ReactPicker::rows()[2].to_string();
+        match handle_key(&mut app, key(KeyCode::Char('3'))) {
+            Some(Outcome::Send(Command::React {
+                emoji, message_id, ..
+            })) => {
+                assert_eq!(emoji, third, "3 is the third emoji");
+                assert_eq!(message_id, "m1");
+            }
+            _ => panic!("3 should react with the third emoji"),
+        }
+        assert!(app.react.is_none(), "picking closes the picker");
+
+        // Six to the right is the last row, which takes a reaction back.
+        app.react = Some(crate::react::ReactPicker::new(String::from("m1")));
+        for _ in 0..6 {
+            handle_key(&mut app, key(KeyCode::Right));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::Unreact { message_id, .. })) => {
+                assert_eq!(message_id, "m1")
+            }
+            _ => panic!("enter on the last row takes the reaction back"),
+        }
+
+        // Escape closes it and sends nothing.
+        app.react = Some(crate::react::ReactPicker::new(String::from("m1")));
+        match handle_key(&mut app, key(KeyCode::Esc)) {
+            Some(Outcome::None) | None => {}
+            _ => panic!("escape sends nothing"),
+        }
+        assert!(app.react.is_none(), "escape closes the picker");
+    }
+
     #[test]
     fn escape_leaves_the_about_text_alone() {
         let mut app = App::default();
