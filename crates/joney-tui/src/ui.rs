@@ -664,17 +664,20 @@ mod anchor_tests {
         let tile = crate::tile::Tile::from_rgb(&pixels, 32, 24).expect("a tile");
         app.tiles.borrow_mut().insert("a.png".to_string(), tile);
 
-        // At 80x24 there is room for the whole thing: the line naming it and the
-        // picture under it.
-        let roomy = rows(&app, 80, 24);
-        assert!(
-            roomy.iter().any(|row| row.contains("[photo]")),
-            "the photo line is on screen at 80x24: {roomy:?}"
-        );
-        assert!(
-            roomy.iter().any(|row| row.contains('\u{2580}')),
-            "the tile draws at 80x24: {roomy:?}"
-        );
+        // Where there is room for the whole thing, the line naming it and the
+        // picture under it are both there: 72 is the next width up from the
+        // minimum, 80 and 120 are what terminals usually are.
+        for (width, height) in [(72u16, 20u16), (80, 24), (120, 40)] {
+            let roomy = rows(&app, width, height);
+            assert!(
+                roomy.iter().any(|row| row.contains("[photo]")),
+                "the photo line is on screen at {width}x{height}: {roomy:?}"
+            );
+            assert!(
+                roomy.iter().any(|row| row.contains('\u{2580}')),
+                "the tile draws at {width}x{height}: {roomy:?}"
+            );
+        }
 
         // At 64x16 the pane is shorter than the picture, so the top of it is
         // scrolled away. The part that fits is drawn anyway: blank rows where a
@@ -816,17 +819,20 @@ mod anchor_tests {
         app.composer = format!("{}the last words", "filler ".repeat(20));
         app.composer_caret = app.composer.chars().count();
 
-        let drawn = rows(&app, 64, 16);
-        // The box is one row tall at this size, so what shows is the last
-        // wrapped line of what was typed, not the first.
-        assert!(
-            drawn.iter().any(|row| row.contains("last words")),
-            "the end of the message is in the box: {drawn:?}"
-        );
-        assert!(
-            drawn.iter().any(|row| row.contains("enter send")),
-            "and the hint under it is still there: {drawn:?}"
-        );
+        // At 64 the box is one row tall, so what shows is the last wrapped line
+        // of what was typed rather than the first; at the wider sizes it is
+        // taller and still ends on the words typed last.
+        for (width, height) in [(64u16, 16u16), (72, 20), (120, 40)] {
+            let drawn = rows(&app, width, height);
+            assert!(
+                drawn.iter().any(|row| row.contains("last words")),
+                "the end of the message is in the box at {width}x{height}: {drawn:?}"
+            );
+            assert!(
+                drawn.iter().any(|row| row.contains("enter send")),
+                "and the hint under it is still there at {width}x{height}: {drawn:?}"
+            );
+        }
     }
 
     #[test]
