@@ -4280,6 +4280,33 @@ mod tests {
         }
     }
 
+    /// ctrl-j breaks the line where the caret is, not at the end, and the next
+    /// character goes after the break: a newline that left the caret where it was
+    /// would type the rest of the message in the wrong place.
+    #[test]
+    fn ctrl_j_breaks_the_line_where_the_caret_is() {
+        let mut app = App::default();
+        app.open_chat(String::from("c@s.whatsapp.net"), String::from("Rahul"));
+        app.focus = Focus::Composer;
+        for c in "ab".chars() {
+            handle_key(&mut app, key(KeyCode::Char(c)));
+        }
+        handle_key(&mut app, key(KeyCode::Left));
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(
+                KeyCode::Char('j'),
+                KeyModifiers::CONTROL,
+            )),
+        );
+        assert_eq!(app.composer, "a\nb", "the break goes where the caret was");
+        handle_key(&mut app, key(KeyCode::Char('x')));
+        assert_eq!(
+            app.composer, "a\nxb",
+            "the next character goes after the break, not before it"
+        );
+    }
+
     #[test]
     fn escape_leaves_the_about_text_alone() {
         let mut app = App::default();
