@@ -839,9 +839,7 @@ impl App {
             // The daemon sorts too, but the UI owns its own order: pinned is a
             // local flag and a list that trusted the wire order would drift.
             self.sort_chats();
-            if self.selected >= self.chats.len() {
-                self.selected = self.chats.len().saturating_sub(1);
-            }
+            self.clamp_selection();
             if self.chats.is_empty() {
                 self.status = "no chats yet".into();
             } else {
@@ -1567,7 +1565,7 @@ impl App {
                 // takes the chat out of the list on screen.
                 if let Some(jid) = moved {
                     self.chats.retain(|c| c.jid != jid);
-                    self.selected = self.selected.min(self.chats.len().saturating_sub(1));
+                    self.clamp_selection();
                 }
                 self.sort_chats();
             }
@@ -1782,7 +1780,7 @@ impl App {
         if known && !belongs {
             let jid = chat.jid.clone();
             self.chats.retain(|c| c.jid != jid);
-            self.selected = self.selected.min(self.chats.len().saturating_sub(1));
+            self.clamp_selection();
             // The thread of a chat that has just left this list stays open - the
             // chat still exists, and reading it is not a mistake - but its row is
             // gone from the list, so the status line says where it went rather
@@ -1830,6 +1828,17 @@ impl App {
     /// so without this it would silently point at a different chat and the next
     /// `d` or `m` would land on the wrong one. The row under the cursor is
     /// remembered by jid and found again after the sort.
+    /// Keep the cursor on a row that exists.
+    ///
+    /// The cursor indexes the rows on screen, and a label filter or the archive
+    /// view can make that list shorter than the chats behind it, so a bound taken
+    /// from every chat would leave the cursor past the end: no row highlighted,
+    /// and keys that need a chat saying to pick one.
+    fn clamp_selection(&mut self) {
+        let rows = self.visible_chats().len();
+        self.selected = self.selected.min(rows.saturating_sub(1));
+    }
+
     fn sort_chats(&mut self) {
         let anchor = self.selected_chat().map(|chat| chat.jid.clone());
         self.chats
@@ -3900,6 +3909,36 @@ mod tests {
         assert_eq!(
             app.chats[0].last_message_at, 100,
             "and the row's time does not go backwards"
+        );
+    }
+
+    #[test]
+    fn the_cursor_stays_on_a_row_when_a_filter_shortens_the_list() {
+        let mut app = App::default();
+        app.chats = vec![
+            chat("a@s.whatsapp.net", 10),
+            chat("b@s.whatsapp.net", 20),
+            chat("c@s.whatsapp.net", 30),
+        ];
+        app.chats[2].labels = vec![String::from("work")];
+        app.labels = vec![joney_protocol::Label {
+            id: String::from("work"),
+            name: String::from("Work"),
+            color: None,
+        }];
+        app.set_label_filter(Some(String::from("work")));
+        assert_eq!(app.visible_chats().len(), 1, "the filter leaves one row");
+
+        // Something put the cursor past the end of the rows on screen.
+        app.selected = 2;
+        assert!(app.selected_chat().is_none(), "which is no row at all");
+
+        app.clamp_selection();
+        assert_eq!(app.selected, 0, "the cursor comes back to the last row");
+        assert_eq!(
+            app.selected_chat().map(|chat| chat.jid.clone()).as_deref(),
+            Some("c@s.whatsapp.net"),
+            "and that row is the one the filter kept"
         );
     }
 
