@@ -2684,6 +2684,38 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn an_edit_survives_a_sync_that_hands_over_the_original_words() {
+        let dir = scratch("edit-survives-sync");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let mut m = joney_protocol::Message::new("m1", chat, 100);
+        m.text = Some(String::from("see you at seven"));
+        daemon.store.upsert_message(&m).expect("first write");
+        daemon
+            .store
+            .edit_text("m1", "see you at eight", 200)
+            .expect("edited");
+
+        // A sync hands the message over again as it was first sent.
+        let mut again = joney_protocol::Message::new("m1", chat, 100);
+        again.text = Some(String::from("see you at seven"));
+        daemon.store.upsert_message(&again).expect("second write");
+
+        let row = daemon.store.message("m1").expect("read").expect("a row");
+        assert_eq!(
+            row.text.as_deref(),
+            Some("see you at eight"),
+            "the edit is the version that stands"
+        );
+        assert_eq!(row.edited_at, Some(200), "and it is still marked edited");
+    }
+
+    #[tokio::test]
     async fn a_revoked_message_does_not_get_its_words_back_from_a_sync() {
         let dir = scratch("revoke-stays-revoked");
         let mut config = crate::config::Config::default();

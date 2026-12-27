@@ -533,7 +533,14 @@ impl Store {
                 if merged.media.is_none() {
                     merged.media = old.media;
                 }
-                if merged.text.is_none() {
+                if old.edited_at.is_some() && merged.edited_at.is_none() {
+                    // The row already carries a newer version of these words: a
+                    // sync hands over the message as it was first sent, and the
+                    // edit that came after is the one to keep, or the thread
+                    // would go back to the old words while still marked edited.
+                    merged.text = old.text;
+                    merged.edited_at = old.edited_at;
+                } else if merged.text.is_none() {
                     merged.text = old.text;
                 }
             }
