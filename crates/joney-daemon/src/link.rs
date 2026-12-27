@@ -825,10 +825,13 @@ pub(crate) fn preview_for(m: &Message, max: usize) -> String {
             .map(|c| joney_protocol::one_line(c, max))
             .unwrap_or_else(|| "video".into()),
         MessageKind::Gif => "gif".into(),
-        MessageKind::Voice => {
-            let secs = m.media.as_ref().and_then(|x| x.seconds).unwrap_or(0);
-            format!("voice note {}:{:02}", secs / 60, secs % 60)
-        }
+        // A length nobody has told us is not zero: the row says voice note and
+        // leaves the time out rather than drawing a length that would be wrong
+        // for every recording but an empty one.
+        MessageKind::Voice => match m.media.as_ref().and_then(|x| x.seconds) {
+            Some(secs) => format!("voice note {}:{:02}", secs / 60, secs % 60),
+            None => String::from("voice note"),
+        },
         MessageKind::Audio => "audio".into(),
         MessageKind::Document => m
             .media
@@ -913,6 +916,29 @@ mod tests {
             body: "hello".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_voice_note_with_no_known_length_says_so_and_a_group_row_names_who_spoke() {
+        let mut message = Message::new("M1", "9198@g.us", 10);
+        message.kind = MessageKind::Voice;
+        message.sender_name = String::from("Ravi Kumar");
+        assert_eq!(
+            preview_for(&message, 120),
+            "voice note",
+            "a length nobody told us is not 0:00"
+        );
+        assert_eq!(
+            preview_line("9198@g.us", &message, 120),
+            "Ravi: voice note",
+            "and a group row says who wrote it"
+        );
+
+        // A length that is known is drawn.
+        let mut media = joney_protocol::Media::default();
+        media.seconds = Some(75);
+        message.media = Some(media);
+        assert_eq!(preview_for(&message, 120), "voice note 1:15");
     }
 
     #[test]
