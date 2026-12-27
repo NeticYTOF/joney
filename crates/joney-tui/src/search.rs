@@ -163,9 +163,14 @@ impl Search {
             } else {
                 Style::default().fg(palette::TEXT)
             };
-            let text = hit.message.text.clone().unwrap_or_default();
+            // A hit row is one line, and the message it names may be a photo
+            // with no caption or a paragraph with newlines in it. The words are
+            // the same ones the thread draws, flattened to one line, so a photo
+            // hit says "[photo]" instead of leaving an empty row beside the
+            // chat's name.
+            let words = crate::ui::body_text(&hit.message);
             let room = width.saturating_sub(hit.chat_name.chars().count() + 6);
-            let text = crate::ui::truncate(&text, room);
+            let text = joney_protocol::one_line(&words, room);
             out.push(Line::from(vec![
                 Span::styled(format!(" {} ", hit.chat_name), style),
                 Span::styled(text, style),
@@ -242,6 +247,56 @@ mod tests {
             chat_name: "Aarav".into(),
             message,
         }
+    }
+
+    #[test]
+    fn a_photo_hit_says_what_it_is_instead_of_leaving_an_empty_row() {
+        let mut photo = Message::new("m1", "a@s.whatsapp.net", 1);
+        photo.kind = joney_protocol::MessageKind::Image;
+        let mut search = Search::new(None);
+        search.push('p');
+        search.set_hits(
+            vec![SearchHit {
+                chat_jid: "a@s.whatsapp.net".into(),
+                chat_name: "Aarav".into(),
+                message: photo,
+            }],
+            Some(1),
+        );
+        let rows: Vec<String> = search
+            .lines(60)
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect();
+        let all = rows.join("\n");
+        assert!(all.contains("[photo]"), "a photo hit says so: {all}");
+
+        // Words with a newline in them are still one row: a hit that broke the
+        // list into three lines would push the other hits off it.
+        let mut many = hit("m2", "b@s.whatsapp.net", "one\ntwo\nthree");
+        many.chat_name = String::from("B");
+        search.set_hits(vec![many], Some(1));
+        let rows = search.lines(60);
+        let hit_rows: Vec<String> = rows
+            .iter()
+            .map(|line| {
+                line.spans
+                    .iter()
+                    .map(|span| span.content.as_ref())
+                    .collect::<String>()
+            })
+            .filter(|row| row.contains("one"))
+            .collect();
+        assert_eq!(hit_rows.len(), 1, "one row, not three: {rows:?}");
+        assert!(
+            hit_rows[0].contains("one two three"),
+            "and the words are all on it: {hit_rows:?}"
+        );
     }
 
     #[test]
