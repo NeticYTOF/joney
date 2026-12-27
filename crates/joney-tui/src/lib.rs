@@ -2438,6 +2438,32 @@ mod tests {
     }
 
     #[test]
+    fn a_fresh_screen_asks_for_the_things_it_draws() {
+        let asked = App::startup_commands();
+        let asks = |name: &str| {
+            asked
+                .iter()
+                .any(|c| format!("{c:?}").starts_with(name))
+        };
+        assert!(
+            asks("Subscribe"),
+            "a fresh screen listens for pushes, or nothing it draws ever changes"
+        );
+        assert!(
+            asks("AccountList"),
+            "and it asks which device it is speaking for"
+        );
+        assert!(
+            asks("LabelsList"),
+            "and for the labels the list draws on its rows"
+        );
+        assert!(
+            asks("ChatsList"),
+            "and for the chats themselves"
+        );
+    }
+
+    #[test]
     fn the_group_key_describes_the_chat_the_cursor_is_on() {
         let mut app = App::default();
         app.chats = vec![
