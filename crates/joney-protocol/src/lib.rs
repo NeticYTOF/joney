@@ -1170,7 +1170,9 @@ pub enum Event {
     MediaProgress {
         message_id: String,
         chat_jid: String,
-        percent: u8,
+        /// How far along the download is, when the daemon knows. `None` means it
+        /// does not: a number nobody measured is a claim, not progress.
+        percent: Option<u8>,
     },
     MediaReady {
         message_id: String,

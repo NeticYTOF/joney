@@ -1880,9 +1880,15 @@ impl App {
                 if let Some(open) = &self.open
                     && open.jid == chat_jid
                     && open.messages.iter().any(|m| m.id == message_id)
-                    && self.line_is_free(&["downloading "])
+                    && self.line_is_free(&["downloading"])
                 {
-                    self.status = format!("downloading {percent}%");
+                    // A percentage is shown when one was measured. A daemon that
+                    // does not know how far along it is says so in words rather
+                    // than leaving a number on screen that nothing is moving.
+                    self.status = match percent {
+                        Some(percent) => format!("downloading {percent}%"),
+                        None => String::from("downloading"),
+                    };
                 }
             }
             Event::Presence {
@@ -4321,7 +4327,7 @@ mod tests {
         app.on_event(joney_protocol::Event::MediaProgress {
             message_id: String::from("m1"),
             chat_jid: String::from("c@s.whatsapp.net"),
-            percent: 42,
+            percent: Some(42),
         });
         assert!(app.status.contains("not sent"), "{}", app.status);
         app.on_event(joney_protocol::Event::Backlog {
@@ -4336,13 +4342,13 @@ mod tests {
         app.on_event(joney_protocol::Event::MediaProgress {
             message_id: String::from("m1"),
             chat_jid: String::from("c@s.whatsapp.net"),
-            percent: 42,
+            percent: Some(42),
         });
         assert_eq!(app.status, "downloading 42%");
         app.on_event(joney_protocol::Event::MediaProgress {
             message_id: String::from("m1"),
             chat_jid: String::from("c@s.whatsapp.net"),
-            percent: 60,
+            percent: Some(60),
         });
         assert_eq!(app.status, "downloading 60%");
         app.status.clear();
@@ -4351,6 +4357,16 @@ mod tests {
             count: 50,
         });
         assert_eq!(app.status, "loaded 50 messages");
+
+        // A daemon that does not know how far along it is says so in words: a
+        // number nobody measured is a claim, not progress.
+        app.status.clear();
+        app.on_event(joney_protocol::Event::MediaProgress {
+            message_id: String::from("m1"),
+            chat_jid: String::from("c@s.whatsapp.net"),
+            percent: None,
+        });
+        assert_eq!(app.status, "downloading");
     }
 
     #[test]
@@ -4622,7 +4638,7 @@ mod tests {
         app.on_event(joney_protocol::Event::MediaProgress {
             message_id: "m1".into(),
             chat_jid: "c@s.whatsapp.net".into(),
-            percent: 42,
+            percent: Some(42),
         });
         assert_eq!(app.status, "downloading 42%");
 
@@ -4632,13 +4648,13 @@ mod tests {
         app.on_event(joney_protocol::Event::MediaProgress {
             message_id: "m9".into(),
             chat_jid: "d@s.whatsapp.net".into(),
-            percent: 80,
+            percent: Some(80),
         });
         assert!(app.status.is_empty(), "{}", app.status);
         app.on_event(joney_protocol::Event::MediaProgress {
             message_id: "m9".into(),
             chat_jid: "c@s.whatsapp.net".into(),
-            percent: 80,
+            percent: Some(80),
         });
         assert!(app.status.is_empty(), "{}", app.status);
 

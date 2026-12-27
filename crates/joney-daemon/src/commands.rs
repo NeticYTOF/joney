@@ -2858,10 +2858,13 @@ async fn download_media(
 
     let client = daemon.bridge_client();
     let target = joney_bridge::as_send_target(chat_jid);
+    // No percentage: the bridge fetches the bytes in one call and reports nothing
+    // along the way, so a number here would be invented. The screen says the file
+    // is being fetched and stops guessing.
     daemon.emit(Event::MediaProgress {
         message_id: message_id.to_string(),
         chat_jid: chat_jid.to_string(),
-        percent: 5,
+        percent: None,
     });
     let info = client.download_media(message_id, &target).await?;
     let bytes = client.fetch_bytes(&info.file_url).await?;
