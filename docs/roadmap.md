@@ -211,6 +211,17 @@ written so the history of the list is not lost.*
 
 ### Still open
 
+- **A long operation blocks every other command.** The daemon's socket reader
+  takes one command at a time and awaits it before reading the next, so a 2 GB
+  upload freezes every keystroke until it finishes: nothing else is answered
+  while it runs, not even a key that would back out of it. The shape of the fix
+  is to keep reads flowing while a long operation runs - the send is spawned and
+  its reply written when it finishes, and the commands that do not touch the
+  chat being sent to are handled meanwhile. That is a redesign of the reader
+  loop rather than a patch, so it is its own run. The event that promised a
+  queue depth (`QueueDepth`) is gone rather than implemented: with one command
+  in flight it could only ever be 0 or 1, and a comment promising the status bar
+  would show it was worse than no comment.
 - **Reading a chat's current timer.** For a group it is read and used: `t` asks
   the group and the chooser opens on the timer it is on. whatsmeow reports
   nothing at all for a one-to-one chat, so a linked device is not told what a
