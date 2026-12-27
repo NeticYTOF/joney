@@ -327,7 +327,7 @@ codegen-units=1`.
 | The daemon, same store | same run | 12.7 MB / 3.6 MB |
 | Both, 20 s idle | second reading of the same two processes | unchanged |
 | Store size for 10,000 messages | `dir` on the seeded `joney.sqlite3` | 3,604,480 bytes (about 360 per message) |
-| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, two runs, taken again after the night's render and wire work | 562 ms and 566 ms |
+| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, three runs, taken again after the night's caption, limit and voice note work | 587, 592 and 622 ms (an earlier pair on the same machine, before that work, read 562 and 566; the spread is the machine under three agents, not the code) |
 | Opening a thread: the newest 50 messages of a 10,000-message chat | the `time_window` example on the release build, five reads after one warm read | 0.29 to 0.72 ms per window |
 | The UI with that 10,000-message thread open | the real binary in a terminal, thread opened by pressing enter on the row, working set and private bytes before and after | 23.3 to 23.6 MB working set, 3.8 to 4.2 MB private, then flat for 20 s |
 
