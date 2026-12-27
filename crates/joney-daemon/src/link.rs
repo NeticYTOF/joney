@@ -137,6 +137,26 @@ pub async fn refresh_accounts(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Accoun
 /// Emitting every row on every refresh would make the UI redraw the whole list
 /// on every reconnect, which is the sort of cost that only shows up on a slow
 /// laptop.
+/// What a chat row becomes when the bridge lists it again.
+///
+/// A refresh must not invent local state: pinned, muted, drafts, the read
+/// watermark, the unread count and the preview line are joney's, and the bridge
+/// has no opinion about them. It must not walk the row's clock backwards either:
+/// a message that arrived over the websocket can put a chat's newest message
+/// ahead of the timestamp the chat list reports, and taking the list's older
+/// number would drop the chat down the list under the person reading it.
+pub fn merge_refreshed(old: &Chat, mut fresh: Chat) -> Chat {
+    fresh.pinned = old.pinned;
+    fresh.muted_until = old.muted_until;
+    fresh.draft = old.draft.clone();
+    fresh.last_read_at = old.last_read_at;
+    fresh.unread_count = old.unread_count;
+    fresh.preview = old.preview.clone();
+    fresh.preview_kind = old.preview_kind;
+    fresh.last_message_at = fresh.last_message_at.max(old.last_message_at);
+    fresh
+}
+
 pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
     let client = daemon.bridge_client();
     let page_size = daemon
@@ -157,28 +177,20 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
             seen.push(wire.jid.clone());
             let chat = chat_from_wire(wire);
             let before = daemon.store.chat(&chat.jid).ok().flatten();
+            let merged = match &before {
+                Some(old) => merge_refreshed(old, chat.clone()),
+                None => chat.clone(),
+            };
             let materially_different = match &before {
                 None => true,
                 Some(old) => {
-                    old.name != chat.name
-                        || old.last_message_at != chat.last_message_at
-                        || old.archived != chat.archived
-                        || old.ephemeral_secs != chat.ephemeral_secs
-                        || old.labels != chat.labels
+                    old.name != merged.name
+                        || old.last_message_at != merged.last_message_at
+                        || old.archived != merged.archived
+                        || old.ephemeral_secs != merged.ephemeral_secs
+                        || old.labels != merged.labels
                 }
             };
-            // A refresh must not invent local state: pinned, muted, drafts and
-            // the read watermark are joney's, and the bridge has no opinion.
-            let mut merged = chat.clone();
-            if let Some(old) = &before {
-                merged.pinned = old.pinned;
-                merged.muted_until = old.muted_until;
-                merged.draft = old.draft.clone();
-                merged.last_read_at = old.last_read_at;
-                merged.unread_count = old.unread_count;
-                merged.preview = old.preview.clone();
-                merged.preview_kind = old.preview_kind;
-            }
             daemon.store.upsert_chat(&merged)?;
             if materially_different {
                 changed += 1;
@@ -834,6 +846,41 @@ mod tests {
             body: "hello".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_refresh_keeps_what_this_device_set_and_never_rewinds_the_clock() {
+        let old = Chat {
+            jid: String::from("9198@s.whatsapp.net"),
+            name: String::from("Aarav"),
+            pinned: true,
+            muted_until: Some(4_000_000_000_000),
+            draft: Some(String::from("half a thought")),
+            preview: Some(String::from("see you at eight")),
+            unread_count: Some(2),
+            last_message_at: 900,
+            ..Default::default()
+        };
+        // The bridge lists the chat with a new name, and with a newest-message
+        // time that is older than what this device already knows.
+        let fresh = Chat {
+            jid: String::from("9198@s.whatsapp.net"),
+            name: String::from("Aarav Singh"),
+            last_message_at: 500,
+            ..Default::default()
+        };
+
+        let merged = merge_refreshed(&old, fresh);
+        assert_eq!(merged.name, "Aarav Singh", "the bridge knows the name");
+        assert!(merged.pinned, "and it does not unpin what this device pinned");
+        assert_eq!(merged.muted_until, Some(4_000_000_000_000));
+        assert_eq!(merged.draft.as_deref(), Some("half a thought"));
+        assert_eq!(merged.preview.as_deref(), Some("see you at eight"));
+        assert_eq!(merged.unread_count, Some(2));
+        assert_eq!(
+            merged.last_message_at, 900,
+            "the row's clock does not go backwards under the person reading it"
+        );
     }
 
     #[test]
