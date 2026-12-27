@@ -804,6 +804,31 @@ mod anchor_tests {
     /// three panes. The list gives up its width so the thread keeps the 34
     /// columns it needs, and the gutter column stays empty on every body row, so
     /// the list's text can never read as part of the thread's.
+    /// The composer is 34 columns wide at the smallest screen and a message can
+    /// be much longer than that. What is on screen is the end of it, because that
+    /// is what was typed last: a box that showed the beginning would leave a
+    /// person typing blind past the right edge. The hint line under the box stays
+    /// where it is either way.
+    #[test]
+    fn the_composer_shows_the_end_of_a_long_message() {
+        let mut app = app_with(1);
+        app.focus = Focus::Composer;
+        app.composer = format!("{}the last words", "filler ".repeat(20));
+        app.composer_caret = app.composer.chars().count();
+
+        let drawn = rows(&app, 64, 16);
+        // The box is one row tall at this size, so what shows is the last
+        // wrapped line of what was typed, not the first.
+        assert!(
+            drawn.iter().any(|row| row.contains("last words")),
+            "the end of the message is in the box: {drawn:?}"
+        );
+        assert!(
+            drawn.iter().any(|row| row.contains("enter send")),
+            "and the hint under it is still there: {drawn:?}"
+        );
+    }
+
     #[test]
     fn the_panes_stay_apart_at_the_minimum_width() {
         let app = app_with(2);
