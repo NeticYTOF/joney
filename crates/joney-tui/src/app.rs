@@ -86,6 +86,11 @@ fn draft_for(chats: &[joney_protocol::Chat], jid: &str) -> String {
         .unwrap_or_default()
 }
 
+/// The most characters one message can carry: WhatsApp's own limit, counted in
+/// characters rather than bytes, so a message of two-byte characters is not
+/// refused for being twice its size.
+pub const MAX_MESSAGE_CHARS: usize = 65_536;
+
 /// A label name in the box: one being made, or the new name of one being
 /// renamed.
 #[derive(Debug, Clone, PartialEq)]
@@ -2550,6 +2555,16 @@ impl App {
                 }
             }
         }
+        // WhatsApp takes a limited number of characters in one message. Words
+        // over it are refused here, with the number, rather than sent and failed
+        // by the other end: the box keeps them to be split.
+        let length = text.chars().count();
+        if length > MAX_MESSAGE_CHARS {
+            self.status = format!(
+                "that is {length} characters, and one message takes at most {MAX_MESSAGE_CHARS}"
+            );
+            return Outcome::None;
+        }
         // Nothing can be sent with no account paired, and the words in the box
         // are the one thing here that cannot be got back from anywhere else. The
         // box keeps them and the line says why nothing happened.
@@ -3326,6 +3341,47 @@ mod tests {
         assert!(
             matches!(app.bridge, joney_protocol::BridgeConnState::LoggedOut),
             "and the state says why nothing else is here"
+        );
+    }
+
+    #[test]
+    fn a_message_over_the_limit_stays_in_the_box_and_says_so() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        app.focus = Focus::Composer;
+
+        // The limit itself is still a message.
+        app.composer = "a".repeat(MAX_MESSAGE_CHARS);
+        assert!(
+            matches!(app.on_enter(), Outcome::Send(Command::SendText { .. })),
+            "exactly the limit goes"
+        );
+
+        // One character over is not.
+        app.composer = "a".repeat(MAX_MESSAGE_CHARS + 1);
+        match app.on_enter() {
+            Outcome::None => {}
+            _ => panic!("one character over the limit is not a message"),
+        }
+        assert_eq!(
+            app.composer.chars().count(),
+            MAX_MESSAGE_CHARS + 1,
+            "the words stay in the box to be split"
+        );
+        assert!(
+            app.status.contains("65536"),
+            "and the line names the limit: {}",
+            app.status
+        );
+
+        // Characters, not bytes: 65536 two-byte characters are one message, and
+        // a guard counting bytes would refuse it at half the length.
+        app.composer = "\u{e9}".repeat(MAX_MESSAGE_CHARS);
+        assert!(
+            matches!(app.on_enter(), Outcome::Send(Command::SendText { .. })),
+            "a message of two-byte characters is still one message"
         );
     }
 
