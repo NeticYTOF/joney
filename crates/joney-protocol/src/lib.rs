@@ -1197,11 +1197,6 @@ pub enum Event {
         /// Human line for the banner, e.g. "retrying in 4s".
         detail: Option<String>,
     },
-    /// How many sends are waiting on the transport. The status bar's right
-    /// slot shows it when it is not zero.
-    QueueDepth {
-        depth: u32,
-    },
     /// A one-line announcement for the status bar or a toast.
     Notice {
         level: NoticeLevel,
