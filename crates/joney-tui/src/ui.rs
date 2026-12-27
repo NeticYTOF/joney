@@ -336,6 +336,77 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/// What one message says on the rows under its name: the kind of thing it is,
+/// then the words it came with when it has any.
+///
+/// This is a function rather than a block inside the row builder so a test can
+/// read the words themselves: a row that ends in a space cannot be seen in a
+/// drawn frame, because the padding after it looks exactly the same.
+pub fn body_text(message: &Message) -> String {
+    // What a media row says: the kind of thing it is, then the words it came
+    // with when it has any.
+    fn with_words(what: &str, words: Option<&str>) -> String {
+        match words.map(str::trim).filter(|words| !words.is_empty()) {
+            Some(words) => format!("{what} {words}"),
+            None => String::from(what),
+        }
+    }
+
+    match message.kind {
+        MessageKind::Text => message.text.clone().unwrap_or_default(),
+        MessageKind::Revoked => "this message was deleted".to_string(),
+        MessageKind::Image => with_words("[photo]", message.text.as_deref()),
+        MessageKind::Video => with_words("[video]", message.text.as_deref()),
+        // A gif can carry words like any other media, and they were being
+        // dropped: the row said gif and nothing else.
+        MessageKind::Gif => with_words("[gif]", message.text.as_deref()),
+        MessageKind::Voice => {
+            // A length nobody has told us is not zero: a recording whose length
+            // is unknown says what it is and leaves the time out, rather than
+            // drawing a length that would be wrong for every recording but an
+            // empty one.
+            let secs = message.media.as_ref().and_then(|m| m.seconds);
+            format!("▁▂▅▃▂  voice note{}",
+                match secs {
+                    Some(secs) => format!(" {}:{:02}", secs / 60, secs % 60),
+                    None => String::new(),
+                }
+            )
+        }
+        // An audio file sent as a file keeps its name: it is what a person needs
+        // to know what they are looking at, and the row was saying only that it
+        // was audio.
+        MessageKind::Audio => with_words(
+            "[audio]",
+            message.media.as_ref().and_then(|m| m.filename.as_deref()),
+        ),
+        MessageKind::Document => format!(
+            "[{}]",
+            message
+                .media
+                .as_ref()
+                .and_then(|m| m.filename.clone())
+                .unwrap_or_else(|| "document".into())
+        ),
+        MessageKind::Sticker => "[sticker]".to_string(),
+        // A place and a contact card carry the words that name them, and a row
+        // that said only "[location]" or "[contact]" threw the one thing a person
+        // needs away.
+        MessageKind::Location | MessageKind::LiveLocation => {
+            with_words("[location]", message.text.as_deref())
+        }
+        MessageKind::Contact | MessageKind::Contacts => {
+            with_words("[contact]", message.text.as_deref())
+        }
+        MessageKind::Poll => with_words(
+            "[poll]",
+            message.poll.as_ref().map(|poll| poll.question.as_str()),
+        ),
+        MessageKind::System => message.text.clone().unwrap_or_default(),
+        MessageKind::Call => "[call]".to_string(),
+    }
+}
+
 fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let block = Block::default().style(Style::default().bg(palette::GROUND));
     frame.render_widget(block, area);
@@ -1674,6 +1745,31 @@ mod anchor_tests {
     }
 
     #[test]
+    fn a_picture_with_no_words_says_only_what_it_is() {
+        let mut photo = Message::new("m1", "c@s.whatsapp.net", 1);
+        photo.kind = MessageKind::Image;
+        assert_eq!(body_text(&photo), "[photo]", "no trailing space to draw");
+        photo.text = Some(String::from("the sea"));
+        assert_eq!(body_text(&photo), "[photo] the sea");
+
+        // Words that are only space are not words.
+        photo.text = Some(String::from("   "));
+        assert_eq!(body_text(&photo), "[photo]");
+
+        let mut video = Message::new("m2", "c@s.whatsapp.net", 1);
+        video.kind = MessageKind::Video;
+        assert_eq!(body_text(&video), "[video]");
+        video.text = Some(String::from("look"));
+        assert_eq!(body_text(&video), "[video] look");
+
+        // A poll whose question never arrived says what it is rather than
+        // "[poll] " with nothing after it.
+        let mut poll = Message::new("m3", "c@s.whatsapp.net", 1);
+        poll.kind = MessageKind::Poll;
+        assert_eq!(body_text(&poll), "[poll]");
+    }
+
+    #[test]
     fn a_call_is_drawn_above_the_panes() {
         let mut app = App::default();
         app.call = Some(crate::app::IncomingCall {
@@ -2277,72 +2373,7 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
         return out;
     }
 
-    // What a media row says: the kind of thing it is, then the words it came
-    // with when it has any.
-    fn with_words(what: &str, words: Option<&str>) -> String {
-        match words.map(str::trim).filter(|words| !words.is_empty()) {
-            Some(words) => format!("{what} {words}"),
-            None => String::from(what),
-        }
-    }
-
-    let text = match message.kind {
-        MessageKind::Text => message.text.clone().unwrap_or_default(),
-        MessageKind::Revoked => "this message was deleted".to_string(),
-        MessageKind::Image => format!("[photo] {}", message.text.clone().unwrap_or_default()),
-        MessageKind::Video => format!("[video] {}", message.text.clone().unwrap_or_default()),
-        // A gif can carry words like any other media, and they were being
-        // dropped: the row said gif and nothing else.
-        MessageKind::Gif => with_words("[gif]", message.text.as_deref()),
-        MessageKind::Voice => {
-            // A length nobody has told us is not zero: a recording whose length
-            // is unknown says what it is and leaves the time out, rather than
-            // drawing a length that would be wrong for every recording but an
-            // empty one.
-            let secs = message.media.as_ref().and_then(|m| m.seconds);
-            format!("▁▂▅▃▂  voice note{}",
-                match secs {
-                    Some(secs) => format!(" {}:{:02}", secs / 60, secs % 60),
-                    None => String::new(),
-                }
-            )
-        }
-        // An audio file sent as a file keeps its name: it is what a person needs
-        // to know what they are looking at, and the row was saying only that it
-        // was audio.
-        MessageKind::Audio => with_words(
-            "[audio]",
-            message.media.as_ref().and_then(|m| m.filename.as_deref()),
-        ),
-        MessageKind::Document => format!(
-            "[{}]",
-            message
-                .media
-                .as_ref()
-                .and_then(|m| m.filename.clone())
-                .unwrap_or_else(|| "document".into())
-        ),
-        MessageKind::Sticker => "[sticker]".to_string(),
-        // A place and a contact card carry the words that name them, and a row
-        // that said only "[location]" or "[contact]" threw the one thing a person
-        // needs away.
-        MessageKind::Location | MessageKind::LiveLocation => {
-            with_words("[location]", message.text.as_deref())
-        }
-        MessageKind::Contact | MessageKind::Contacts => {
-            with_words("[contact]", message.text.as_deref())
-        }
-        MessageKind::Poll => format!(
-            "[poll] {}",
-            message
-                .poll
-                .as_ref()
-                .map(|p| p.question.clone())
-                .unwrap_or_default()
-        ),
-        MessageKind::System => message.text.clone().unwrap_or_default(),
-        MessageKind::Call => "[call]".to_string(),
-    };
+    let text = body_text(message);
 
     for line in text.lines() {
         out.push(Line::from(vec![
