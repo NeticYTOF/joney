@@ -845,6 +845,12 @@ impl App {
                     merged.drain(..drop);
                 }
                 open.messages = merged;
+                // The anchor is the message the reader was looking at. If the
+                // window had to drop it, the view holds the oldest message still
+                // here rather than one that has gone.
+                let anchor = anchor
+                    .filter(|id| open.messages.iter().any(|message| message.id == *id))
+                    .or_else(|| open.messages.first().map(|message| message.id.clone()));
                 if let Some(anchor) = anchor {
                     self.view.borrow_mut().anchor = Some((anchor, 0));
                 }
@@ -1119,6 +1125,24 @@ impl App {
         } else {
             crate::actions::CopyTarget::Nothing
         }
+    }
+
+    /// A cursor that names a message the window no longer holds is worse than no
+    /// cursor: the mark is on screen, and every action key then says there is
+    /// nothing under it. The oldest rows are the ones a window drops, so the
+    /// cursor moves to the oldest row that is still there.
+    fn keep_cursor_in_window(&mut self) {
+        let Some(open) = &self.open else {
+            return;
+        };
+        let present = self
+            .cursor
+            .as_deref()
+            .is_some_and(|id| open.messages.iter().any(|message| message.id == id));
+        if present {
+            return;
+        }
+        self.cursor = open.messages.first().map(|message| message.id.clone());
     }
 
     /// A message the daemon has deleted on this device: it leaves the thread
@@ -1675,6 +1699,8 @@ impl App {
             if arrived_below {
                 open.below_fold += 1;
             }
+            drop(open);
+            self.keep_cursor_in_window();
             if let Some(id) = followed {
                 self.cursor = Some(id);
                 self.cursor_moved = true;
@@ -4706,6 +4732,43 @@ mod tests {
         app.focus = Focus::Composer;
         app.composer = "   ".into();
         assert!(matches!(app.on_enter(), Outcome::None));
+    }
+
+    /// A window that drops its oldest message must not leave the cursor naming
+    /// one that has gone: the mark would still be on screen, and every action key
+    /// would say there is nothing under it.
+    #[test]
+    fn a_message_arriving_past_the_window_moves_the_cursor_with_it() {
+        let mut app = App::default();
+        app.open_chat(String::from("c@s.whatsapp.net"), String::from("Rahul"));
+        app.focus = Focus::Thread;
+        {
+            let open = app.open.as_mut().expect("open");
+            for i in 0..WINDOW {
+                let mut message =
+                    joney_protocol::Message::new(format!("m{i}"), "c@s.whatsapp.net", i as i64);
+                message.text = Some(format!("message {i}"));
+                open.messages.push(message);
+            }
+        }
+        // The reader is at the top of the window, on the oldest message there.
+        app.cursor = Some(String::from("m0"));
+
+        let mut fresh = joney_protocol::Message::new("new", "c@s.whatsapp.net", 10_000);
+        fresh.text = Some(String::from("just arrived"));
+        app.on_event(joney_protocol::Event::MessageNew { message: fresh });
+
+        let open = app.open.as_ref().expect("open");
+        assert_eq!(open.messages.len(), WINDOW, "the window keeps its size");
+        assert!(
+            !open.messages.iter().any(|message| message.id == "m0"),
+            "the oldest message left the window"
+        );
+        let cursor = app.cursor.clone().expect("a cursor");
+        assert!(
+            open.messages.iter().any(|message| message.id == cursor),
+            "the cursor names a message that is still there, got {cursor}"
+        );
     }
 
     #[test]
