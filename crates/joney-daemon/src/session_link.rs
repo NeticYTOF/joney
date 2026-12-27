@@ -1690,6 +1690,77 @@ mod stream_tests {
         }
     }
 
+    fn a_slot(id: &str, state: joney_protocol::AccountState) -> joney_protocol::Account {
+        joney_protocol::Account {
+            device_id: String::from(id),
+            jid: String::new(),
+            phone: String::new(),
+            display_name: String::new(),
+            state,
+            is_business: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn the_slot_the_client_speaks_for_is_the_configured_one_then_a_linked_one_then_the_first() {
+        use joney_protocol::AccountState;
+
+        let daemon = daemon_over_reads(
+            "active-device",
+            std::sync::Arc::new(ConnectReads {
+                devices: Vec::new(),
+            }),
+        );
+        assert!(
+            daemon.active_device().is_none(),
+            "no slots and nothing configured is no slot at all, not a guess"
+        );
+
+        daemon.set_accounts(vec![
+            a_slot("first", AccountState::Disconnected),
+            a_slot("second", AccountState::LoggedIn),
+        ]);
+        assert_eq!(
+            daemon.active_device().as_deref(),
+            Some("second"),
+            "a linked slot beats an earlier slot that is not linked"
+        );
+
+        daemon
+            .config
+            .write()
+            .expect("config")
+            .bridge
+            .device_id = String::from("first");
+        assert_eq!(
+            daemon.active_device().as_deref(),
+            Some("first"),
+            "a slot the person chose is what the client speaks for, linked or not"
+        );
+
+        daemon
+            .config
+            .write()
+            .expect("config")
+            .bridge
+            .device_id = String::new();
+        daemon.set_accounts(vec![
+            a_slot("first", AccountState::Disconnected),
+            a_slot("second", AccountState::Disconnected),
+        ]);
+        assert_eq!(
+            daemon.active_device().as_deref(),
+            Some("first"),
+            "with none linked the first slot is still a slot"
+        );
+
+        daemon.set_accounts(Vec::new());
+        assert!(
+            daemon.active_device().is_none(),
+            "and with none at all there is nothing to speak for"
+        );
+    }
+
     #[tokio::test]
     async fn a_bridge_with_no_slot_says_to_pair_one_instead_of_going_quiet() {
         let daemon = daemon_over_reads(
