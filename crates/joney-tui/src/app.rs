@@ -91,6 +91,10 @@ fn draft_for(chats: &[joney_protocol::Chat], jid: &str) -> String {
 /// refused for being twice its size.
 pub const MAX_MESSAGE_CHARS: usize = 65_536;
 
+/// The most characters a caption can carry with a photo, video or file:
+/// WhatsApp's own limit, counted in characters rather than bytes.
+pub const MAX_CAPTION_CHARS: usize = 1_024;
+
 /// The most characters the account's about line can carry: WhatsApp's own
 /// limit, counted in characters rather than bytes.
 pub const MAX_ABOUT_CHARS: usize = 139;
@@ -158,6 +162,10 @@ pub struct App {
     pub channel: Option<crate::channel::ChannelCard>,
     /// The channels this account follows, when that list is up.
     pub channels: Option<crate::channel::ChannelList>,
+    /// A file attached and waiting for its caption: the path and the kind of
+    /// thing it is. WhatsApp Web's attach is the same box, so the words typed
+    /// while this is set go with the file, and an empty box sends it with none.
+    pub pending_file: Option<(String, joney_protocol::MediaKind)>,
     /// The status composer, when one is up. It owns the keyboard while it is.
     pub status_composer: Option<crate::status::StatusComposer>,
     /// The jump-to-date box, when one is up. It owns the keyboard while it is.
@@ -360,6 +368,7 @@ impl Default for App {
             group: None,
         channel: None,
         channels: None,
+        pending_file: None,
         status_composer: None,
         jump: None,
         group_create: None,
@@ -2002,30 +2011,24 @@ impl App {
         }
     }
 
-    /// Send the file the picker chose to the open chat.
-    pub fn send_file(&mut self, path: std::path::PathBuf) -> Outcome {
-        let Some(open) = &self.open else {
+    /// Take the file the picker chose and wait for its caption.
+    ///
+    /// WhatsApp Web's attach is the same box as a message: what is typed goes
+    /// with the file as its caption, and an empty box sends the file with none.
+    /// Nothing goes out until enter, so a file attached by mistake costs an
+    /// escape rather than a message.
+    pub fn attach_file(&mut self, path: std::path::PathBuf) -> Outcome {
+        if self.open.is_none() {
             self.status = "open a chat first".into();
             return Outcome::None;
-        };
+        }
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
         let kind = Self::media_kind(&path);
-        let chat_jid = open.jid.clone();
-        self.status = format!("sending {name}…");
-        self.outbox.push(Command::SendMedia {
-            chat_jid,
-            path: path.display().to_string(),
-            kind,
-            caption: None,
-            reply_to: None,
-            voice_note: false,
-            view_once: false,
-            client_id: format!("local-{}-{name}", self.next_client_id),
-        });
-        self.next_client_id += 1;
+        self.pending_file = Some((path.display().to_string(), kind));
+        self.status = format!("{name} is ready; enter sends it with the box, esc cancels");
         Outcome::None
     }
 
@@ -2057,6 +2060,10 @@ impl App {
         // An edit is the same: it names a message in the chat being left, and
         // the box here belongs to another conversation now.
         self.editing = None;
+        // A file attached for the chat being left is not for this one either:
+        // the caption it was waiting for was this conversation's box, and that
+        // box is now somebody else's.
+        self.pending_file = None;
         // A menu or a picker is about one message in the chat being left, and
         // it sends with whichever chat is open when the choice is made. Closing
         // them here is what stops a choice from naming a message in another
@@ -2493,6 +2500,49 @@ impl App {
     }
 
     fn send_composer(&mut self) -> Outcome {
+        // A file waiting for its caption goes with whatever is in the box, and an
+        // empty box is a file with no caption rather than nothing to send.
+        if let Some((path, kind)) = self.pending_file.clone() {
+            let caption = self.composer.trim_end().to_string();
+            let length = caption.chars().count();
+            if length > MAX_CAPTION_CHARS {
+                self.status = format!(
+                    "that caption is {length} characters, and a caption takes at most {MAX_CAPTION_CHARS}"
+                );
+                return Outcome::None;
+            }
+            let Some(open) = self.open.as_ref() else {
+                return Outcome::None;
+            };
+            let chat_jid = open.jid.clone();
+            let name = std::path::Path::new(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.clone());
+            self.pending_file = None;
+            self.composer.clear();
+            self.composer_caret = 0;
+            self.outbox.push(Command::DraftSet {
+                chat_jid: chat_jid.clone(),
+                text: String::new(),
+            });
+            self.next_client_id += 1;
+            self.status = format!("sending {name}…");
+            return Outcome::Send(Command::SendMedia {
+                chat_jid,
+                path,
+                kind,
+                caption: if caption.is_empty() {
+                    None
+                } else {
+                    Some(caption)
+                },
+                reply_to: self.reply_to.take(),
+                voice_note: false,
+                view_once: false,
+                client_id: format!("local-{}-{name}", self.next_client_id),
+            });
+        }
         let text = self.composer.trim_end().to_string();
         if text.is_empty() {
             // An empty box says nothing as a message, but it is also not a label
@@ -2646,6 +2696,16 @@ impl App {
 
     /// Esc: back one level, never quit.
     pub fn on_escape(&mut self) -> Outcome {
+        // A file waiting for its caption is let go here first: escape is how an
+        // attach is cancelled, and nothing has gone out yet.
+        if let Some((path, _)) = self.pending_file.take() {
+            let name = std::path::Path::new(&path)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or(path);
+            self.status = format!("{name} is not being sent");
+            return Outcome::None;
+        }
         // An account change that was asked for is let go here, before anything
         // else: escape is how a second press is refused.
         if self.profile_ask.take().is_some() {
@@ -3414,6 +3474,93 @@ mod tests {
             "the line names the limit: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn a_file_attached_in_one_chat_does_not_go_to_another() {
+        use std::path::Path;
+        let mut app = App::default();
+        app.chats = vec![
+            chat("a@s.whatsapp.net", 10),
+            chat("b@s.whatsapp.net", 20),
+        ];
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        app.focus = Focus::Composer;
+        app.attach_file(Path::new("a.png").into());
+        assert!(app.pending_file.is_some(), "the file waits in this chat");
+
+        // The person leaves for another chat with the attach still waiting.
+        app.open_chat("b@s.whatsapp.net".into(), "Rahul".into());
+        app.drain_pending();
+        assert!(
+            app.pending_file.is_none(),
+            "the attach stays with the chat it was made in"
+        );
+
+        app.focus = Focus::Composer;
+        app.composer = String::from("something else entirely");
+        match app.on_enter() {
+            Outcome::Send(Command::SendText { chat_jid, .. }) => {
+                assert_eq!(
+                    chat_jid, "b@s.whatsapp.net",
+                    "the words go to the chat on screen"
+                )
+            }
+            _ => panic!("the words here are a message, not a caption"),
+        }
+    }
+
+    #[test]
+    fn a_file_waits_for_its_caption_and_goes_with_it() {
+        use std::path::Path;
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        app.focus = Focus::Composer;
+        app.attach_file(Path::new("a.png").into());
+        assert!(
+            app.drain_pending().is_empty(),
+            "nothing goes before the caption"
+        );
+
+        app.composer = String::from("look at this");
+        match app.on_enter() {
+            Outcome::Send(Command::SendMedia {
+                caption, path, ..
+            }) => {
+                assert_eq!(
+                    caption.as_deref(),
+                    Some("look at this"),
+                    "the words go with it"
+                );
+                assert_eq!(path, "a.png");
+            }
+            _ => panic!("enter sends the file with its caption"),
+        }
+        assert!(app.pending_file.is_none(), "the file went with the caption");
+        assert!(app.composer.is_empty(), "and the box is empty");
+
+        // A caption over the limit is refused, and the file stays waiting so the
+        // words can be shortened rather than the attach lost.
+        app.attach_file(Path::new("a.png").into());
+        app.composer = "c".repeat(MAX_CAPTION_CHARS + 1);
+        assert!(
+            matches!(app.on_enter(), Outcome::None),
+            "a caption over the limit goes nowhere"
+        );
+        assert!(app.pending_file.is_some(), "the file is still waiting");
+        assert!(
+            app.status.contains("1024"),
+            "the line names the limit: {}",
+            app.status
+        );
+
+        // Escape lets the file go without sending anything.
+        assert!(matches!(app.on_escape(), Outcome::None));
+        assert!(app.pending_file.is_none(), "the attach is cancelled");
     }
 
     #[test]
@@ -4406,30 +4553,34 @@ mod tests {
         assert_eq!(App::media_kind(Path::new("noextension")), MediaKind::Document);
 
         let mut app = App::default();
-        app.send_file(Path::new("a.png").into());
+        app.attach_file(Path::new("a.png").into());
         assert!(app.outbox.is_empty(), "nothing to send it to");
 
         app.open = Some(OpenChat {
             jid: "c@s.whatsapp.net".into(),
             ..Default::default()
         });
-        app.send_file(Path::new("a.png").into());
-        let queued = app.drain_pending();
-        assert_eq!(queued.len(), 1, "{queued:?}");
-        match &queued[0] {
-            Command::SendMedia {
+        app.focus = Focus::Composer;
+        app.attach_file(Path::new("a.png").into());
+        assert!(
+            app.drain_pending().is_empty(),
+            "the file waits for its caption"
+        );
+        assert!(app.pending_file.is_some(), "it is waiting");
+        match app.on_enter() {
+            Outcome::Send(Command::SendMedia {
                 chat_jid,
                 path,
                 kind,
                 caption,
                 ..
-            } => {
+            }) => {
                 assert_eq!(chat_jid, "c@s.whatsapp.net");
                 assert_eq!(path, "a.png");
-                assert_eq!(*kind, MediaKind::Image);
-                assert_eq!(*caption, None);
+                assert_eq!(kind, MediaKind::Image);
+                assert_eq!(caption, None, "an empty box is a file with no caption");
             }
-            other => panic!("{other:?}"),
+            _ => panic!("the file goes on enter"),
         }
         assert!(app.status.contains("a.png"), "{}", app.status);
     }

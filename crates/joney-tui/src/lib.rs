@@ -1459,7 +1459,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 }
                 return Some(Outcome::None);
             }
-            return Some(app.send_file(path));
+            return Some(app.attach_file(path));
         }
         return Some(Outcome::None);
     }
