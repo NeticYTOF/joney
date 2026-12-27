@@ -27,6 +27,11 @@ pub struct GroupRead {
     pub disappearing_timer: i64,
 }
 
+/// What the bridge says about itself when it answers.
+pub struct AppInfoRead {
+    pub version: String,
+}
+
 /// One device slot as the bridge lists it: enough to show which account this
 /// client is linked to, without the daemon knowing the bridge's own shapes.
 pub struct DeviceRead {
@@ -50,6 +55,12 @@ pub trait Reads: Send + Sync {
     fn chat_page<'a>(&'a self, page_size: u32, offset: u32) -> ReadFuture<'a, ChatPage>;
     fn label_list<'a>(&'a self) -> ReadFuture<'a, Vec<Label>>;
     fn group_read<'a>(&'a self, jid: &'a str) -> ReadFuture<'a, GroupRead>;
+
+    /// The bridge's own version, which is also how the daemon finds out whether
+    /// it answers at all.
+    fn app_info<'a>(&'a self) -> ReadFuture<'a, AppInfoRead> {
+        Box::pin(async { Err(anyhow::anyhow!("this host cannot say what it is")) })
+    }
 
     /// The device slots the account has. A host that cannot ask says so rather
     /// than answering an empty list, which would read as no account at all.
@@ -86,6 +97,15 @@ impl Reads for joney_bridge::Client {
                     color: l.color,
                 })
                 .collect())
+        })
+    }
+
+    fn app_info<'a>(&'a self) -> ReadFuture<'a, AppInfoRead> {
+        Box::pin(async move {
+            let info = self.app_info().await?;
+            Ok(AppInfoRead {
+                version: info.version,
+            })
         })
     }
 

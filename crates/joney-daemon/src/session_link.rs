@@ -1639,6 +1639,96 @@ mod stream_tests {
         Daemon::with_parts(config, Scripted::new(vec![]), reads).expect("daemon")
     }
 
+    /// Reads that answer what the bridge is and what slots it has, and nothing
+    /// else, so the connect path can be driven without a socket.
+    struct ConnectReads {
+        devices: Vec<crate::reads::DeviceRead>,
+    }
+
+    impl crate::reads::Reads for ConnectReads {
+        fn chat_page<'a>(
+            &'a self,
+            _page_size: u32,
+            _offset: u32,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::ChatPage> {
+            Box::pin(async { Err(anyhow::anyhow!("this stub has no chat list")) })
+        }
+
+        fn label_list<'a>(&'a self) -> crate::reads::ReadFuture<'a, Vec<joney_protocol::Label>> {
+            Box::pin(async { Err(anyhow::anyhow!("this stub has no labels")) })
+        }
+
+        fn group_read<'a>(
+            &'a self,
+            _jid: &'a str,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::GroupRead> {
+            Box::pin(async { Err(anyhow::anyhow!("this stub has no group read")) })
+        }
+
+        fn app_info<'a>(&'a self) -> crate::reads::ReadFuture<'a, crate::reads::AppInfoRead> {
+            Box::pin(async {
+                Ok(crate::reads::AppInfoRead {
+                    version: String::from("10.9.0"),
+                })
+            })
+        }
+
+        fn devices<'a>(&'a self) -> crate::reads::ReadFuture<'a, Vec<crate::reads::DeviceRead>> {
+            Box::pin(async move {
+                Ok(self
+                    .devices
+                    .iter()
+                    .map(|d| crate::reads::DeviceRead {
+                        id: d.id.clone(),
+                        jid: d.jid.clone(),
+                        phone: d.phone.clone(),
+                        display_name: d.display_name.clone(),
+                        state: d.state.clone(),
+                    })
+                    .collect())
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_bridge_with_no_slot_says_to_pair_one_instead_of_going_quiet() {
+        let daemon = daemon_over_reads(
+            "connect-no-slot",
+            std::sync::Arc::new(ConnectReads {
+                devices: Vec::new(),
+            }),
+        );
+        let mut events = daemon.events.subscribe();
+
+        let refused = crate::link::connect_and_pump(daemon.clone()).await;
+
+        let message = format!("{}", refused.expect_err("a bridge with no slot is not a connection"));
+        assert!(
+            message.contains("no device slot"),
+            "the refusal names what is missing, got: {message}"
+        );
+        assert!(
+            daemon.bridge_status().reachable,
+            "the bridge answered, so it is reachable even though there is no slot"
+        );
+
+        let mut detail = None;
+        while let Ok(event) = events.try_recv() {
+            if let Event::BridgeState {
+                state: joney_protocol::BridgeConnState::Offline,
+                detail: Some(text),
+            } = event
+            {
+                detail = Some(text);
+            }
+        }
+        let text = detail.expect("the screen is told the connection is offline");
+        assert!(
+            text.contains("pair one to start"),
+            "and told what to do about it, got: {text}"
+        );
+    }
+
     #[tokio::test]
     async fn a_slot_whose_status_answers_takes_its_own_jid_and_business_flag() {
         let daemon = daemon_over_reads(

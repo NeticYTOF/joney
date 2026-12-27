@@ -50,11 +50,9 @@ pub async fn run(daemon: Arc<Daemon>) {
     }
 }
 
-async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
-    let client = daemon.bridge_client();
-
+pub(crate) async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
     // 1. Prove the bridge answers, and learn what it can do.
-    let info = client.app_info().await?;
+    let info = daemon.reads().app_info().await?;
     daemon.set_bridge_status(|s| {
         s.reachable = true;
         s.version = info.version.clone();
