@@ -2075,6 +2075,50 @@ impl App {
         })
     }
 
+    /// y in the message menu: send a failed message's words again.
+    ///
+    /// A send that failed leaves its words on a row with a cross and no way to
+    /// try again. This puts them on the wire as a new send and takes the failed
+    /// row off this device, so the thread does not keep a message that never went
+    /// next to the one that did. Only a message this account sent, that failed,
+    /// with words in it, is offered.
+    pub fn retry_failed(&mut self, message_id: &str) -> Outcome {
+        let Some(open) = self.open.as_ref() else {
+            self.status = String::from("open a chat first");
+            return Outcome::None;
+        };
+        let chat_jid = open.jid.clone();
+        let Some(message) = open.messages.iter().find(|m| m.id == message_id) else {
+            self.status = String::from("that message is not here any more");
+            return Outcome::None;
+        };
+        if !message.from_me || message.ack != joney_protocol::Ack::Failed {
+            self.status =
+                String::from("only a message this account sent, that failed, can go again");
+            return Outcome::None;
+        }
+        let failed_id = message.id.clone();
+        let Some(text) = message.text.clone().filter(|text| !text.trim().is_empty()) else {
+            self.status = String::from("that message has no words to send again");
+            return Outcome::None;
+        };
+        self.outbox.push(Command::DeleteLocal {
+            chat_jid: chat_jid.clone(),
+            message_id: failed_id,
+        });
+        self.next_client_id += 1;
+        let client_id = format!("local-{}", self.next_client_id);
+        self.pending.insert(client_id.clone(), text.clone());
+        self.status = String::from("sending it again\u{2026}");
+        Outcome::Send(Command::SendText {
+            chat_jid,
+            text,
+            reply_to: None,
+            mentions: Vec::new(),
+            client_id,
+        })
+    }
+
     /// The kind of media a path looks like, from its extension. A file whose
     /// type is unknown is a document: WhatsApp sends it as a file, which is what
     /// it is, rather than guessing that it is a picture.
@@ -3724,6 +3768,53 @@ mod tests {
             _ => panic!("a recording goes out"),
         }
         assert!(app.pending_file.is_none(), "and the attach is spent");
+    }
+
+    #[test]
+    fn a_failed_message_can_go_again_and_only_a_failed_one_can() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            ..Default::default()
+        });
+        let mut failed = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        failed.from_me = true;
+        failed.ack = joney_protocol::Ack::Failed;
+        failed.text = Some(String::from("the words that did not go"));
+        app.open.as_mut().expect("open").messages.push(failed);
+
+        match app.retry_failed("m1") {
+            Outcome::Send(Command::SendText { text, chat_jid, .. }) => {
+                assert_eq!(text, "the words that did not go", "the same words go again");
+                assert_eq!(chat_jid, "c@s.whatsapp.net");
+            }
+            _ => panic!("a failed message's words go out again"),
+        }
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::DeleteLocal { message_id, .. } if message_id == "m1"
+            )),
+            "and the row that never went is taken off this device"
+        );
+
+        // A message that went is not sent again by this key.
+        let mut sent = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        sent.from_me = true;
+        sent.ack = joney_protocol::Ack::Sent;
+        sent.text = Some(String::from("this one went"));
+        app.open.as_mut().expect("open").messages.push(sent);
+        assert!(matches!(app.retry_failed("m2"), Outcome::None));
+        assert!(app.status.contains("failed"), "{}", app.status);
+
+        // And a failed one with no words has nothing to send.
+        let mut empty = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        empty.from_me = true;
+        empty.ack = joney_protocol::Ack::Failed;
+        app.open.as_mut().expect("open").messages.push(empty);
+        assert!(matches!(app.retry_failed("m3"), Outcome::None));
+        assert!(app.status.contains("no words"), "{}", app.status);
     }
 
     #[test]

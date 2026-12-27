@@ -527,6 +527,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             return Some(Outcome::None);
         }
         return match chosen {
+            Some(crate::actions::Action::Retry) => Some(app.retry_failed(&message_id)),
             Some(crate::actions::Action::Reply) => {
                 // The same thing R does: the box takes the focus, because the
                 // next thing to type is the answer.
@@ -1825,6 +1826,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 menu.poll = message.poll.is_some();
                 menu.voice =
                     message.kind == joney_protocol::MessageKind::Voice && !message.from_me;
+                menu.failed = message.from_me && message.ack == joney_protocol::Ack::Failed;
                 app.actions = Some(menu);
                 Outcome::None
             }

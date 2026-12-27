@@ -16,6 +16,7 @@ use crate::ui::{overlay_block, palette, truncate};
 /// What can be done to the message under the cursor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
+    Retry,
     Reply,
     Star,
     Forward,
@@ -33,7 +34,8 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order the menu lists them.
-    pub const ALL: [Action; 13] = [
+    pub const ALL: [Action; 14] = [
+        Action::Retry,
         Action::Reply,
         Action::Star,
         Action::Forward,
@@ -52,6 +54,7 @@ impl Action {
     /// The key that chooses it, both from the menu and from the thread.
     pub fn key(self) -> char {
         match self {
+            Action::Retry => 'y',
             Action::Reply => 'r',
             Action::Star => 's',
             Action::Forward => 'f',
@@ -72,6 +75,7 @@ impl Action {
     /// menu knows what the message is now.
     pub fn label(self, starred: bool) -> String {
         match self {
+            Action::Retry => String::from("send it again"),
             Action::Reply => String::from("reply"),
             Action::Star if starred => String::from("remove the star"),
             Action::Star => String::from("star"),
@@ -110,6 +114,12 @@ impl Action {
     /// this device yet.
     pub fn remote_only(self) -> bool {
         matches!(self, Action::Download)
+    }
+
+    /// Whether it only makes sense for a message this account sent that failed.
+    /// Those are the only ones with something to send again.
+    pub fn failed_only(self) -> bool {
+        matches!(self, Action::Retry)
     }
 
     /// Whether it only makes sense for a poll.
@@ -192,6 +202,9 @@ pub struct ActionsMenu {
     /// Whether the message is somebody else's voice note, the only thing a
     /// played receipt means anything for.
     pub voice: bool,
+    /// Whether the message is this account's own and failed, which is the only
+    /// case where its words can go again.
+    pub failed: bool,
 }
 
 impl ActionsMenu {
@@ -208,6 +221,7 @@ impl ActionsMenu {
             remote: false,
             poll: false,
             voice: false,
+            failed: false,
         }
     }
 
@@ -221,6 +235,7 @@ impl ActionsMenu {
             .filter(|action| !action.remote_only() || self.remote)
             .filter(|action| !action.poll_only() || self.poll)
             .filter(|action| !action.voice_only() || self.voice)
+            .filter(|action| !action.failed_only() || self.failed)
             .filter(|action| *action != Action::Copy || self.copy != CopyTarget::Nothing)
             .filter(|action| !action.needs_id() || names_a_wire_id(&self.message_id))
             .collect()
@@ -406,6 +421,19 @@ mod tests {
             screen.contains("no id"),
             "the menu should say why rows are missing: {screen}"
         );
+    }
+
+    #[test]
+    fn the_menu_offers_sending_again_only_for_a_failed_message() {
+        let mut menu = ActionsMenu::new("m1".into(), "hello".into(), false);
+        assert!(
+            !menu.rows().contains(&Action::Retry),
+            "a message that went has nothing to send again"
+        );
+        menu.failed = true;
+        assert!(menu.rows().contains(&Action::Retry), "a failed one does");
+        assert_eq!(Action::Retry.key(), 'y');
+        assert_eq!(Action::Retry.label(false), "send it again");
     }
 
     fn drawn(menu: &ActionsMenu, width: u16, height: u16) -> String {
