@@ -1355,6 +1355,137 @@ mod stream_tests {
         dir
     }
 
+    /// Reads that answer from a list instead of a phone.
+    struct StubReads {
+        chats: Vec<joney_protocol::Chat>,
+        labels: Vec<joney_protocol::Label>,
+    }
+
+    impl crate::reads::Reads for StubReads {
+        fn chat_page<'a>(
+            &'a self,
+            _page_size: u32,
+            _offset: u32,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::ChatPage> {
+            Box::pin(async move {
+                Ok(crate::reads::ChatPage {
+                    chats: self.chats.clone(),
+                    total: self.chats.len() as i64,
+                })
+            })
+        }
+
+        fn label_list<'a>(&'a self) -> crate::reads::ReadFuture<'a, Vec<joney_protocol::Label>> {
+            Box::pin(async move { Ok(self.labels.clone()) })
+        }
+
+        fn group_read<'a>(
+            &'a self,
+            _jid: &'a str,
+        ) -> crate::reads::ReadFuture<'a, crate::reads::GroupRead> {
+            Box::pin(async { Err(anyhow::anyhow!("this stub has no group read")) })
+        }
+    }
+
+    fn one_label() -> Vec<joney_protocol::Label> {
+        vec![joney_protocol::Label {
+            id: String::from("L1"),
+            name: String::from("Family"),
+            color: None,
+        }]
+    }
+
+    fn one_labelled_chat() -> Vec<joney_protocol::Chat> {
+        vec![joney_protocol::Chat {
+            jid: String::from("919812345678@s.whatsapp.net"),
+            name: String::from("Ravi"),
+            labels: vec![String::from("L1")],
+            ..Default::default()
+        }]
+    }
+
+    fn daemon_over(name: &str, reads: StubReads) -> std::sync::Arc<Daemon> {
+        let dir = scratch(name);
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        Daemon::with_parts(config, Scripted::new(vec![]), std::sync::Arc::new(reads))
+            .expect("daemon")
+    }
+
+    #[tokio::test]
+    async fn a_label_put_on_a_chat_refreshes_the_chat_rows_too() {
+        let daemon = daemon_over(
+            "label-association",
+            StubReads {
+                chats: one_labelled_chat(),
+                labels: one_label(),
+            },
+        );
+        let mut events = daemon.events.subscribe();
+
+        crate::link::apply(
+            &daemon,
+            joney_bridge::BridgeEvent::LabelAssociation {
+                chat_jid: String::from("919812345678@s.whatsapp.net"),
+            },
+        )
+        .await;
+
+        let (mut labels_seen, mut chat_seen) = (false, false);
+        while let Ok(event) = events.try_recv() {
+            match event {
+                Event::LabelChanged { labels } => {
+                    assert_eq!(labels.len(), 1, "the account's one label");
+                    assert_eq!(labels[0].name, "Family");
+                    labels_seen = true;
+                }
+                Event::ChatUpsert { chat } => {
+                    assert_eq!(
+                        chat.labels,
+                        vec![String::from("L1")],
+                        "the row now carries the label that was put on it"
+                    );
+                    chat_seen = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(labels_seen, "the label list is stored and shown");
+        assert!(
+            chat_seen,
+            "and the chat rows are read again: a label that went on a chat changes that chat's row"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_label_edit_alone_does_not_read_the_chat_list() {
+        let daemon = daemon_over(
+            "label-edit",
+            StubReads {
+                chats: one_labelled_chat(),
+                labels: one_label(),
+            },
+        );
+        let mut events = daemon.events.subscribe();
+
+        crate::link::apply(&daemon, joney_bridge::BridgeEvent::LabelEdit).await;
+
+        let (mut labels_seen, mut chat_seen) = (false, false);
+        while let Ok(event) = events.try_recv() {
+            match event {
+                Event::LabelChanged { .. } => labels_seen = true,
+                Event::ChatUpsert { .. } => chat_seen = true,
+                _ => {}
+            }
+        }
+        assert!(labels_seen, "a label edit still shows the new list");
+        assert!(
+            !chat_seen,
+            "but it touched no chat, so the chat list is not read again"
+        );
+    }
+
     #[tokio::test]
     async fn a_group_photo_reaches_the_host_as_a_path() {
         let dir = scratch("group-photo");

@@ -186,17 +186,9 @@ pub fn timer_changed(changes: &[String]) -> bool {
 /// The list the bridge gives is what the client shows; if it cannot be kept, the
 /// screen is told rather than left drawing a list a later read would find empty.
 async fn refresh_labels(daemon: &Arc<Daemon>) {
-    let Ok(labels) = daemon.bridge_client().labels().await else {
+    let Ok(mapped) = daemon.reads().label_list().await else {
         return;
     };
-    let mapped: Vec<joney_protocol::Label> = labels
-        .into_iter()
-        .map(|l| joney_protocol::Label {
-            id: l.id,
-            name: l.name,
-            color: l.color,
-        })
-        .collect();
     match daemon.store.replace_labels(&mapped) {
         Ok(()) => daemon.emit(Event::LabelChanged { labels: mapped }),
         Err(e) => daemon.emit(Event::Notice {
@@ -207,7 +199,6 @@ async fn refresh_labels(daemon: &Arc<Daemon>) {
 }
 
 pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
-    let client = daemon.bridge_client();
     let page_size = daemon
         .config
         .read()
@@ -218,13 +209,12 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
     let mut changed = 0usize;
     let mut seen: Vec<String> = Vec::new();
     loop {
-        let page = client.chats(None, None, None, page_size, offset, true).await?;
-        if page.data.is_empty() {
+        let page = daemon.reads().chat_page(page_size, offset).await?;
+        if page.chats.is_empty() {
             break;
         }
-        for wire in &page.data {
-            seen.push(wire.jid.clone());
-            let chat = chat_from_wire(wire);
+        for chat in &page.chats {
+            seen.push(chat.jid.clone());
             let before = daemon.store.chat(&chat.jid).ok().flatten();
             let merged = match &before {
                 Some(old) => merge_refreshed(old, chat.clone()),
@@ -246,8 +236,8 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
                 daemon.emit(Event::ChatUpsert { chat: merged });
             }
         }
-        offset += page.data.len() as u32;
-        if page.data.len() < page_size as usize || offset as i64 >= page.pagination.total {
+        offset += page.chats.len() as u32;
+        if page.chats.len() < page_size as usize || offset as i64 >= page.total {
             break;
         }
     }
@@ -264,7 +254,7 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
     Ok(changed)
 }
 
-fn chat_from_wire(wire: &joney_bridge::models::WireChat) -> Chat {
+pub(crate) fn chat_from_wire(wire: &joney_bridge::models::WireChat) -> Chat {
     Chat {
         jid: wire.jid.clone(),
         kind: ChatKind::of_jid(&wire.jid),
@@ -453,7 +443,7 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             // The row shows the group's name and how long its messages last, so
             // a change to either is read back once and written onto the row.
             if (subject_changed(&g.changes) || timer_changed(&g.changes))
-                && let Ok(info) = daemon.bridge_client().group_info(&g.group_id).await
+                && let Ok(info) = daemon.reads().group_read(&g.group_id).await
                 && let Ok(Some(mut chat)) = daemon.store.chat(&g.group_id)
             {
                 let mut changed = false;

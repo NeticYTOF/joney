@@ -33,6 +33,9 @@ pub struct Daemon {
     pub store: Store,
     /// The bridge client, rebuilt when the device slot changes.
     pub client: RwLock<Client>,
+    /// The reads that keep the store in step with the account, behind a trait
+    /// so a test can answer them without a phone, a bridge or a socket.
+    pub reads: RwLock<std::sync::Arc<dyn crate::reads::Reads>>,
     /// Whoever holds the session: the bridge or the sidecar. Everything
     /// session-level goes through this handle, and the daemon does not know
     /// which implementation is behind it.
@@ -65,6 +68,20 @@ impl Daemon {
         config: Config,
         session: std::sync::Arc<dyn joney_session::SessionHost>,
     ) -> anyhow::Result<Arc<Daemon>> {
+        let client = Client::new(config.bridge_config())?;
+        let reads: std::sync::Arc<dyn crate::reads::Reads> = std::sync::Arc::new(client);
+        Daemon::with_parts(config, session, reads)
+    }
+
+    /// Build a daemon over a session host and a set of reads you supply.
+    ///
+    /// The product builds both from the config. This door exists so a test can
+    /// drive an event end to end without a phone, a bridge or a socket.
+    pub fn with_parts(
+        config: Config,
+        session: std::sync::Arc<dyn joney_session::SessionHost>,
+        reads: std::sync::Arc<dyn crate::reads::Reads>,
+    ) -> anyhow::Result<Arc<Daemon>> {
         let store = Store::open(config.db_path())?;
         let client = Client::new(config.bridge_config())?;
         let (events, _) = tokio::sync::broadcast::channel(512);
@@ -73,6 +90,7 @@ impl Daemon {
             config: RwLock::new(config),
             store,
             client: RwLock::new(client),
+            reads: RwLock::new(reads),
             session,
             events,
             bridge: RwLock::new(BridgeStatus::default()),
@@ -140,6 +158,14 @@ impl Daemon {
             .clone()
     }
 
+    /// The reads the store keeps in step with, as the daemon sees them now.
+    pub fn reads(&self) -> std::sync::Arc<dyn crate::reads::Reads> {
+        self.reads
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
     /// Point the client at another slot. Called when the account changes.
     pub fn set_device(&self, device_id: Option<String>) {
         let mut cfg = self
@@ -149,6 +175,8 @@ impl Daemon {
             .bridge_config();
         cfg.device_id = device_id;
         if let Ok(client) = Client::new(cfg) {
+            *self.reads.write().unwrap_or_else(|e| e.into_inner()) =
+                std::sync::Arc::new(client.clone());
             *self.client.write().unwrap_or_else(|e| e.into_inner()) = client;
         }
     }

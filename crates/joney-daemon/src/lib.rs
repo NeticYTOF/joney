@@ -23,6 +23,7 @@
 pub mod commands;
 pub mod config;
 pub mod link;
+pub mod reads;
 pub mod session_link;
 pub mod socket;
 pub mod state;
