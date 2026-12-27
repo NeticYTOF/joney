@@ -3060,6 +3060,41 @@ mod tests {
         }
     }
 
+    /// Every arm that is not built refuses with a sentence that says why. The
+    /// source is read at compile time and each refusal is checked for a real
+    /// sentence after it: "not supported" leaves a person with nothing to do, and
+    /// the whole point of these arms is that they explain themselves.
+    #[test]
+    fn every_refusal_says_why() {
+        let source = include_str!("commands.rs");
+        let marker = "ErrorCode::Unsupported";
+        let mut checked = 0;
+        for (at, _) in source.match_indices(marker) {
+            // The module doc comment names the code without refusing anything.
+            let line_start = source[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+            if source[line_start..at].trim_start().starts_with("//") {
+                continue;
+            }
+            let after = &source[at + marker.len()..];
+            let window = &after[..after.len().min(600)];
+            let sentence = window
+                .split('"')
+                .skip(1)
+                .step_by(2)
+                .find(|text| text.len() >= 40);
+            assert!(
+                sentence.is_some() || window.contains("CALLS_NOT_BUILT"),
+                "a refusal at byte {at} says nothing useful: {:?}",
+                &window[..window.len().min(160)]
+            );
+            checked += 1;
+        }
+        assert!(
+            checked >= 20,
+            "the scan should have found the refusals, found {checked}"
+        );
+    }
+
     #[test]
     fn a_member_list_is_a_csv_a_person_can_read() {
         let text = members_csv(&[
