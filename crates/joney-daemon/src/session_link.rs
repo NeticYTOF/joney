@@ -760,18 +760,32 @@ mod stream_tests {
         /// Every label edit the daemon asked for: the id, the name, the colour
         /// and whether it was a delete.
         labels: Mutex<Vec<(String, String, i32, bool)>>,
+        /// What pair_start answers, if a test wants an answer at all.
+        pairing: Mutex<Option<Pairing>>,
     }
 
     impl Scripted {
         fn new(events: Vec<SessionEvent>) -> Arc<Scripted> {
+            Scripted::named("scripted", events)
+        }
+
+        /// A scripted host that calls itself something else, for the paths that
+        /// ask the host which it is.
+        fn named(name: &'static str, events: Vec<SessionEvent>) -> Arc<Scripted> {
             Arc::new(Scripted {
-                name: "scripted",
+                name,
                 events: Mutex::new(events),
                 asks: Mutex::new(Vec::new()),
                 reads: Mutex::new(Vec::new()),
                 plays: Mutex::new(Vec::new()),
                 labels: Mutex::new(Vec::new()),
+                pairing: Mutex::new(None),
             })
+        }
+
+        /// Answer pair_start with this, once.
+        fn with_pairing(&self, answer: Pairing) {
+            *self.pairing.lock().expect("pairing") = Some(answer);
         }
 
         /// The same double, standing in for a sidecar session.
@@ -783,6 +797,7 @@ mod stream_tests {
                 reads: Mutex::new(Vec::new()),
                 plays: Mutex::new(Vec::new()),
                 labels: Mutex::new(Vec::new()),
+                pairing: Mutex::new(None),
             })
         }
     }
@@ -792,7 +807,12 @@ mod stream_tests {
             self.name
         }
         fn pair_start(&self) -> SessionFuture<'_, Pairing> {
-            Box::pin(async { Err(SessionError::unsupported("pairing", "the script says no")) })
+            Box::pin(async {
+                match self.pairing.lock().expect("pairing").take() {
+                    Some(answer) => Ok(answer),
+                    None => Err(SessionError::unsupported("pairing", "the script says no")),
+                }
+            })
         }
         fn state(&self) -> SessionFuture<'_, SessionState> {
             Box::pin(async { Ok(SessionState::default()) })
@@ -1804,6 +1824,132 @@ mod stream_tests {
         ) -> crate::sockets::StreamFuture<'a, Box<dyn crate::sockets::EventStream>> {
             Box::pin(async { Err(anyhow::anyhow!("the bridge is not listening")) })
         }
+    }
+
+    /// A daemon whose session host will answer a pairing request.
+    fn pairing_daemon(name: &str, answer: Pairing) -> std::sync::Arc<Daemon> {
+        let dir = scratch(name);
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(vec![]);
+        host.with_pairing(answer);
+        Daemon::with_session(config, host).expect("daemon")
+    }
+
+    fn pairing_reply(reply: &joney_protocol::Reply) -> joney_protocol::Pairing {
+        assert!(reply.ok, "the pairing request was answered: {:?}", reply.error);
+        serde_json::from_value(reply.result.clone().expect("a result"))
+            .expect("a pairing in the result")
+    }
+
+    #[tokio::test]
+    async fn a_session_that_hands_back_a_code_shows_it_as_a_code_to_scan() {
+        let daemon = pairing_daemon(
+            "pair-code",
+            Pairing::Code {
+                code: String::from("2@abc,def,ghi"),
+                expires_in: 60,
+            },
+        );
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::AccountLoginQr {
+                device_id: String::new(),
+            },
+        )
+        .await;
+        match pairing_reply(&reply) {
+            joney_protocol::Pairing::QrCode { code, expires_in } => {
+                assert_eq!(code, "2@abc,def,ghi", "the code is passed through untouched");
+                assert_eq!(expires_in, 60, "and so is how long it lasts");
+            }
+            other => panic!("a code is not a picture: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_hands_back_a_png_shows_the_picture_and_where_it_came_from() {
+        let daemon = pairing_daemon(
+            "pair-png",
+            Pairing::Png {
+                png: vec![0x89, b'P', b'N', b'G'],
+                expires_in: 20,
+                source: String::from("the bridge"),
+            },
+        );
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::AccountLoginQr {
+                device_id: String::new(),
+            },
+        )
+        .await;
+        match pairing_reply(&reply) {
+            joney_protocol::Pairing::Qr {
+                png,
+                expires_in,
+                source,
+            } => {
+                assert_eq!(png, vec![0x89, b'P', b'N', b'G'], "the bytes are not re-encoded");
+                assert_eq!(expires_in, 20);
+                assert_eq!(source, "the bridge", "and the screen can say where it came from");
+            }
+            other => panic!("a picture is not a code: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_that_is_already_paired_says_so_instead_of_drawing_a_code() {
+        let daemon = pairing_daemon(
+            "pair-done",
+            Pairing::Paired {
+                me: String::from("919800000001@s.whatsapp.net"),
+            },
+        );
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::AccountLoginQr {
+                device_id: String::new(),
+            },
+        )
+        .await;
+        match pairing_reply(&reply) {
+            joney_protocol::Pairing::Paired { me } => {
+                assert_eq!(me, "919800000001@s.whatsapp.net", "the account it paired as");
+            }
+            other => panic!("there is no code left to draw: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sidecar_refuses_a_phone_code_and_says_why() {
+        let dir = scratch("pair-phone-code");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::named("sidecar", vec![]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::AccountLoginCode {
+                device_id: String::new(),
+                phone: String::from("919800000001"),
+            },
+        )
+        .await;
+
+        let error = reply.error.expect("a phone code is refused on this host");
+        assert!(
+            error.message.contains("pairs by QR only"),
+            "the refusal says what to do instead, got: {}",
+            error.message
+        );
     }
 
     #[tokio::test]
