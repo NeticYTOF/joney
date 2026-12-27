@@ -42,6 +42,34 @@ pub struct View {
     pub anchor: Option<(String, usize)>,
 }
 
+/// A call the bridge has offered this device.
+///
+/// The bridge can say a call is coming in; taking it is not something this
+/// client can do, so the line names the caller and says plainly that it cannot
+/// be answered. Saying nothing would look like a phone that never rang.
+#[derive(Debug, Clone)]
+pub struct IncomingCall {
+    pub call_id: String,
+    /// The caller as the account names them, or their number when it has no
+    /// name for them.
+    pub who: String,
+    /// When the offer arrived, so an offer nobody ended can be taken off the
+    /// screen instead of ringing for ever.
+    pub at: std::time::Instant,
+}
+
+/// How long a call offer stays on screen with no further word about it. A phone
+/// rings for about this long; an offer that was never accepted, refused or
+/// terminated would otherwise sit there as if the call were still coming.
+pub const CALL_RING_SECS: u64 = 60;
+
+impl IncomingCall {
+    /// The line above the panes.
+    pub fn line(&self) -> String {
+        format!("{} is calling \u{00b7} this client cannot answer calls", self.who)
+    }
+}
+
 /// What the header says about the person on the other end: whether they are
 /// online, or when they were last seen.
 ///
@@ -178,6 +206,10 @@ pub struct App {
     pub accounts: Vec<Account>,
     pub status: String,
     pub banner: Option<String>,
+    /// A call this device has been offered. Answering it is not something this
+    /// client can do, so the banner says a call is happening rather than the
+    /// screen staying quiet while a phone rings.
+    pub call: Option<IncomingCall>,
     pub bridge: BridgeConnState,
     pub bridge_detail: Option<String>,
     pub quit: bool,
@@ -407,6 +439,7 @@ impl Default for App {
             accounts: Vec::new(),
             status: String::from("connecting…"),
             banner: None,
+            call: None,
             bridge: BridgeConnState::Reconnecting,
             bridge_detail: None,
             quit: false,
@@ -999,6 +1032,9 @@ impl App {
             self.daemon_version = status.version;
             if status.bridge_reachable {
                 self.banner = None;
+        // A call belongs to the account that has just been unlinked, so it goes
+        // with the rest of it.
+        self.call = None;
             }
             return;
         }
@@ -1445,6 +1481,7 @@ impl App {
         self.ask_for_tiles();
         self.sync_cursor();
         self.check_typing(std::time::Instant::now());
+        self.check_call(std::time::Instant::now());
         // The frame has been drawn, so any move it followed has been followed.
         self.cursor_moved = false;
     }
@@ -1778,6 +1815,40 @@ impl App {
                     open.presence = Presence {
                         online: matches!(state, joney_protocol::PresenceState::Available),
                         last_seen,
+                    };
+                }
+            }
+            Event::CallOffer {
+                call_id,
+                from_jid,
+                group_jid,
+            } => {
+                // A call is being offered to this device. The line names who is
+                // calling and says it cannot be taken here, because the one thing
+                // a person must not do is wait for a key that does not exist.
+                let who = self.name_for_jid(group_jid.as_deref().unwrap_or(&from_jid));
+                self.call = Some(IncomingCall {
+                    call_id,
+                    who,
+                    at: std::time::Instant::now(),
+                });
+            }
+            Event::CallState { call_id, state } => {
+                // The offer ends when it is taken or refused on another device,
+                // or when the caller gives up. The line goes, and the status bar
+                // says how it ended rather than the call simply disappearing.
+                if self
+                    .call
+                    .as_ref()
+                    .map(|call| call.call_id == call_id)
+                    .unwrap_or(false)
+                {
+                    self.call = None;
+                    self.status = match state.as_str() {
+                        "accept" => String::from("the call was answered on another device"),
+                        "reject" => String::from("the call was declined on another device"),
+                        "" | "terminate" => String::from("the call ended"),
+                        other => format!("the call ended ({other})"),
                     };
                 }
             }
@@ -2120,6 +2191,35 @@ impl App {
         };
         if now.duration_since(at).as_secs() >= 10 {
             self.stop_typing();
+        }
+    }
+
+    /// Called once a frame: a call offer nobody ended is taken off the screen
+    /// after a minute, rather than sitting there as if the call were still
+    /// ringing.
+    pub fn check_call(&mut self, now: std::time::Instant) {
+        let Some(call) = &self.call else {
+            return;
+        };
+        if now.duration_since(call.at).as_secs() >= CALL_RING_SECS {
+            self.call = None;
+        }
+    }
+
+    /// The name for a jid: the chat's own name when the account has one, else
+    /// the number it came from. A caller this device has no name for is named by
+    /// their number rather than by a name nothing supports.
+    fn name_for_jid(&self, jid: &str) -> String {
+        if let Some(chat) = self.chats.iter().find(|chat| chat.jid == jid)
+            && !chat.name.trim().is_empty()
+        {
+            return chat.name.clone();
+        }
+        let bare = jid.split('@').next().unwrap_or(jid);
+        if bare.is_empty() {
+            String::from(jid)
+        } else {
+            bare.to_string()
         }
     }
 
@@ -4022,6 +4122,72 @@ mod tests {
             app.chats[0].last_message_at, 100,
             "and the row's time does not go backwards"
         );
+    }
+
+    #[test]
+    fn a_call_that_is_offered_says_who_and_that_it_cannot_be_answered() {
+        let mut app = App::default();
+        app.chats = vec![chat("9199@s.whatsapp.net", 10)];
+        app.chats[0].name = String::from("Meera");
+
+        app.on_event(joney_protocol::Event::CallOffer {
+            call_id: String::from("c1"),
+            from_jid: String::from("9199@s.whatsapp.net"),
+            group_jid: None,
+        });
+        let call = app.call.as_ref().expect("the call is on screen");
+        let line = call.line();
+        assert!(line.contains("Meera"), "named, not by number: {line}");
+        assert!(
+            line.contains("cannot answer"),
+            "and it says it cannot be taken: {line}"
+        );
+
+        // A caller this device has no name for is named by their number.
+        app.on_event(joney_protocol::Event::CallOffer {
+            call_id: String::from("c2"),
+            from_jid: String::from("9188@s.whatsapp.net"),
+            group_jid: None,
+        });
+        let line = app.call.as_ref().expect("the call is on screen").line();
+        assert!(line.contains("9188"), "{line}");
+
+        // The caller gives up: the line goes, and the status says how it ended.
+        app.on_event(joney_protocol::Event::CallState {
+            call_id: String::from("c2"),
+            state: String::from("terminate"),
+        });
+        assert!(app.call.is_none(), "the offer is over");
+        assert!(app.status.contains("ended"), "{}", app.status);
+
+        // An end for another call leaves this one on screen.
+        app.on_event(joney_protocol::Event::CallOffer {
+            call_id: String::from("c3"),
+            from_jid: String::from("9199@s.whatsapp.net"),
+            group_jid: None,
+        });
+        app.on_event(joney_protocol::Event::CallState {
+            call_id: String::from("other"),
+            state: String::from("terminate"),
+        });
+        assert!(app.call.is_some(), "another call's end is not this call's");
+    }
+
+    #[test]
+    fn a_call_nobody_ended_does_not_stay_on_screen_for_ever() {
+        let mut app = App::default();
+        app.on_event(joney_protocol::Event::CallOffer {
+            call_id: String::from("c1"),
+            from_jid: String::from("9199@s.whatsapp.net"),
+            group_jid: None,
+        });
+        assert!(app.call.is_some());
+
+        // A frame drawn a minute later: the offer has run out. A phone rings for
+        // about that long, and a line that stayed would say a call was still
+        // coming in an hour after it stopped.
+        app.check_call(std::time::Instant::now() + std::time::Duration::from_secs(61));
+        assert!(app.call.is_none(), "the offer runs out");
     }
 
     #[test]

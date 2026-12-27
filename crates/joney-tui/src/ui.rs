@@ -63,7 +63,23 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         return;
     }
 
-    let banner_rows = u16::from(app.banner.is_some());
+    // Two things can sit above the panes: a call being offered, and whatever the
+    // connection is doing. The call goes first because it is the one with a
+    // clock on it.
+    let mut notices: Vec<Line<'static>> = Vec::new();
+    if let Some(call) = &app.call {
+        notices.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(call.line(), Style::default().fg(palette::ACCENT)),
+        ]));
+    }
+    if let Some(banner) = &app.banner {
+        notices.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(banner.clone(), Style::default().fg(palette::WARN)),
+        ]));
+    }
+    let banner_rows = notices.len() as u16;
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -73,10 +89,9 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         ])
         .split(area);
 
-    if let Some(banner) = &app.banner {
+    if !notices.is_empty() {
         frame.render_widget(
-            Paragraph::new(Line::from(vec![Span::raw(" "), Span::raw(banner.clone())]))
-                .style(Style::default().fg(palette::WARN).bg(palette::GROUND)),
+            Paragraph::new(notices).style(Style::default().bg(palette::GROUND)),
             rows[1],
         );
     }
@@ -1620,6 +1635,23 @@ mod anchor_tests {
         assert!(
             own.contains("✓✓♪"),
             "a played voice note says so: {own:?}"
+        );
+    }
+
+    #[test]
+    fn a_call_is_drawn_above_the_panes() {
+        let mut app = App::default();
+        app.call = Some(crate::app::IncomingCall {
+            call_id: String::from("c1"),
+            who: String::from("Meera"),
+            at: std::time::Instant::now(),
+        });
+        let frame = rows(&app, 90, 30).join("\n");
+        assert!(frame.contains("Meera is calling"), "{frame}");
+        assert!(frame.contains("cannot answer"), "{frame}");
+        assert!(
+            frame.contains("pick a chat"),
+            "the panes are still drawn under it: {frame}"
         );
     }
 
