@@ -688,6 +688,23 @@ mod anchor_tests {
         );
     }
 
+    /// A gif can carry words like any other media, and the row draws them rather
+    /// than saying only what kind of thing it is.
+    #[test]
+    fn a_gif_draws_the_words_it_came_with() {
+        let mut app = app_with(1);
+        {
+            let open = app.open.as_mut().expect("open");
+            open.messages[0].kind = MessageKind::Gif;
+            open.messages[0].text = Some(String::from("look at this"));
+        }
+        let shown = rows(&app, 90, 30).join("\n");
+        assert!(
+            shown.contains("[gif] look at this"),
+            "the gif's words are drawn: {shown}"
+        );
+    }
+
     /// A recording whose length nobody has told us says what it is and leaves the
     /// time out. "0:00" is a length, and it would be wrong for every recording
     /// but an empty one.
@@ -2042,7 +2059,17 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
         MessageKind::Revoked => "this message was deleted".to_string(),
         MessageKind::Image => format!("[photo] {}", message.text.clone().unwrap_or_default()),
         MessageKind::Video => format!("[video] {}", message.text.clone().unwrap_or_default()),
-        MessageKind::Gif => "[gif]".to_string(),
+        // A gif can carry words like any other media, and they were being
+        // dropped: the row said gif and nothing else.
+        MessageKind::Gif => match message
+            .text
+            .as_deref()
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+        {
+            Some(caption) => format!("[gif] {caption}"),
+            None => String::from("[gif]"),
+        },
         MessageKind::Voice => {
             // A length nobody has told us is not zero: a recording whose length
             // is unknown says what it is and leaves the time out, rather than
