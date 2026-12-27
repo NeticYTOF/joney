@@ -965,6 +965,21 @@ fn furthest_ack(old: joney_protocol::Ack, new: joney_protocol::Ack) -> joney_pro
                      WHERE account = ?1 AND chat_jid = ?2 AND ts < ?3",
                     params![account, jid, before_ts],
                 )?;
+                // If that took the last message, the chat's preview line is a
+                // quote from a message that is no longer there: the list would
+                // show a chat with nothing in it as if it had something.
+                let left: i64 = c.query_row(
+                    "SELECT COUNT(*) FROM messages WHERE account = ?1 AND chat_jid = ?2",
+                    params![account, jid],
+                    |row| row.get(0),
+                )?;
+                if left == 0 {
+                    c.execute(
+                        "UPDATE chats SET preview = NULL, preview_kind = NULL
+                         WHERE account = ?1 AND jid = ?2",
+                        params![account, jid],
+                    )?;
+                }
             }
             Ok(ids)
         })

@@ -2746,6 +2746,42 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_clear_that_takes_the_last_message_takes_the_preview_with_it() {
+        let dir = scratch("clear-last-preview");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919800000001@s.whatsapp.net";
+
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: jid.into(),
+                name: String::from("Aarav"),
+                preview: Some(String::from("see you at eight")),
+                ..Default::default()
+            })
+            .expect("seed the chat");
+        let mut m = joney_protocol::Message::new("m1", jid, 100);
+        m.text = Some(String::from("see you at eight"));
+        daemon.store.upsert_message(&m).expect("seed the message");
+
+        daemon.store.clear_chat_before(jid, 300).expect("clear");
+
+        let chat = daemon
+            .store
+            .chat(jid)
+            .expect("read")
+            .expect("the chat stays");
+        assert_eq!(
+            chat.preview, None,
+            "a preview from a message that is gone is a quote of nothing"
+        );
+    }
+
+    #[tokio::test]
     async fn a_chat_deleted_on_the_phone_goes_from_here_too() {
         let dir = scratch("deleted-elsewhere");
         let mut config = crate::config::Config::default();
