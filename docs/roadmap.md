@@ -165,6 +165,12 @@ its own line (sent, delivered, read, played, or a cross when the send failed),
 the header counts messages that arrived below the fold and names G, and a new
 message follows the cursor when the cursor was on the newest one.
 
+**Sending again.** A message this account sent that failed carries a cross, and the
+actions menu offers `y` on it: the same words go out as a new send and the row that
+never went is taken off this device, so the thread does not keep a failed copy next
+to the one that worked. A message that did go has no such row, and a failed one with
+no words says so rather than sending nothing.
+
 **A message that failed to send** keeps its row, marked failed, instead of
 vanishing: the words go back into the box and the conversation keeps the place
 where the attempt was.
