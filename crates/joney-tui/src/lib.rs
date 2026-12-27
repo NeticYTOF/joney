@@ -938,7 +938,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                         composer.set_error(format!(
                             "that is {} characters, and a status takes at most {}",
                             composer.text.trim().chars().count(),
-                            crate::status::MAX_STATUS_CHARS
+                            composer.limit()
                         ));
                     } else if composer.can_post() {
                         post = true;
@@ -4544,6 +4544,21 @@ mod tests {
         );
         let error = composer.error.as_deref().unwrap_or_default();
         assert!(error.contains("700"), "and the line names the limit: {error}");
+
+        // A photo's words are a caption, and WhatsApp takes more of those: 900
+        // characters is too long for a text status and fine for a photo's.
+        let mut app = App::default();
+        let mut composer = crate::status::StatusComposer::new();
+        composer.text = "a".repeat(900);
+        composer.attach(std::path::PathBuf::from("a.png"));
+        app.status_composer = Some(composer);
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Enter)),
+                Some(Outcome::Send(Command::SendStatus { .. }))
+            ),
+            "900 characters is a photo's caption"
+        );
     }
 
     #[test]

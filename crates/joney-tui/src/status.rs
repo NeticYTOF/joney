@@ -51,9 +51,21 @@ impl StatusComposer {
         !self.text.trim().is_empty() || self.path.is_some()
     }
 
-    /// Whether the words are longer than one status can carry.
+    /// The most characters this status can carry. A text status takes 700, but
+    /// a photo's words are a caption and WhatsApp takes 1024 of those, so the
+    /// limit follows what is being posted rather than refusing a photo status
+    /// at the shorter number.
+    pub fn limit(&self) -> usize {
+        if self.path.is_some() {
+            crate::app::MAX_CAPTION_CHARS
+        } else {
+            MAX_STATUS_CHARS
+        }
+    }
+
+    /// Whether the words are longer than this status can carry.
     pub fn too_long(&self) -> bool {
-        self.text.trim().chars().count() > MAX_STATUS_CHARS
+        self.text.trim().chars().count() > self.limit()
     }
 
     pub fn attach(&mut self, path: std::path::PathBuf) {
