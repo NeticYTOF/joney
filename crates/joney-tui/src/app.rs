@@ -1675,6 +1675,17 @@ impl App {
             let jid = chat.jid.clone();
             self.chats.retain(|c| c.jid != jid);
             self.selected = self.selected.min(self.chats.len().saturating_sub(1));
+            // The thread of a chat that has just left this list stays open - the
+            // chat still exists, and reading it is not a mistake - but its row is
+            // gone from the list, so the status line says where it went rather
+            // than letting the list look like it lost something.
+            if self.open.as_ref().map(|open| open.jid == jid).unwrap_or(false) {
+                self.status = if chat.archived {
+                    String::from("that chat was archived on the phone, so it is in the archive now")
+                } else {
+                    String::from("that chat was unarchived on the phone, so it is in the inbox now")
+                };
+            }
             return;
         }
         if !known && !belongs {
