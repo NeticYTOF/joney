@@ -2106,6 +2106,18 @@ impl App {
             chat_jid: chat_jid.clone(),
             message_id: failed_id,
         });
+        // A failed send puts its words back in the box, so the same words are
+        // often sitting there. Sending them again would leave that copy behind as
+        // a second copy of the same message waiting for an enter, so the box is
+        // cleared when it holds exactly what is going.
+        if self.composer.trim_end() == text {
+            self.composer.clear();
+            self.composer_caret = 0;
+            self.outbox.push(Command::DraftSet {
+                chat_jid: chat_jid.clone(),
+                text: String::new(),
+            });
+        }
         self.next_client_id += 1;
         let client_id = format!("local-{}", self.next_client_id);
         self.pending.insert(client_id.clone(), text.clone());
@@ -3797,6 +3809,39 @@ mod tests {
                 Command::DeleteLocal { message_id, .. } if message_id == "m1"
             )),
             "and the row that never went is taken off this device"
+        );
+
+        // The words a failed send put back in the box are cleared when they are
+        // the words going again, so the same message is not left waiting twice.
+        let mut again = joney_protocol::Message::new("m4", "c@s.whatsapp.net", 40);
+        again.from_me = true;
+        again.ack = joney_protocol::Ack::Failed;
+        again.text = Some(String::from("the words that did not go"));
+        app.open.as_mut().expect("open").messages.push(again);
+        app.composer = String::from("the words that did not go");
+        assert!(matches!(
+            app.retry_failed("m4"),
+            Outcome::Send(Command::SendText { .. })
+        ));
+        assert!(
+            app.composer.is_empty(),
+            "the copy the failure put in the box goes with the retry"
+        );
+
+        // Words that are somebody's new message stay where they are.
+        let mut third = joney_protocol::Message::new("m5", "c@s.whatsapp.net", 50);
+        third.from_me = true;
+        third.ack = joney_protocol::Ack::Failed;
+        third.text = Some(String::from("the words that did not go"));
+        app.open.as_mut().expect("open").messages.push(third);
+        app.composer = String::from("something else entirely");
+        assert!(matches!(
+            app.retry_failed("m5"),
+            Outcome::Send(Command::SendText { .. })
+        ));
+        assert_eq!(
+            app.composer, "something else entirely",
+            "a new message in the box is not thrown away by a retry"
         );
 
         // A message that went is not sent again by this key.
