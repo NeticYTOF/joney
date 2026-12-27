@@ -194,6 +194,9 @@ pub struct PendingJump {
 /// recording a voice note. They are named once because the line is only cleared
 /// when it is holding one of them.
 pub const SENDING_LINE: &str = "sending…";
+/// The line the app starts on, before anything has happened. A routine note may
+/// replace it: it is not news, it is the absence of any.
+pub const STARTUP_LINE: &str = "connecting…";
 pub const TYPING_LINE: &str = "typing…";
 pub const RECORDING_LINE: &str = "recording audio…";
 
@@ -481,7 +484,7 @@ impl Default for App {
             focus: Focus::List,
             composer: String::new(),
             accounts: Vec::new(),
-            status: String::from("connecting…"),
+            status: String::from(STARTUP_LINE),
             banner: None,
             call: None,
             bridge: BridgeConnState::Reconnecting,
@@ -1758,7 +1761,9 @@ impl App {
                 }
             }
             Event::Backlog { chat_jid, count } => {
-                if self.open.as_ref().map(|o| o.jid.as_str()) == Some(chat_jid.as_str()) {
+                if self.open.as_ref().map(|o| o.jid.as_str()) == Some(chat_jid.as_str())
+                    && self.line_is_free(&["loaded "])
+                {
                     self.status = format!("loaded {count} messages");
                 }
             }
@@ -1869,6 +1874,7 @@ impl App {
                 if let Some(open) = &self.open
                     && open.jid == chat_jid
                     && open.messages.iter().any(|m| m.id == message_id)
+                    && self.line_is_free(&["downloading "])
                 {
                     self.status = format!("downloading {percent}%");
                 }
@@ -2120,6 +2126,17 @@ impl App {
         // The shell has one status line; the toast stack arrives with the
         // overlay work. Saying it here is better than losing it.
         self.status = text.to_string();
+    }
+
+    /// Whether the status line is free for a routine note: nothing on it, or one
+    /// of the notes this caller owns already. A failure, a notice or anything else
+    /// somebody said is not pushed aside by progress.
+    fn line_is_free(&self, mine: &[&str]) -> bool {
+        self.status.is_empty()
+            || self.status == STARTUP_LINE
+            || mine
+                .iter()
+                .any(|prefix| self.status.starts_with(prefix))
     }
 
     /// The chats the list is showing: all of them, or the ones in the chosen
@@ -4277,6 +4294,57 @@ mod tests {
         // coming in an hour after it stopped.
         app.check_call(std::time::Instant::now() + std::time::Duration::from_secs(61));
         assert!(app.call.is_none(), "the offer runs out");
+    }
+
+    #[test]
+    fn progress_does_not_push_a_failure_off_the_line() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        message.kind = joney_protocol::MessageKind::Video;
+        message.media = Some(joney_protocol::Media::default());
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+
+        // A send failed and the line says so. Progress on a file is not a reason
+        // to take that away.
+        app.status = String::from("not sent · the network is down");
+        app.on_event(joney_protocol::Event::MediaProgress {
+            message_id: String::from("m1"),
+            chat_jid: String::from("c@s.whatsapp.net"),
+            percent: 42,
+        });
+        assert!(app.status.contains("not sent"), "{}", app.status);
+        app.on_event(joney_protocol::Event::Backlog {
+            chat_jid: String::from("c@s.whatsapp.net"),
+            count: 50,
+        });
+        assert!(app.status.contains("not sent"), "{}", app.status);
+
+        // On a free line both still say what they have to say, and each replaces
+        // its own note rather than stacking.
+        app.status.clear();
+        app.on_event(joney_protocol::Event::MediaProgress {
+            message_id: String::from("m1"),
+            chat_jid: String::from("c@s.whatsapp.net"),
+            percent: 42,
+        });
+        assert_eq!(app.status, "downloading 42%");
+        app.on_event(joney_protocol::Event::MediaProgress {
+            message_id: String::from("m1"),
+            chat_jid: String::from("c@s.whatsapp.net"),
+            percent: 60,
+        });
+        assert_eq!(app.status, "downloading 60%");
+        app.status.clear();
+        app.on_event(joney_protocol::Event::Backlog {
+            chat_jid: String::from("c@s.whatsapp.net"),
+            count: 50,
+        });
+        assert_eq!(app.status, "loaded 50 messages");
     }
 
     #[test]
