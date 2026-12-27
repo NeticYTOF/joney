@@ -2464,6 +2464,51 @@ mod tests {
     }
 
     #[test]
+    fn confirming_the_logout_overlay_unlinks_the_device_and_says_so() {
+        let mut app = a_thread_with_one_message();
+        app.focus = Focus::List;
+        assert!(
+            matches!(handle_key(&mut app, ctrl_key('l')), Some(Outcome::None)),
+            "ctrl-l opens the overlay and unlinks nothing by itself"
+        );
+        assert!(app.overlay.is_some(), "the overlay is up, asking first");
+
+        // Enter on the default answer closes the question and unlinks nothing,
+        // because the default is no.
+        assert!(
+            matches!(handle_key(&mut app, key(KeyCode::Enter)), Some(Outcome::None)),
+            "enter on no unlinks nothing"
+        );
+        assert!(
+            app.overlay.is_none(),
+            "and the question closes, having accepted nothing"
+        );
+
+        // Asked again, answered yes: now it unlinks.
+        assert!(matches!(
+            handle_key(&mut app, ctrl_key('l')),
+            Some(Outcome::None)
+        ));
+        assert!(
+            matches!(
+                handle_key(&mut app, key(KeyCode::Char('y'))),
+                Some(Outcome::None)
+            ),
+            "y moves the answer to yes and unlinks nothing yet"
+        );
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::AccountLogout { .. })) => {}
+            _ => panic!("enter on yes unlinks the device"),
+        }
+        assert!(app.overlay.is_none(), "and the overlay closes behind it");
+        assert!(
+            app.status.contains("unlinking"),
+            "and the screen says what it is doing, got {:?}",
+            app.status
+        );
+    }
+
+    #[test]
     fn the_group_key_describes_the_chat_the_cursor_is_on() {
         let mut app = App::default();
         app.chats = vec![
