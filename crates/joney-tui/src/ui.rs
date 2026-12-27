@@ -688,6 +688,33 @@ mod anchor_tests {
         );
     }
 
+    /// A recording whose length nobody has told us says what it is and leaves the
+    /// time out. "0:00" is a length, and it would be wrong for every recording
+    /// but an empty one.
+    #[test]
+    fn a_voice_note_with_no_known_length_shows_no_time() {
+        let mut app = app_with(1);
+        app.open.as_mut().expect("open").messages[0].kind = MessageKind::Voice;
+        let shown = rows(&app, 90, 30).join("\n");
+        assert!(
+            shown.contains("voice note"),
+            "the row says what it is: {shown}"
+        );
+        assert!(!shown.contains("0:00"), "and invents no length: {shown}");
+
+        // A length that is known is drawn.
+        let mut app = app_with(1);
+        {
+            let open = app.open.as_mut().expect("open");
+            open.messages[0].kind = MessageKind::Voice;
+            let mut media = joney_protocol::Media::default();
+            media.seconds = Some(75);
+            open.messages[0].media = Some(media);
+        }
+        let shown = rows(&app, 90, 30).join("\n");
+        assert!(shown.contains("1:15"), "a known length is drawn: {shown}");
+    }
+
     /// 64x16 is the narrowest screen the app draws, and a photo there is the
     /// tightest a media row ever gets. One message only, so the photo is the row
     /// on screen rather than scrolled off the top: the line naming it has to fit
@@ -2017,8 +2044,17 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
         MessageKind::Video => format!("[video] {}", message.text.clone().unwrap_or_default()),
         MessageKind::Gif => "[gif]".to_string(),
         MessageKind::Voice => {
-            let secs = message.media.as_ref().and_then(|m| m.seconds).unwrap_or(0);
-            format!("▁▂▅▃▂  voice note {}:{:02}", secs / 60, secs % 60)
+            // A length nobody has told us is not zero: a recording whose length
+            // is unknown says what it is and leaves the time out, rather than
+            // drawing a length that would be wrong for every recording but an
+            // empty one.
+            let secs = message.media.as_ref().and_then(|m| m.seconds);
+            format!("▁▂▅▃▂  voice note{}",
+                match secs {
+                    Some(secs) => format!(" {}:{:02}", secs / 60, secs % 60),
+                    None => String::new(),
+                }
+            )
         }
         MessageKind::Audio => "[audio]".to_string(),
         MessageKind::Document => format!(
