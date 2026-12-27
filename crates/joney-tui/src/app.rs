@@ -2106,7 +2106,15 @@ impl App {
         // the thread's own keys never send.
         self.focus = Focus::Composer;
         self.caret_to_end();
-        self.status = format!("{name} is ready; enter sends it with the box, esc cancels");
+        // A recording has a second way out, and the line says so where it
+        // matters rather than leaving the key to be found in the list.
+        self.status = if kind == joney_protocol::MediaKind::Audio {
+            format!(
+                "{name} is ready; enter sends it with the box, ctrl-v as a voice note, esc cancels"
+            )
+        } else {
+            format!("{name} is ready; enter sends it with the box, esc cancels")
+        };
         Outcome::None
     }
 
@@ -3661,6 +3669,11 @@ mod tests {
         // caption, so the send waits until the box is empty.
         app.pending_file = None;
         app.attach_file(Path::new("a.opus").into());
+        assert!(
+            app.status.contains("ctrl-v"),
+            "the line says a recording can go as a voice note: {}",
+            app.status
+        );
         app.composer = String::from("a caption that has nowhere to go");
         assert!(matches!(app.send_voice_note(), Outcome::None));
         assert!(
