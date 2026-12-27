@@ -1453,6 +1453,20 @@ impl App {
                     self.outbox.push(Command::GroupInfo { jid: group_jid });
                 }
             }
+            Event::GroupInfoChanged { group_jid, .. } => {
+                // A group's subject, description or timer can change from another
+                // device. A card open on that group would keep showing the old
+                // ones, so it asks again the same way it does for a membership
+                // change.
+                if self
+                    .group
+                    .as_ref()
+                    .map(|card| card.jid == group_jid)
+                    .unwrap_or(false)
+                {
+                    self.outbox.push(Command::GroupInfo { jid: group_jid });
+                }
+            }
             Event::ChatUpsert { chat } => self.upsert_chat(chat),
             Event::ChatRemoved { jid } => {
                 self.chats.retain(|c| c.jid != jid);

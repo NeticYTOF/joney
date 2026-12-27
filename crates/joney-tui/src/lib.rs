@@ -3482,6 +3482,35 @@ mod tests {
     }
 
     #[test]
+    fn a_subject_change_makes_an_open_group_card_ask_again() {
+        let mut app = App::default();
+        let group = String::from("120363000000000000@g.us");
+        app.group = Some(crate::group::GroupCard::loading(group.clone()));
+
+        app.on_event(joney_protocol::Event::GroupInfoChanged {
+            group_jid: String::from("120363999999999999@g.us"),
+            fields: vec![String::from("subject")],
+        });
+        assert!(
+            !app.outbox
+                .iter()
+                .any(|command| matches!(command, Command::GroupInfo { .. })),
+            "another group's change does not make this card ask"
+        );
+
+        app.on_event(joney_protocol::Event::GroupInfoChanged {
+            group_jid: group,
+            fields: vec![String::from("subject")],
+        });
+        assert!(
+            app.outbox
+                .iter()
+                .any(|command| matches!(command, Command::GroupInfo { .. })),
+            "this group's change makes the card read it again"
+        );
+    }
+
+    #[test]
     fn a_membership_change_makes_an_open_group_card_ask_again() {
         let mut app = App::default();
         let group = String::from("120363000000000000@g.us");
