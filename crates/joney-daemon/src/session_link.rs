@@ -440,6 +440,18 @@ pub async fn run(daemon: Arc<Daemon>) {
     loop {
         match daemon.session.next_event(Duration::from_secs(30)).await {
             Ok(Some(SessionEvent::Message(reported))) => {
+                // A frame that names no chat has nowhere to go: filing it would
+                // invent a conversation under an empty address. One with no id
+                // could never be told apart from the next copy of itself, so a
+                // resync would keep whichever arrived first. Both are dropped
+                // and said out loud rather than stored as if they were fine.
+                if reported.chat.trim().is_empty() || reported.id.trim().is_empty() {
+                    daemon.emit(Event::Notice {
+                        level: NoticeLevel::Warn,
+                        text: "a message arrived with no chat in it, and was dropped".into(),
+                    });
+                    continue;
+                }
                 let mut message = message_from_session(&reported);
                 // A history sync carries no push name, so the address book fills
                 // in, and a stranger the book has never heard of is shown by
@@ -2635,6 +2647,64 @@ mod stream_tests {
             .expect("store read")
             .expect("the chat is in the store, so the message has somewhere to live");
         assert!(stored.unread, "and it is unread, because nobody has looked");
+        task.abort();
+    }
+
+    /// A frame that names no chat has nowhere to go, so it is dropped with a
+    /// warning instead of inventing a conversation under an empty address. The
+    /// good message behind it still lands, which is what says the stream kept
+    /// reading rather than stalling on the bad one.
+    #[tokio::test]
+    async fn a_message_naming_no_chat_is_dropped_and_said_out_loud() {
+        let dir = scratch("nochat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "917777777777@s.whatsapp.net";
+
+        let host = Scripted::as_sidecar(vec![
+            SessionEvent::Message(SessionMessage {
+                chat: String::new(),
+                id: "m0".into(),
+                from: "916666666666@s.whatsapp.net".into(),
+                from_me: false,
+                text: "where does this go".into(),
+                ts: 100,
+                push_name: String::new(),
+            }),
+            SessionEvent::Message(SessionMessage {
+                chat: jid.into(),
+                id: "m1".into(),
+                from: jid.into(),
+                from_me: false,
+                text: "this one has a home".into(),
+                ts: 200,
+                push_name: "Sana".into(),
+            }),
+        ]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut warned = false;
+        let mut landed = false;
+        while !(warned && landed) {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            match event {
+                Event::Notice { text, .. } if text.contains("no chat") => warned = true,
+                Event::ChatUpsert { chat } if chat.jid == jid => landed = true,
+                _ => {}
+            }
+        }
+        match daemon.store.chat("") {
+            Ok(None) => {}
+            Ok(Some(_)) => panic!("a message was filed under an empty address"),
+            // The store refusing an empty address outright is just as good.
+            Err(_) => {}
+        }
         task.abort();
     }
 
