@@ -1679,13 +1679,17 @@ impl App {
         // The chat row learns about it first, so the list stays truthful even
         // when a different chat is open.
         if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == message.chat_jid) {
+            // A message that arrives out of order is not the newest thing said, so
+            // the row's time only moves forward and the line under it goes with
+            // the time rather than with whichever message landed last.
+            let is_newest = message.ts >= chat.last_message_at;
             chat.last_message_at = chat.last_message_at.max(message.ts);
             // Only words are written here. A message with no text - a photo with
             // no caption, a voice note - has a preview the daemon words itself
             // ("photo", "voice note 0:04") and sends with the row, so writing
             // this message's own empty text here would blank the row until the
             // list was fetched again.
-            if let Some(text) = message.text.as_deref() {
+            if is_newest && let Some(text) = message.text.as_deref() {
                 // In a group the list is the only place a message appears without
                 // its thread, so the row says who wrote it, by the same rule the
                 // daemon's own preview line uses. A direct chat has one other
@@ -3720,6 +3724,37 @@ mod tests {
             _ => panic!("a recording goes out"),
         }
         assert!(app.pending_file.is_none(), "and the attach is spent");
+    }
+
+    #[test]
+    fn a_message_that_arrives_out_of_order_does_not_rewrite_the_row() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 100)];
+
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 100);
+        newest.sender_name = String::from("Meera");
+        newest.text = Some(String::from("the newest thing"));
+        app.on_message(newest);
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("the newest thing"),
+            "the row holds what was said last"
+        );
+
+        // A message from before it arrives late, as a retry can.
+        let mut late = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 50);
+        late.sender_name = String::from("Meera");
+        late.text = Some(String::from("something older"));
+        app.on_message(late);
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("the newest thing"),
+            "the older words do not become the row's line"
+        );
+        assert_eq!(
+            app.chats[0].last_message_at, 100,
+            "and the row's time does not go backwards"
+        );
     }
 
     #[test]
