@@ -2397,6 +2397,47 @@ mod tests {
     }
 
     #[test]
+    fn each_panel_opens_with_the_command_that_fills_it() {
+        // Ctrl-N is the way in to pairing, and the pairing screen is what comes up.
+        let mut app = App::default();
+        match handle_key(&mut app, ctrl_key('n')) {
+            Some(Outcome::Send(Command::AccountLoginQr { .. })) => {}
+            _ => panic!("ctrl-n asks for a pairing code"),
+        }
+        assert!(
+            app.status.contains("getting a code"),
+            "and the screen says what it is waiting for, got {:?}",
+            app.status
+        );
+
+        let mut app = a_thread_with_one_message();
+        app.focus = Focus::List;
+        match handle_key(&mut app, ctrl_key('x')) {
+            Some(Outcome::Send(Command::BlocklistList)) => {}
+            _ => panic!("ctrl-x asks for the blocklist"),
+        }
+        assert!(app.blocked.is_some(), "and the list is up to be filled");
+
+        let mut app = a_thread_with_one_message();
+        app.focus = Focus::List;
+        match handle_key(&mut app, ctrl_key('s')) {
+            Some(Outcome::Send(Command::StarredList { limit })) => {
+                assert_eq!(limit, 100, "the starred list is asked for in one page")
+            }
+            _ => panic!("ctrl-s asks for the starred list"),
+        }
+        assert!(app.starred.is_some());
+
+        let mut app = a_thread_with_one_message();
+        app.focus = Focus::List;
+        match handle_key(&mut app, ctrl_key('d')) {
+            Some(Outcome::Send(Command::DaemonStatus)) => {}
+            _ => panic!("ctrl-d asks the daemon how it is"),
+        }
+        assert!(app.diagnostics.is_some(), "and the card is up");
+    }
+
+    #[test]
     fn the_group_key_describes_the_chat_the_cursor_is_on() {
         let mut app = App::default();
         app.chats = vec![
