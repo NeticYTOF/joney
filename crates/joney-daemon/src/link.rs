@@ -169,6 +169,18 @@ pub fn subject_changed(changes: &[String]) -> bool {
     })
 }
 
+/// Whether a group-info change touched how long its messages last.
+///
+/// Like the subject, the event names the field and not its value, so a timer
+/// change means the group has to be read back before the row can say anything
+/// true about it.
+pub fn timer_changed(changes: &[String]) -> bool {
+    changes.iter().any(|field| {
+        let field = field.to_ascii_lowercase();
+        field.contains("ephemeral") || field.contains("timer") || field.contains("disappearing")
+    })
+}
+
 pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
     let client = daemon.bridge_client();
     let page_size = daemon
@@ -413,14 +425,30 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             // so a rename is read back once and put on the chat row: a group
             // renamed on the phone should not keep its old name in this list
             // until the next chat-list refresh happens to come along.
-            if subject_changed(&g.changes)
+            // The row shows the group's name and how long its messages last, so
+            // a change to either is read back once and written onto the row.
+            if (subject_changed(&g.changes) || timer_changed(&g.changes))
                 && let Ok(info) = daemon.bridge_client().group_info(&g.group_id).await
                 && let Ok(Some(mut chat)) = daemon.store.chat(&g.group_id)
-                && !info.name.trim().is_empty()
-                && chat.name != info.name
             {
-                chat.name = info.name.clone();
-                if daemon.store.upsert_chat(&chat).is_ok() {
+                let mut changed = false;
+                if !info.name.trim().is_empty() && chat.name != info.name {
+                    chat.name = info.name.clone();
+                    changed = true;
+                }
+                // WhatsApp keeps the timer as a number and a flag that says
+                // whether it is on at all; the row keeps the seconds, where zero
+                // means off, so the flag is what decides.
+                let secs = if info.is_ephemeral {
+                    info.disappearing_timer.max(0)
+                } else {
+                    0
+                };
+                if chat.ephemeral_secs != secs {
+                    chat.ephemeral_secs = secs;
+                    changed = true;
+                }
+                if changed && daemon.store.upsert_chat(&chat).is_ok() {
                     daemon.emit(Event::ChatUpsert { chat });
                 }
             }
@@ -873,6 +901,18 @@ mod tests {
             body: "hello".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_timer_change_is_told_apart_from_a_description_change() {
+        assert!(timer_changed(&[String::from("ephemeral")]));
+        assert!(timer_changed(&[String::from("disappearing_timer")]));
+        assert!(timer_changed(&[String::from("Timer")]));
+        assert!(
+            !timer_changed(&[String::from("description")]),
+            "a description change does not touch the timer"
+        );
+        assert!(!timer_changed(&[]));
     }
 
     #[test]
