@@ -49,10 +49,8 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
-unicode-segmentation = "1"
 unicode-width = "0.2"
 url = "2"
-zeroize = "1"
 
 # the QR a pairing screen draws is a matrix of a few thousand cells; an
 # unoptimised build cannot keep up with a terminal that redraws it
