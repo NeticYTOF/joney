@@ -157,6 +157,18 @@ pub fn merge_refreshed(old: &Chat, mut fresh: Chat) -> Chat {
     fresh
 }
 
+/// Whether a group-info change touched the group's subject.
+///
+/// That event names the fields that changed and nothing more, and the subject is
+/// the only one of them the chat list shows. The names come from the bridge, so
+/// they are matched loosely rather than pinned to one spelling.
+pub fn subject_changed(changes: &[String]) -> bool {
+    changes.iter().any(|field| {
+        let field = field.to_ascii_lowercase();
+        field.contains("subject") || field.contains("name")
+    })
+}
+
 pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
     let client = daemon.bridge_client();
     let page_size = daemon
@@ -397,6 +409,21 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             });
         }
         BridgeEvent::GroupInfo(g) => {
+            // The event names the fields that changed, not what they changed to,
+            // so a rename is read back once and put on the chat row: a group
+            // renamed on the phone should not keep its old name in this list
+            // until the next chat-list refresh happens to come along.
+            if subject_changed(&g.changes)
+                && let Ok(info) = daemon.bridge_client().group_info(&g.group_id).await
+                && let Ok(Some(mut chat)) = daemon.store.chat(&g.group_id)
+                && !info.name.trim().is_empty()
+                && chat.name != info.name
+            {
+                chat.name = info.name.clone();
+                if daemon.store.upsert_chat(&chat).is_ok() {
+                    daemon.emit(Event::ChatUpsert { chat });
+                }
+            }
             daemon.emit(Event::GroupInfoChanged {
                 group_jid: g.group_id,
                 fields: g.changes,
@@ -846,6 +873,21 @@ mod tests {
             body: "hello".into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn only_a_subject_change_makes_the_chat_row_read_the_group_again() {
+        assert!(subject_changed(&[String::from("subject")]));
+        assert!(subject_changed(&[String::from("Subject")]));
+        assert!(subject_changed(&[
+            String::from("description"),
+            String::from("name"),
+        ]));
+        assert!(
+            !subject_changed(&[String::from("description")]),
+            "a description change does not rename the chat"
+        );
+        assert!(!subject_changed(&[]), "and neither does an empty change");
     }
 
     #[test]
