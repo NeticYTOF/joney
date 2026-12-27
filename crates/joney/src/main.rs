@@ -42,6 +42,7 @@ enum Cmd {
 }
 
 fn main() -> anyhow::Result<()> {
+    joney_tui::mark_start();
     let cli = Cli::parse();
     init_tracing();
 

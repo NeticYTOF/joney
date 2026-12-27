@@ -303,7 +303,9 @@ codegen-units=1`.
 | The daemon, same store | same run | 12.7 MB / 3.6 MB |
 | Both, 20 s idle | second reading of the same two processes | unchanged |
 | Store size for 10,000 messages | `dir` on the seeded `joney.sqlite3` | 3,604,480 bytes (about 360 per message) |
+| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, two runs | 612 ms and 604 ms |
 | Opening a thread: the newest 50 messages of a 10,000-message chat | the `time_window` example on the release build, five reads after one warm read | 0.29 to 0.72 ms per window |
+| The UI with that 10,000-message thread open | the real binary in a terminal, thread opened by pressing enter on the row, working set and private bytes before and after | 23.3 to 23.6 MB working set, 3.8 to 4.2 MB private, then flat for 20 s |
 
 The fresh-home row is the larger of the two because that run created the config
 and the store and opened sqlite for the first time; the seeded run reused them.
@@ -314,10 +316,11 @@ UI nothing while the thread is shut, because the store hands out a window of
 `limit + 1` rows (`docs/memory.md`, section 2) and a list row carries only the
 one-line preview.
 
-Two numbers are still missing and are not claimed above: the working set with
-that 10k thread actually open (it needs a keystroke in a real terminal, which
-this measurement could not send) and the time to first frame (nothing has
-instrumented it yet).
+Both numbers that were missing are here now. The thread-open row was taken by
+running the real binary in a terminal and pressing enter on the row: the thread
+really was open, showing messages 9991 to 9999 of the ten thousand, and the step
+is the whole cost of it. The first-frame row comes from one line of
+instrumentation in the UI, off unless `JONEY_FIRST_FRAME` is set.
 
 The speed row is what the window contract buys: ten thousand messages behind it
 and the window still comes back in well under a millisecond, because the store

@@ -36,6 +36,17 @@ pub async fn run(socket: String) -> anyhow::Result<()> {
 /// probe that closed and reopened would race a named-pipe server that keeps one
 /// instance ready, and "all pipe instances are busy" is a confusing way to
 /// greet someone.
+/// When the process started, so the first frame can be timed without a profiler.
+/// The binary marks it at the top of `main`; a library used any other way simply
+/// has no start to measure from, and reports nothing.
+static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+/// Say that the process is starting, for the first-frame number in
+/// `docs/roadmap.md`. Called once, as early as the binary can call it.
+pub fn mark_start() {
+    let _ = STARTED.set(std::time::Instant::now());
+}
+
 pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
     let mut client = conn.into_client();
 
@@ -55,8 +66,19 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
     });
 
     let mut terminal = setup_terminal()?;
+    let mut first_frame = true;
     let result = loop {
         terminal.draw(|frame| ui::draw(frame, &app))?;
+        if first_frame {
+            first_frame = false;
+            // Off unless asked for: the number exists so it can be measured, not
+            // so it can be printed at someone using the client.
+            if let Some(started) = STARTED.get()
+                && std::env::var_os("JONEY_FIRST_FRAME").is_some()
+            {
+                eprintln!("first frame after {} ms", started.elapsed().as_millis());
+            }
+        }
         // Drawing can ask for a picture it does not have yet, and a frame is the
         // only thing that knows how big the thread is.
         app.after_draw();
