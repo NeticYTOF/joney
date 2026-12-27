@@ -204,8 +204,9 @@ written so the history of the list is not lost.*
   without a number), and so does clearing a chat (`events.ClearChat`, as a
   `chat_clear` frame carrying the moment it happened - WhatsApp's clear takes
   everything older than that and keeps what came after, so the client deletes
-  exactly those rows and names each one to the screen). Still not carried, though
-  the library does emit it: deleting a chat (`events.DeleteChat`).
+  exactly those rows and names each one to the screen), and so does deleting a
+  chat (`events.DeleteChat`, which removes the row and its messages here and tells
+  the list to drop it). Every phone-side change in this list is now carried.
 - **Channel directory search.** Needs a cursor the sidecar has no route for.
 - **Business profiles.** `BusinessProfile` answers unsupported.
 - **Poll vote counts.** Not a missing call: the update envelope does arrive

@@ -937,6 +937,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             jid: chat,
             before_ts: ts,
         }),
+        Frame::ChatDelete { chat } => Some(SessionEvent::ChatDeleted { jid: chat }),
         Frame::HistoryMessage {
             chat,
             id,

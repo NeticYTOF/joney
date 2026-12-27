@@ -568,6 +568,18 @@ pub async fn run(daemon: Arc<Daemon>) {
                     }),
                 }
             }
+            Ok(Some(SessionEvent::ChatDeleted { jid })) => {
+                // A chat deleted on the phone is deleted here: the row and its
+                // messages go, and the list is told to drop it rather than
+                // keeping an empty conversation that no longer exists anywhere.
+                match daemon.store.remove_chat(&jid) {
+                    Ok(()) => daemon.emit(Event::ChatRemoved { jid }),
+                    Err(e) => daemon.emit(Event::Notice {
+                        level: NoticeLevel::Warn,
+                        text: format!("a chat deleted on the phone could not be removed here: {e}"),
+                    }),
+                }
+            }
             Ok(Some(SessionEvent::Label(label))) => apply_label(&daemon, &label),
             Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
             // A QR nobody asked for is also the pairing screen's business.
@@ -2729,6 +2741,53 @@ mod stream_tests {
                 .map(|c| c.archived)
                 .unwrap_or(false),
             "the store agrees with what the list was told"
+        );
+        task.abort();
+    }
+
+    #[tokio::test]
+    async fn a_chat_deleted_on_the_phone_goes_from_here_too() {
+        let dir = scratch("deleted-elsewhere");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let jid = "919800000001@s.whatsapp.net";
+
+        let host = Scripted::new(vec![SessionEvent::ChatDeleted { jid: jid.into() }]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: jid.into(),
+                name: String::from("Aarav"),
+                ..Default::default()
+            })
+            .expect("seed the chat");
+        let mut m = joney_protocol::Message::new("m1", jid, 100);
+        m.text = Some(String::from("gone with it"));
+        daemon.store.upsert_message(&m).expect("seed the message");
+
+        let mut events = daemon.events.subscribe();
+        let task = tokio::spawn(run(daemon.clone()));
+
+        let mut removed = None;
+        while removed.is_none() {
+            let event = tokio::time::timeout(Duration::from_secs(10), events.recv())
+                .await
+                .expect("the stream went quiet")
+                .expect("event");
+            if let Event::ChatRemoved { jid } = event {
+                removed = Some(jid);
+            }
+        }
+        assert_eq!(removed.as_deref(), Some(jid), "the list is told which chat");
+        assert!(
+            daemon.store.chat(jid).expect("read").is_none(),
+            "the chat row is gone"
+        );
+        assert!(
+            daemon.store.message("m1").expect("read").is_none(),
+            "and so are its messages"
         );
         task.abort();
     }

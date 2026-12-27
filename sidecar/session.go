@@ -2099,6 +2099,15 @@ func (s *session) handle(evt any) {
 		}
 		s.out.send(Frame{T: "label", ID: v.LabelID, Name: name, Color: color, Deleted: deleted})
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+	case *events.DeleteChat:
+		// A chat deleted on another device. WhatsApp deletes the conversation
+		// everywhere, so the row and its messages go here too rather than being
+		// left behind as an empty chat.
+		jid := v.JID.String()
+		s.mu.Lock()
+		delete(s.chats, jid)
+		s.mu.Unlock()
+		s.out.send(Frame{T: "chat_delete", Chat: jid})
 	case *events.ClearChat:
 		// A chat cleared on another device. WhatsApp's clear takes everything
 		// older than the moment it happened and keeps what came after, so the

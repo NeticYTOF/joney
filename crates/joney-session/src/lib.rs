@@ -168,6 +168,9 @@ pub enum SessionEvent {
     Label(SessionLabel),
     Presence(SessionPresence),
     ChatPresence(SessionChatPresence),
+    /// A chat deleted on another device: the conversation itself, with its
+    /// messages, is gone everywhere.
+    ChatDeleted { jid: String },
     /// A chat cleared on another device, up to a moment: everything older than
     /// `before_ts` is gone, and anything newer is still there.
     ChatCleared { jid: String, before_ts: i64 },

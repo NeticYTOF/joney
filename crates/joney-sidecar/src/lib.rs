@@ -538,6 +538,12 @@ pub enum Frame {
         #[serde(default)]
         ts: i64,
     },
+    /// A chat deleted from another device.
+    #[serde(rename = "chat_delete")]
+    ChatDelete {
+        #[serde(default)]
+        chat: String,
+    },
     /// A chat cleared from another device, up to a moment.
     #[serde(rename = "chat_clear")]
     ChatClear {
