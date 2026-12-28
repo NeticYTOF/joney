@@ -105,3 +105,24 @@ All three parts of the UI's share of it are built:
 What proves it: tests draw the real frame into a buffer and check the anchoring
 and the reserved rows, and one checks the caps directly rather than trusting the
 constructor.
+
+## Measured
+
+Taken with the release binary (`cargo build --release -p joney`) against seeded
+stores of three sizes, sampling private memory and working set 5 s and 60 s
+after the window opens. Private memory is the number that matters here: the
+working set counts mapped pages and read 11.5 MB and 22.9 MB across two runs of
+the same store, so it says nothing about what the client is holding.
+
+| store | ui private | daemon private |
+| --- | --- | --- |
+| 20 chats, 5,000 messages | 3.2 MB | 3.8-3.9 MB |
+| 100 chats, 5,400 messages | 3.4-3.6 MB | 4.0-4.1 MB |
+| 100 chats, 45,000 messages | 3.3-3.4 MB | 5.8-5.9 MB |
+
+Nothing grew between the 5 s and the 60 s sample in any of the six processes.
+
+Read as rates: the UI does not grow with the account at all, and the daemon costs
+about 45 bytes for every message it holds and about 2.5 KB for every chat, so a
+hundred thousand messages is around 4.5 MB on top of its floor. First frame from
+the same binary against the 5,000-message store: 716 ms.
