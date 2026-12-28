@@ -978,26 +978,30 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
 
     // The date box owns the keyboard while it is up: type a day, enter jumps.
     if app.jump.is_some() {
-        let mut jump: Option<i64> = None;
+        let mut jump: Option<(i64, String)> = None;
         let mut close = false;
         if let Some(box_) = &mut app.jump {
             match code {
                 KeyCode::Esc => close = true,
                 KeyCode::Backspace => box_.backspace(),
                 KeyCode::Enter => match box_.day_end_ms() {
-                    Ok(ts) => jump = Some(ts),
+                    Ok(ts) => jump = Some((ts, box_.input.trim().to_string())),
                     Err(why) => box_.set_error(why),
                 },
                 KeyCode::Char(c) => box_.type_char(c),
                 _ => {}
             }
         }
-        if let Some(ts) = jump {
+        if let Some((ts, day)) = jump {
             let chat = app.open.as_ref().map(|open| open.jid.clone());
             app.jump = None;
             return Some(match chat {
                 Some(chat_jid) => {
                     app.status = String::from("jumping…");
+                    // The page that comes back says whether it holds anything
+                    // from that day. Remembering which day was asked for is what
+                    // lets the screen say so instead of leaving a silent jump.
+                    app.pending_jump_day = Some(day);
                     Outcome::Send(Command::LoadAround {
                         chat_jid,
                         ts,

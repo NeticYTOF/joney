@@ -398,6 +398,10 @@ pub struct App {
     pub pending_requests: bool,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// The day the date box asked for, while the page that answers it is on its
+    /// way. A page that holds nothing from that day landed on the messages
+    /// before it, and the screen says so.
+    pub pending_jump_day: Option<String>,
     /// A disappearing timer that has been asked for and not yet answered: the
     /// chat, its name, and the timer in words. The screen says the timer is set
     /// only when the account's answer names that chat.
@@ -595,6 +599,7 @@ impl Default for App {
         pending_requests: false,
             starred: None,
         pending_timer: None,
+        pending_jump_day: None,
             forward: None,
             actions: None,
             react: None,
@@ -1211,6 +1216,24 @@ impl App {
                     chat_jid: open.jid.clone(),
                     up_to_message_id: Some(newest.id.clone()),
                 });
+            }
+            // The date box asked for a day. A page with nothing from that day
+            // means the thread landed on the messages before it, and saying so
+            // is better than a jump that looks like it did nothing.
+            if let Some(day) = self.pending_jump_day.take() {
+                let landed = self.open.as_ref().map(|open| {
+                    let on_that_day = open.messages.iter().any(|message| {
+                        crate::jump::JumpToDate::day_of(message.ts) == day
+                    });
+                    (on_that_day, open.messages.is_empty())
+                });
+                if let Some((false, empty)) = landed {
+                    self.status = if empty {
+                        format!("nothing on this device before {day}")
+                    } else {
+                        format!("no messages on {day} · showing the ones before it")
+                    };
+                }
             }
             self.land_pending_jump();
             return;
@@ -7704,6 +7727,57 @@ mod tests {
     /// message that has since been read.
     /// The starred list's row goes when the store's answer names it, and stays
     /// when the answer is about something else.
+    /// A jump to a day with nothing on it lands on the messages before it, and
+    /// the line says so rather than leaving the jump looking like it did
+    /// nothing. A jump that lands on the day says nothing extra.
+    #[test]
+    fn a_jump_that_lands_on_another_day_says_which_day_it_was_asked_for() {
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        message.text = Some(String::from("the words"));
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("c@s.whatsapp.net"),
+            name: String::from("Meera"),
+            ..Default::default()
+        });
+        app.pending_jump_day = Some(String::from("1999-12-31"));
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            joney_protocol::MessagePage {
+                messages: vec![message.clone()],
+                has_more: false,
+                from_store: false,
+            },
+        ));
+        assert!(
+            app.status.contains("no messages on 1999-12-31"),
+            "the line names the day that was asked for: {:?}",
+            app.status
+        );
+
+        // The same page, asked for by the day it actually holds, says nothing.
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("c@s.whatsapp.net"),
+            name: String::from("Meera"),
+            ..Default::default()
+        });
+        app.pending_jump_day = Some(crate::jump::JumpToDate::day_of(10));
+        app.on_reply(joney_protocol::Reply::ok(
+            "2",
+            joney_protocol::MessagePage {
+                messages: vec![message],
+                has_more: false,
+                from_store: false,
+            },
+        ));
+        assert!(
+            app.status.is_empty(),
+            "a jump that landed on the day needs no excuse: {:?}",
+            app.status
+        );
+    }
+
     /// The diagnostics card is a snapshot, and its session line went on saying
     /// "connected" after the bridge had dropped. A connection change asks the
     /// daemon again while the card is up.

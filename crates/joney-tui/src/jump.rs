@@ -62,6 +62,17 @@ impl JumpToDate {
             .ok_or_else(|| String::from("that date does not exist in this timezone"))
     }
 
+    /// The local day a millisecond timestamp falls on, written the way the box
+    /// takes a date. Used to tell whether a jump landed on the day it was asked
+    /// for.
+    pub fn day_of(ts: i64) -> String {
+        Local
+            .timestamp_millis_opt(ts)
+            .single()
+            .map(|at| at.format("%Y-%m-%d").to_string())
+            .unwrap_or_default()
+    }
+
     fn lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
