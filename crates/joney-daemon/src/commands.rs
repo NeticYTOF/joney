@@ -1426,34 +1426,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             )
         }
 
-        Command::GroupParticipants { .. }
-        | Command::GroupJoin { .. }
-            if daemon.session.name() == "sidecar" =>
-        {
+        Command::GroupJoin { .. } if daemon.session.name() == "sidecar" => {
             Reply::err(
                 id,
                 ErrorCode::Unsupported,
                 "this host cannot do that: the sidecar can read a group, make one, leave one, change who is in it and ask for its invite link, and nothing else about a group yet",
             )
-        }
-
-        Command::GroupParticipants { jid } => {
-            let client = daemon.bridge_client();
-            match client.group_participants(&jid).await {
-                Ok(list) => {
-                    let parts: Vec<GroupParticipant> = list
-                        .into_iter()
-                        .map(|p| GroupParticipant {
-                            jid: p.jid,
-                            name: p.name,
-                            is_admin: p.is_admin,
-                            is_super_admin: p.is_super_admin,
-                        })
-                        .collect();
-                    Reply::ok(id, parts)
-                }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
         }
 
         Command::GroupInvite { jid } => {

@@ -596,7 +596,6 @@ pub enum Command {
     ContactInfo { jid: String },
     Avatar { jid: String },
     GroupInfo { jid: String },
-    GroupParticipants { jid: String },
     GroupAdd {
         jid: String,
         participants: Vec<String>,
@@ -760,8 +759,7 @@ impl Command {
             Command::ContactInfo { .. } => "contact_info",
             Command::Avatar { .. } => "avatar",
             Command::GroupInfo { .. } => "group_info",
-            Command::GroupParticipants { .. } => "group_participants",
-            Command::GroupAdd { .. } => "group_add",
+                Command::GroupAdd { .. } => "group_add",
             Command::GroupRemove { .. } => "group_remove",
             Command::GroupPromote { .. } => "group_promote",
             Command::GroupDemote { .. } => "group_demote",

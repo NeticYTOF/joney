@@ -79,7 +79,7 @@ Built and tested (answer with real data):
 `typing`, `pin`, `mute`, `archive`, `disappearing`, `label_add`, `label_remove`,
 `labels_list`, `poll_vote`, `download_media`, `media_tile` (one tile of a
 downloaded picture, decoded for the pane), `presence_subscribe`,
-`contact_list`, `contact_info`, `avatar`, `group_info`, `group_participants`,
+`contact_list`, `contact_info`, `avatar`, `group_info`,
 `group_add`, `group_remove`, `group_promote`, `group_demote`, `group_set`
 (name, topic, locked, announce, member add mode, join approval, disappearing),
 `group_invite`, `group_revoke_invite`, `group_invite_people`, `group_join`,
