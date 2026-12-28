@@ -1665,19 +1665,13 @@ impl App {
                 .get(index.saturating_sub(1))
                 .map(|message| message.id.clone());
         }
-        // A menu or a picker is about one message. When that message goes there
-        // is nothing left for it to act on, so it closes instead of sending a
+        // A picker is about one message. When that message goes there is
+        // nothing left for it to act on, so it closes instead of sending a
         // command about a message that is no longer there. A reply that quoted
-        // it goes the same way, so the box stops saying it is an answer.
+        // it goes the same way, so the box stops saying it is an answer. The
+        // actions menu is not here: the event closes it before this runs, and it
+        // has to, because a revoke takes the words away without taking the row.
         let mut closed = false;
-        if self
-            .actions
-            .as_ref()
-            .is_some_and(|menu| menu.message_id == message_id)
-        {
-            self.actions = None;
-            closed = true;
-        }
         if self
             .react
             .as_ref()
@@ -1965,7 +1959,9 @@ impl App {
         // it was. A delete takes the message away and a revoke takes its words,
         // so every row in it would act on something that has moved on. It
         // closes, the status says what happened, and pressing enter again opens
-        // it on what the message is now.
+        // it on what the message is now. This is the one place that closes it:
+        // a revoke leaves the row in place, so the code that handles a message
+        // leaving the thread never runs for one.
         let acting_on = self.actions.as_ref().map(|menu| menu.message_id.clone());
         if let Some(acting_on) = acting_on {
             let what = match &event {
