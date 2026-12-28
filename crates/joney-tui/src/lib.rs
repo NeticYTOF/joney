@@ -3857,6 +3857,42 @@ mod tests {
         );
     }
 
+    /// The star answer settles the thread row too. It used to leave the icon as
+    /// it was when the chat was read, so a second press asked for the same
+    /// change again and a star could not be taken off from the thread.
+    #[test]
+    fn the_star_answer_settles_the_row_in_the_thread() {
+        let mut app = a_thread_with_one_message();
+        match handle_key(&mut app, key(KeyCode::Char('s'))) {
+            Some(Outcome::Send(Command::Star { on: true, .. })) => {}
+            _ => panic!("s stars the message under the cursor"),
+        }
+        assert!(
+            app.open
+                .as_ref()
+                .expect("open")
+                .messages
+                .iter()
+                .all(|message| !message.starred),
+            "nothing is starred until the store says so"
+        );
+
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            serde_json::json!({ "message_id": "m1", "starred": true }),
+        ));
+        assert!(
+            app.open.as_ref().expect("open").messages[0].starred,
+            "the answer says the star is on"
+        );
+
+        // And the next press takes it off, because the row now knows.
+        match handle_key(&mut app, key(KeyCode::Char('s'))) {
+            Some(Outcome::Send(Command::Star { on: false, .. })) => {}
+            _ => panic!("the second press clears the star"),
+        }
+    }
+
     /// `u` asks the store to clear a star and leaves the row alone until the
     /// store answers: a list that dropped it on the keypress would be showing a
     /// change that had not been made.

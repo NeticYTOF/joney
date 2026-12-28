@@ -748,6 +748,18 @@ impl App {
         {
             list.settled(&message_id, starred);
         }
+        // A star answer also settles the row in the open thread. Without this the
+        // icon kept the star it had when the chat was read, so a second press
+        // asked for the same change again and there was no way to take a star
+        // off from the thread at all.
+        if let Some(result) = reply.result.as_ref()
+            && let Some(message_id) = result.get("message_id").and_then(|id| id.as_str())
+            && let Some(starred) = result.get("starred").and_then(|on| on.as_bool())
+            && let Some(open) = &mut self.open
+            && let Some(message) = open.messages.iter_mut().find(|m| m.id == message_id)
+        {
+            message.starred = starred;
+        }
         if !reply.ok {
             let what = reply
                 .error
