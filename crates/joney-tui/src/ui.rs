@@ -682,9 +682,15 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         let before: String = app.composer.chars().take(app.composer_caret).collect();
         let before_lines = wrap_text(&before, room);
         let caret_line = before_lines.len().saturating_sub(1);
+        // A character can be two columns wide and the caret sits in columns,
+        // so counting characters put it inside the letter before it whenever
+        // the last thing typed was wide.
         let caret_col = before_lines
             .last()
-            .map(|line| line.chars().count())
+            .map(|line| {
+                use unicode_width::UnicodeWidthChar;
+                line.chars().map(|c| c.width().unwrap_or(1)).sum::<usize>()
+            })
             .unwrap_or(0);
         let shown_from = wrap_text(&app.composer, room)
             .len()
@@ -1114,6 +1120,69 @@ mod anchor_tests {
                 "and the hint under it is still there at {width}x{height}: {drawn:?}"
             );
         }
+    }
+
+    /// A pasted link is one word and can be longer than the box. What is typed
+    /// last is what a person needs to see, so the word is broken where the box
+    /// ends rather than run past the edge and cut off by the terminal.
+    #[test]
+    fn a_word_wider_than_the_box_is_broken_rather_than_cut_off() {
+        let mut app = app_with(1);
+        app.focus = Focus::Composer;
+        app.composer = format!("see https://example.com/{}the-end", "a".repeat(200));
+        app.composer_caret = app.composer.chars().count();
+        for (width, height) in [(64u16, 16u16), (72, 20), (120, 40)] {
+            let drawn = rows(&app, width, height);
+            assert!(
+                drawn.iter().any(|row| row.contains("the-end")),
+                "the end of a pasted link is on screen at {width}x{height}: {drawn:?}"
+            );
+        }
+    }
+
+    /// The same for a character that is two columns wide: counting characters
+    /// rather than columns put twice the text on a line and pushed the end of
+    /// it past the edge.
+    #[test]
+    fn a_line_of_wide_characters_stays_inside_the_box() {
+        let mut app = app_with(1);
+        app.focus = Focus::Composer;
+        app.composer = format!("{}{}", "中".repeat(60), "終");
+        app.composer_caret = app.composer.chars().count();
+        for (width, height) in [(64u16, 16u16), (80, 24)] {
+            let drawn = rows(&app, width, height);
+            assert!(
+                drawn.iter().any(|row| row.contains('終')),
+                "the last wide character is on screen at {width}x{height}: {drawn:?}"
+            );
+        }
+    }
+
+    /// The caret sits in columns, not characters, so it lands after a wide
+    /// character rather than inside it.
+    #[test]
+    fn the_caret_lands_after_a_wide_character() {
+        fn cursor_of(app: &App, width: u16, height: u16) -> (u16, u16) {
+            let mut terminal =
+                Terminal::new(TestBackend::new(width, height)).expect("terminal");
+            terminal.draw(|frame| draw(frame, app)).expect("draw");
+            let at = terminal.backend().cursor_position();
+            (at.x, at.y)
+        }
+
+        let mut app = app_with(2);
+        app.focus = Focus::Composer;
+        app.composer = "中".into();
+        app.composer_caret = 0;
+        let at_start = cursor_of(&app, 90, 30);
+        app.composer_caret = 1;
+        let at_end = cursor_of(&app, 90, 30);
+        assert_eq!(at_start.1, at_end.1, "both are on the box's line");
+        assert_eq!(
+            at_end.0,
+            at_start.0 + 2,
+            "a wide character takes two columns"
+        );
     }
 
     #[test]
@@ -2565,10 +2634,10 @@ fn centre(text: &str, width: u16) -> String {
     format!("{}{}", " ".repeat(pad), text)
 }
 
-/// Truncate to `max` display columns, with an ellipsis.
-/// Break text into lines no wider than `width`, at spaces where it can and
-/// mid-word where it cannot, keeping every character.
+/// Break text into lines no wider than `width` display columns, at spaces
+/// where it can and mid-word where it cannot, keeping every character.
 fn wrap_text(text: &str, width: usize) -> Vec<String> {
+    use unicode_width::UnicodeWidthChar;
     let width = width.max(1);
     let mut out = Vec::new();
     for paragraph in text.split('\n') {
@@ -2576,27 +2645,42 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
             out.push(String::new());
             continue;
         }
-        let mut line = String::new();
+        let mut line: Vec<char> = Vec::new();
         let mut used = 0usize;
-        for word in paragraph.split(' ') {
-            let chars = word.chars().count();
-            let needed = if used == 0 { chars } else { chars + 1 };
-            if used + needed > width && used > 0 {
-                out.push(std::mem::take(&mut line));
-                used = 0;
+        // Where the last space on this line is, so a break can go back there
+        // when the next word does not fit.
+        let mut last_space: Option<usize> = None;
+        for ch in paragraph.chars() {
+            let w = ch.width().unwrap_or(1);
+            // A full line breaks at its last space when it has one, and where
+            // it is when it has not: a word wider than the box (a pasted link
+            // is one word) is broken rather than run past the edge.
+            while used + w > width && !line.is_empty() {
+                match last_space.take() {
+                    Some(at) if at > 0 => {
+                        out.push(line[..at].iter().collect());
+                        line.drain(..=at);
+                        used = line.iter().map(|c| c.width().unwrap_or(1)).sum();
+                    }
+                    _ => {
+                        out.push(line.iter().collect());
+                        line.clear();
+                        used = 0;
+                    }
+                }
             }
-            if used > 0 {
-                line.push(' ');
-                used += 1;
+            if ch == ' ' {
+                last_space = Some(line.len());
             }
-            line.push_str(word);
-            used += chars;
+            line.push(ch);
+            used += w;
         }
-        out.push(line);
+        out.push(line.into_iter().collect());
     }
     out
 }
 
+/// Truncate to `max` display columns, with an ellipsis.
 pub(crate) fn truncate(text: &str, max: usize) -> String {
     use unicode_width::UnicodeWidthChar;
     // A budget of nothing leaves nothing: the ellipsis is a column of its own
