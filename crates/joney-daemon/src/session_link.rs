@@ -4872,4 +4872,58 @@ mod stream_tests {
             error.message
         );
     }
+
+    /// An id names a message only inside its own chat. A star and a reaction both
+    /// carry a chat and a message, and both act on the id alone, so a mismatched
+    /// pair is refused before the store or the session hears about it.
+    #[tokio::test]
+    async fn a_star_or_a_reaction_for_another_chat_is_refused() {
+        let dir = scratch("wrong-chat-actions");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let home = "919800000001@s.whatsapp.net";
+        let elsewhere = "919800000002@s.whatsapp.net";
+        let mut message = joney_protocol::Message::new("m1", home, 10);
+        message.from_me = false;
+        message.text = Some(String::from("hello"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        for command in [
+            joney_protocol::Command::Star {
+                chat_jid: String::from(elsewhere),
+                message_id: String::from("m1"),
+                on: true,
+            },
+            joney_protocol::Command::React {
+                chat_jid: String::from(elsewhere),
+                message_id: String::from("m1"),
+                emoji: String::from("+"),
+            },
+        ] {
+            let what = format!("{command:?}");
+            let reply = crate::commands::handle(daemon.clone(), String::from("1"), command).await;
+            let error = reply.error.expect("a mismatched pair is refused");
+            assert_eq!(error.code, joney_protocol::ErrorCode::NotFound, "{what}");
+            assert!(
+                error.message.contains("not in that chat"),
+                "{what}: the refusal says what is wrong: {}",
+                error.message
+            );
+        }
+        assert!(
+            !host
+                .asks
+                .lock()
+                .expect("asks")
+                .iter()
+                .any(|ask| ask.0 == "react"),
+            "nothing went to the session"
+        );
+        let row = daemon.store.message("m1").expect("store").expect("the message");
+        assert!(!row.starred, "and the message is not starred");
+    }
 }

@@ -56,6 +56,18 @@ fn record_own_votes(
         my_votes,
     });
 }
+/// An id names a message only inside its own chat. A command that carries both
+/// and acts on the id alone would reach a different conversation than the one it
+/// was given, so the arms that do check the pair first. An id the store has
+/// never seen passes: it may still be a message the host knows and this device
+/// does not.
+fn in_another_chat(daemon: &Daemon, chat_jid: &str, message_id: &str) -> bool {
+    matches!(
+        daemon.store.message(message_id),
+        Ok(Some(message)) if message.chat_jid != chat_jid
+    )
+}
+
 
 fn label_color(color: Option<&str>) -> Option<i32> {
     match color {
@@ -459,6 +471,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
             emoji,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             // A reaction goes through whichever host holds the session: the
             // sidecar builds it with whatsmeow, the bridge has its own call.
             let result = if daemon.session.name() == "sidecar" {
@@ -504,6 +519,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             // Taking a reaction off is the same call with no emoji.
             let result = if daemon.session.name() == "sidecar" {
                 daemon
@@ -555,12 +573,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if trimmed.trim().is_empty() {
                 return Reply::err(id, ErrorCode::BadRequest, "an edit needs some text");
             }
-            // An id names a message only inside its own chat, so an edit naming
-            // a message in another one is refused before anything leaves the
-            // machine: the host would otherwise edit that message.
-            if let Ok(Some(message)) = daemon.store.message(&message_id)
-                && message.chat_jid != chat_jid
-            {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
                 return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
             }
             let result = if daemon.session.name() == "sidecar" {
@@ -598,6 +611,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             // Taking a message back from everyone goes through whichever host
             // holds the session: the sidecar builds the revoke with whatsmeow,
             // the bridge has its own call.
@@ -633,6 +649,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             // "Delete for me" is local by definition, but the bridge keeps the
             // row too; telling it keeps a later refetch from bringing it back.
             // A sidecar daemon has no bridge to tell, and the tombstone in this
@@ -682,8 +701,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::Star {
-            message_id, on, ..
+            chat_jid,
+            message_id,
+            on,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             // Starred is joney's own set: the bridge accepts a star but never
             // lists one, so a bridge round trip would only add latency.
             match daemon.store.set_star(&message_id, on) {
@@ -697,6 +721,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
             to_jid,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             let message = match daemon.store.message(&message_id) {
                 Ok(Some(m)) => m,
                 Ok(None) => return Reply::err(id, ErrorCode::NotFound, "no such message"),
@@ -946,6 +973,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             chat_jid,
             message_id,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             // A played receipt names one voice note, its sender and its time,
             // and the id has to name a message in the chat the receipt is for:
             // a command whose two halves disagree would put somebody else's
@@ -1139,6 +1169,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
             want,
         } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             let d = daemon.clone();
             let jid = chat_jid.clone();
             let mid = message_id.clone();
@@ -1616,6 +1649,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::PollVote { chat_jid, message_id, options } => {
+            if in_another_chat(&daemon, &chat_jid, &message_id) {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             // A poll is identified by the message it arrived as, so the
             // sidecar needs that message's sender and time as well as its id.
             if daemon.session.name() == "sidecar" {
