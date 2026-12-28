@@ -1171,6 +1171,26 @@ impl App {
         }
     }
 
+    /// How long the frame loop may sleep with nothing arriving. A pairing screen
+    /// counts down, so it redraws four times a second. A toast has a moment on
+    /// it and nothing else may arrive to redraw the frame, so the loop wakes for
+    /// the earliest one: the loop used to sleep for an hour here, which left a
+    /// note that was meant to go after four seconds on the screen until the next
+    /// message happened to arrive.
+    pub fn idle_wait(&self) -> std::time::Duration {
+        if self.pairing.is_some() {
+            return std::time::Duration::from_millis(250);
+        }
+        let now = std::time::Instant::now();
+        match self.toasts.iter().map(|toast| toast.until).min() {
+            // Never zero: a wake with no time passed would spin the loop.
+            Some(until) => until
+                .saturating_duration_since(now)
+                .max(std::time::Duration::from_millis(20)),
+            None => std::time::Duration::from_secs(3_600),
+        }
+    }
+
     /// Called on every frame tick while a pairing screen is up. A code that has
     /// expired is replaced by the next one the sidecar is already producing,
     /// asked for once so a stale screen does not spam the daemon.
@@ -6793,5 +6813,35 @@ mod tests {
         let now = 1_700_000_000_000;
         assert_eq!(chat_time(0, now), "");
         assert!(chat_time(now, now).contains(':'));
+    }
+
+    /// The frame loop sleeps for an hour when nothing arrives, so the app has to
+    /// say how long it may sleep. With a toast up it must wake for the toast,
+    /// not for the next message.
+    #[test]
+    fn a_toast_wakes_the_frame_loop_in_time_to_go() {
+        let mut app = App::default();
+        assert_eq!(
+            app.idle_wait(),
+            std::time::Duration::from_secs(3_600),
+            "with nothing pending the loop may sleep an hour"
+        );
+        app.toast("a note");
+        let wait = app.idle_wait();
+        assert!(
+            wait <= std::time::Duration::from_secs(4),
+            "the loop wakes inside the toast's four seconds, got {wait:?}"
+        );
+        assert!(
+            wait >= std::time::Duration::from_millis(20),
+            "and not so soon that it spins, got {wait:?}"
+        );
+        for toast in &mut app.toasts {
+            toast.until = std::time::Instant::now() - std::time::Duration::from_millis(1);
+        }
+        assert!(
+            app.idle_wait() <= std::time::Duration::from_millis(20),
+            "an expired toast wakes the loop at once so tick can drop it"
+        );
     }
 }

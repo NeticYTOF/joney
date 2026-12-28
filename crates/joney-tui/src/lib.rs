@@ -128,14 +128,13 @@ pub async fn run_with(conn: Conn) -> anyhow::Result<()> {
                 }
             }
             // A pairing screen carries a countdown, so it has to redraw itself
-            // to count, and an expired code has to be replaced. The rest of the
-            // time a frame only changes when something arrives, and the sleep
-            // is long enough to be nothing.
-            _ = tokio::time::sleep(std::time::Duration::from_millis(if app.pairing.is_some() {
-                250
-            } else {
-                3_600_000
-            })) => {
+            // to count, and an expired code has to be replaced. A toast carries
+            // a moment too, and nothing else may arrive to redraw the frame, so
+            // the app says how long the loop may sleep rather than the loop
+            // guessing: a note that goes after four seconds cannot wait for the
+            // next message. The rest of the time a frame only changes when
+            // something arrives, and the sleep is long enough to be nothing.
+            _ = tokio::time::sleep(app.idle_wait()) => {
                 app.tick();
                 for command in app.drain_pending() {
                     client.send(command).await;
