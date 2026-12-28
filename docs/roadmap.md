@@ -334,18 +334,23 @@ written so the history of the list is not lost.*
    is weeks to months of work and carries account risk. Declared `unsupported`
    with a sentence until someone decides it is worth that.
 7. **Message actions on the sidecar.** Reacting, unreacting, editing, revoking,
-   forwarding, polls and voting, pinning, muting and archiving a chat, contact
-   checks, avatars, the account profile. None of these has a sidecar frame
-   today, so on the sidecar host each one reaches a bridge client that is not
-   running. Pinning, muting and archiving all ask the host first and move the
-   local row only when it says yes, so on the sidecar host none of the three
-   moves anything: the row follows the account rather than leading it, because a
-   row that moved while WhatsApp never heard about it flips back at the next
-   sync. Applying a label is the bridge's one label route, which adds a chat to
-   a label and cannot take one off, so `label_remove` refuses on both hosts
-   rather than adding the label it was asked to take away. None of these
-   actions has a key in the terminal either, so the gap is not visible to a
-   person yet: the route and the key should land together, one action at a time.
+   forwarding, polls and voting, pinning, muting and archiving a chat, blocking,
+   the profile, privacy and the blocklist all have a sidecar frame, and those
+   arms call the session host rather than the bridge: `react_message`,
+   `edit_message`, `revoke_message`, `poll_vote`, `chat_flag`, `block`,
+   `profile_set`, `profile_get`, `privacy_set`, `blocklist`. This paragraph used
+   to say none of them had one and that each reached a bridge client that is not
+   running, which was not true of any of these. What is left without a sidecar
+   route is avatars and the WhatsApp contact check, which are bridge calls, and
+   label association, which neither host has. Pinning, muting and archiving ask
+   the host first and move the local row only when it says yes: the row follows
+   the account rather than leading it, because a row that moved while WhatsApp
+   never heard about it flips back at the next sync. Applying a label is the
+   bridge's one label route, which adds a chat to a label and cannot take one
+   off, so `label_remove` refuses on both hosts rather than adding the label it
+   was asked to take away. None of these actions has a key in the terminal
+   either, so the gap is not visible to a person yet: the route and the key
+   should land together, one action at a time.
 
 ## Not doing
 
