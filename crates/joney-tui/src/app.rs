@@ -927,6 +927,16 @@ impl App {
             && labels.iter().all(|label| !label.id.is_empty())
         {
             self.labels = labels;
+            // A label edit answers with the list as it is now. The line that said
+            // the edit was being made has done its work and stops saying it, or
+            // it stayed on the row after the label had been made, renamed or
+            // deleted.
+            if self.status == "deleting the label…"
+                || self.status.starts_with("making the label ")
+                || self.status.starts_with("renaming the label ")
+            {
+                self.status.clear();
+            }
             return;
         }
 
@@ -7905,6 +7915,37 @@ mod tests {
             app.drain_pending().is_empty(),
             "and a closed card costs nothing"
         );
+    }
+
+    /// A label edit answers with the list, and the line that said the edit was
+    /// being made has to stop saying it.
+    #[test]
+    fn a_label_answer_clears_the_line_that_announced_it() {
+        for line in [
+            "making the label \u{201c}trips\u{201d}…",
+            "renaming the label to \u{201c}travel\u{201d}…",
+            "deleting the label…",
+        ] {
+            let mut app = App::default();
+            app.status = String::from(line);
+            app.on_reply(joney_protocol::Reply::ok(
+                "1",
+                Vec::<joney_protocol::Label>::new(),
+            ));
+            assert!(
+                app.status.is_empty(),
+                "the label change landed, so the line clears: {line:?}"
+            );
+        }
+
+        // Any other line is not this answer's business.
+        let mut app = App::default();
+        app.status = String::from("holding that for you");
+        app.on_reply(joney_protocol::Reply::ok(
+            "2",
+            Vec::<joney_protocol::Label>::new(),
+        ));
+        assert_eq!(app.status, "holding that for you");
     }
 
     /// Saving the account's name or about text answers with nothing, so the line
