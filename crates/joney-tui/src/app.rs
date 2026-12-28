@@ -1837,9 +1837,52 @@ impl App {
                 }
             }
             Event::MessageDeleted { id, chat_jid } => {
+                // The row was showing this message because it was the last thing
+                // said, so it has to be rewritten after the message goes.
+                let was_newest = self
+                    .open
+                    .as_ref()
+                    .map(|open| {
+                        open.jid == chat_jid
+                            && open.messages.last().map(|m| m.id.as_str()) == Some(id.as_str())
+                    })
+                    .unwrap_or(false);
                 // The thread that is open loses the message, and the cursor
                 // moves up to one that is still there.
                 self.message_gone(&chat_jid, &id);
+                // The row shows whatever is last now, or nothing at all when the
+                // chat has no messages left. It cannot keep words that have been
+                // deleted.
+                if was_newest {
+                    let next = self
+                        .open
+                        .as_ref()
+                        .filter(|open| open.jid == chat_jid)
+                        .and_then(|open| open.messages.last())
+                        .map(|message| {
+                            (
+                                preview_kind(message.kind),
+                                Self::row_preview(
+                                    &crate::ui::body_text(message),
+                                    &chat_jid,
+                                    &message.sender_name,
+                                    message.from_me,
+                                ),
+                            )
+                        });
+                    if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == chat_jid) {
+                        match next {
+                            Some((kind, line)) => {
+                                chat.preview = Some(line);
+                                chat.preview_kind = Some(kind);
+                            }
+                            None => {
+                                chat.preview = None;
+                                chat.preview_kind = None;
+                            }
+                        }
+                    }
+                }
             }
             Event::ReactionChanged {
                 message_id,
@@ -7423,6 +7466,49 @@ mod tests {
             app.chats[0].preview.as_deref(),
             Some("the last thing, reworded"),
             "the row shows what the sender actually said"
+        );
+    }
+
+    /// A message deleted on this device leaves the row that was showing it with
+    /// something true to say: the message before it, or nothing when the chat is
+    /// empty.
+    #[test]
+    fn deleting_the_newest_message_rewrites_the_row() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 20)];
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut older = Message::new("m1", "a@s.whatsapp.net", 10);
+        older.text = Some("the first thing".into());
+        let mut newest = Message::new("m2", "a@s.whatsapp.net", 20);
+        newest.text = Some("the last thing".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        app.chats[0].preview = Some(String::from("the last thing"));
+
+        app.on_event(Event::MessageDeleted {
+            id: String::from("m2"),
+            chat_jid: String::from("a@s.whatsapp.net"),
+        });
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("the first thing"),
+            "the row shows the message before the one that went"
+        );
+
+        app.on_event(Event::MessageDeleted {
+            id: String::from("m1"),
+            chat_jid: String::from("a@s.whatsapp.net"),
+        });
+        assert_eq!(
+            app.chats[0].preview, None,
+            "and a chat with nothing left has no row line"
         );
     }
 
