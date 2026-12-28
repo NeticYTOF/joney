@@ -2066,6 +2066,12 @@ impl App {
                 // line would go on saying it was until something else happened.
                 // It says what actually happened instead.
                 if !matches!(&self.bridge, BridgeConnState::Ok) {
+                    // Presence is something the bridge reports, so with it down
+                    // this box cannot say anybody is online. Last seen stays,
+                    // because it was true when it was said.
+                    if let Some(open) = &mut self.open {
+                        open.presence.online = false;
+                    }
                     let claiming = self.status.starts_with("downloading")
                         || self.status.starts_with("fetching the file");
                     if claiming {
@@ -7180,6 +7186,43 @@ mod tests {
         assert_eq!(
             app.status,
             "the file stopped coming \u{00b7} reconnecting"
+        );
+    }
+
+    /// "online" is something the bridge reports, so it cannot survive the bridge
+    /// going down: the header would say somebody was there when this box has no
+    /// connection to know. Last seen is a fact from before and stays.
+    #[test]
+    fn a_bridge_that_goes_down_stops_claiming_somebody_is_online() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+        app.on_event(joney_protocol::Event::Presence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::PresenceState::Available,
+            last_seen: None,
+        });
+        let now = 1_700_000_000_000;
+        assert_eq!(
+            app.open.as_ref().map(|open| open.presence.line(now)),
+            Some(String::from("online"))
+        );
+
+        app.on_event(joney_protocol::Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Offline,
+            detail: Some(String::from("the socket closed")),
+        });
+        let line = app
+            .open
+            .as_ref()
+            .map(|open| open.presence.line(now))
+            .unwrap_or_default();
+        assert!(
+            !line.contains("online"),
+            "the header stops saying online: {line:?}"
         );
     }
 
