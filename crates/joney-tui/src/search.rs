@@ -105,6 +105,13 @@ impl Search {
         self.selected = self.selected.min(self.hits.len().saturating_sub(1));
     }
 
+    /// Drop every hit from a chat that has left the account. The rows were
+    /// messages in it, and a chat that is gone has no messages to open.
+    pub fn forget_chat(&mut self, chat_jid: &str) {
+        self.hits.retain(|hit| hit.chat_jid != chat_jid);
+        self.selected = self.selected.min(self.hits.len().saturating_sub(1));
+    }
+
     /// Drop the hit for a message that changed under the box, and mark the box
     /// as asking again. An edit rewrites the words a hit was showing, and a
     /// revoke or a delete takes them away, so the row is no longer what the

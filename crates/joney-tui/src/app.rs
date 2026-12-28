@@ -2220,6 +2220,20 @@ impl App {
                 if let Some(picker) = &mut self.forward {
                     picker.forget_chat(&jid);
                 }
+                // A search box scoped to that chat has nothing left to search,
+                // and one that searched everywhere is showing rows from it that
+                // can no longer be opened. The scoped box closes; the rows from
+                // the chat go from the other.
+                let scoped_here = self
+                    .search
+                    .as_ref()
+                    .map(|search| search.in_chat.as_deref() == Some(jid.as_str()))
+                    .unwrap_or(false);
+                if scoped_here {
+                    self.search = None;
+                } else if let Some(search) = &mut self.search {
+                    search.forget_chat(&jid);
+                }
                 // A chat deleted on the phone can be the one on screen. Leaving
                 // the thread open would keep showing messages that no longer
                 // exist anywhere, and the next key would act on a chat that is
@@ -8445,6 +8459,54 @@ mod tests {
             "New name",
             "the row takes the account's newest name"
         );
+    }
+
+    /// A search box is about messages, and it can be about one chat. When that
+    /// chat leaves the account the box has nothing to search, and a box that
+    /// searched everywhere is showing rows that can no longer be opened.
+    #[test]
+    fn a_chat_that_goes_takes_its_search_rows_with_it() {
+        let make_hit = |id: &str, chat: &str| {
+            let mut message = joney_protocol::Message::new(id, chat, 1);
+            message.text = Some(String::from("words"));
+            joney_protocol::SearchHit {
+                chat_jid: chat.to_string(),
+                chat_name: String::from("Aarav"),
+                message,
+            }
+        };
+        let mut app = App::default();
+        let mut scoped = crate::search::Search::new(Some(String::from("gone@s.whatsapp.net")));
+        scoped.query = String::from("words");
+        scoped.set_hits(vec![make_hit("m1", "gone@s.whatsapp.net")], Some(4));
+        app.search = Some(scoped);
+        app.on_event(Event::ChatRemoved {
+            jid: String::from("gone@s.whatsapp.net"),
+        });
+        assert!(
+            app.search.is_none(),
+            "a box scoped to the chat that went closes"
+        );
+
+        // Everywhere, the box stays, and only the rows from that chat go.
+        let mut everywhere = crate::search::Search::new(None);
+        everywhere.query = String::from("words");
+        everywhere.set_hits(
+            vec![
+                make_hit("m1", "gone@s.whatsapp.net"),
+                make_hit("m2", "kept@s.whatsapp.net"),
+            ],
+            Some(4),
+        );
+        everywhere.selected = 1;
+        app.search = Some(everywhere);
+        app.on_event(Event::ChatRemoved {
+            jid: String::from("gone@s.whatsapp.net"),
+        });
+        let search = app.search.as_ref().expect("box");
+        assert_eq!(search.hits.len(), 1, "the row from the gone chat went");
+        assert_eq!(search.hits[0].message.id, "m2");
+        assert_eq!(search.selected, 0, "and the cursor is not past the end");
     }
 
     #[test]
