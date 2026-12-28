@@ -92,7 +92,10 @@ impl LabelPicker {
         };
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    /// The box's lines for a frame with `rows` of them to fill. The box owns the
+    /// keyboard while it is up, so it says what the keys do, and the list is what
+    /// is left of the box after the title, the rule and those two lines.
+    fn lines_within(&self, width: usize, frame_rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate("filter the list by label", width)),
@@ -122,8 +125,9 @@ impl LabelPicker {
             ));
         }
 
-        let start = self.selected.saturating_sub(VISIBLE - 1);
-        for (index, (name, colour)) in rows.iter().enumerate().skip(start).take(VISIBLE) {
+        let page = VISIBLE.min(frame_rows.saturating_sub(4)).max(1);
+        let start = self.selected.saturating_sub(page - 1);
+        for (index, (name, colour)) in rows.iter().enumerate().skip(start).take(page) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -149,12 +153,24 @@ impl LabelPicker {
                 Span::styled(truncate(name, width.saturating_sub(4)), style),
             ]));
         }
+        // Said on the box rather than left to a key row somewhere else: the
+        // chooser has the keyboard while it is up, and a list of labels with no
+        // keys on it left a person guessing how to filter by one or leave.
+        out.push(Line::from(Span::styled(
+            " \u{2191}\u{2193} choose \u{00b7} enter filters \u{00b7} esc closes",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
+        out.push(Line::from(Span::styled(
+            " n new \u{00b7} r rename \u{00b7} d delete",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
         out
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 48.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines_within(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -294,6 +310,29 @@ mod tests {
         assert_eq!(label_colour(""), palette::DIM);
         assert_eq!(label_colour("#zzz"), palette::DIM);
         assert_eq!(label_colour("nonsense"), palette::DIM);
+    }
+
+    /// The chooser owns the keyboard while it is up, so it says what the keys do,
+    /// and a full page of labels still shows them: the list used to draw twelve
+    /// rows whatever the frame had room for.
+    #[test]
+    fn the_chooser_says_its_keys_and_keeps_them_on_a_full_page() {
+        let labels: Vec<_> = (0..20)
+            .map(|n| label(&format!("{n}"), &format!("label {n}"), None))
+            .collect();
+        let mut picker = LabelPicker::new(labels);
+        // Twenty labels plus the "all chats" row: the last row is the twentieth
+        // step down, and that is the one that has to stay on screen.
+        for _ in 0..20 {
+            picker.down();
+        }
+        let all = drawn(&picker, 64, 16);
+        for row in all.lines() {
+            println!("|{row}|");
+        }
+        assert!(all.contains("esc closes"), "{all}");
+        assert!(all.contains("r rename"), "{all}");
+        assert!(all.contains("label 19"), "the cursor is on screen: {all}");
     }
 
     #[test]
