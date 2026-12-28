@@ -119,10 +119,14 @@ the same store, so it says nothing about what the client is holding.
 | 20 chats, 5,000 messages | 3.2 MB | 3.8-3.9 MB |
 | 100 chats, 5,400 messages | 3.4-3.6 MB | 4.0-4.1 MB |
 | 100 chats, 45,000 messages | 3.3-3.4 MB | 5.8-5.9 MB |
+| 100 chats, 200,000 messages | 3.4-3.5 MB | 5.8-5.9 MB |
 
-Nothing grew between the 5 s and the 60 s sample in any of the six processes.
+Nothing grew between the 5 s and the 60 s sample in any of the eight processes.
 
-Read as rates: the UI does not grow with the account at all, and the daemon costs
-about 45 bytes for every message it holds and about 2.5 KB for every chat, so a
-hundred thousand messages is around 4.5 MB on top of its floor. First frame from
-the same binary against the 5,000-message store: 716 ms.
+Read as rates: the UI does not grow with the account at all. The daemon reads
+about 3.9 MB for a small account and about 5.9 MB for a hundred chats, and what
+moves it is the chat count, not the messages: 45,000 and 200,000 messages read
+the same 5.9 MB, so the extra couple of megabytes is a bounded cache filling
+rather than a per-message structure. A hundred thousand messages is not a memory
+problem for either process. First frame from the same binary against the
+5,000-message store: 716 ms.
