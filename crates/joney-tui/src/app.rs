@@ -2204,9 +2204,22 @@ impl App {
                     self.outbox.push(Command::GroupInfo { jid: group_jid });
                 }
             }
-            Event::ChatUpsert { chat } => self.upsert_chat(chat),
+            Event::ChatUpsert { chat } => {
+                // The forward chooser holds a copy of the chat list, so a chat
+                // renamed on the phone is renamed there too.
+                if let Some(picker) = &mut self.forward {
+                    picker.refresh_chat(&chat);
+                }
+                self.upsert_chat(chat);
+            }
             Event::ChatRemoved { jid } => {
                 self.chats.retain(|c| c.jid != jid);
+                // A chat removed on the phone cannot be a place to forward to.
+                // Its row goes, so the chooser cannot offer a destination that
+                // is not there.
+                if let Some(picker) = &mut self.forward {
+                    picker.forget_chat(&jid);
+                }
                 // A chat deleted on the phone can be the one on screen. Leaving
                 // the thread open would keep showing messages that no longer
                 // exist anywhere, and the next key would act on a chat that is
@@ -8399,6 +8412,38 @@ mod tests {
             "the index measured the card again: {} against {}",
             app.index.borrow().total(),
             before
+        );
+    }
+
+    /// The forward chooser is a copy of the chat list taken when it opened. A
+    /// chat removed on the phone would keep its row and offer a destination that
+    /// is not there, and a chat renamed there would keep the old name.
+    #[test]
+    fn the_forward_chooser_follows_the_chat_list() {
+        let mut app = App::default();
+        let mut kept = chat("kept@s.whatsapp.net", 5);
+        kept.name = String::from("Old name");
+        app.forward = Some(crate::forward::ForwardPicker::new(
+            vec![chat("gone@s.whatsapp.net", 10), kept.clone()],
+            String::from("m1"),
+            String::from("hello"),
+        ));
+        app.forward.as_mut().expect("picker").selected = 1;
+
+        app.on_event(Event::ChatRemoved {
+            jid: String::from("gone@s.whatsapp.net"),
+        });
+        let picker = app.forward.as_ref().expect("picker");
+        assert_eq!(picker.chats.len(), 1, "the removed chat's row went");
+        assert_eq!(picker.chats[0].jid, "kept@s.whatsapp.net");
+        assert_eq!(picker.selected, 0, "and the cursor is not past the end");
+
+        kept.name = String::from("New name");
+        app.on_event(Event::ChatUpsert { chat: kept });
+        assert_eq!(
+            app.forward.as_ref().expect("picker").chats[0].name,
+            "New name",
+            "the row takes the account's newest name"
         );
     }
 

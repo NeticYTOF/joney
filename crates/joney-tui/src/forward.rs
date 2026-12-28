@@ -56,6 +56,24 @@ impl ForwardPicker {
         self.chats.get(self.selected)
     }
 
+    /// Drop a chat that has left the account. A forward to it would go nowhere,
+    /// and the row would keep naming a chat that is not there any more.
+    pub fn forget_chat(&mut self, jid: &str) {
+        if let Some(index) = self.chats.iter().position(|chat| chat.jid == jid) {
+            self.chats.remove(index);
+            self.selected = self.selected.min(self.chats.len().saturating_sub(1));
+        }
+    }
+
+    /// Take the account's newest word on a chat, so a row renamed on the phone
+    /// is renamed here too instead of offering the name it had when the chooser
+    /// opened.
+    pub fn refresh_chat(&mut self, chat: &Chat) {
+        if let Some(row) = self.chats.iter_mut().find(|row| row.jid == chat.jid) {
+            *row = chat.clone();
+        }
+    }
+
     fn lines(&self, width: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
