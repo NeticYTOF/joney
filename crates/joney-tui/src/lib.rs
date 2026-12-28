@@ -327,8 +327,12 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.starred = None;
         }
         if let Some((chat_jid, message_id)) = unstar {
+            // The row stays where it is until the store answers. Dropping it on
+            // the keypress would show a change the store had not made, and if
+            // the change failed the list would be missing a message that is
+            // still starred.
             if let Some(list) = &mut app.starred {
-                list.remove_selected();
+                list.pending = Some(message_id.clone());
             }
             return Some(Outcome::Send(Command::Star {
                 chat_jid,
@@ -3846,6 +3850,37 @@ mod tests {
             app.status.is_empty(),
             "and nothing is left claiming a change is in flight: {:?}",
             app.status
+        );
+    }
+
+    /// `u` asks the store to clear a star and leaves the row alone until the
+    /// store answers: a list that dropped it on the keypress would be showing a
+    /// change that had not been made.
+    #[test]
+    fn unstarring_keeps_the_row_until_the_store_answers() {
+        let mut app = App::default();
+        let mut list = crate::starred::Starred::loading();
+        let mut message = joney_protocol::Message::new("m1", "a@s.whatsapp.net", 1);
+        message.text = Some(String::from("the invoice is late"));
+        list.set_hits(vec![joney_protocol::SearchHit {
+            chat_jid: String::from("a@s.whatsapp.net"),
+            chat_name: String::from("Aarav"),
+            message,
+        }]);
+        app.starred = Some(list);
+
+        match handle_key(&mut app, key(KeyCode::Char('u'))) {
+            Some(Outcome::Send(Command::Star { on: false, message_id, .. })) => {
+                assert_eq!(message_id, "m1", "the row under the cursor");
+            }
+            _ => panic!("u clears the star on the selected row"),
+        }
+        let list = app.starred.as_ref().expect("the list stays up");
+        assert_eq!(list.hits.len(), 1, "the row stays until the store answers");
+        assert_eq!(
+            list.pending.as_deref(),
+            Some("m1"),
+            "and the list is waiting on that message"
         );
     }
 

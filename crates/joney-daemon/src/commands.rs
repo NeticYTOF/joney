@@ -711,7 +711,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // Starred is joney's own set: the bridge accepts a star but never
             // lists one, so a bridge round trip would only add latency.
             match daemon.store.set_star(&message_id, on) {
-                Ok(()) => Reply::ok_empty(id),
+                // The answer names the message it changed and where the star
+                // ended up, so a list that asked can tell this answer from every
+                // other one and drop the row only when the store agrees.
+                Ok(()) => Reply::ok(
+                    id,
+                    serde_json::json!({ "message_id": message_id, "starred": on }),
+                ),
                 Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
             }
         }

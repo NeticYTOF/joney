@@ -713,6 +713,23 @@ impl App {
     // -- replies --------------------------------------------------------
 
     pub fn on_reply(&mut self, reply: Reply) {
+        // A star answer names the message it changed and where the star ended
+        // up. The starred list holds its row until then, and drops it only when
+        // the store says the star is gone.
+        let star_answer = self.starred.as_ref().and_then(|list| {
+            let pending = list.pending.as_deref()?;
+            let result = reply.result.as_ref()?;
+            if result.get("message_id").and_then(|id| id.as_str()) != Some(pending) {
+                return None;
+            }
+            let starred = result.get("starred").and_then(|on| on.as_bool())?;
+            Some((pending.to_string(), starred))
+        });
+        if let Some((message_id, starred)) = star_answer
+            && let Some(list) = &mut self.starred
+        {
+            list.settled(&message_id, starred);
+        }
         if !reply.ok {
             let what = reply
                 .error
@@ -7646,6 +7663,47 @@ mod tests {
     /// changes under it - a receipt arrives, it is edited, it is revoked - the
     /// card must ask again, or it goes on saying "sent, not delivered" about a
     /// message that has since been read.
+    /// The starred list's row goes when the store's answer names it, and stays
+    /// when the answer is about something else.
+    #[test]
+    fn the_star_answer_drops_the_row_it_names() {
+        let mut app = App::default();
+        let mut list = crate::starred::Starred::loading();
+        let mut hits = Vec::new();
+        for (id, chat) in [("m1", "a@s.whatsapp.net"), ("m2", "b@s.whatsapp.net")] {
+            let mut message = joney_protocol::Message::new(id, chat, 1);
+            message.text = Some(String::from("words"));
+            hits.push(joney_protocol::SearchHit {
+                chat_jid: chat.to_string(),
+                chat_name: String::from("Aarav"),
+                message,
+            });
+        }
+        list.set_hits(hits);
+        list.pending = Some(String::from("m1"));
+        app.starred = Some(list);
+
+        // An answer about another message leaves this row alone.
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            serde_json::json!({ "message_id": "m2", "starred": false }),
+        ));
+        assert_eq!(
+            app.starred.as_ref().expect("list").hits.len(),
+            2,
+            "another message's answer is not this row's"
+        );
+
+        app.on_reply(joney_protocol::Reply::ok(
+            "2",
+            serde_json::json!({ "message_id": "m1", "starred": false }),
+        ));
+        let list = app.starred.as_ref().expect("list");
+        assert_eq!(list.hits.len(), 1, "the row the store unstarred is gone");
+        assert_eq!(list.hits[0].message.id, "m2");
+        assert!(list.pending.is_none(), "and nothing is being waited on");
+    }
+
     #[test]
     fn the_info_card_asks_again_when_its_message_changes() {
         let mut app = App::default();

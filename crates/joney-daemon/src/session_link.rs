@@ -3796,6 +3796,42 @@ mod stream_tests {
         );
     }
 
+    /// A star change answers with the message it changed and where the star
+    /// ended up. The list that asked holds its row until this lands, and it can
+    /// only do that if the answer says which row it is about.
+    #[tokio::test]
+    async fn a_star_answer_names_the_message_it_changed() {
+        let dir = scratch("star-answer");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let mut message = joney_protocol::Message::new("m1", "919800000001@s.whatsapp.net", 10);
+        message.sender_jid = "919800000001@s.whatsapp.net".into();
+        message.text = Some(String::from("the words"));
+        message.starred = true;
+        daemon.store.upsert_message(&message).expect("message");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::Star {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+                message_id: String::from("m1"),
+                on: false,
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the star is cleared: {:?}", reply.error);
+        let answer = reply.result.expect("an answer");
+        assert_eq!(answer["message_id"], "m1", "it names the message");
+        assert_eq!(answer["starred"], false, "and where the star ended up");
+        let stored = daemon.store.message("m1").expect("read").expect("there");
+        assert!(!stored.starred, "and the store holds it");
+    }
+
     #[tokio::test]
     async fn a_played_receipt_for_a_message_in_another_chat_is_refused() {
         let dir = scratch("played-other-chat");

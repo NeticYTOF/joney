@@ -33,6 +33,9 @@ pub struct Starred {
     pub loading: bool,
     /// Why the list is empty, when it is empty because of a failure.
     pub error: Option<String>,
+    /// The message an unstar is waiting on. The row stays where it is until the
+    /// store answers, because the row is what the store holds.
+    pub pending: Option<String>,
 }
 
 impl Starred {
@@ -68,6 +71,30 @@ impl Starred {
 
     pub fn selected_hit(&self) -> Option<&SearchHit> {
         self.hits.get(self.selected)
+    }
+
+    /// The store answered a star change. The row goes only when the store says
+    /// the star is gone, and only for the message that was asked about.
+    pub fn settled(&mut self, message_id: &str, starred: bool) {
+        if self.pending.as_deref() != Some(message_id) {
+            return;
+        }
+        self.pending = None;
+        if !starred {
+            self.remove_by_id(message_id);
+        }
+    }
+
+    /// Drop the row for one message, wherever it sits in the list.
+    pub fn remove_by_id(&mut self, message_id: &str) {
+        if let Some(index) = self
+            .hits
+            .iter()
+            .position(|hit| hit.message.id == message_id)
+        {
+            self.hits.remove(index);
+            self.selected = self.selected.min(self.hits.len().saturating_sub(1));
+        }
     }
 
     /// Drop the selected row, after the star was cleared. The next fetch is what
@@ -278,6 +305,38 @@ mod tests {
         let list = Starred::loading();
         assert_eq!(list.summary(), "asking the store…");
         assert!(text_of(&list, 70, 20).contains("asking the store"));
+    }
+
+    /// An unstar holds its row until the store answers, and then drops exactly
+    /// the row that was asked about.
+    #[test]
+    fn a_starred_row_waits_for_the_store_before_it_goes() {
+        let mut list = Starred::loading();
+        list.set_hits(vec![
+            hit("m1", "a@s.whatsapp.net", "one"),
+            hit("m2", "b@s.whatsapp.net", "two"),
+        ]);
+        list.pending = Some(String::from("m1"));
+
+        list.settled("m2", false);
+        assert_eq!(list.hits.len(), 2, "another message's answer is not this row's");
+        assert_eq!(list.pending.as_deref(), Some("m1"), "and it is still waiting");
+
+        list.settled("m1", false);
+        assert_eq!(list.hits.len(), 1, "the store says the star is gone");
+        assert_eq!(list.hits[0].message.id, "m2");
+        assert!(list.pending.is_none());
+    }
+
+    /// A change the store refused leaves the row where it was.
+    #[test]
+    fn a_refused_change_keeps_the_row() {
+        let mut list = Starred::loading();
+        list.set_hits(vec![hit("m1", "a@s.whatsapp.net", "one")]);
+        list.pending = Some(String::from("m1"));
+        list.settled("m1", true);
+        assert_eq!(list.hits.len(), 1, "still starred, still on the list");
+        assert!(list.pending.is_none(), "and nothing is being waited on");
     }
 
     /// The list is asked for in one page. A page that comes back full is not
