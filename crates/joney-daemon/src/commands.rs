@@ -1149,16 +1149,20 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // session: the sidecar sets it with whatsmeow, the bridge has its
             // own call. This arm only ever called the bridge, which meant the
             // timer did nothing on the host this client actually runs.
+            // The answer names the chat and the timer it was given, so the
+            // screen can say the timer is set only once the account has said so
+            // and only about the chat it asked for.
+            let answer = serde_json::json!({ "chat_jid": chat_jid, "secs": secs });
             if daemon.session.name() == "sidecar" {
                 return match daemon.session.disappearing(&chat_jid, secs).await {
-                    Ok(()) => Reply::ok_empty(id),
+                    Ok(()) => Reply::ok(id, answer),
                     Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
                 };
             }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             match client.chat_disappearing(&target, secs).await {
-                Ok(()) => Reply::ok_empty(id),
+                Ok(()) => Reply::ok(id, answer),
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }

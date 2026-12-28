@@ -511,7 +511,11 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             app.disappearing = None;
         }
         if choose {
-            app.status = format!("{chat_name}: disappearing messages {word}");
+            // The timer is part of the account, so the line says it is being set
+            // until the account answers. Saying it was set here would be
+            // claiming a change that had only been asked for.
+            app.status = format!("{chat_name}: setting disappearing messages to {word}\u{2026}");
+            app.pending_timer = Some((chat_jid.clone(), chat_name, word.to_string()));
             return Some(Outcome::Send(Command::Disappearing { chat_jid, secs }));
         }
         return Some(Outcome::None);
@@ -4997,6 +5001,34 @@ mod tests {
         app.open_overlay(crate::overlay::Overlay::help());
         handle_key(&mut app, TermEvent::Paste("ignored".into()));
         assert!(app.composer.is_empty(), "an overlay owns the keyboard");
+    }
+
+    /// The second press asks the account for the timer and says it is being set.
+    /// The line that says the timer is set comes from the answer, not from here.
+    #[test]
+    fn setting_a_timer_waits_for_the_account() {
+        let mut app = App::default();
+        let mut picker = crate::disappearing::DisappearingPicker::new(
+            "c@s.whatsapp.net".into(),
+            "Aarav".into(),
+            None,
+        );
+        picker.next();
+        app.disappearing = Some(picker);
+        handle_key(&mut app, key(KeyCode::Enter));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::Disappearing { secs, .. })) => assert_eq!(secs, 86_400),
+            _ => panic!("the second press asks for the timer"),
+        }
+        assert!(
+            app.status.contains("setting disappearing messages to 24 hours"),
+            "the line says it is being set, not that it is set: {:?}",
+            app.status
+        );
+        assert!(
+            app.pending_timer.is_some(),
+            "and the screen knows what it is waiting on"
+        );
     }
 
     #[test]

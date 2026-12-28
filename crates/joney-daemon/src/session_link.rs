@@ -3799,6 +3799,41 @@ mod stream_tests {
     /// A star change answers with the message it changed and where the star
     /// ended up. The list that asked holds its row until this lands, and it can
     /// only do that if the answer says which row it is about.
+    /// A timer change answers with the chat it was made in and the seconds it
+    /// was given, so the screen can wait for the account before it says the
+    /// timer is set.
+    #[tokio::test]
+    async fn a_timer_answer_names_the_chat_it_was_set_in() {
+        let dir = scratch("timer-answer");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::Disappearing {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+                secs: 86_400,
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "the timer was set: {:?}", reply.error);
+        let answer = reply.result.expect("an answer");
+        assert_eq!(answer["chat_jid"], "919800000001@s.whatsapp.net");
+        assert_eq!(answer["secs"], 86_400);
+        assert!(
+            host.asks
+                .lock()
+                .expect("asks")
+                .iter()
+                .any(|(what, _, secs)| what == "disappearing" && secs == "86400"),
+            "and the host was asked for that timer"
+        );
+    }
+
     #[tokio::test]
     async fn a_star_answer_names_the_message_it_changed() {
         let dir = scratch("star-answer");

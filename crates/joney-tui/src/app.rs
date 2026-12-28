@@ -398,6 +398,10 @@ pub struct App {
     pub pending_requests: bool,
     /// The starred list, when one is up. It owns the keyboard while it is.
     pub starred: Option<crate::starred::Starred>,
+    /// A disappearing timer that has been asked for and not yet answered: the
+    /// chat, its name, and the timer in words. The screen says the timer is set
+    /// only when the account's answer names that chat.
+    pub pending_timer: Option<(String, String, String)>,
     /// The chooser for where a forwarded message goes, when one is up. It owns
     /// the keyboard while it is.
     pub forward: Option<crate::forward::ForwardPicker>,
@@ -590,6 +594,7 @@ impl Default for App {
         pending_disappearing: None,
         pending_requests: false,
             starred: None,
+        pending_timer: None,
             forward: None,
             actions: None,
             react: None,
@@ -713,6 +718,19 @@ impl App {
     // -- replies --------------------------------------------------------
 
     pub fn on_reply(&mut self, reply: Reply) {
+        // The timer the chooser asked for. The account's answer names the chat
+        // it was set in, and only then does the line say the timer is set.
+        if let Some((chat_jid, chat_name, word)) = self.pending_timer.clone()
+            && reply
+                .result
+                .as_ref()
+                .and_then(|result| result.get("chat_jid"))
+                .and_then(|jid| jid.as_str())
+                == Some(chat_jid.as_str())
+        {
+            self.pending_timer = None;
+            self.status = format!("{chat_name}: disappearing messages {word}");
+        }
         // A star answer names the message it changed and where the star ended
         // up. The starred list holds its row until then, and drops it only when
         // the store says the star is gone.
@@ -755,6 +773,9 @@ impl App {
             // A list that could not be read is no longer being waited for; the
             // sentence in the status line says why.
             self.pending_requests = false;
+            // A timer that was refused is not being waited for either: the
+            // status line carries the reason and the chat keeps the timer it has.
+            self.pending_timer = None;
             return;
         }
         let Some(result) = reply.result else {
@@ -7665,6 +7686,53 @@ mod tests {
     /// message that has since been read.
     /// The starred list's row goes when the store's answer names it, and stays
     /// when the answer is about something else.
+    /// The line says the timer is set only when the answer names the chat it
+    /// was set in, and a refusal leaves the chat with the timer it had.
+    #[test]
+    fn the_timer_line_waits_for_the_answer() {
+        let mut app = App::default();
+        app.pending_timer = Some((
+            String::from("c@s.whatsapp.net"),
+            String::from("Aarav"),
+            String::from("24 hours"),
+        ));
+
+        // An answer about another chat leaves the wait alone.
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            serde_json::json!({ "chat_jid": "d@s.whatsapp.net", "secs": 86_400 }),
+        ));
+        assert!(
+            app.pending_timer.is_some(),
+            "another chat's answer is not this timer's"
+        );
+
+        app.on_reply(joney_protocol::Reply::ok(
+            "2",
+            serde_json::json!({ "chat_jid": "c@s.whatsapp.net", "secs": 86_400 }),
+        ));
+        assert_eq!(app.status, "Aarav: disappearing messages 24 hours");
+        assert!(app.pending_timer.is_none(), "and the wait is over");
+
+        // A refusal says why, and stops waiting.
+        app.pending_timer = Some((
+            String::from("c@s.whatsapp.net"),
+            String::from("Aarav"),
+            String::from("7 days"),
+        ));
+        app.on_reply(joney_protocol::Reply::err(
+            "3",
+            joney_protocol::ErrorCode::BridgeError,
+            "the host said no",
+        ));
+        assert!(app.pending_timer.is_none(), "a refusal ends the wait");
+        assert!(
+            app.status.contains("the host said no"),
+            "and the line says why: {:?}",
+            app.status
+        );
+    }
+
     #[test]
     fn the_star_answer_drops_the_row_it_names() {
         let mut app = App::default();
