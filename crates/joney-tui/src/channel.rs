@@ -114,7 +114,7 @@ impl ChannelCard {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.summary(), width)),
@@ -147,9 +147,43 @@ impl ChannelCard {
                 Style::default().fg(palette::FAINT),
             )));
         } else {
-            for line in wrap(description, width.saturating_sub(1)) {
+            // The card is only as tall as the frame allows, so the description
+            // gets the rows left over after the lines that have to stay: the
+            // summary, the rule, the two key lines, a question waiting for its
+            // second press, and the invite code. A description that ran to the
+            // bottom pushed the invite off the card, which hid the one thing on
+            // it a person might want to copy. When the words do not all fit, the
+            // last line they do fit on ends in an ellipsis rather than the text
+            // stopping mid-sentence as if that were the end of it.
+            let fixed = 2
+                + 2
+                + usize::from(self.pending.is_some())
+                + usize::from(
+                    info.invite
+                        .as_deref()
+                        .is_some_and(|code| !code.trim().is_empty()),
+                );
+            let budget = rows.saturating_sub(fixed).max(1);
+            let mut wrapped = wrap(description, width.saturating_sub(1));
+            let cut = wrapped.len() > budget;
+            wrapped.truncate(budget);
+            let last = wrapped.len().saturating_sub(1);
+            for (n, line) in wrapped.iter().enumerate() {
+                let words = if cut && n == last {
+                    // `truncate` marks a line it had to cut itself, so the mark
+                    // is added only when the line got here whole: two marks in a
+                    // row read as a stutter rather than as "there is more".
+                    let cut_line = truncate(line, width.saturating_sub(2));
+                    if cut_line.ends_with('…') {
+                        cut_line
+                    } else {
+                        format!("{cut_line}…")
+                    }
+                } else {
+                    line.clone()
+                };
                 out.push(Line::from(Span::styled(
-                    format!(" {line}"),
+                    format!(" {words}"),
                     Style::default().fg(palette::TEXT),
                 )));
             }
@@ -194,7 +228,8 @@ impl ChannelCard {
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 56.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -553,6 +588,34 @@ mod tests {
             "the follow that was never answered does not fire later"
         );
         assert_eq!(card.pending, Some(Pending::Follow));
+    }
+
+    /// The card sizes itself to its lines, and the frame is only sixteen rows
+    /// tall at the smallest size. A channel that describes itself at the 512
+    /// character limit must not push the card's own keys or its invite code off
+    /// the bottom: a card that hides the keys it is offering is worse than one
+    /// that shows less of the description.
+    #[test]
+    fn a_long_description_at_the_smallest_frame_keeps_the_keys_and_the_invite() {
+        let mut card = ChannelCard::loading("1203630@newsletter".into());
+        let mut described = info();
+        described.description = "line of what this channel is about. ".repeat(14);
+        card.set_info(described);
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let drawn = text(&buf, 64, 16);
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(
+            drawn.contains("load the last posts"),
+            "the keys are on screen: {drawn}"
+        );
+        assert!(drawn.contains("AABBCC"), "and the invite code: {drawn}");
+        assert!(
+            drawn.contains("…"),
+            "and the description says it was cut: {drawn}"
+        );
     }
 
     #[test]
