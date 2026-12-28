@@ -1185,6 +1185,54 @@ mod anchor_tests {
         );
     }
 
+    /// The empty list says which filter left it empty, and a label name can be
+    /// longer than the panel. The sentence is cut to the panel with an
+    /// ellipsis and stays centred, rather than running past the edge where the
+    /// terminal clips it mid-word.
+    #[test]
+    fn a_long_label_name_does_not_run_off_the_list() {
+        let mut app = app_with(2);
+        app.labels = vec![joney_protocol::Label {
+            id: "9".into(),
+            name: "work 2026 clients and their invoices".into(),
+            color: None,
+        }];
+        app.set_label_filter(Some("9".into()));
+        assert!(app.visible_chats().is_empty(), "no chat carries that label");
+
+        let panel: String = rows(&app, 90, 24)
+            .iter()
+            .map(|row| row.chars().skip(5).take(32).collect::<String>())
+            .find(|row| row.contains("nothing in"))
+            .expect("the empty list says which filter emptied it");
+        assert!(
+            panel.contains('…'),
+            "a name too long for the panel is cut with an ellipsis: {panel:?}"
+        );
+        assert_eq!(
+            panel.chars().count(),
+            32,
+            "and it is cut to the panel rather than past it: {panel:?}"
+        );
+
+        // A name that fits is centred instead, and nothing is cut.
+        app.labels = vec![joney_protocol::Label {
+            id: "9".into(),
+            name: "work".into(),
+            color: None,
+        }];
+        let short: String = rows(&app, 90, 24)
+            .iter()
+            .map(|row| row.chars().skip(5).take(32).collect::<String>())
+            .find(|row| row.contains("nothing in"))
+            .expect("still says which filter emptied it");
+        assert!(
+            short.starts_with("    "),
+            "a name that fits is centred: {short:?}"
+        );
+        assert!(!short.contains('…'), "and nothing is cut: {short:?}");
+    }
+
     #[test]
     fn the_panes_stay_apart_at_the_minimum_width() {
         let app = app_with(2);
@@ -2629,7 +2677,12 @@ fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
 
 /// Pad a line so it sits in the middle of `width` columns.
 fn centre(text: &str, width: u16) -> String {
-    let used = text.chars().count();
+    use unicode_width::UnicodeWidthChar;
+    // A sentence wider than the panel is cut to it first: a long label name
+    // used to run past the edge and be clipped there, which loses both the end
+    // of the sentence and the centring.
+    let text = truncate(text, width as usize);
+    let used: usize = text.chars().map(|c| c.width().unwrap_or(1)).sum();
     let pad = (width as usize).saturating_sub(used) / 2;
     format!("{}{}", " ".repeat(pad), text)
 }
