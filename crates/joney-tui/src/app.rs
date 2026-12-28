@@ -1961,6 +1961,27 @@ impl App {
                 message_id: card.message_id.clone(),
             });
         }
+        // The menu acts on one message, and it was built from that message as
+        // it was. A delete takes the message away and a revoke takes its words,
+        // so every row in it would act on something that has moved on. It
+        // closes, the status says what happened, and pressing enter again opens
+        // it on what the message is now.
+        let acting_on = self.actions.as_ref().map(|menu| menu.message_id.clone());
+        if let Some(acting_on) = acting_on {
+            let what = match &event {
+                Event::MessageDeleted { id, .. } if id == &acting_on => {
+                    Some("that message was deleted")
+                }
+                Event::MessageRevoked { id, .. } if id == &acting_on => {
+                    Some("that message was deleted for everyone")
+                }
+                _ => None,
+            };
+            if let Some(what) = what {
+                self.actions = None;
+                self.status = String::from(what);
+            }
+        }
         // A list on this screen is a snapshot of messages: the search box's
         // hits and the starred list hold the words each one had when the list
         // was asked for. An edit rewrites those words and a revoke or a delete
@@ -8270,6 +8291,54 @@ mod tests {
             app.starred.as_ref().expect("list").hits.is_empty(),
             "and it leaves the starred list"
         );
+    }
+
+    /// The actions menu is a list of things to do to one message, built from
+    /// that message. A delete or a revoke leaves nothing for those rows to act
+    /// on, so the menu closes rather than offering an edit of a message that is
+    /// gone.
+    #[test]
+    fn the_actions_menu_closes_when_its_message_goes() {
+        let mut app = App::default();
+        app.actions = Some(crate::actions::ActionsMenu::new(
+            String::from("m1"),
+            String::from("hello"),
+            false,
+        ));
+
+        // A push about another message leaves it alone.
+        app.on_event(Event::MessageDeleted {
+            id: String::from("m2"),
+            chat_jid: String::from("c@s.whatsapp.net"),
+        });
+        assert!(
+            app.actions.is_some(),
+            "another message's delete is not this one"
+        );
+
+        app.on_event(Event::MessageDeleted {
+            id: String::from("m1"),
+            chat_jid: String::from("c@s.whatsapp.net"),
+        });
+        assert!(app.actions.is_none(), "the menu closes with its message");
+        assert_eq!(
+            app.status, "that message was deleted",
+            "and the status says why it went"
+        );
+
+        // A revoke is the same rule: the words are gone, so the rows built from
+        // them are not offered any more.
+        app.actions = Some(crate::actions::ActionsMenu::new(
+            String::from("m1"),
+            String::from("hello"),
+            false,
+        ));
+        app.on_event(Event::MessageRevoked {
+            id: String::from("m1"),
+            chat_jid: String::from("c@s.whatsapp.net"),
+        });
+        assert!(app.actions.is_none(), "a revoked message closes it too");
+        assert_eq!(app.status, "that message was deleted for everyone");
     }
 
     #[test]
