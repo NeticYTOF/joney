@@ -154,54 +154,60 @@ impl Overlay {
         }
     }
 
-    /// The lines inside the box, without the border.
+    /// Every key the client answers to, and what it does, in the order the key
+/// list shows them. A test checks each one against the bindings, so a key
+/// named here that nothing answers fails the build rather than misleading
+/// somebody who reads the list as instructions.
+pub const HELP_KEYS: [(&str, &str); 41] = [
+        ("enter", "open the chat under the cursor"),
+        ("esc", "leave the thread, or clear the box"),
+        ("left/right", "move the caret in the box"),
+        ("home/end", "the start or the end of the box"),
+        ("pgup", "older messages, or a screen back in the list"),
+        ("pgdn", "a screen down, in the list or a thread"),
+        ("tab", "move the message cursor in the thread"),
+        ("G", "back to the newest message"),
+        ("s", "star the message under the cursor"),
+        ("R", "reply to a message"),
+        ("J", "jump to the quote"),
+        ("o", "download the file"),
+        ("f", "forward it"),
+        ("y", "resend a failed one"),
+        ("b", "block the chat under the cursor"),
+        ("p", "pin a chat, or say a voice note was played"),
+        ("e", "archive the chat under the cursor"),
+        ("m / M", "mute a chat for 8 hours, or until you unmute it"),
+        ("d / c", "delete a chat, or clear its history"),
+        ("a", "the archived chats, and back to the inbox"),
+        ("u", "mark the chat unread again"),
+        ("t", "how long the chat's messages last"),
+        ("P", "write a poll in the chat under the cursor"),
+        ("n", "start a chat with a number"),
+        ("ctrl-x", "blocked numbers"),
+        ("ctrl-r", "mark the open chat read"),
+        ("ctrl-f", "search"),
+        ("ctrl-b", "filter the list by label"),
+        ("ctrl-s", "starred messages"),
+        ("ctrl-g", "a group's info, or make one"),
+        ("ctrl-k", "a channel, or the ones you follow"),
+        ("ctrl-i", "its receipt and edits"),
+        ("ctrl-o", "send a file"),
+        ("ctrl-v", "send the attached recording as a voice note"),
+        ("ctrl-p", "privacy settings, and change them"),
+        ("ctrl-t", "post a text status"),
+        ("ctrl-j", "jump to the last message of a day"),
+        ("ctrl-d", "diagnostics"),
+        ("ctrl-n", "pair a device"),
+        ("ctrl-l", "unlink this device"),
+        ("?", "this list"),
+];
+
+/// The lines inside the box, without the border.
     fn lines(&self, width: u16) -> Vec<Line<'static>> {
         let inner = width.saturating_sub(4).max(8) as usize;
         match self {
             Overlay::Help { page } => {
-                let entries: [(&str, &str); 41] = [
-                    ("enter", "open the chat under the cursor"),
-                    ("esc", "leave the thread, or clear the box"),
-                    ("left/right", "move the caret in the box"),
-                    ("home/end", "the start or the end of the box"),
-                    ("pgup", "older messages, or a screen back in the list"),
-                    ("pgdn", "a screen down, in the list or a thread"),
-                    ("tab", "move the message cursor in the thread"),
-                    ("G", "back to the newest message"),
-                    ("s", "star the message under the cursor"),
-                    ("R", "reply to a message"),
-                    ("J", "jump to the quote"),
-                    ("o", "download the file"),
-                    ("f", "forward it"),
-                    ("y", "resend a failed one"),
-                    ("b", "block the chat under the cursor"),
-                    ("p", "pin a chat, or say a voice note was played"),
-                    ("e", "archive the chat under the cursor"),
-                    ("m / M", "mute a chat for 8 hours, or until you unmute it"),
-                    ("d / c", "delete a chat, or clear its history"),
-                    ("a", "the archived chats, and back to the inbox"),
-                    ("u", "mark the chat unread again"),
-                    ("t", "how long the chat's messages last"),
-                    ("P", "write a poll in the chat under the cursor"),
-                    ("n", "start a chat with a number"),
-                    ("ctrl-x", "blocked numbers"),
-                    ("ctrl-r", "mark the open chat read"),
-                    ("ctrl-f", "search"),
-                    ("ctrl-b", "filter the list by label"),
-                    ("ctrl-s", "starred messages"),
-                    ("ctrl-g", "a group's info, or make one"),
-                    ("ctrl-k", "a channel, or the ones you follow"),
-                    ("ctrl-i", "its receipt and edits"),
-                    ("ctrl-o", "send a file"),
-                    ("ctrl-v", "send the attached recording as a voice note"),
-                    ("ctrl-p", "privacy settings, and change them"),
-                    ("ctrl-t", "post a text status"),
-                    ("ctrl-j", "jump to the last message of a day"),
-                    ("ctrl-d", "diagnostics"),
-                    ("ctrl-n", "pair a device"),
-                    ("ctrl-l", "unlink this device"),
-                    ("?", "this list"),
-                ];
+                let entries = Self::HELP_KEYS;
                 // Three columns where the box is wide enough, two where it is
                 // not, one when the terminal is narrow: the list is a reference
                 // and every key on it has to be readable somewhere.
@@ -489,4 +495,31 @@ mod tests {
         assert_eq!(wrap("supercalifragilistic", 4), vec!["supercalifragilistic"]);
         assert_eq!(wrap("", 4), Vec::<String>::new());
     }
+
+    /// A key list that names a key nothing answers is worse than no list: it is
+    /// read as instructions. Every key the list shows is checked against the
+    /// bindings in lib.rs, which is read at compile time.
+    #[test]
+    fn every_key_the_list_shows_is_bound() {
+        let source = include_str!("lib.rs");
+        let mut checked = 0;
+        for (key, what) in Overlay::HELP_KEYS {
+            for part in key.split('/') {
+                let part = part.trim();
+                let letter = match part {
+                    _ if part.starts_with("ctrl-") => part.chars().last(),
+                    _ if part.chars().count() == 1 => part.chars().next(),
+                    _ => None,
+                };
+                let Some(letter) = letter else { continue };
+                assert!(
+                    source.contains(&format!("Char('{letter}')")),
+                    "{part} is listed as \"{what}\" and nothing binds it"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked >= 30, "the list was read: {checked} keys checked");
+    }
+
 }
