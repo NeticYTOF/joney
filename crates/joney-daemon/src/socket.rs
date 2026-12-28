@@ -9,10 +9,12 @@
 //! and pushes. A command that takes a moment therefore cannot delay a message
 //! arriving behind it.
 //!
-//! Each command is answered in its own task, so a long one - a send of a large
-//! file is the case that matters - does not stop the reader taking the next
-//! line: a keystroke behind it is still answered. Replies carry the id of the
-//! request they answer, so the order they finish in does not matter.
+//! The commands that can take seconds - a send or a download of a large file,
+//! and the decode of a picture - are answered in their own tasks, so one of them
+//! does not stop the reader taking the next line: a keystroke behind a 2 GB
+//! upload is still answered. Everything else is answered in order, because a
+//! store read or a quick route has nothing to wait for and a client that asked
+//! two things in a row is entitled to the answers in that order.
 
 use std::sync::Arc;
 
@@ -153,6 +155,16 @@ where
                 reply
             }
         },
+        // The ones that can take a while are the ones that move a file or decode
+        // a picture. A send of 2 GB is the case this exists for.
+        |command: &Command| {
+            matches!(
+                command,
+                Command::SendMedia { .. }
+                    | Command::DownloadMedia { .. }
+                    | Command::MediaTile { .. }
+            )
+        },
         MAX_IN_FLIGHT,
     )
     .await;
@@ -167,23 +179,26 @@ where
 /// daemon queues here instead of growing a task for every line it sends.
 const MAX_IN_FLIGHT: usize = 4;
 
-/// Take requests off a connection and answer each one in its own task.
+/// Take requests off a connection and answer them.
 ///
-/// The reader never waits for an answer, which is the whole point: before this,
-/// a command that took a while held the loop, so nothing behind it was read and
-/// a keystroke during a large upload was not answered until the upload ended.
-/// At most `in_flight` commands run at once; a reply is written when its command
-/// finishes, whatever order that is.
-async fn read_and_answer<R, A, F>(
+/// A command `slow` says yes to is answered in its own task, so the reader never
+/// waits for it: before this, a command that took a while held the loop, so
+/// nothing behind it was read and a keystroke during a large upload was not
+/// answered until the upload ended. At most `in_flight` of those run at once. A
+/// command it says no to is answered in line, so quick commands keep their order
+/// and a reply to one cannot be overtaken by a reply to the next.
+async fn read_and_answer<R, A, F, S>(
     reader: R,
     tx: mpsc::Sender<String>,
     subscribed: &tokio::sync::Notify,
     answer: A,
+    slow: S,
     in_flight: usize,
 ) where
     R: AsyncRead + Unpin,
     A: Fn(String, Command) -> F + Send + Sync + 'static,
     F: std::future::Future<Output = Reply> + Send + 'static,
+    S: Fn(&Command) -> bool,
 {
     let room = Arc::new(tokio::sync::Semaphore::new(in_flight.max(1)));
     let mut lines = BufReader::new(reader).lines();
@@ -211,18 +226,28 @@ async fn read_and_answer<R, A, F>(
         if matches!(command, Command::Subscribe) {
             subscribed.notify_one();
         }
-        let Ok(permit) = room.clone().acquire_owned().await else {
-            break;
-        };
-        let tx = tx.clone();
-        let reply = answer(id, command);
-        tokio::spawn(async move {
-            let _permit = permit;
-            let reply = reply.await;
-            if let Ok(text) = serde_json::to_string(&reply) {
-                let _ = tx.send(text).await;
+        if slow(&command) {
+            let Ok(permit) = room.clone().acquire_owned().await else {
+                break;
+            };
+            let tx = tx.clone();
+            let reply = answer(id, command);
+            tokio::spawn(async move {
+                let _permit = permit;
+                let reply = reply.await;
+                if let Ok(text) = serde_json::to_string(&reply) {
+                    let _ = tx.send(text).await;
+                }
+            });
+        } else {
+            // In line, so two quick commands keep the order they were asked in.
+            let reply = answer(id, command).await;
+            if let Ok(text) = serde_json::to_string(&reply)
+                && tx.send(text).await.is_err()
+            {
+                break;
             }
-        });
+        }
     }
 }
 
@@ -323,6 +348,9 @@ mod tests {
                     }
                     Reply::ok(id, command.name())
                 },
+                // The command this test calls slow is the one the daemon would
+                // answer in its own task.
+                |command: &Command| matches!(command, Command::StorageInfo),
                 4,
             )
             .await;
@@ -362,6 +390,7 @@ mod tests {
                 tx,
                 &subscribed,
                 |id: String, command: Command| async move { Reply::ok(id, command.name()) },
+                |_command: &Command| false,
                 4,
             )
             .await;
@@ -385,6 +414,52 @@ mod tests {
         );
         let second: Reply = serde_json::from_str(&rx.recv().await.expect("an answer")).expect("reply");
         assert_eq!(second.id, "after", "the next line is still answered");
+
+        drop(client);
+        let _ = answering.await;
+    }
+
+    /// Two commands the daemon answers in line keep the order they were asked
+    /// in, even when the first is the slower of the two: a client that asks two
+    /// things in a row is entitled to the answers in that order.
+    #[tokio::test]
+    async fn quick_commands_are_answered_in_the_order_they_were_asked() {
+        let (mut client, server) = tokio::io::duplex(8192);
+        let (tx, mut rx) = mpsc::channel::<String>(8);
+        let subscribed = tokio::sync::Notify::new();
+
+        let answering = tokio::spawn(async move {
+            read_and_answer(
+                server,
+                tx,
+                &subscribed,
+                |id: String, command: Command| async move {
+                    if id == "first" {
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                    }
+                    Reply::ok(id, command.name())
+                },
+                |_command: &Command| false,
+                4,
+            )
+            .await;
+        });
+
+        client
+            .write_all(line("first", Command::StorageInfo).as_bytes())
+            .await
+            .expect("the first one");
+        client
+            .write_all(line("second", Command::DaemonStatus).as_bytes())
+            .await
+            .expect("the second one");
+
+        let first: Reply =
+            serde_json::from_str(&rx.recv().await.expect("an answer")).expect("reply");
+        assert_eq!(first.id, "first", "the first question is answered first");
+        let second: Reply =
+            serde_json::from_str(&rx.recv().await.expect("an answer")).expect("reply");
+        assert_eq!(second.id, "second", "and then the second");
 
         drop(client);
         let _ = answering.await;

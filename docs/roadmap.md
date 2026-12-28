@@ -203,12 +203,13 @@ is on when it knows it.
 
 **A long operation no longer blocks the daemon.** The socket reader used to take
 one command at a time and await it before reading the next, so a 2 GB upload froze
-every keystroke until it finished. Each command is now answered in its own task,
-at most four at a time, and the reader keeps taking lines: a key pressed during a
-long send is answered while the send runs. Replies carry the id of the request
-they answer, so the order they finish in does not matter. What is not enforced is
-order between two commands that touch the same chat - the UI sends one at a time,
-so nothing does that today, and it is written here rather than promised.
+every keystroke until it finished. The commands that move a file or decode a
+picture are now answered in their own tasks, at most four at a time, and the
+reader keeps taking lines: a key pressed during a long send is answered while the
+send runs. Everything else is answered in line, so two quick commands still get
+their answers in the order they were asked - the order the client relies on. What
+is not enforced is order between two long commands that touch the same chat; the
+UI sends one at a time, so nothing does that today.
 
 **Clearing the cache** (10.20): `x` on the diagnostics card asks once and then
 deletes the files this device downloaded - photos, videos, voice notes, avatars
