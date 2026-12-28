@@ -77,11 +77,13 @@ Built and tested (answer with real data):
 `send_text`, `send_media`, `send_poll`, `react`, `unreact`, `edit`, `revoke`,
 `delete_local`, `forward`, `star`, `mark_read`, `mark_unread`, `mark_played`,
 `typing`, `pin`, `mute`, `archive`, `disappearing`, `label_add`, `label_remove`,
-`labels_list`, `poll_vote`, `download_media`, `presence_subscribe`,
+`labels_list`, `poll_vote`, `download_media`, `media_tile` (one tile of a
+downloaded picture, decoded for the pane), `presence_subscribe`,
 `contact_list`, `contact_info`, `avatar`, `group_info`, `group_participants`,
 `group_add`, `group_remove`, `group_promote`, `group_demote`, `group_set`
 (name, topic, locked, announce, member add mode, join approval, disappearing),
-`group_invite`, `group_revoke_invite`, `group_join`, `group_leave`,
+`group_invite`, `group_revoke_invite`, `group_invite_people`, `group_join`,
+`group_leave`,
 `group_requests`, `group_request`, `account_list`, `account_login_qr`,
 `account_login_code`, `account_logout`, `account_reconnect`, `profile_set`
 (pushname, about, photo), `daemon_status`, `chat_delete`, `chat_clear`,
