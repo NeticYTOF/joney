@@ -226,6 +226,20 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     if app.pairing.is_some() {
         let outcome = match code {
             KeyCode::Esc => {
+                // A half typed number is cleared first: escape is how the number
+                // is given up, and the screen is still the way in.
+                let typing = app
+                    .pairing
+                    .as_ref()
+                    .map(|screen| !screen.phone_entry.is_empty())
+                    .unwrap_or(false);
+                if typing {
+                    if let Some(screen) = &mut app.pairing {
+                        screen.phone_entry.clear();
+                    }
+                    app.status = String::from("pairing cancelled");
+                    return Some(Outcome::None);
+                }
                 app.pairing = None;
                 app.status = String::from("pairing cancelled");
                 Outcome::None
@@ -236,9 +250,46 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                     device_id: String::new(),
                 })
             }
+            // The other way in, the one WhatsApp Web also has: type the number
+            // and the daemon asks for a code to enter on the phone. The daemon
+            // answers with the reason when the session cannot do it, which is
+            // better than a key that says it needs something it may already have.
             KeyCode::Char('p') if !ctrl => {
-                app.status = String::from("pairing by phone code needs the bridge");
+                if let Some(screen) = &mut app.pairing {
+                    screen.phone_entry.clear();
+                }
+                app.status = String::from("type the number on your phone, then enter");
                 Outcome::None
+            }
+            KeyCode::Backspace if !ctrl => {
+                if let Some(screen) = &mut app.pairing {
+                    screen.phone_entry.pop();
+                }
+                Outcome::None
+            }
+            KeyCode::Char(digit) if !ctrl && digit.is_ascii_digit() => {
+                if let Some(screen) = &mut app.pairing
+                    && screen.phone_entry.chars().count() < 20
+                {
+                    screen.phone_entry.push(digit);
+                }
+                Outcome::None
+            }
+            KeyCode::Enter if !ctrl => {
+                let phone = app
+                    .pairing
+                    .as_ref()
+                    .map(|screen| screen.phone_entry.clone())
+                    .unwrap_or_default();
+                if phone.chars().filter(|c| c.is_ascii_digit()).count() < 8 {
+                    app.status = String::from("that is not a whole number yet");
+                    return Some(Outcome::None);
+                }
+                app.status = String::from("asking for a code…");
+                Outcome::Send(Command::AccountLoginCode {
+                    device_id: String::new(),
+                    phone,
+                })
             }
             _ => Outcome::None,
         };
@@ -2452,6 +2503,61 @@ mod tests {
             }
             _ => panic!("the second u unfollows the channel"),
         }
+    }
+
+    /// The pairing screen's other way in, the one WhatsApp Web also has: p, the
+    /// number, enter. The daemon is asked for a code, and a number too short to
+    /// be one is refused rather than sent.
+    #[test]
+    fn pairing_by_phone_asks_for_a_code_for_the_number_typed() {
+        let code_offer = || {
+            crate::pairing::PairingScreen::new(
+                &joney_protocol::Pairing::QrCode {
+                    code: String::from("2@abcdefghij,ABCDEFGHIJ,0123456789"),
+                    expires_in: 30,
+                },
+                std::time::Instant::now(),
+            )
+        };
+
+        let mut app = App::default();
+        app.pairing = code_offer();
+        handle_key(&mut app, key(KeyCode::Char('p')));
+        for digit in "919999999999".chars() {
+            handle_key(&mut app, key(KeyCode::Char(digit)));
+        }
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::AccountLoginCode { phone, .. })) => {
+                assert_eq!(phone, "919999999999");
+            }
+            _ => panic!("enter asks for a code for that number"),
+        }
+
+        // A number that cannot be a whole one is not asked about.
+        let mut short = App::default();
+        short.pairing = code_offer();
+        handle_key(&mut short, key(KeyCode::Char('p')));
+        handle_key(&mut short, key(KeyCode::Char('9')));
+        assert!(
+            matches!(handle_key(&mut short, key(KeyCode::Enter)), Some(Outcome::None)),
+            "a number that short is not sent"
+        );
+        assert!(short.status.contains("whole number"), "{}", short.status);
+
+        // Escape gives up the number first, and the screen stays the way in.
+        assert!(matches!(
+            handle_key(&mut short, key(KeyCode::Esc)),
+            Some(Outcome::None)
+        ));
+        assert!(short.pairing.is_some(), "the screen is still up");
+        assert_eq!(
+            short
+                .pairing
+                .as_ref()
+                .map(|screen| screen.phone_entry.clone()),
+            Some(String::new()),
+            "and the half typed number is gone"
+        );
     }
 
     #[test]

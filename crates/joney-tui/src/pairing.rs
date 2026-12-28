@@ -42,6 +42,10 @@ pub struct PairingScreen {
     /// Whether a fresh code has already been asked for after this one expired,
     /// so a screen that sits on an old code asks once and not every tick.
     pub refresh_asked: bool,
+    /// The phone number being typed for pairing by code, empty when the screen is
+    /// not asking for one. WhatsApp Web has both ways in, and the daemon already
+    /// serves the code flow wherever the session can do it.
+    pub phone_entry: String,
 }
 
 impl PairingScreen {
@@ -59,6 +63,7 @@ impl PairingScreen {
                 shown_at: now,
                 status: String::from("waiting for scan..."),
                 refresh_asked: false,
+                phone_entry: String::new(),
             }),
             Pairing::Qr {
                 png,
@@ -77,6 +82,7 @@ impl PairingScreen {
                 shown_at: now,
                 status: String::from("waiting for scan..."),
                 refresh_asked: false,
+                phone_entry: String::new(),
             }),
             Pairing::Code { code, phone } => Some(PairingScreen {
                 offer: Offer::Code {
@@ -87,6 +93,7 @@ impl PairingScreen {
                 shown_at: now,
                 status: String::from("enter this on your phone"),
                 refresh_asked: false,
+                phone_entry: String::new(),
             }),
         }
     }
@@ -181,6 +188,14 @@ impl PairingScreen {
                     Style::default().fg(palette::DIM),
                 )));
             }
+        }
+        // A number being typed is shown as it is typed: digits that appear
+        // nowhere would leave a person pressing keys at a screen that looks dead.
+        if !self.phone_entry.is_empty() {
+            footer.push(Line::from(Span::styled(
+                format!("the number: {}", self.phone_entry),
+                Style::default().fg(palette::ACCENT),
+            )));
         }
         footer.push(Line::from(Span::styled(
             "[ r ] a new code    [ p ] pair with a code    Esc cancel",
