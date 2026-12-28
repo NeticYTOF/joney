@@ -753,6 +753,28 @@ impl App {
         {
             list.settled(&message_id, starred);
         }
+        // A follow or mute answer says the channel took the change. The card
+        // holds the mute state it was given and the line that said the change
+        // was being made stops saying it; before this the line went on saying
+        // "muting…" after the channel had already answered.
+        let mut channel_change = false;
+        if let Some(card) = &mut self.channel
+            && let Some(result) = reply.result.as_ref()
+        {
+            let muted = result.get("muted").and_then(|on| on.as_bool());
+            let followed = result.get("following").and_then(|on| on.as_bool());
+            if muted.is_some() || followed.is_some() {
+                if let Some(on) = muted
+                    && let Some(info) = card.info.as_mut()
+                {
+                    info.muted = Some(on);
+                }
+                channel_change = true;
+            }
+        }
+        if channel_change {
+            self.status.clear();
+        }
         // A star answer also settles the row in the open thread. Without this the
         // icon kept the star it had when the chat was read, so a second press
         // asked for the same change again and there was no way to take a star
@@ -7727,6 +7749,46 @@ mod tests {
     /// message that has since been read.
     /// The starred list's row goes when the store's answer names it, and stays
     /// when the answer is about something else.
+    /// A follow or mute answer says the channel took it: the card holds the mute
+    /// state and the line stops saying the change is being made.
+    #[test]
+    fn a_channel_change_settles_the_card_and_the_line() {
+        let mut app = App::default();
+        let mut card = crate::channel::ChannelCard::loading(String::from("ch1"));
+        card.set_info(joney_protocol::ChannelInfo {
+            id: String::from("ch1"),
+            name: String::from("the news"),
+            description: String::new(),
+            subscribers: 10,
+            verified: false,
+            invite: None,
+            muted: None,
+        });
+        app.channel = Some(card);
+        app.status = String::from("muting…");
+
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            serde_json::json!({ "muted": true }),
+        ));
+        assert!(
+            app.status.is_empty(),
+            "the change landed, so the line clears: {:?}",
+            app.status
+        );
+        assert_eq!(
+            app.channel
+                .as_ref()
+                .expect("card")
+                .info
+                .as_ref()
+                .expect("info")
+                .muted,
+            Some(true),
+            "and the card holds what the channel said"
+        );
+    }
+
     /// A jump to a day with nothing on it lands on the messages before it, and
     /// the line says so rather than leaving the jump looking like it did
     /// nothing. A jump that lands on the day says nothing extra.
