@@ -488,6 +488,31 @@ impl Store {
         })
     }
 
+    /// Write the row's line and time as they are now, even when the time goes
+    /// backwards. Only a message going away can do that: what was the newest is
+    /// gone, so the row belongs to the message before it. set_chat_preview
+    /// refuses to move backwards, which is right for a message arriving out of
+    /// order and wrong for this.
+    pub fn reset_chat_preview(
+        &self,
+        jid: &str,
+        preview: &str,
+        kind: Option<joney_protocol::PreviewKind>,
+        last_message_at: Timestamp,
+    ) -> Result<()> {
+        let kind = kind
+            .map(|k| serde_json::to_value(k).unwrap_or_default())
+            .and_then(|v| v.as_str().map(str::to_string));
+        self.with(|c| {
+            c.execute(
+                "UPDATE chats SET preview = ?3, preview_kind = ?4, last_message_at = ?5
+                 WHERE account = ?1 AND jid = ?2",
+                params![self.account(), jid, preview, kind, last_message_at],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn remove_chat(&self, jid: &str) -> Result<()> {
         self.with(|c| {
             let account = self.account();

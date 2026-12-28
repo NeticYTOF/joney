@@ -186,9 +186,12 @@ pub fn refresh_preview(daemon: &Arc<Daemon>, chat_jid: &str) {
         .as_ref()
         .map(|message| message.ts)
         .unwrap_or(chat.last_message_at);
+    // The row is written from what the store holds now, not from what arrived
+    // last: a message that has gone takes its time with it, so this is the one
+    // place where the row's time may move backwards.
     if daemon
         .store
-        .set_chat_preview(chat_jid, &preview, kind, ts)
+        .reset_chat_preview(chat_jid, &preview, kind, ts)
         .is_err()
     {
         return;
@@ -3140,6 +3143,104 @@ mod stream_tests {
             }
             other => panic!("a poll event, not {other:?}"),
         }
+    }
+
+    /// A store-backed daemon for the bridge events: a database in a scratch
+    /// directory, and a scripted host with nothing to say.
+    fn bridge_daemon(name: &str) -> Arc<Daemon> {
+        let dir = scratch(name);
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        Daemon::with_session(config, host).expect("daemon")
+    }
+
+    /// Two messages in one chat, the newer one last, with the row saying what the
+    /// newer one said.
+    fn two_messages(daemon: &Arc<Daemon>, jid: &str) {
+        let mut chat = joney_protocol::Chat {
+            jid: jid.into(),
+            kind: joney_protocol::ChatKind::of_jid(jid),
+            name: String::from("Meera"),
+            last_message_at: 20,
+            ..Default::default()
+        };
+        chat.preview = Some(String::from("the last thing"));
+        daemon.store.upsert_chat(&chat).expect("the chat");
+        let mut older = joney_protocol::Message::new("M1", jid, 10);
+        older.text = Some(String::from("the first thing"));
+        let mut newest = joney_protocol::Message::new("M2", jid, 20);
+        newest.text = Some(String::from("the last thing"));
+        daemon.store.upsert_message(&older).expect("the first");
+        daemon.store.upsert_message(&newest).expect("the last");
+    }
+
+    /// A message somebody else deleted for everybody is a tombstone where it
+    /// stood, and the row in the list has to say that rather than keep repeating
+    /// the words that were taken back. The other four paths that take a message
+    /// away refresh the row; the bridge path did not.
+    #[tokio::test]
+    async fn a_bridge_revoke_leaves_the_row_saying_the_message_was_deleted() {
+        let jid = "9198@s.whatsapp.net";
+        let daemon = bridge_daemon("bridge-revoke-row");
+        two_messages(&daemon, jid);
+
+        crate::link::apply(
+            &daemon,
+            joney_bridge::events::BridgeEvent::Revoked {
+                chat_jid: String::from(jid),
+                message_id: String::from("M2"),
+                from: String::from(jid),
+                from_me: false,
+                ts: String::from("2026-12-24T06:30:00Z"),
+            },
+        )
+        .await;
+
+        let row = daemon.store.chat(jid).ok().flatten().expect("the chat");
+        assert_eq!(
+            row.preview.as_deref(),
+            Some("this message was deleted"),
+            "the row stops repeating words that were taken back"
+        );
+    }
+
+    /// A message deleted here through the bridge leaves the row with the message
+    /// before it, rather than with words that are gone.
+    #[tokio::test]
+    async fn a_bridge_delete_leaves_the_row_on_the_message_before_it() {
+        let jid = "9198@s.whatsapp.net";
+        let daemon = bridge_daemon("bridge-delete-row");
+        two_messages(&daemon, jid);
+
+        crate::link::apply(
+            &daemon,
+            joney_bridge::events::BridgeEvent::Deleted {
+                chat_jid: String::from(jid),
+                message_id: String::from("M2"),
+                ts: String::from("2026-12-24T06:30:00Z"),
+            },
+        )
+        .await;
+
+        let left = daemon
+            .store
+            .messages(jid, None, 5)
+            .expect("the messages")
+            .0;
+        assert_eq!(
+            left.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(),
+            vec!["M1"],
+            "the deleted message is gone from the store"
+        );
+        let row = daemon.store.chat(jid).ok().flatten().expect("the chat");
+        assert_eq!(
+            row.preview.as_deref(),
+            Some("the first thing"),
+            "the row shows the message that is still there"
+        );
+        assert_eq!(row.last_message_at, 10, "and its time goes back with it");
     }
 
     #[tokio::test]
