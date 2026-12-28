@@ -253,6 +253,9 @@ pub struct App {
     pub accounts: Vec<Account>,
     pub status: String,
     pub banner: Option<String>,
+    /// The daemon's protocol when it is not the one this client speaks. The
+    /// banner says it, and this keeps a status reply from taking it down.
+    pub protocol_mismatch: Option<String>,
     /// A call this device has been offered. Answering it is not something this
     /// client can do, so the banner says a call is happening rather than the
     /// screen staying quiet while a phone rings.
@@ -491,6 +494,7 @@ impl Default for App {
             accounts: Vec::new(),
             status: String::from(STARTUP_LINE),
             banner: None,
+        protocol_mismatch: None,
             call: None,
             bridge: BridgeConnState::Reconnecting,
             bridge_detail: None,
@@ -631,6 +635,12 @@ impl App {
     /// Ask for the things a fresh screen needs.
     pub fn startup_commands() -> Vec<Command> {
         vec![
+            // The handshake goes first: a daemon built for another protocol can
+            // answer some of what follows and not the rest, and that is worth
+            // knowing before the screen starts behaving oddly.
+            Command::Hello {
+                protocol: joney_protocol::PROTOCOL_VERSION,
+            },
             Command::Subscribe,
             Command::AccountList,
             Command::ChatsList { archived: false },
@@ -1105,10 +1115,32 @@ impl App {
             }
             return;
         }
+        // The handshake's answer says whether the two sides speak the same
+        // protocol. A mismatch is said once, in the banner, rather than left to
+        // be discovered screen by screen.
+        if let Some(compatible) = result.get("compatible").and_then(|value| value.as_bool()) {
+            if !compatible {
+                let theirs = result
+                    .get("protocol")
+                    .and_then(|value| value.as_u64())
+                    .unwrap_or(0);
+                let text = format!(
+                    "the daemon speaks protocol {theirs} and this client {}: update one of them",
+                    joney_protocol::PROTOCOL_VERSION
+                );
+                self.banner = Some(text.clone());
+                self.protocol_mismatch = Some(text);
+            }
+            return;
+        }
         if let Ok(status) = serde_json::from_value::<joney_protocol::DaemonStatus>(result.clone()) {
             self.daemon_version = status.version;
             if status.bridge_reachable {
-                self.banner = None;
+                // A protocol mismatch is not a connection state: the banner stays
+                // up until the two sides are the same build again.
+                if self.protocol_mismatch.is_none() {
+                    self.banner = None;
+                }
         // A call belongs to the account that has just been unlinked, so it goes
         // with the rest of it.
         self.call = None;
@@ -4464,6 +4496,70 @@ mod tests {
             error: None,
         });
         assert!(app.status.contains("could not be stored"), "{}", app.status);
+    }
+
+    /// The handshake is asked for first, and a daemon on another protocol is
+    /// said once in the banner rather than discovered screen by screen. A
+    /// status reply does not take it down, because it is not a connection state.
+    #[test]
+    fn a_daemon_on_another_protocol_is_said_in_the_banner() {
+        assert!(
+            matches!(
+                App::startup_commands().first(),
+                Some(Command::Hello { protocol }) if *protocol == joney_protocol::PROTOCOL_VERSION
+            ),
+            "the handshake goes first"
+        );
+
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            serde_json::json!({ "protocol": 99, "daemon": "0.0.0", "compatible": false }),
+        ));
+        let banner = app.banner.clone().expect("a banner about the protocol");
+        assert!(banner.contains("99"), "{banner}");
+        assert!(
+            banner.contains(&joney_protocol::PROTOCOL_VERSION.to_string()),
+            "the banner names both sides: {banner}"
+        );
+
+        app.on_reply(Reply::ok(
+            "2",
+            joney_protocol::DaemonStatus {
+                version: String::from("0.0.0"),
+                bridge_url: String::new(),
+                bridge_reachable: true,
+                bridge_version: String::new(),
+                socket: String::new(),
+                accounts: Vec::new(),
+                messages_stored: 0,
+                chats_stored: 0,
+                ws_connected: true,
+                ws_reconnects: 0,
+                last_frame_at: None,
+                events_since_start: 0,
+            },
+        ));
+        assert_eq!(
+            app.banner.as_deref(),
+            Some(banner.as_str()),
+            "a status reply leaves the mismatch up"
+        );
+    }
+
+    #[test]
+    fn a_daemon_on_the_same_protocol_says_nothing() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            serde_json::json!({
+                "protocol": joney_protocol::PROTOCOL_VERSION,
+                "daemon": "0.1.0",
+                "compatible": true,
+            }),
+        ));
+        assert_eq!(app.banner, None, "nothing to say");
+        assert_eq!(app.protocol_mismatch, None);
     }
 
     #[test]
