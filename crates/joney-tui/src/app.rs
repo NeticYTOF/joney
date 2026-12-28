@@ -6855,6 +6855,47 @@ mod tests {
             Some(0),
             "and nothing is left below"
         );
+
+        // The same thing by the key the "new below" hint names, rather than by
+        // moving the cursor by hand: reaching the newest receipts what waited.
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 20)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        // Two messages, and the reader is on the older one: the next message to
+        // arrive lands below the fold rather than following the cursor.
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 10);
+        first.text = Some("one".into());
+        let mut second = Message::new("m2", "c@s.whatsapp.net", 15);
+        second.text = Some("two".into());
+        {
+            let open = app.open.as_mut().expect("open");
+            open.messages.push(first);
+            open.messages.push(second);
+        }
+        app.cursor = Some(String::from("m1"));
+        app.cursor_moved = false;
+        let mut fresh = Message::new("m3", "c@s.whatsapp.net", 20);
+        fresh.text = Some("three".into());
+        app.on_event(Event::MessageNew { message: fresh });
+        app.drain_pending();
+        assert_eq!(app.open.as_ref().map(|o| o.below_fold), Some(1));
+
+        app.jump_to_newest();
+        app.after_draw();
+        let queued = app.drain_pending();
+        let receipt = queued.iter().find_map(|command| match command {
+            Command::MarkRead {
+                chat_jid,
+                up_to_message_id,
+            } => Some((chat_jid.clone(), up_to_message_id.clone())),
+            _ => None,
+        });
+        assert_eq!(
+            receipt,
+            Some((String::from("c@s.whatsapp.net"), Some(String::from("m3")))),
+            "reaching the newest receipts what was waiting: {queued:?}"
+        );
     }
 
     #[test]
