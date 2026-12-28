@@ -172,6 +172,32 @@ mod tests {
         out
     }
 
+    /// The list is fixed at twelve rows, and the frame at its smallest is sixteen:
+    /// the cursor has to stay on screen and the key line has to stay under it.
+    #[test]
+    fn a_full_blocked_list_keeps_the_cursor_and_the_keys_at_the_smallest_frame() {
+        let mut card = Blocked::loading();
+        card.set_ids(
+            (0..30)
+                .map(|n| format!("9190000000{n:02}@s.whatsapp.net"))
+                .collect(),
+        );
+        for _ in 0..29 {
+            card.down();
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let drawn = text(&buf, 64, 16);
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(
+            drawn.contains("+919000000029"),
+            "the cursor is on screen: {drawn}"
+        );
+        assert!(drawn.contains("esc close"), "and the key line: {drawn}");
+    }
+
     fn drawn(card: &Blocked) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
         card.draw(&mut buf, Rect::new(0, 0, 60, 20));
