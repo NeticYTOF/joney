@@ -267,9 +267,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 chat_jid: chat_jid.clone(),
             });
 
-            // A plain text goes through whichever host holds the session. A
-            // reply or mentions need the bridge's richer call, so those keep
-            // using the client directly until the sidecar grows them.
+            // A plain text and a reply both go through whichever host holds the
+            // session. Mentions are the one thing left on the bridge's call,
+            // because the sidecar's send_text has no field for them.
             // A reply quotes the message it answers, so the quoted message's
             // sender and body go with it: WhatsApp draws them above the message,
             // and no host keeps a copy of the quoted body.
