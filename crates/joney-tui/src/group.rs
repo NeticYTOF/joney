@@ -470,7 +470,7 @@ impl GroupCard {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.summary(), width)),
@@ -709,6 +709,12 @@ impl GroupCard {
                 " l leave the group",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
+            // The card takes the keyboard and lists seven keys, and none of them
+            // said how to get out without doing any of it.
+            out.push(Line::from(Span::styled(
+                " esc closes",
+                Style::default().fg(palette::ACCENT_DIM),
+            )));
         }
 
         if let Some(error) = &self.error {
@@ -733,13 +739,19 @@ impl GroupCard {
             return out;
         }
 
-        let start = self.selected.saturating_sub(VISIBLE - 1);
+        // The member list is the last thing on the card, and a group can have
+        // hundreds of members: the page is what is left of the frame after every
+        // line already drawn above it. A fixed page of fourteen drew past the
+        // bottom of a 64x16 frame, so the cursor could walk onto a member nobody
+        // could see and enter would act on them.
+        let page = VISIBLE.min(rows.saturating_sub(out.len())).max(1);
+        let start = self.selected.saturating_sub(page - 1);
         for (index, person) in info
             .participants
             .iter()
             .enumerate()
             .skip(start)
-            .take(VISIBLE)
+            .take(page)
         {
             let chosen = index == self.selected;
             let style = if chosen {
@@ -778,7 +790,8 @@ impl GroupCard {
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 56.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -1368,6 +1381,44 @@ mod tests {
         card.adding = None;
         card.start_adding();
         assert!(!card.add_with_invite, "the next add starts from adding them");
+    }
+
+    /// The card is only as tall as the frame. A group with a topic, a waiting list
+    /// and the actions it offers is the tallest card in the app, so at the smallest
+    /// frame it must still show a key line: a card that fills the screen with facts
+    /// and hides how to leave it is a card a person gets stuck in.
+    #[test]
+    fn the_card_at_the_smallest_frame_still_shows_a_key_line() {
+        let mut card = GroupCard::loading("1@g.us".into());
+        let mut facts = info();
+        facts.topic = Some("a topic that runs on for a while, the way a real one does".into());
+        card.set_info(facts);
+        card.set_requests(
+            (0..6)
+                .map(|i| person(&format!("91900000000{i}@s.whatsapp.net"), "", false))
+                .collect(),
+        );
+        // Six members and the cursor on the last: the member list is the last
+        // thing on the card, so its page has to fit under everything above it.
+        let mut crowded = info();
+        crowded.participants = (0..6)
+            .map(|i| person(&format!("91900000000{i}@s.whatsapp.net"), "", false))
+            .collect();
+        card.set_info(crowded);
+        for _ in 0..5 {
+            card.down();
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let drawn = text(&buf, 64, 16);
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(drawn.contains("esc"), "a key line is on the card: {drawn}");
+        assert!(
+            drawn.contains("919000000005"),
+            "and the member the cursor is on: {drawn}"
+        );
     }
 
     #[test]
