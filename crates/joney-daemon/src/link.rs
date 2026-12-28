@@ -352,6 +352,11 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             ..
         } => {
             if daemon.store.mark_revoked(&message_id).is_ok() {
+                // The row in the list shows the last thing said, and that may
+                // have been this message. Every other path that takes a message
+                // away refreshes it; this one did not, so a message revoked by
+                // somebody else left its words in the row.
+                crate::session_link::refresh_preview(daemon, &chat_jid);
                 daemon.emit(Event::MessageRevoked { id: message_id, chat_jid });
             }
         }
@@ -361,6 +366,8 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             ..
         } => {
             if daemon.store.delete_message(&message_id).is_ok() {
+                // Same as a revoke: the row may have been showing this message.
+                crate::session_link::refresh_preview(daemon, &chat_jid);
                 daemon.emit(Event::MessageDeleted { id: message_id, chat_jid });
             }
         }
