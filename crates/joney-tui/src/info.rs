@@ -156,6 +156,20 @@ Ack::Failed => palette::WARN,
                 ),
             ]));
         }
+        // The line above counts every earlier version, so a card that drew six
+        // and said nothing about the rest would leave a person believing they
+        // had seen them all. There is no key to page through them here, so the
+        // card says how many it is not showing.
+        let hidden = info.edits.len().saturating_sub(VISIBLE_EDITS);
+        if hidden > 0 {
+            out.push(Line::from(Span::styled(
+                format!(
+                    " and {}",
+                    crate::ui::counted(hidden, "older version", "older versions")
+                ),
+                Style::default().fg(palette::DIM),
+            )));
+        }
         out
     }
 
@@ -281,6 +295,27 @@ mod tests {
         assert!(drawn.contains("the invoice is early"), "{drawn}");
         assert!(drawn.contains("edited"), "{drawn}");
         assert!(drawn.contains("not starred"), "{drawn}");
+    }
+
+    /// The line above the versions counts all of them. Only six are drawn, so
+    /// when there are more the card says how many it is not showing rather than
+    /// letting the count stand over a list that does not add up.
+    #[test]
+    fn more_versions_than_fit_are_counted_out_loud() {
+        let edits: Vec<EditEntry> = (0..8)
+            .map(|n| EditEntry {
+                old_text: format!("version {n}"),
+                at: 10 + n,
+            })
+            .collect();
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
+        card.set_info(info(Ack::Delivered, false, edits));
+        let drawn = text_of(&card, 70, 24);
+        assert!(drawn.contains("8 earlier version"), "{drawn}");
+        assert!(
+            drawn.contains("and 2 older versions"),
+            "the two it cannot show are named: {drawn}"
+        );
     }
 
     #[test]
