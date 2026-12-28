@@ -155,14 +155,17 @@ where
                 reply
             }
         },
-        // The ones that can take a while are the ones that move a file or decode
-        // a picture. A send of 2 GB is the case this exists for.
+        // The ones that can take a while are the ones that touch files: a send
+        // of 2 GB is the case this exists for, and walking or emptying a media
+        // folder with thousands of files in it is the same kind of wait.
         |command: &Command| {
             matches!(
                 command,
                 Command::SendMedia { .. }
                     | Command::DownloadMedia { .. }
                     | Command::MediaTile { .. }
+                    | Command::ClearCache
+                    | Command::StorageInfo
             )
         },
         MAX_IN_FLIGHT,
