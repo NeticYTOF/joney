@@ -648,7 +648,17 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            let _ = client.message_delete(&message_id, &target).await;
+            // The message goes from this device whether or not the account is
+            // told, so a refusal is not something to fail the press over - but
+            // it is why a message can come back, so the log keeps it.
+            if let Err(err) = client.message_delete(&message_id, &target).await {
+                tracing::warn!(
+                    error = %err,
+                    chat = %chat_jid,
+                    message = %message_id,
+                    "the account was not told the message was deleted"
+                );
+            }
             match daemon.store.delete_message(&message_id) {
                 Ok(()) => {
                     crate::session_link::refresh_preview(&daemon, &chat_jid);
@@ -2256,7 +2266,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::ChatDelete { chat_jid } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            let _ = client.chat_delete(&target).await;
+            // The chat is removed here either way, so a refusal does not fail
+            // the press - but it is why a deleted chat can come back at the next
+            // sync, so the log keeps it.
+            if let Err(err) = client.chat_delete(&target).await {
+                tracing::warn!(
+                    error = %err,
+                    chat = %chat_jid,
+                    "the account was not told the chat was deleted"
+                );
+            }
             match daemon.store.remove_chat(&chat_jid) {
                 Ok(()) => {
                     daemon.emit(Event::ChatRemoved { jid: chat_jid });
