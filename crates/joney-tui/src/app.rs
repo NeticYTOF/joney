@@ -2434,6 +2434,18 @@ impl App {
                     if let Some(open) = &mut self.open {
                         open.presence.online = false;
                     }
+                    // A send that has not been answered cannot be said to be on
+                    // its way while the bridge is down. The message is still
+                    // held, so the line says what is known instead of keeping a
+                    // claim the connection has just taken away.
+                    if self.status == SENDING_LINE {
+                        self.status = match &self.bridge {
+                            BridgeConnState::Reconnecting => {
+                                String::from("not confirmed yet \u{00b7} reconnecting")
+                            }
+                            _ => String::from("not confirmed yet \u{00b7} the bridge is offline"),
+                        };
+                    }
                     let claiming = self.status.starts_with("downloading")
                         || self.status.starts_with("fetching the file");
                     if claiming {
@@ -8507,6 +8519,45 @@ mod tests {
         assert_eq!(search.hits.len(), 1, "the row from the gone chat went");
         assert_eq!(search.hits[0].message.id, "m2");
         assert_eq!(search.selected, 0, "and the cursor is not past the end");
+    }
+
+    /// The status line says "sending" until an answer lands. When the bridge
+    /// goes down there is nothing left to confirm the send, and a line that
+    /// went on saying it was on its way would be claiming something the screen
+    /// had just been told is not happening.
+    #[test]
+    fn a_send_stops_claiming_to_be_on_its_way_when_the_bridge_goes() {
+        let mut app = App::default();
+        app.status = SENDING_LINE.to_string();
+        app.on_event(Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Offline,
+            detail: Some(String::from("the phone is not reachable")),
+        });
+        assert!(
+            app.status.contains("not confirmed"),
+            "the line stops claiming the send is going: {}",
+            app.status
+        );
+
+        // Reconnecting says so, rather than blaming the account.
+        app.status = SENDING_LINE.to_string();
+        app.on_event(Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Reconnecting,
+            detail: None,
+        });
+        assert!(
+            app.status.contains("reconnecting"),
+            "a reconnect is not the same as being offline: {}",
+            app.status
+        );
+
+        // A status that is not about a send is left alone.
+        app.status = String::from("marked unread");
+        app.on_event(Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Offline,
+            detail: None,
+        });
+        assert_eq!(app.status, "marked unread", "other lines are not rewritten");
     }
 
     #[test]
