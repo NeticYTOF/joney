@@ -224,7 +224,6 @@ mod tests {
     }
 
     #[test]
-    #[test]
     fn a_question_or_answer_over_the_limit_stays_in_the_line_and_says_so() {
         let mut poll = composer();
         type_line(&mut poll, &"q".repeat(MAX_QUESTION_CHARS + 1));

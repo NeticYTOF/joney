@@ -179,6 +179,21 @@ impl Diagnostics {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_card_says_the_key_that_clears_the_cache() {
+        let mut card = Diagnostics::loading();
+        card.set_storage(StorageInfo {
+            media_bytes: 1024,
+            media_files: 3,
+            ..Default::default()
+        });
+        let text = drawn(&card, 70, 24);
+        assert!(
+            text.contains("x clears the downloaded files"),
+            "the card names the key that clears the cache: {text}"
+        );
+    }
+
     fn drawn(card: &Diagnostics, width: u16, height: u16) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
         card.draw(&mut buf, Rect::new(0, 0, width, height));
