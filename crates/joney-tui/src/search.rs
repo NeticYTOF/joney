@@ -19,6 +19,10 @@ use crate::ui::{overlay_block, palette};
 /// selection; a box taller than this hides the frame it sits on.
 pub const VISIBLE: usize = 8;
 
+/// How many matches the box asks for at most. A full list of these is not the
+/// whole of what is there, and the footer says so.
+pub const SEARCH_LIMIT: u32 = 50;
+
 /// One search, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct Search {
@@ -83,9 +87,12 @@ impl Search {
             Some(jid) => Command::SearchInChat {
                 chat_jid: jid.clone(),
                 query,
-                limit: 50,
+                limit: SEARCH_LIMIT,
             },
-            None => Command::SearchAll { query, chats: 50 },
+            None => Command::SearchAll {
+                query,
+                chats: SEARCH_LIMIT,
+            },
         })
     }
 
@@ -119,6 +126,13 @@ impl Search {
         };
         if self.hits.is_empty() {
             format!("nothing matches \"{}\" {scope}", self.query.trim())
+        } else if self.hits.len() as u32 >= SEARCH_LIMIT {
+            // A full list is the most the box asked for, not everything there
+            // is: saying "50 matches" would tell a person that is all of them.
+            format!(
+                "the first {} matches {scope}, there may be more",
+                self.hits.len()
+            )
         } else {
             format!("{} matches {scope}", self.hits.len())
         }
@@ -237,6 +251,39 @@ mod tests {
             "so enter has nothing to open"
         );
         assert!(!search.waiting, "and nothing is being waited for");
+    }
+
+    /// A list as long as the box asked for is not everything there is, and the
+    /// footer must not say it is: "50 matches" reads as all of them.
+    #[test]
+    fn a_full_list_says_there_may_be_more() {
+        let mut search = Search::new(None);
+        for c in "hi".chars() {
+            search.push(c);
+        }
+        search.set_hits(
+            (0..SEARCH_LIMIT)
+                .map(|i| hit(&format!("m{i}"), "c@s.whatsapp.net", "hi there"))
+                .collect(),
+            Some(500),
+        );
+        let footer = search.footer();
+        assert!(
+            footer.contains("the first 50 matches"),
+            "a full list says it is the first of them: {footer}"
+        );
+        assert!(
+            footer.contains("there may be more"),
+            "and that more may be there: {footer}"
+        );
+
+        // A short list is all of it, and says so plainly.
+        search.set_hits(vec![hit("m1", "c@s.whatsapp.net", "hi there")], Some(500));
+        assert_eq!(
+            search.footer(),
+            "1 matches in 500 messages on this device",
+            "a list shorter than the limit is the whole answer"
+        );
     }
 
     fn hit(id: &str, chat: &str, text: &str) -> SearchHit {
