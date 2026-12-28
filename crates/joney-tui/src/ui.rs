@@ -479,24 +479,6 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         ..area
     };
 
-    let title = Line::from(vec![
-        Span::styled(
-            format!(" {}", open.name),
-            Style::default().fg(palette::TEXT).add_modifier(Modifier::BOLD),
-        ),
-        Span::raw("  "),
-        Span::styled(
-            if open.loading {
-                String::from("loading…")
-            } else {
-                // The header's dim slot carries what is known about the person
-                // and whether this chat's messages disappear, which is where
-                // WhatsApp Web puts both.
-                open.header_note(chrono::Utc::now().timestamp_millis())
-            },
-            Style::default().fg(palette::DIM),
-        ),
-    ]);
     // Messages that arrived below the message being read: the header says how
     // many, and which key brings them into view. The name is drawn into the
     // room that leaves, so a long name is cut rather than drawn under the note.
@@ -510,6 +492,26 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         .map(|n| n.chars().count() as u16)
         .unwrap_or(0)
         .min(area.width);
+
+    // The header's dim slot carries what is known about the person and whether
+    // this chat's messages disappear, which is where WhatsApp Web puts both. The
+    // name takes the room the slot does not: a long name used to run past the
+    // edge and take the slot with it.
+    let header_note = if open.loading {
+        String::from("loading…")
+    } else {
+        open.header_note(chrono::Utc::now().timestamp_millis())
+    };
+    let header_room = (area.width - note_width) as usize;
+    let name_room = header_room.saturating_sub(header_note.chars().count() + 3);
+    let title = Line::from(vec![
+        Span::styled(
+            format!(" {}", truncate(&open.name, name_room)),
+            Style::default().fg(palette::TEXT).add_modifier(Modifier::BOLD),
+        ),
+        Span::raw("  "),
+        Span::styled(header_note, Style::default().fg(palette::DIM)),
+    ]);
     frame.render_widget(
         Paragraph::new(title),
         Rect {
@@ -1118,6 +1120,35 @@ mod anchor_tests {
     /// ellipsis, because a refusal's reason is often at the end of it.
     /// A banner is one row, so it is cut where it ends rather than running past
     /// the edge, and the panes keep their rows while it is up.
+    /// The thread header holds the chat's name and, in the dim slot beside it,
+    /// the presence line and whether its messages disappear. A long name used to
+    /// run past the edge and take the slot with it, so the name is cut instead.
+    #[test]
+    fn a_long_chat_name_does_not_push_the_header_note_off_the_row() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("Meera with a name far too long for the thread header"),
+            ephemeral_secs: 86_400,
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let drawn = rows(&app, 64, 16);
+        let header = drawn
+            .iter()
+            .find(|row| row.contains("Meera"))
+            .unwrap_or_else(|| panic!("the header is on screen: {drawn:?}"));
+        assert!(
+            header.contains("disappearing 24h"),
+            "the header's note stays on the row: {header:?}"
+        );
+        assert!(
+            header.contains('…'),
+            "and the name says it was cut: {header:?}"
+        );
+    }
+
     #[test]
     fn a_long_banner_is_cut_on_its_own_row() {
         let mut app = App::default();
