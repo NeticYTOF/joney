@@ -294,7 +294,7 @@ impl ChannelList {
             .filter(|name| !name.is_empty())
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
@@ -336,7 +336,23 @@ impl ChannelList {
             "─".repeat(width),
             Style::default().fg(palette::LINE),
         )));
-        for (index, channel) in self.channels.iter().enumerate() {
+        // The overlay is only as tall as the frame allows, so a list longer than
+        // that has rows it cannot show. Without a window the cursor walked off
+        // the bottom of the card: pressing down past the last visible row moved
+        // the highlight onto a channel nobody could see, and enter opened it.
+        // The window keeps the cursor in view, and the line under the list says
+        // how many channels are not on it rather than letting it look complete.
+        let space = rows.saturating_sub(1);
+        let total = self.channels.len();
+        let note = usize::from(total > space);
+        let visible = space.saturating_sub(note).max(1);
+        let start = if self.selected < visible {
+            0
+        } else {
+            self.selected + 1 - visible
+        };
+        let end = (start + visible).min(total);
+        for (index, channel) in self.channels.iter().enumerate().take(end).skip(start) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -374,12 +390,23 @@ impl ChannelList {
                 ),
             ]));
         }
+        if note == 1 {
+            let not_shown = total.saturating_sub(end - start);
+            out.push(Line::from(Span::styled(
+                format!(
+                    " {}",
+                    crate::ui::counted(not_shown, "more channel", "more channels")
+                ),
+                Style::default().fg(palette::FAINT),
+            )));
+        }
         out
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 56.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -661,5 +688,46 @@ mod list_tests {
         assert!(drawn.contains("this store is not paired"), "{drawn}");
         assert!(!drawn.contains("follows no channels"), "{drawn}");
         assert!(list.chosen().is_none());
+    }
+
+    /// The overlay is only as tall as the frame. With more channels than rows the
+    /// cursor has to stay on screen, and the list has to say how many it is not
+    /// showing instead of looking complete.
+    #[test]
+    fn a_long_list_keeps_the_cursor_in_view_and_counts_what_it_cannot_show() {
+        let mut list = ChannelList::loading();
+        let many: Vec<ChannelInfo> = (0..20)
+            .map(|n| {
+                channel(
+                    &format!("{n}@newsletter"),
+                    &format!("channel {n}"),
+                    10 + n,
+                    false,
+                )
+            })
+            .collect();
+        list.set_channels(many);
+        for _ in 0..19 {
+            list.down();
+        }
+        assert_eq!(list.chosen().map(|c| c.id.as_str()), Some("19@newsletter"));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        list.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let drawn = text(&buf, 64, 16);
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(
+            drawn.contains("channel 19"),
+            "the cursor is on screen: {drawn}"
+        );
+        assert!(
+            drawn.contains("more channel"),
+            "and the rest are counted: {drawn}"
+        );
+        assert!(
+            !drawn.contains("channel 0 "),
+            "the first channel has scrolled off: {drawn}"
+        );
     }
 }
