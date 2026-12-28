@@ -1175,6 +1175,39 @@ mod anchor_tests {
         }
     }
 
+    /// The smallest frame the UI draws, with all three toasts up. Three toast
+    /// rows at the minimum height is where the layout has the least to give, so
+    /// the composer, the key line under it and the status row are each checked
+    /// there too rather than only at 80x24.
+    #[test]
+    fn three_toasts_at_the_smallest_frame_still_leave_the_composer_and_key_line() {
+        let mut app = app_with_an_open_chat();
+        for i in 0..3 {
+            app.toast(&format!("note {i}"));
+        }
+        let drawn = rows(&app, 64, 16);
+        let all = drawn.join("\n");
+        for i in 0..3 {
+            assert!(
+                all.contains(&format!("note {i}")),
+                "note {i} is on screen at 64x16: {all}"
+            );
+        }
+        assert!(
+            all.contains("message Meera"),
+            "the composer keeps its row at 64x16: {all}"
+        );
+        assert!(
+            all.contains("enter send"),
+            "the key line under it keeps its row at 64x16: {all}"
+        );
+        let last = drawn.last().expect("a status row");
+        assert!(
+            last.contains("am") || last.contains("pm"),
+            "the status row, with its clock, is the last row at 64x16: {last:?}"
+        );
+    }
+
     /// Three at a time: a fourth pushes the oldest out, and the frame shows the
     /// three that are left.
     #[test]
