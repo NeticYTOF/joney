@@ -1775,12 +1775,26 @@ impl App {
                 // The chat is checked, not just the id: an id names a message
                 // only inside its own conversation, and a push about a chat
                 // that is not open has nothing here to change.
+                let mut was_newest = false;
                 if let Some(open) = &mut self.open
                     && open.jid == chat_jid
-                    && let Some(m) = open.messages.iter_mut().find(|m| m.id == id)
                 {
-                    m.kind = MessageKind::Revoked;
-                    m.text = None;
+                    let newest = open.messages.last().map(|m| m.id.clone());
+                    if let Some(m) = open.messages.iter_mut().find(|m| m.id == id) {
+                        was_newest = newest.as_deref() == Some(id.as_str());
+                        m.kind = MessageKind::Revoked;
+                        m.text = None;
+                    }
+                }
+                // The row in the list shows the last thing said. When that was
+                // this message, the row was showing words that have just been
+                // taken away from everybody, so it says so instead of repeating
+                // something the sender has deleted.
+                if was_newest
+                    && let Some(chat) = self.chats.iter_mut().find(|c| c.jid == chat_jid)
+                {
+                    chat.preview = Some(String::from("this message was deleted"));
+                    chat.preview_kind = Some(preview_kind(MessageKind::Revoked));
                 }
             }
             Event::MessageEdit {
@@ -1789,12 +1803,27 @@ impl App {
                 text,
                 edited_at,
             } => {
+                let mut row = None;
                 if let Some(open) = &mut self.open
                     && open.jid == chat_jid
-                    && let Some(message) = open.messages.iter_mut().find(|m| m.id == id)
                 {
-                    message.text = Some(text);
-                    message.edited_at = Some(edited_at);
+                    let newest = open.messages.last().map(|m| m.id.clone());
+                    if let Some(message) = open.messages.iter_mut().find(|m| m.id == id) {
+                        if newest.as_deref() == Some(id.as_str()) {
+                            row = Some((message.sender_name.clone(), message.from_me));
+                        }
+                        message.text = Some(text.clone());
+                        message.edited_at = Some(edited_at);
+                    }
+                }
+                // The row shows the last thing said, so a message that has been
+                // reworded is a row that has been reworded: the old words would
+                // sit there as if the sender had said them.
+                if let Some((sender_name, from_me)) = row
+                    && let Some(chat) = self.chats.iter_mut().find(|c| c.jid == chat_jid)
+                {
+                    chat.preview = Some(Self::row_preview(&text, &chat_jid, &sender_name, from_me));
+                    chat.preview_kind = Some(preview_kind(MessageKind::Text));
                 }
                 // The edit landed, so a later failure elsewhere is not this one.
                 // The chat is part of the match: an id on its own names a
@@ -2208,6 +2237,19 @@ impl App {
         }
     }
 
+    /// The line under a chat's name in the list, for a message that is the last
+    /// thing said. In a group it says who said it, by the same rule the daemon's
+    /// own preview uses; a direct chat has one other person in it and says just
+    /// the words.
+    fn row_preview(text: &str, chat_jid: &str, sender_name: &str, from_me: bool) -> String {
+        let who = sender_name.split_whitespace().next().unwrap_or("").trim();
+        if chat_jid.ends_with("@g.us") && !from_me && !who.is_empty() {
+            joney_protocol::one_line(&format!("{who}: {text}"), 120)
+        } else {
+            joney_protocol::one_line(text, 120)
+        }
+    }
+
     fn on_message(&mut self, message: Message) {
         // The chat row learns about it first, so the list stays truthful even
         // when a different chat is open.
@@ -2227,21 +2269,12 @@ impl App {
                 // its thread, so the row says who wrote it, by the same rule the
                 // daemon's own preview line uses. A direct chat has one other
                 // person in it and a message of this account's is the row's own.
-                let who = message
-                    .sender_name
-                    .split_whitespace()
-                    .next()
-                    .unwrap_or("")
-                    .trim();
-                let line = if message.chat_jid.ends_with("@g.us")
-                    && !message.from_me
-                    && !who.is_empty()
-                {
-                    joney_protocol::one_line(&format!("{who}: {text}"), 120)
-                } else {
-                    joney_protocol::one_line(text, 120)
-                };
-                chat.preview = Some(line);
+                chat.preview = Some(Self::row_preview(
+                    text,
+                    &message.chat_jid,
+                    &message.sender_name,
+                    message.from_me,
+                ));
                 chat.preview_kind = Some(preview_kind(message.kind));
             }
         }
@@ -7330,6 +7363,66 @@ mod tests {
             draft.as_deref(),
             Some("half a thought"),
             "and the words are kept"
+        );
+    }
+
+    /// The row in the list shows the last thing said. When that message is
+    /// deleted for everybody the row cannot go on showing its words, and when it
+    /// is edited the row has to show the new words.
+    #[test]
+    fn the_row_follows_the_newest_message_being_deleted_or_edited() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 20)];
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut older = Message::new("m1", "a@s.whatsapp.net", 10);
+        older.text = Some("the first thing".into());
+        let mut newest = Message::new("m2", "a@s.whatsapp.net", 20);
+        newest.text = Some("the last thing".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        app.chats[0].preview = Some(String::from("the last thing"));
+
+        // An older message going leaves the row alone: it is not the last thing
+        // said.
+        app.on_event(Event::MessageRevoked {
+            id: String::from("m1"),
+            chat_jid: String::from("a@s.whatsapp.net"),
+        });
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("the last thing"),
+            "an older message going is not the row's business"
+        );
+
+        // The newest one going is.
+        app.on_event(Event::MessageRevoked {
+            id: String::from("m2"),
+            chat_jid: String::from("a@s.whatsapp.net"),
+        });
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("this message was deleted"),
+            "the row stops repeating words that are gone"
+        );
+
+        // And an edit of the newest shows the new words.
+        app.on_event(Event::MessageEdit {
+            id: String::from("m2"),
+            chat_jid: String::from("a@s.whatsapp.net"),
+            text: String::from("the last thing, reworded"),
+            edited_at: 30,
+        });
+        assert_eq!(
+            app.chats[0].preview.as_deref(),
+            Some("the last thing, reworded"),
+            "the row shows what the sender actually said"
         );
     }
 
