@@ -2835,6 +2835,11 @@ impl App {
         // A draft belongs to the chat it was written in: the one being left is
         // saved first, and the one being opened brings its own back.
         self.save_draft();
+        // The typing notice names the chat being left, so it is taken back
+        // before the open chat changes: otherwise the notice for that chat is
+        // never withdrawn, and the next keypress here sends nothing because the
+        // box still believes a notice is up.
+        self.stop_typing();
         self.composer = self
             .chats
             .iter()
@@ -7223,6 +7228,63 @@ mod tests {
         assert!(
             !line.contains("online"),
             "the header stops saying online: {line:?}"
+        );
+    }
+
+    /// The typing notice names one chat. Leaving that chat mid word has to take
+    /// the notice with it, or the person left behind keeps seeing "typing" until
+    /// their own client gives up, and the chat just opened never sends one.
+    #[test]
+    fn leaving_a_chat_mid_word_takes_the_typing_notice_with_it() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 10)];
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        app.focus = Focus::Composer;
+        app.composer = String::from("hel");
+        app.note_typing();
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::Typing {
+                    state: joney_protocol::TypingState::Start,
+                    ..
+                }
+            )),
+            "the first chat is told this box is typing: {queued:?}"
+        );
+
+        app.open_chat("b@s.whatsapp.net".into(), "Ravi".into());
+        let queued = app.drain_pending();
+        let stopped = queued.iter().find_map(|command| match command {
+            Command::Typing {
+                chat_jid,
+                state: joney_protocol::TypingState::Stop,
+            } => Some(chat_jid.clone()),
+            _ => None,
+        });
+        assert_eq!(
+            stopped.as_deref(),
+            Some("a@s.whatsapp.net"),
+            "the notice is taken back, and it names the chat being left: {queued:?}"
+        );
+        assert!(!app.typing_sent, "the new chat starts clean");
+
+        // And the new chat sends its own notice on the next key.
+        app.focus = Focus::Composer;
+        app.composer = String::from("hi");
+        app.note_typing();
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::Typing {
+                    chat_jid,
+                    state: joney_protocol::TypingState::Start,
+                } if chat_jid == "b@s.whatsapp.net"
+            )),
+            "the chat that is now open says it is typing: {queued:?}"
         );
     }
 
