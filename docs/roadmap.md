@@ -371,14 +371,14 @@ codegen-units=1`.
 
 | What | How it was measured | Number |
 | --- | --- | --- |
-| Release binary | `dir target\release\joney.exe` | 13,902,848 bytes (13.26 MiB) |
+| Release binary | `dir target\release\joney.exe` | 13,898,240 bytes (13.25 MiB) |
 | The UI, fresh home, 0 chats | the real `joney.exe ui` against a scratch `JONEY_HOME`, working set and private bytes at 8 s | 22.5 MB / 3.6 MB |
 | The daemon it started | same run | 23.3 MB / 3.2 MB |
 | The UI, a 10k-message thread in the store, thread not opened | same, with the store seeded with 10,000 messages in one chat | 11.3 MB / 3.1 MB |
 | The daemon, same store | same run | 12.7 MB / 3.6 MB |
 | Both, 20 s idle | second reading of the same two processes | unchanged |
 | Store size for 10,000 messages | `dir` on the seeded `joney.sqlite3` | 3,604,480 bytes (about 360 per message) |
-| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, three runs, taken again after the night's cache, socket and composer work | 626, 591 and 603 ms (earlier triples on the same machine read 561, 577 and 616; 587, 592 and 622; and 562 and 566 before that; the spread is the machine under three agents, not the code) |
+| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, three runs, taken again after the night's edit, label and delete work | 574, 584 and 557 ms (earlier triples on the same machine read 626, 591 and 603; 561, 577 and 616; 587, 592 and 622; and 562 and 566 before that; the spread is the machine under three agents, not the code) |
 | Opening a thread: the newest 50 messages of a 10,000-message chat | the `time_window` example on the release build, five reads after one warm read | 0.29 to 0.72 ms per window |
 | The UI with that 10,000-message thread open | the real binary in a terminal, thread opened by pressing enter on the row, working set and private bytes before and after | 23.3 to 23.6 MB working set, 3.8 to 4.2 MB private, then flat for 20 s |
 
@@ -400,7 +400,7 @@ again on 27 December, after the render and wire work of that night, and came out
 at 562 and 566 ms against the 612 and 604 measured before it, so the changes did
 not cost startup time. It was taken again on 28 December, after the night that
 added the call line and the header's presence and disappearing timer: 561, 577 and
-616 ms. Every time the run was a real console window on the seeded
+616 ms. It was taken once more after the night that merged the two edit commands and gave a deleted chat its own status: 574, 584 and 557 ms. Every time the run was a real console window on the seeded
 home with no sidecar, which is the only way this number means anything: run with
 its output redirected the UI has no terminal to draw into, and the number it
 reports measures nothing.
