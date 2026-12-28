@@ -882,6 +882,76 @@ mod anchor_tests {
         assert!(answer < words, "and the edited message comes after the card");
     }
 
+    /// The two things in a thread that reserve rows rather than write text are
+    /// a photo and a quote. Both are drawn from the height the index measured,
+    /// so the frame is where the reservation can be seen: the photo's block is
+    /// blank under its own line, the message after it starts below the block,
+    /// and a quote sits on the row directly under the name it belongs to.
+    #[test]
+    fn a_photo_and_a_quote_reserve_the_rows_they_are_measured_with() {
+        let mut app = App::default();
+        let mut quote = Message::new("m1", "c@s.whatsapp.net", 10);
+        quote.sender_name = "Meera".into();
+        quote.text = Some(String::from("an answer to something earlier"));
+        quote.reply_preview = Some(String::from("the words being answered"));
+        let mut photo = Message::new("m2", "c@s.whatsapp.net", 20);
+        photo.sender_name = "Meera".into();
+        photo.kind = MessageKind::Image;
+        photo.text = Some(String::from("look at this"));
+        photo.media = Some(joney_protocol::Media {
+            state: joney_protocol::MediaState::Ready,
+            local_path: Some(String::from("C:/tmp/not-here.png")),
+            ..Default::default()
+        });
+        let mut after = Message::new("m3", "c@s.whatsapp.net", 30);
+        after.sender_name = "Aarav".into();
+        after.text = Some(String::from("after the photo"));
+        app.open = Some(OpenChat {
+            jid: String::from("c@s.whatsapp.net"),
+            name: String::from("Meera"),
+            messages: vec![quote, photo, after],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 100, 30);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let at = |needle: &str| {
+            frame
+                .iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("the frame does not show {needle:?}"))
+        };
+
+        let quoted = at("the words being answered");
+        assert!(
+            frame[quoted - 1].contains("Meera"),
+            "the quote is under its own name: {:?}",
+            frame[quoted - 1]
+        );
+
+        let reserved = crate::app::TILE_ROWS as usize;
+        let said = at("[photo]");
+        // Where the thread's own text starts, taken from the name above the
+        // photo: the list pane on the left has its own words and icons.
+        let pane = frame[said - 1].chars().take_while(|c| *c != 'M').count();
+        for offset in 1..=reserved {
+            assert!(
+                frame[said + offset].chars().skip(pane).all(|c| c == ' '),
+                "row {offset} of the photo's block is blank in the thread: {:?}",
+                frame[said + offset]
+            );
+        }
+        let next = at("after the photo");
+        assert!(
+            next > said + reserved,
+            "the message after the photo starts below its block: {next} against {}",
+            said + reserved
+        );
+    }
+
     /// The screen is what the person reads, so the proof that a logged-out
     /// device keeps nothing is the frame itself: the thread's words, the row's
     /// preview and the half-written reply are drawn before the logout and are
