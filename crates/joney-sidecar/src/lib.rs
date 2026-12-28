@@ -862,7 +862,11 @@ pub enum Request {
         emoji: String,
     },
     /// Pin a chat, archive it, or mute it. These are app-state patches, so the
-    /// account keeps them and a second device sees the same pin.
+    /// account keeps them and a second device sees the same pin. The sidecar
+    /// answers this one frame with the same name it replies with, `chat_flag`;
+    /// sending `set_chat_flag` got "the sidecar does not know that frame", so
+    /// pinning, muting and archiving never worked on this host.
+    #[serde(rename = "chat_flag")]
     SetChatFlag {
         jid: String,
         what: String,
@@ -2622,7 +2626,7 @@ mod tests {
                 until: None,
             }
             .to_line(),
-            "{\"t\":\"set_chat_flag\",\"jid\":\"9199@s.whatsapp.net\",\"what\":\"pin\",\"on\":true}\n"
+            "{\"t\":\"chat_flag\",\"jid\":\"9199@s.whatsapp.net\",\"what\":\"pin\",\"on\":true}\n"
         );
         assert_eq!(
             Request::SetChatFlag {
@@ -2632,7 +2636,7 @@ mod tests {
                 until: Some(1_700_000_000_000),
             }
             .to_line(),
-            "{\"t\":\"set_chat_flag\",\"jid\":\"9199@s.whatsapp.net\",\"what\":\"mute\",\"on\":true,\"until\":1700000000000}\n"
+            "{\"t\":\"chat_flag\",\"jid\":\"9199@s.whatsapp.net\",\"what\":\"mute\",\"on\":true,\"until\":1700000000000}\n"
         );
         assert_eq!(
             Request::GroupSet {
@@ -3199,6 +3203,88 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "the sidecar answered list_chats with: this store is not paired"
+        );
+    }
+
+    /// The sidecar is a Go program with its own switch over frame names, and
+    /// nothing but this test compares the two sides. `SetChatFlag` went out as
+    /// `set_chat_flag` while the sidecar answered `chat_flag`, so pinning,
+    /// muting and archiving were refused with "the sidecar does not know that
+    /// frame" on the host this client runs. Every request the client can send
+    /// has to be a case the sidecar answers.
+    #[test]
+    fn every_request_is_a_frame_the_sidecar_answers() {
+        let go = include_str!("../../../sidecar/main.go");
+        let mut answered: Vec<String> = Vec::new();
+        for line in go.lines() {
+            let line = line.trim();
+            let Some(rest) = line.strip_prefix("case ") else {
+                continue;
+            };
+            for part in rest.split(',') {
+                let part = part.trim().trim_end_matches(':').trim();
+                if let Some(name) = part.strip_prefix('"').and_then(|p| p.strip_suffix('"')) {
+                    answered.push(name.to_string());
+                }
+            }
+        }
+        assert!(
+            answered.len() >= 30,
+            "the Go switch should have been found, saw {} names",
+            answered.len()
+        );
+
+        let source = include_str!("lib.rs");
+        let start = source
+            .find("pub enum Request {")
+            .expect("the request enum is here");
+        let mut names: Vec<String> = Vec::new();
+        let mut renamed: Option<String> = None;
+        for line in source[start..].lines().skip(1) {
+            if line == "}" {
+                break;
+            }
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("#[serde(rename = \"") {
+                renamed = rest.split('\"').next().map(str::to_string);
+                continue;
+            }
+            let first = line
+                .split(|c: char| c.is_whitespace() || c == '{' || c == ',')
+                .next();
+            let Some(first) = first else { continue };
+            let is_variant = first.starts_with(|c: char| c.is_ascii_uppercase())
+                && first.chars().all(|c| c.is_ascii_alphanumeric());
+            if !is_variant {
+                renamed = None;
+                continue;
+            }
+            names.push(match renamed.take() {
+                Some(name) => name,
+                None => {
+                    let mut out = String::new();
+                    for (i, c) in first.char_indices() {
+                        if i > 0 && c.is_ascii_uppercase() {
+                            out.push('_');
+                        }
+                        out.push(c.to_ascii_lowercase());
+                    }
+                    out
+                }
+            });
+        }
+        assert!(
+            names.len() >= 40,
+            "the request enum should have been found, saw {} variants",
+            names.len()
+        );
+        let unknown: Vec<&String> = names
+            .iter()
+            .filter(|name| !answered.contains(name))
+            .collect();
+        assert!(
+            unknown.is_empty(),
+            "the sidecar answers no case for these requests: {unknown:?}"
         );
     }
 }
