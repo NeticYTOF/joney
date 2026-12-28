@@ -810,6 +810,12 @@ impl App {
         {
             message.starred = starred;
         }
+        // Saving the account's name or about text answers with nothing at all,
+        // so the line that said it was saving stayed on the row for good. An
+        // empty answer is the answer.
+        if reply.result.is_none() && self.status.starts_with("saving the ") {
+            self.status.clear();
+        }
         if !reply.ok {
             let what = reply
                 .error
@@ -7899,6 +7905,26 @@ mod tests {
             app.drain_pending().is_empty(),
             "and a closed card costs nothing"
         );
+    }
+
+    /// Saving the account's name or about text answers with nothing, so the line
+    /// has to clear on that answer or it stays for good.
+    #[test]
+    fn saving_the_profile_clears_its_line() {
+        let mut app = App::default();
+        app.status = String::from("saving the about text…");
+        app.on_reply(joney_protocol::Reply::ok_empty("1"));
+        assert!(
+            app.status.is_empty(),
+            "an empty answer is the answer: {:?}",
+            app.status
+        );
+
+        // Any other line is not this answer's business.
+        let mut app = App::default();
+        app.status = String::from("holding that for you");
+        app.on_reply(joney_protocol::Reply::ok_empty("2"));
+        assert_eq!(app.status, "holding that for you");
     }
 
     /// A block or unblock answers with the server's list, and the line that said
