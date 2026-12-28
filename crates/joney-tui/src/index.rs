@@ -322,6 +322,16 @@ pub(crate) fn wrap_lines(lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'sta
     }
     let mut out: Vec<Line<'static>> = Vec::new();
     for line in lines {
+        // The column a line starts in is part of where it sits. A row that
+        // wrapped and dropped it slid one place left, which made every wrapped
+        // message ragged down its own left edge.
+        let indent = line
+            .spans
+            .iter()
+            .flat_map(|span| span.content.chars())
+            .take_while(|ch| *ch == ' ')
+            .count()
+            .min(width.saturating_sub(1) as usize);
         let mut chars: Vec<(char, ratatui::style::Style)> = Vec::new();
         for span in &line.spans {
             for ch in span.content.chars() {
@@ -346,11 +356,28 @@ pub(crate) fn wrap_lines(lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'sta
                     tail
                 };
                 out.push(row_to_line(row));
-                row = tail;
+                // The indent comes back only when the break was at a space. A
+                // word too long for the line breaks mid-word, and there the
+                // letters simply carry on: shifting them would change how many
+                // rows the line takes, which is the one thing the index and the
+                // paragraph have to agree on.
+                let style = tail.first().map(|(_, style)| *style).unwrap_or_default();
+                row = if last_space.is_some() {
+                    vec![(' ', style); indent]
+                } else {
+                    Vec::new()
+                };
+                row.extend(tail);
                 used = row.iter().map(|(c, _)| c.width().unwrap_or(0)).sum();
-                last_space = row.iter().rposition(|(c, _)| *c == ' ');
+                last_space = row
+                    .iter()
+                    .rposition(|(c, _)| *c == ' ')
+                    .filter(|at| *at >= indent);
             }
-            if ch == ' ' {
+            // A space only offers a break when something is already on the
+            // row. Breaking at the indent itself would push an empty row and
+            // make every later row start one column further in.
+            if ch == ' ' && row.len() > indent {
                 last_space = Some(row.len());
             }
             used += w;
@@ -377,6 +404,47 @@ mod tests {
     /// A message edited in place keeps its id and changes its words. The cached
     /// height belonged to the old words, so the index has to measure it again or
     /// the thread draws a row off the divider and the anchor.
+    /// A wrapped line keeps the column it started in. Without this the second
+    /// row of every indented line slid one place left, which read as a ragged
+    /// left edge down the whole thread.
+    #[test]
+    fn a_wrapped_line_keeps_the_indent_it_started_with() {
+        let indent = |line: &Line<'_>| {
+            line.spans
+                .iter()
+                .flat_map(|span| span.content.chars())
+                .take_while(|ch| *ch == ' ')
+                .count()
+        };
+
+        let wrapped = wrap_lines(
+            vec![Line::from(
+                " a line long enough to wrap more than once at this width",
+            )],
+            16,
+        );
+        assert!(wrapped.len() > 2, "the line wraps more than once");
+        let want = indent(&wrapped[0]);
+        assert!(want > 0, "the line was indented to begin with");
+        for (row, line) in wrapped.iter().enumerate() {
+            assert_eq!(
+                indent(line),
+                want,
+                "row {row} starts in a different column: {line:?}"
+            );
+        }
+
+        // A line with no indent still has none on the rows it wraps onto.
+        let plain = wrap_lines(
+            vec![Line::from("a line long enough to wrap more than once here")],
+            16,
+        );
+        assert!(plain.len() > 1, "it wraps");
+        for (row, line) in plain.iter().enumerate() {
+            assert_eq!(indent(line), 0, "row {row} stays at the edge: {line:?}");
+        }
+    }
+
     #[test]
     fn an_edit_that_makes_a_message_longer_is_measured_again() {
         let mut index = LineIndex::default();
