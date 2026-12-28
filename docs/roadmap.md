@@ -350,14 +350,14 @@ codegen-units=1`.
 
 | What | How it was measured | Number |
 | --- | --- | --- |
-| Release binary | `dir target\release\joney.exe` | 13,682,688 bytes (13.05 MiB) |
+| Release binary | `dir target\release\joney.exe` | 13,902,848 bytes (13.26 MiB) |
 | The UI, fresh home, 0 chats | the real `joney.exe ui` against a scratch `JONEY_HOME`, working set and private bytes at 8 s | 22.5 MB / 3.6 MB |
 | The daemon it started | same run | 23.3 MB / 3.2 MB |
 | The UI, a 10k-message thread in the store, thread not opened | same, with the store seeded with 10,000 messages in one chat | 11.3 MB / 3.1 MB |
 | The daemon, same store | same run | 12.7 MB / 3.6 MB |
 | Both, 20 s idle | second reading of the same two processes | unchanged |
 | Store size for 10,000 messages | `dir` on the seeded `joney.sqlite3` | 3,604,480 bytes (about 360 per message) |
-| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, three runs, taken again after the night's caption, limit and voice note work | 561, 577 and 616 ms (earlier triples on the same machine read 587, 592 and 622, and 562 and 566 before that; the spread is the machine under three agents, not the code) |
+| Time to first frame | the real binary with `JONEY_FIRST_FRAME` set, timed from the top of `main` to the first draw, three runs, taken again after the night's cache, socket and composer work | 626, 591 and 603 ms (earlier triples on the same machine read 561, 577 and 616; 587, 592 and 622; and 562 and 566 before that; the spread is the machine under three agents, not the code) |
 | Opening a thread: the newest 50 messages of a 10,000-message chat | the `time_window` example on the release build, five reads after one warm read | 0.29 to 0.72 ms per window |
 | The UI with that 10,000-message thread open | the real binary in a terminal, thread opened by pressing enter on the row, working set and private bytes before and after | 23.3 to 23.6 MB working set, 3.8 to 4.2 MB private, then flat for 20 s |
 
