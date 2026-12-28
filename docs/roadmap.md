@@ -350,7 +350,16 @@ written so the history of the list is not lost.*
    off, so `label_remove` refuses on both hosts rather than adding the label it
    was asked to take away. None of these actions has a key in the terminal
    either, so the gap is not visible to a person yet: the route and the key
-   should land together, one action at a time.
+   should land together, one action at a time. Of the protocol's 96 commands, 27
+   have no caller anywhere in the terminal: `call_start`, `call_answer`,
+   `call_reject`, `call_hangup`, `call_state`, `community_info`,
+   `community_link`, `community_unlink`, `label_add`, `label_remove`, `avatar`,
+   `contact_list`, `contact_info`, `contact_check`, `load_older`, `chat_get`,
+   `business_profile`, `status_list`, `status_privacy`, `channel_update`,
+   `group_participants`, `group_join`, `group_revoke_invite`, `delete_status`,
+   `hello`, `account_login_code`, `account_reconnect`. That list comes from
+   comparing the protocol's name arms with the terminal's own `Command::` uses,
+   and it is the number a later pass drives down.
 
 ## Not doing
 
