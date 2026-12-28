@@ -937,6 +937,23 @@ mod tests {
         }
     }
 
+    /// Every bridge event that takes a message away or changes it refreshes the
+    /// row in the list, because the row shows the last thing said. Three arms
+    /// forgot it, one at a time, and each was only found by reading the next one.
+    /// This reads the source so a fourth cannot.
+    #[test]
+    fn every_bridge_arm_that_changes_a_message_refreshes_the_row() {
+        let source = include_str!("link.rs");
+        for arm in ["mark_revoked", "delete_message", "edit_text"] {
+            let at = source.find(arm).expect("the arm is in the source");
+            let after = &source[at..source.len().min(at + 500)];
+            assert!(
+                after.contains("refresh_preview"),
+                "the arm that calls {arm} refreshes the row in the list"
+            );
+        }
+    }
+
     #[test]
     fn a_voice_note_with_no_known_length_says_so_and_a_group_row_names_who_spoke() {
         let mut message = Message::new("M1", "9198@g.us", 10);
