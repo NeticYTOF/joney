@@ -147,15 +147,20 @@ impl PairingScreen {
                         }
                     }
                 }
+                // A code with no seconds left is not about to refresh, and
+                // "refreshes in 0s" can sit there for as long as the daemon
+                // takes to send the next one. It says what is true instead.
+                let countdown = match (self.remaining(now), self.refresh_asked) {
+                    (0, true) => String::from("this code has expired \u{00b7} asking for another"),
+                    (0, false) => String::from("this code has expired"),
+                    (left, _) => format!("code refreshes in {left}s"),
+                };
                 footer.push(Line::from(vec![
                     Span::styled(
                         format!("{}  ", self.status),
                         Style::default().fg(palette::DIM),
                     ),
-                    Span::styled(
-                        format!("code refreshes in {}s", self.remaining(now)),
-                        Style::default().fg(palette::WARN),
-                    ),
+                    Span::styled(countdown, Style::default().fg(palette::WARN)),
                 ]));
             }
             Offer::Code { code, phone } => {
@@ -365,6 +370,33 @@ mod tests {
         let text = plain(&s.lines(Instant::now()));
         assert!(text.contains("PNG"));
         assert!(text.contains("no code to draw"));
+    }
+
+    /// A code that has run out says so rather than counting down to nothing:
+    /// "refreshes in 0s" stayed on the screen for as long as the next code took
+    /// to arrive, which is not a sentence that can be true for a minute.
+    #[test]
+    fn an_expired_code_says_it_has_expired() {
+        let mut s = screen();
+        let later = s.shown_at + Duration::from_secs(31);
+
+        let text = plain(&s.lines(later));
+        assert!(
+            text.contains("this code has expired"),
+            "the code is out of time: {text}"
+        );
+        assert!(
+            !text.contains("refreshes in 0s"),
+            "and it does not count down to nothing: {text}"
+        );
+
+        // Once the box has asked for another, the screen says that too.
+        s.refresh_asked = true;
+        let text = plain(&s.lines(later));
+        assert!(
+            text.contains("asking for another"),
+            "the screen says a new one was asked for: {text}"
+        );
     }
 
     #[test]
