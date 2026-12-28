@@ -262,7 +262,18 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
         )));
     }
 
-    for (i, chat) in visible.into_iter().enumerate() {
+    // Each chat is two rows: its name and the line under it. The pane is only as
+    // tall as the frame allows, so the list is a window that follows the cursor.
+    // It drew every chat from the top, which meant that with more chats than the
+    // pane holds the cursor walked below the bottom of the list: the highlight
+    // vanished and the arrows seemed to do nothing.
+    let page = ((area.height as usize) / 2).max(1);
+    let start = if app.selected < page {
+        0
+    } else {
+        app.selected + 1 - page
+    };
+    for (i, chat) in visible.into_iter().enumerate().skip(start).take(page) {
         let selected = i == app.selected;
         let base = if selected {
             Style::default().bg(palette::RAISED).fg(palette::TEXT)
@@ -1205,6 +1216,36 @@ mod anchor_tests {
         assert!(
             shown.contains("24 hours") || shown.contains("86400"),
             "the disappearing timer is said in words: {shown:?}"
+        );
+    }
+
+    /// The list pane is as tall as the frame allows and each chat is two rows. With
+    /// more chats than the pane holds, the list used to draw them all from the top,
+    /// so the cursor walked below the bottom and the highlight vanished.
+    #[test]
+    fn a_long_chat_list_keeps_the_cursor_in_view() {
+        let mut app = App::default();
+        app.chats = (0..20)
+            .map(|n| {
+                let mut chat = joney_protocol::Chat {
+                    jid: format!("{n}@s.whatsapp.net"),
+                    name: format!("chat {n}"),
+                    ..Default::default()
+                };
+                chat.last_message_at = 1_700_000_000_000 + n as i64;
+                chat
+            })
+            .collect();
+        app.selected = 19;
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let shown = frame.join(" ");
+        assert!(shown.contains("chat 19"), "the cursor is on screen: {shown:?}");
+        assert!(
+            !shown.contains("chat 0 "),
+            "and the top of the list has scrolled off: {shown:?}"
         );
     }
 
