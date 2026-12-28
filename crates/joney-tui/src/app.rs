@@ -2238,6 +2238,12 @@ impl App {
                         Some(detail.unwrap_or_else(|| "this account was logged out".into()))
                     }
                 };
+                // The diagnostics card's session line is a snapshot of the
+                // daemon's answer. The connection has just changed under it, so
+                // it asks again rather than going on saying "connected".
+                if self.diagnostics.is_some() {
+                    self.outbox.push(Command::DaemonStatus);
+                }
                 // A file cannot be arriving while the bridge is down, and the
                 // line would go on saying it was until something else happened.
                 // It says what actually happened instead.
@@ -7698,6 +7704,38 @@ mod tests {
     /// message that has since been read.
     /// The starred list's row goes when the store's answer names it, and stays
     /// when the answer is about something else.
+    /// The diagnostics card is a snapshot, and its session line went on saying
+    /// "connected" after the bridge had dropped. A connection change asks the
+    /// daemon again while the card is up.
+    #[test]
+    fn the_diagnostics_card_asks_again_when_the_connection_changes() {
+        let mut app = App::default();
+        app.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
+
+        app.on_event(Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Offline,
+            detail: Some(String::from("the bridge stopped answering")),
+        });
+        let queued = app.drain_pending();
+        assert!(
+            queued
+                .iter()
+                .any(|command| matches!(command, Command::DaemonStatus)),
+            "the card asks how things are now: {queued:?}"
+        );
+
+        // With no card up there is nothing to redraw, so nothing is asked.
+        let mut app = App::default();
+        app.on_event(Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Ok,
+            detail: None,
+        });
+        assert!(
+            app.drain_pending().is_empty(),
+            "and a closed card costs nothing"
+        );
+    }
+
     /// The line says the timer is set only when the answer names the chat it
     /// was set in, and a refusal leaves the chat with the timer it had.
     #[test]
