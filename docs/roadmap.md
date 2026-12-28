@@ -215,6 +215,14 @@ their answers in the order they were asked - the order the client relies on. Wha
 is not enforced is order between two long commands that touch the same chat; the
 UI sends one at a time, so nothing does that today.
 
+**Pasting.** A paste lands in the box where the caret is, and nowhere else: with
+the list focused, or an overlay owning the keyboard, it is ignored rather than
+landing in a card's field. A Windows clipboard's carriage returns are dropped and
+its newlines are kept, and a paste that would take the message past WhatsApp's
+65,536 characters is refused whole with the words already typed left in place.
+The client had turned bracketed paste on and then dropped the event, so pasting
+did nothing at all.
+
 **Clearing the cache** (10.20): `x` on the diagnostics card asks once and then
 deletes the files this device downloaded - photos, videos, voice notes, avatars
 and the tiles decoded from them - and says how many files went and how much
