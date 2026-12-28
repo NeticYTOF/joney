@@ -87,7 +87,7 @@ impl StatusComposer {
         self.error = Some(error);
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             " your status goes to the audience set on your phone",
@@ -116,9 +116,31 @@ impl StatusComposer {
         } else {
             // The text wraps rather than scrolling sideways: a status is short,
             // and a line that runs off the box hides what is being posted.
-            for line in wrap(&self.text, width.saturating_sub(1)) {
+            //
+            // The box is only as tall as the frame allows, and the keys under the
+            // text have to stay: a status at its 700 character limit filled the
+            // box to the bottom and took "enter post" and "esc cancel" off it
+            // with the text. So the words get the rows left over, and they keep
+            // the end of what was typed rather than the start, because the next
+            // character goes on at the end. The first line shown says it is not
+            // the first line.
+            let fixed = 4
+                + usize::from(self.attached_name().is_some())
+                + usize::from(self.error.is_some());
+            let budget = rows.saturating_sub(fixed).max(1);
+            let mut wrapped = wrap(&self.text, width.saturating_sub(1));
+            let cut = wrapped.len() > budget;
+            if cut {
+                wrapped = wrapped.split_off(wrapped.len() - budget);
+            }
+            for (n, line) in wrapped.iter().enumerate() {
+                let words = if cut && n == 0 {
+                    format!("…{}", truncate(line, width.saturating_sub(2)))
+                } else {
+                    line.clone()
+                };
                 out.push(Line::from(Span::styled(
-                    format!(" {line}"),
+                    format!(" {words}"),
                     Style::default().fg(palette::TEXT),
                 )));
             }
@@ -145,7 +167,8 @@ impl StatusComposer {
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 56.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -240,5 +263,25 @@ mod tests {
         assert!(text(&buf, 70, 20).contains("a status needs some text"));
         composer.type_char('i');
         assert_eq!(composer.error, None, "typing clears the last failure");
+    }
+
+    /// The box is only as tall as the frame allows. A status at the 700 character
+    /// limit filled it to the bottom and took the keys under the words off the
+    /// card, which are the ones that post it or cancel it.
+    #[test]
+    fn a_status_at_the_limit_keeps_the_keys_and_the_end_of_the_words() {
+        let mut composer = StatusComposer::new();
+        for c in "word ".repeat(140).chars() {
+            composer.type_char(c);
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        composer.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let drawn = text(&buf, 64, 16);
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(drawn.contains("enter post"), "the keys stay: {drawn}");
+        assert!(drawn.contains("ctrl-a attach"), "both of them: {drawn}");
+        assert!(drawn.contains("…"), "and the cut is marked: {drawn}");
     }
 }
