@@ -1010,6 +1010,69 @@ mod anchor_tests {
         );
     }
 
+    /// The search box makes one promise: it searched this device, and it says
+    /// how much of it. This prints the frame with hits in it and checks the two
+    /// things a person needs from it - what matched, and how far the search
+    /// looked.
+    #[test]
+    fn a_search_frame_says_what_matched_and_how_much_was_searched() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("Meera"),
+            last_message_at: 300,
+            ..Default::default()
+        }];
+        let hit = |id: &str, chat: &str, name: &str, text: &str| {
+            let mut message = Message::new(id, chat, 10);
+            message.sender_name = name.to_string();
+            message.text = Some(text.to_string());
+            joney_protocol::SearchHit {
+                chat_jid: chat.to_string(),
+                chat_name: name.to_string(),
+                message,
+            }
+        };
+        let mut search = crate::search::Search::new(None);
+        search.query = String::from("invoice");
+        search.set_hits(
+            vec![
+                hit(
+                    "m1",
+                    "919800000001@s.whatsapp.net",
+                    "Meera",
+                    "the invoice is late",
+                ),
+                hit(
+                    "m2",
+                    "919800000001@s.whatsapp.net",
+                    "Meera",
+                    "invoice attached, look at the total",
+                ),
+            ],
+            Some(12_480),
+        );
+        app.search = Some(search);
+
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let shown = frame.join(" ");
+        assert!(
+            shown.contains("the invoice is late"),
+            "the hit's words are on screen: {shown:?}"
+        );
+        assert!(
+            shown.contains("12480") || shown.contains("12,480"),
+            "the footer says how much was searched: {shown:?}"
+        );
+        assert!(
+            shown.contains("invoice"),
+            "the box shows the query: {shown:?}"
+        );
+    }
+
     /// The screen is what the person reads, so the proof that a logged-out
     /// device keeps nothing is the frame itself: the thread's words, the row's
     /// preview and the half-written reply are drawn before the logout and are
