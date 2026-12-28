@@ -283,6 +283,16 @@ mod tests {
             card.contains("more option"),
             "and the answers it cannot show are counted: {card}"
         );
+
+        // A tall frame fits all twelve, so the window must not have scrolled: a
+        // page that always shows the last rows is a different bug from one that
+        // clips, and both are worth a frame.
+        let tall = drawn(&picker, 64, 40);
+        assert!(tall.contains("one"), "the first answer is on screen: {tall}");
+        assert!(
+            !tall.contains("more option"),
+            "and nothing is counted as hidden when it is not: {tall}"
+        );
     }
 
     fn drawn(picker: &PollPicker, width: u16, height: u16) -> String {

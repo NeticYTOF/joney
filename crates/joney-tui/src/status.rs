@@ -283,5 +283,15 @@ mod tests {
         assert!(drawn.contains("enter post"), "the keys stay: {drawn}");
         assert!(drawn.contains("ctrl-a attach"), "both of them: {drawn}");
         assert!(drawn.contains("…"), "and the cut is marked: {drawn}");
+
+        // A tall frame holds the whole status, so nothing is cut and the first
+        // words are on screen.
+        let mut tall_buf = Buffer::empty(Rect::new(0, 0, 64, 40));
+        composer.draw(&mut tall_buf, Rect::new(0, 0, 64, 40));
+        let tall = text(&tall_buf, 64, 40);
+        assert!(
+            !tall.contains("…"),
+            "nothing is cut on a tall frame: {tall}"
+        );
     }
 }

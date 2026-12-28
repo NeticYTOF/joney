@@ -445,6 +445,14 @@ mod tests {
             "and the row the cursor is on: {all}"
         );
         assert!(all.contains("more action"), "and what is not on the card: {all}");
+
+        // A tall frame fits every row, so the window must not have scrolled.
+        let tall = drawn(&menu, 64, 40);
+        assert!(tall.contains("reply"), "the first row is on screen: {tall}");
+        assert!(
+            !tall.contains("more action"),
+            "and nothing is counted as hidden when it is not: {tall}"
+        );
     }
 
     #[test]
