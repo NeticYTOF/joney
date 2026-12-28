@@ -377,7 +377,8 @@ impl ChannelList {
         // the highlight onto a channel nobody could see, and enter opened it.
         // The window keeps the cursor in view, and the line under the list says
         // how many channels are not on it rather than letting it look complete.
-        let space = rows.saturating_sub(1);
+        // The rule above the list and the key line under it are not the list.
+        let space = rows.saturating_sub(2);
         let total = self.channels.len();
         let note = usize::from(total > space);
         let visible = space.saturating_sub(note).max(1);
@@ -435,6 +436,11 @@ impl ChannelList {
                 Style::default().fg(palette::FAINT),
             )));
         }
+        // The list owns the keyboard while it is up, so it says what the keys do.
+        out.push(Line::from(Span::styled(
+            " \u{2191}\u{2193} choose \u{00b7} enter opens \u{00b7} n new \u{00b7} esc closes",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
         out
     }
 
@@ -791,6 +797,10 @@ mod list_tests {
         assert!(
             !drawn.contains("channel 0 "),
             "the first channel has scrolled off: {drawn}"
+        );
+        assert!(
+            drawn.contains("esc closes"),
+            "and the list says how to leave it: {drawn}"
         );
     }
 }

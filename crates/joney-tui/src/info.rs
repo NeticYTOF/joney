@@ -73,7 +73,7 @@ Ack::Failed => "not sent",
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         let Some(info) = &self.info else {
             out.push(Line::from(Span::styled(
@@ -175,7 +175,13 @@ Ack::Failed => palette::WARN,
             ),
             Style::default().fg(palette::DIM),
         )));
-        for edit in info.edits.iter().take(VISIBLE_EDITS) {
+        // The card owns the keyboard while it is up, so it says how to leave it,
+        // and the versions it lists are what the frame has left after that line:
+        // a card that drew six versions and pushed "esc closes" off the bottom
+        // was a card that hid its only way out.
+        let fixed = 8 + usize::from(info.edits.len() > VISIBLE_EDITS);
+        let shown = VISIBLE_EDITS.min(rows.saturating_sub(fixed)).max(1);
+        for edit in info.edits.iter().take(shown) {
             out.push(Line::from(vec![
                 Span::raw(" "),
                 Span::styled(
@@ -188,7 +194,7 @@ Ack::Failed => palette::WARN,
         // and said nothing about the rest would leave a person believing they
         // had seen them all. There is no key to page through them here, so the
         // card says how many it is not showing.
-        let hidden = info.edits.len().saturating_sub(VISIBLE_EDITS);
+        let hidden = info.edits.len().saturating_sub(shown);
         if hidden > 0 {
             out.push(Line::from(Span::styled(
                 format!(
@@ -198,12 +204,17 @@ Ack::Failed => palette::WARN,
                 Style::default().fg(palette::DIM),
             )));
         }
+        out.push(Line::from(Span::styled(
+            " esc closes",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
         out
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 60.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -281,6 +292,31 @@ mod tests {
         let mut outgoing = info(Ack::Delivered, false, Vec::new());
         outgoing.message.from_me = true;
         assert_eq!(InfoCard::receipt(&outgoing), "delivered");
+    }
+
+    /// The card owns the keyboard while it is up, so it says how to leave it, and
+    /// a message with more versions than the frame has room for still shows that
+    /// line. It used to draw six versions and push the only way out off the
+    /// bottom of a 64x16 frame.
+    #[test]
+    fn a_card_full_of_versions_still_says_how_to_close_it() {
+        let edits: Vec<EditEntry> = (0..10)
+            .map(|n| EditEntry {
+                old_text: format!("version {n}"),
+                at: 10 + n,
+            })
+            .collect();
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
+        card.set_info(info(Ack::Delivered, false, edits));
+        let drawn = text_of(&card, 64, 16);
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(drawn.contains("esc closes"), "the way out: {drawn}");
+        assert!(
+            drawn.contains("older version"),
+            "and the count of what it cannot show: {drawn}"
+        );
     }
 
     #[test]
