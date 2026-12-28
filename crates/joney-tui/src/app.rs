@@ -2047,6 +2047,23 @@ impl App {
                         Some(detail.unwrap_or_else(|| "this account was logged out".into()))
                     }
                 };
+                // A file cannot be arriving while the bridge is down, and the
+                // line would go on saying it was until something else happened.
+                // It says what actually happened instead.
+                if !matches!(&self.bridge, BridgeConnState::Ok) {
+                    let claiming = self.status.starts_with("downloading")
+                        || self.status.starts_with("fetching the file");
+                    if claiming {
+                        self.status = match &self.bridge {
+                            BridgeConnState::Reconnecting => {
+                                String::from("the file stopped coming \u{00b7} reconnecting")
+                            }
+                            _ => String::from(
+                                "the file stopped coming \u{00b7} the bridge is offline",
+                            ),
+                        };
+                    }
+                }
             }
             Event::AccountState { account } => {
                 match self.accounts.iter_mut().find(|a| a.device_id == account.device_id) {
@@ -7042,6 +7059,42 @@ mod tests {
         assert!(
             app.drain_pending().is_empty(),
             "the ask gives up rather than hammering the daemon"
+        );
+    }
+
+    /// A file cannot be arriving while the bridge is down. The line used to go
+    /// on saying "downloading 42%" until something else happened to arrive, with
+    /// only the banner saying otherwise.
+    #[test]
+    fn a_download_claim_stops_when_the_bridge_goes_down() {
+        let mut app = App::default();
+        app.status = String::from("downloading 42%");
+        app.on_event(joney_protocol::Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Offline,
+            detail: Some(String::from("the socket closed")),
+        });
+        assert_eq!(
+            app.status,
+            "the file stopped coming \u{00b7} the bridge is offline"
+        );
+
+        // A line that is not a download claim is left alone.
+        app.status = String::from("not sent \u{00b7} the network is down");
+        app.on_event(joney_protocol::Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Reconnecting,
+            detail: None,
+        });
+        assert!(app.status.contains("not sent"), "{}", app.status);
+
+        // And a download asked for before the bridge came back says so too.
+        app.status = String::from("fetching the file\u{2026}");
+        app.on_event(joney_protocol::Event::BridgeState {
+            state: joney_protocol::BridgeConnState::Reconnecting,
+            detail: None,
+        });
+        assert_eq!(
+            app.status,
+            "the file stopped coming \u{00b7} reconnecting"
         );
     }
 
