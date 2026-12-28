@@ -275,6 +275,12 @@ pub const MAX_CAPTION_CHARS: usize = 1_024;
 
 /// The most characters the account's about line can carry: WhatsApp's own
 /// limit, counted in characters rather than bytes.
+/// The line that says a privacy rule is being changed. It is cleared when the
+/// account's answer lands, because the change has either been taken or refused
+/// by then and a row that went on saying "changing" would be claiming work that
+/// had already finished.
+pub const CHANGING_PRIVACY_LINE: &str = "changing a privacy setting…";
+
 pub const MAX_ABOUT_CHARS: usize = 139;
 
 /// The most characters the account's own name can carry: WhatsApp's own limit,
@@ -752,6 +758,12 @@ impl App {
                 serde_json::from_value::<joney_protocol::PrivacySettings>(result.clone())
         {
             card.set_privacy(privacy);
+            // The answer is in, so the line that said a change was being made
+            // stops saying it: the change was taken or refused, and the card
+            // now draws whichever is true.
+            if self.status == CHANGING_PRIVACY_LINE {
+                self.status.clear();
+            }
             return;
         }
 
@@ -7568,6 +7580,37 @@ mod tests {
         assert_eq!(
             app.chats[0].preview, None,
             "and a chat with nothing left has no row line"
+        );
+    }
+
+    /// A privacy change puts "changing a privacy setting" on the line. When the
+    /// account answers, that line has finished its work and must stop claiming
+    /// it: the card now draws the value that was taken or refused.
+    #[test]
+    fn the_line_stops_saying_a_setting_is_changing_when_the_answer_lands() {
+        let mut app = App::default();
+        app.settings = Some(crate::settings::Settings::loading());
+        app.status = String::from(CHANGING_PRIVACY_LINE);
+
+        let privacy = serde_json::json!({
+            "last_seen": "contacts",
+            "profile_photo": "all",
+            "about": "contact_blacklist",
+            "status": "contacts",
+            "read_receipts": "all",
+            "group_add": "contact_blacklist",
+            "writable": true
+        });
+        app.on_reply(Reply::ok("1", privacy));
+
+        assert!(
+            app.settings.as_ref().is_some_and(|card| card.privacy.is_some()),
+            "the card took the answer"
+        );
+        assert!(
+            app.status.is_empty(),
+            "and the line stopped claiming a change was in flight: {:?}",
+            app.status
         );
     }
 

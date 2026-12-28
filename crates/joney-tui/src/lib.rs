@@ -394,7 +394,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             return Some(Outcome::None);
         }
         if let Some((field, value)) = set {
-            app.status = String::from("changing a privacy setting…");
+            app.status = String::from(crate::app::CHANGING_PRIVACY_LINE);
             // The row shows the value that was asked for until the account
             // answers. Asking for the rules again after the change means the
             // card ends up drawing what is true, whether the change was taken or
