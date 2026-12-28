@@ -3273,6 +3273,14 @@ impl App {
 
     /// Keep what is in the composer with the chat it was written in. A draft is
     /// this device's own (spec 3.4), so nothing about it goes to WhatsApp.
+    /// Before the loop ends: the draft is kept with the chat it was written in,
+    /// and the typing notice is taken back. A notice left up says this box is
+    /// still typing to somebody whose message will never come.
+    pub fn quitting(&mut self) {
+        self.stop_typing();
+        self.save_draft();
+    }
+
     pub fn save_draft(&mut self) {
         let Some(open) = &self.open else {
             return;
@@ -7285,6 +7293,43 @@ mod tests {
                 } if chat_jid == "b@s.whatsapp.net"
             )),
             "the chat that is now open says it is typing: {queued:?}"
+        );
+    }
+
+    /// Quitting mid word takes the typing notice back. The draft is kept, but
+    /// the other person is not left watching a box that has gone.
+    #[test]
+    fn quitting_mid_word_takes_the_typing_notice_back() {
+        let mut app = App::default();
+        app.chats = vec![chat("a@s.whatsapp.net", 10)];
+        app.open_chat("a@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        app.focus = Focus::Composer;
+        app.composer = String::from("half a thought");
+        app.note_typing();
+        app.drain_pending();
+
+        app.quitting();
+        let queued = app.drain_pending();
+        assert!(
+            queued.iter().any(|command| matches!(
+                command,
+                Command::Typing {
+                    state: joney_protocol::TypingState::Stop,
+                    ..
+                }
+            )),
+            "the notice is taken back: {queued:?}"
+        );
+        let draft = app
+            .chats
+            .iter()
+            .find(|chat| chat.jid == "a@s.whatsapp.net")
+            .and_then(|chat| chat.draft.clone());
+        assert_eq!(
+            draft.as_deref(),
+            Some("half a thought"),
+            "and the words are kept"
         );
     }
 
