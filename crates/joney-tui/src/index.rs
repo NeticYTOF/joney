@@ -34,6 +34,8 @@ pub struct LineIndex {
     /// cached height is still right; the stamp can.
     stamps: Vec<u64>,
     firsts: Vec<usize>,
+    /// Where each message's own lines begin, under any day separator above it.
+    bodies: Vec<usize>,
     total: usize,
     /// The message the unread run starts at, as the caller named it.
     unread_from: Option<String>,
@@ -52,6 +54,7 @@ impl Default for LineIndex {
             ids: Vec::new(),
             stamps: Vec::new(),
             firsts: Vec::new(),
+            bodies: Vec::new(),
             total: 0,
             unread_from: None,
             divider: None,
@@ -106,11 +109,17 @@ impl LineIndex {
         self.ids.clear();
         self.stamps = stamps;
         self.firsts.clear();
+        self.bodies.clear();
         self.total = 0;
         self.divider = None;
         self.unread_from = unread_from.map(str::to_string);
+        // A message that starts a new day carries a separator line above it. The
+        // height that is cached is the message's own: whether it needs the line
+        // depends on the message before it, which changes as pages arrive, so the
+        // line is counted here and not in the cache.
+        let mut previous_day: Option<i64> = None;
         for message in messages {
-            let height = match self.heights.get(&message.id) {
+            let own = match self.heights.get(&message.id) {
                 Some(height) => *height,
                 None => {
                     let height = measure(message, width, chat_name);
@@ -118,8 +127,14 @@ impl LineIndex {
                     height
                 }
             };
+            let day = day_of(message.ts);
+            let separator = usize::from(previous_day != Some(day));
+            previous_day = Some(day);
             self.firsts.push(self.total);
-            self.total += height;
+            // The message's own lines start under its day separator. The picture
+            // is drawn from this row, so it cannot paint over the line above it.
+            self.bodies.push(self.total + separator);
+            self.total += own + separator;
             self.ids.push(message.id.clone());
         }
         // The divider is a line of its own above the first unread message, so
@@ -128,6 +143,9 @@ impl LineIndex {
             let at = self.firsts[position];
             for first in self.firsts.iter_mut().skip(position) {
                 *first += 1;
+            }
+            for body in self.bodies.iter_mut().skip(position) {
+                *body += 1;
             }
             self.total += 1;
             self.divider = Some(at);
@@ -145,6 +163,7 @@ impl LineIndex {
         self.ids.clear();
         self.stamps.clear();
         self.firsts.clear();
+        self.bodies.clear();
         self.total = 0;
     }
 
@@ -177,6 +196,12 @@ impl LineIndex {
             .partition_point(|&first| first <= line)
             .saturating_sub(1);
         self.ids.get(index)
+    }
+
+    /// The line where this message's own content begins, under its day separator.
+    pub fn body_top_of(&self, id: &str) -> Option<usize> {
+        let at = self.ids.iter().position(|each| each == id)?;
+        self.bodies.get(at).copied()
     }
 
     /// The lines to draw: only the messages that overlap the viewport.
@@ -214,10 +239,19 @@ impl LineIndex {
             }
             // Wrapped here, exactly as `measure` wrapped it, so one entry in
             // this vector is one row on screen.
-            let lines = wrap_lines(
+            let mut lines = Vec::new();
+            // The separator belongs to the message that starts the day, so the
+            // index and the drawing agree about which line it sits on.
+            if index == 0 || day_of(messages[index - 1].ts) != day_of(messages[index].ts) {
+                lines.push(Line::from(ratatui::text::Span::styled(
+                    crate::ui::day_line(messages[index].ts, now_ms()),
+                    ratatui::style::Style::default().fg(crate::ui::palette::DIM),
+                )));
+            }
+            lines.extend(wrap_lines(
                 message_lines(&messages[index], width, chat_name.to_string()),
                 width,
-            );
+            ));
             for (offset, line) in lines.into_iter().enumerate() {
                 let at = top + offset;
                 if at >= start && at < end {
@@ -297,6 +331,20 @@ fn measure_stamp(message: &Message) -> u64 {
         }
     }
     hasher.finish()
+}
+
+/// The local day a millisecond stamp falls on, as a number a comparison can use.
+fn day_of(ts: i64) -> i64 {
+    use chrono::{Datelike, Local, TimeZone};
+    Local
+        .timestamp_millis_opt(ts)
+        .single()
+        .map(|at| at.date_naive().num_days_from_ce() as i64)
+        .unwrap_or(ts / 86_400_000)
+}
+
+fn now_ms() -> i64 {
+    chrono::Utc::now().timestamp_millis()
 }
 
 fn measure(message: &Message, width: u16, chat_name: &str) -> usize {
@@ -542,10 +590,60 @@ mod tests {
             .iter()
             .map(|m| index.height_of(&m.id).expect("measured"))
             .sum();
-        assert_eq!(index.total(), sum);
+        assert_eq!(
+            index.total(),
+            sum + 1,
+            "one day separator above the first message, every message here being on the same day"
+        );
         assert!(
             index.height_of("b").expect("measured") > index.height_of("a").expect("measured"),
             "the long message wraps and the short one does not"
+        );
+    }
+
+    #[test]
+    fn a_new_day_puts_a_separator_above_its_first_message() {
+        let day = 86_400_000i64;
+        let start = 1_700_000_000_000i64;
+        let mut a = message("a", "hello");
+        a.ts = start;
+        let mut b = message("b", "still the same day");
+        b.ts = start + 60_000;
+        let mut c = message("c", "the next day");
+        c.ts = start + 2 * day;
+        let messages = vec![a, b, c];
+        let mut index = LineIndex::default();
+        index.sync(&messages, 40, "Aarav", None);
+        let heights: usize = messages
+            .iter()
+            .map(|m| index.height_of(&m.id).expect("measured"))
+            .sum();
+        assert_eq!(
+            index.total(),
+            heights + 2,
+            "one separator above each day's first message, and none above the second message of a day"
+        );
+        let texts: Vec<String> = index
+            .visible(&messages, 40, 12, 0, "Aarav")
+            .iter()
+            .map(line_text)
+            .collect();
+        let label = crate::ui::day_line(start + 2 * day, now_ms());
+        let at = texts
+            .iter()
+            .position(|text| *text == label)
+            .expect("the second day is labelled");
+        assert!(
+            texts[at + 1..]
+                .iter()
+                .take(2)
+                .any(|text| text.contains("the next day")),
+            "the label sits directly above the first message of its day, above its name line: {texts:?}"
+        );
+        assert_eq!(
+            texts.iter().filter(|text| *text == &label).count(),
+            1,
+            "one label per day: {texts:?}"
         );
     }
 

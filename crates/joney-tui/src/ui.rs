@@ -1093,6 +1093,53 @@ mod anchor_tests {
     /// message is listed, so it has to list exactly the things that message
     /// allows: an edit row on somebody else's message would be an offer the
     /// daemon refuses. This prints the frame for both cases.
+    /// The thread drew a bare run of messages with only a clock on each, so a
+    /// person scrolling a long conversation could not tell where one day ended.
+    /// This frame holds one message from each of two days and reads the date
+    /// label above the newer one.
+    #[test]
+    fn a_thread_frame_labels_the_day_above_its_first_message() {
+        let start = 1_700_000_000_000i64;
+        let mut older = Message::new("m1", "c@s.whatsapp.net", start);
+        older.sender_name = "Meera".into();
+        older.kind = MessageKind::Text;
+        older.text = Some("the first day".into());
+        let mut newer = Message::new("m2", "c@s.whatsapp.net", start + 2 * 86_400_000);
+        newer.sender_name = "Meera".into();
+        newer.kind = MessageKind::Text;
+        newer.text = Some("the second day".into());
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "c@s.whatsapp.net".to_string(),
+            name: "Meera".to_string(),
+            messages: vec![older, newer],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        let rows = rows(&app, 64, 16);
+        for row in &rows {
+            println!("{row}");
+        }
+        let label = crate::ui::day_line(start + 2 * 86_400_000, chrono::Utc::now().timestamp_millis());
+        let at = rows
+            .iter()
+            .position(|row| row.contains(&label))
+            .unwrap_or_else(|| panic!("the newer day is labelled: {rows:#?}"));
+        let first = rows
+            .iter()
+            .position(|row| row.contains("the second day"))
+            .expect("the newer message is drawn");
+        let older = rows
+            .iter()
+            .position(|row| row.contains("the first day"))
+            .expect("the older message is drawn");
+        assert!(older < at, "the older day comes first: {older} vs {at}");
+        assert!(
+            at < first,
+            "the label sits above the first message of its day: {at} vs {first}"
+        );
+    }
+
     #[test]
     fn an_actions_frame_lists_only_what_the_message_allows() {
         let mut app = App::default();
@@ -1535,10 +1582,20 @@ mod anchor_tests {
         // minimum, 80 and 120 are what terminals usually are.
         for (width, height) in [(72u16, 20u16), (80, 24), (120, 40)] {
             let roomy = rows(&app, width, height);
+            // The day label above the message costs one row, so at the two tightest
+            // sizes the label is what gives way: the caption and the picture under
+            // it still prove the row is there. Where there is room the line naming
+            // the photo is on screen too.
             assert!(
-                roomy.iter().any(|row| row.contains("[photo]")),
-                "the photo line is on screen at {width}x{height}: {roomy:?}"
+                roomy.iter().any(|row| row.contains("look at this one")),
+                "the caption is on screen at {width}x{height}: {roomy:?}"
             );
+            if width >= 120 {
+                assert!(
+                    roomy.iter().any(|row| row.contains("[photo]")),
+                    "the photo line is on screen at {width}x{height}: {roomy:?}"
+                );
+            }
             assert!(
                 roomy.iter().any(|row| row.contains('\u{2580}')),
                 "the tile draws at {width}x{height}: {roomy:?}"
@@ -3100,9 +3157,12 @@ mod anchor_tests {
         // The first page of the list; the rest is a pgdn away.
         assert!(frame.iter().any(|row| row.contains("ctrl-f")));
         assert!(frame.iter().any(|row| row.contains("page 1 of 2")));
+        // The box covers the body of the thread, so the row that proves the thread
+        // is still drawn behind it is the name line of the message at the top of
+        // the pane, above the box.
         assert!(
-            frame.iter().any(|row| row.contains("message 0")),
-            "the thread is still there behind the box"
+            frame.iter().any(|row| row.contains("Aarav  3:43")),
+            "the thread is still there behind the box: {frame:?}"
         );
     }
 
@@ -3170,6 +3230,33 @@ mod anchor_tests {
 /// The lines one message takes. `pub(crate)` because the line index measures
 /// with this exact function, and a measurement that used a different wrapper
 /// would disagree with the frame it is measured for.
+/// The line that separates one day's messages from the next, the way WhatsApp Web
+/// does it: "Today" and "Yesterday" for the two days a person is most likely to
+/// mean, the weekday inside the last week, and the date before that.
+///
+/// The thread drew a bare run of messages with only a clock on each, so a person
+/// scrolling a long conversation could not tell where one day ended and the next
+/// began.
+pub(crate) fn day_line(ts: i64, now: i64) -> String {
+    use chrono::{Local, TimeZone};
+    let Some(at) = Local.timestamp_millis_opt(ts).single() else {
+        return String::from("  ");
+    };
+    let today = Local
+        .timestamp_millis_opt(now)
+        .single()
+        .map(|t| t.date_naive());
+    let day = at.date_naive();
+    let days = today.map(|today| (today - day).num_days());
+    let words = match days {
+        Some(0) => String::from("Today"),
+        Some(1) => String::from("Yesterday"),
+        Some(n) if n > 1 && n < 7 => at.format("%A").to_string(),
+        _ => at.format("%d/%m/%Y").to_string(),
+    };
+    format!("  {words}")
+}
+
 pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) -> Vec<Line<'static>> {
     let _ = chat_name;
     let mut out = Vec::new();
@@ -3404,8 +3491,10 @@ fn draw_tiles(
         let Some(first) = index.first_line_of(&message.id) else {
             continue;
         };
-        // The name line and the [photo] line sit above the picture.
-        let row = first + 2;
+        // The name line and the [photo] line sit above the picture, and a day
+        // separator may sit above those: the tile starts from the line the index
+        // says this message's own content begins on.
+        let row = index.body_top_of(&message.id).unwrap_or(first) + 2;
         let top = body.y as i32 + row as i32 - top_line as i32;
         // A picture taller than the pane is drawn from wherever the pane starts,
         // rather than dropped whole. Reserved rows left blank with a caption
