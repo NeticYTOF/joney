@@ -266,7 +266,7 @@ impl ActionsMenu {
         rows[self.selected.min(rows.len() - 1)]
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(
@@ -295,7 +295,25 @@ impl ActionsMenu {
                 Style::default().fg(palette::DANGER),
             )));
         }
-        for (index, action) in self.rows().iter().enumerate() {
+        // The card is only as tall as the frame allows and one message can offer
+        // twelve actions, so the rows are a window that follows the cursor. Every
+        // row used to be drawn from the top: on a 64x16 frame the cursor walked
+        // below the bottom of the card, and the line that says how to leave was
+        // clipped off it.
+        let all = self.rows();
+        let total = all.len();
+        let fixed = 3
+            + usize::from(self.confirm)
+            + usize::from(self.message_id.trim().is_empty());
+        let note = usize::from(total > rows.saturating_sub(fixed));
+        let visible = rows.saturating_sub(fixed + note).max(1);
+        let start = if self.selected < visible {
+            0
+        } else {
+            self.selected + 1 - visible
+        };
+        let end = (start + visible).min(total);
+        for (index, action) in all.iter().enumerate().take(end).skip(start) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -316,12 +334,30 @@ impl ActionsMenu {
                 ),
             ]));
         }
+        if note == 1 {
+            let not_shown = total.saturating_sub(end - start);
+            out.push(Line::from(Span::styled(
+                format!(
+                    " {}",
+                    crate::ui::counted(not_shown, "more action", "more actions")
+                ),
+                Style::default().fg(palette::FAINT),
+            )));
+        }
+        // Every row names its own key, and the two that work every row - moving
+        // and leaving - are said here, because a menu that takes the keyboard and
+        // does not say how to get out of it is a menu a person gets stuck in.
+        out.push(Line::from(Span::styled(
+            " \u{2191}\u{2193} choose \u{00b7} enter does it \u{00b7} esc closes",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
         out
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 44.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -383,6 +419,34 @@ mod tests {
     /// A message the bridge confirmed without an id can be read and copied, and
     /// that is all: every other row would have to name it, and two messages with
     /// no id cannot be told apart - forwarding one would be a guess about which.
+    /// The menu takes the keyboard and every row names its own key, but nothing
+    /// said how to move between the rows or leave without choosing one.
+    #[test]
+    fn the_menu_says_how_to_move_and_how_to_leave() {
+        let mut menu = ActionsMenu::new("3EB0A1B2C3".into(), "the invoice is late".into(), false);
+        menu.mine = true;
+        menu.quoted = true;
+        menu.remote = true;
+        menu.poll = true;
+        menu.voice = true;
+        // Twelve actions, more than a 64x16 card holds: the cursor walks to the
+        // last one, which has to stay on the card with the keys under it.
+        for _ in 0..11 {
+            menu.down();
+        }
+        let all = drawn(&menu, 64, 16);
+        for row in all.lines() {
+            println!("|{row}|");
+        }
+        assert!(all.contains("esc closes"), "the way out: {all}");
+        assert!(all.contains("enter does it"), "and what enter does: {all}");
+        assert!(
+            all.contains("delete from this device"),
+            "and the row the cursor is on: {all}"
+        );
+        assert!(all.contains("more action"), "and what is not on the card: {all}");
+    }
+
     #[test]
     fn a_message_without_an_id_is_only_offered_copy() {
         let mut menu = ActionsMenu::new(String::new(), "went out unnamed".into(), false);
