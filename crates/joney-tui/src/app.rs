@@ -1125,7 +1125,7 @@ impl App {
                     .and_then(|value| value.as_u64())
                     .unwrap_or(0);
                 let text = format!(
-                    "the daemon speaks protocol {theirs} and this client {}: update one of them",
+                    "daemon protocol {theirs}, client {}: update one of them",
                     joney_protocol::PROTOCOL_VERSION
                 );
                 self.banner = Some(text.clone());

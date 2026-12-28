@@ -66,17 +66,26 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
     // Two things can sit above the panes: a call being offered, and whatever the
     // connection is doing. The call goes first because it is the one with a
     // clock on it.
+    // Each notice is one row, so a line longer than the frame is cut where it
+    // ends rather than running past the edge and being clipped there.
+    let notice_room = area.width.saturating_sub(1) as usize;
     let mut notices: Vec<Line<'static>> = Vec::new();
     if let Some(call) = &app.call {
         notices.push(Line::from(vec![
             Span::raw(" "),
-            Span::styled(call.line(), Style::default().fg(palette::ACCENT)),
+            Span::styled(
+                truncate(&call.line(), notice_room),
+                Style::default().fg(palette::ACCENT),
+            ),
         ]));
     }
     if let Some(banner) = &app.banner {
         notices.push(Line::from(vec![
             Span::raw(" "),
-            Span::styled(banner.clone(), Style::default().fg(palette::WARN)),
+            Span::styled(
+                truncate(banner, notice_room),
+                Style::default().fg(palette::WARN),
+            ),
         ]));
     }
     let banner_rows = notices.len() as u16;
@@ -1107,6 +1116,29 @@ mod anchor_tests {
     /// it is one row. A long sentence used to run past the right edge and take
     /// the clock with it; it is cut to what is left now, and says so with an
     /// ellipsis, because a refusal's reason is often at the end of it.
+    /// A banner is one row, so it is cut where it ends rather than running past
+    /// the edge, and the panes keep their rows while it is up.
+    #[test]
+    fn a_long_banner_is_cut_on_its_own_row() {
+        let mut app = App::default();
+        app.banner = Some(String::from(
+            "the daemon speaks protocol 99 and this client 2: update one of them, then restart the daemon and this screen",
+        ));
+        let drawn = rows(&app, 64, 16);
+        let banner_row = drawn
+            .iter()
+            .find(|row| row.contains("daemon speaks protocol"))
+            .unwrap_or_else(|| panic!("the banner is on screen: {drawn:?}"));
+        assert!(
+            banner_row.contains('…'),
+            "it says it was cut: {banner_row:?}"
+        );
+        assert!(
+            !banner_row.contains("then restart"),
+            "and the rest is not on the row: {banner_row:?}"
+        );
+    }
+
     #[test]
     fn a_long_status_line_keeps_the_clock_on_the_row() {
         let mut app = App::default();
