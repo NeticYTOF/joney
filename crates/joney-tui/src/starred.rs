@@ -135,10 +135,15 @@ impl Starred {
             // starred photo says "[photo]" and a starred paragraph with newlines
             // in it does not break the list.
             let words = crate::ui::body_text(&hit.message);
-            let room = width.saturating_sub(hit.chat_name.chars().count() + 6);
+            // The words get the room left after the name that is drawn, not
+            // after the name the chat has: a long name is cut to its column, and
+            // measuring the words against the whole of it used to take columns
+            // from them and cut the row short for no reason.
+            let name = truncate(&hit.chat_name, 18);
+            let room = width.saturating_sub(name.chars().count() + 6);
             let text = joney_protocol::one_line(&words, room);
             out.push(Line::from(vec![
-                Span::styled(format!(" {} ", truncate(&hit.chat_name, 18)), style),
+                Span::styled(format!(" {name} "), style),
                 Span::styled(text, style),
             ]));
         }
@@ -213,6 +218,26 @@ mod tests {
             .collect();
         assert_eq!(rows.len(), 1, "one row, not three: {drawn}");
         assert!(rows[0].contains("one two three"), "{drawn}");
+    }
+
+    /// A long chat name is cut to its column, so the words are measured against
+    /// the room that is actually left. Measuring them against the whole name
+    /// used to cut the row short and leave a gap after it.
+    #[test]
+    fn a_long_chat_name_does_not_take_room_from_the_words() {
+        let mut message = Message::new("m1", "a@s.whatsapp.net", 1);
+        message.text = Some(String::from("the words all fit here"));
+        let mut list = Starred::loading();
+        list.set_hits(vec![SearchHit {
+            chat_jid: "a@s.whatsapp.net".into(),
+            chat_name: "A group with a very long name indeed".into(),
+            message,
+        }]);
+        let drawn = text_of(&list, 70, 20);
+        assert!(
+            drawn.contains("all fit here"),
+            "the name is cut, the words are not: {drawn}"
+        );
     }
 
     fn hit(id: &str, chat: &str, text: &str) -> SearchHit {
