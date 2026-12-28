@@ -155,7 +155,7 @@ impl Picker {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.dir.display().to_string(), width)),
@@ -181,8 +181,12 @@ impl Picker {
             return out;
         }
 
-        let start = self.selected.saturating_sub(VISIBLE - 1);
-        for (index, entry) in self.entries.iter().enumerate().skip(start).take(VISIBLE) {
+        // The folder, the rule and the key line are not the list, so the page is
+        // what is left of the card after them. A fixed page of twelve entries drew
+        // to the bottom of a 64x16 frame and took the key line with it.
+        let page = VISIBLE.min(rows.saturating_sub(3)).max(1);
+        let start = self.selected.saturating_sub(page - 1);
+        for (index, entry) in self.entries.iter().enumerate().skip(start).take(page) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -215,7 +219,8 @@ impl Picker {
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 64.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -258,6 +263,35 @@ pub fn bytes(count: u64) -> String {
 mod tests {
     use super::*;
     use std::fs;
+
+    /// The card is only as tall as the frame allows. A fixed page of twelve
+    /// entries drew to the bottom of a 64x16 frame and took the key line with it.
+    #[test]
+    fn a_long_folder_keeps_the_cursor_and_the_keys() {
+        let dir = scratch("long");
+        for n in 0..20 {
+            fs::write(dir.join(format!("file {n}.txt")), b"x").unwrap();
+        }
+        let mut picker = Picker::open(&dir);
+        for _ in 0..19 {
+            picker.down();
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        picker.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let mut card = String::new();
+        for y in 0..16 {
+            for x in 0..64 {
+                card.push_str(buf[(x, y)].symbol());
+            }
+            card.push('\n');
+        }
+        for row in card.lines() {
+            println!("|{row}|");
+        }
+        assert!(card.contains("file 19.txt"), "the cursor is on screen: {card}");
+        assert!(card.contains("esc closes"), "and the keys: {card}");
+        fs::remove_dir_all(&dir).ok();
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("joney-picker-{name}-{}", std::process::id()));
