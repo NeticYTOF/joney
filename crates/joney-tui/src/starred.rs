@@ -20,6 +20,11 @@ use crate::ui::{overlay_block, palette, truncate};
 /// How many rows are on screen at once.
 pub const VISIBLE: usize = 12;
 
+/// How many starred messages are asked for in one page. A full page means the
+/// account may hold more than this screen was given, so the summary says so
+/// rather than counting a page as the whole account.
+pub const LIMIT: u32 = 100;
+
 /// The list, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct Starred {
@@ -84,6 +89,11 @@ impl Starred {
         }
         match self.hits.len() {
             0 => "nothing is starred on this device".into(),
+            // A full page is not the whole account: the same sentence the search
+            // results use, because it is the same situation.
+            n if n >= LIMIT as usize => {
+                format!("the first {n} starred messages, there may be more")
+            }
             1 => "1 starred message".into(),
             n => format!("{n} starred messages"),
         }
@@ -268,6 +278,23 @@ mod tests {
         let list = Starred::loading();
         assert_eq!(list.summary(), "asking the store…");
         assert!(text_of(&list, 70, 20).contains("asking the store"));
+    }
+
+    /// The list is asked for in one page. A page that comes back full is not
+    /// proof that the account holds no more, so the summary says which page it
+    /// is rather than counting it as everything.
+    #[test]
+    fn a_full_page_says_there_may_be_more() {
+        let mut list = Starred::loading();
+        list.set_hits(vec![hit("m1", "a@s.whatsapp.net", "one"); LIMIT as usize]);
+        assert_eq!(
+            list.summary(),
+            "the first 100 starred messages, there may be more"
+        );
+
+        let mut few = Starred::loading();
+        few.set_hits(vec![hit("m1", "a@s.whatsapp.net", "one"); 3]);
+        assert_eq!(few.summary(), "3 starred messages", "a short page is all of it");
     }
 
     #[test]

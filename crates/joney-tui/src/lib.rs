@@ -1655,7 +1655,9 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         KeyCode::Char('s') if ctrl => {
             app.starred = Some(crate::starred::Starred::loading());
-            Outcome::Send(Command::StarredList { limit: 100 })
+            Outcome::Send(Command::StarredList {
+                limit: crate::starred::LIMIT,
+            })
         }
         KeyCode::Char('p') if ctrl => {
             app.settings = Some(crate::settings::Settings::loading());
