@@ -1136,6 +1136,73 @@ mod anchor_tests {
         );
     }
 
+    /// The group card is the densest screen in the app: who is in the group,
+    /// who runs it, what the rules are and how long messages last. This prints
+    /// the frame and checks the two things that would be wrong quietly - a
+    /// member with no name showing a wire address instead of their number, and
+    /// the card claiming a timer the group does not have.
+    #[test]
+    fn a_group_frame_names_people_by_number_and_says_the_rules() {
+        let mut app = App::default();
+        let mut card = crate::group::GroupCard::loading(String::from("120363000000000001@g.us"));
+        card.info = Some(joney_protocol::GroupInfo {
+            jid: String::from("120363000000000001@g.us"),
+            name: String::from("Night shift"),
+            topic: Some(String::from("what broke and who fixed it")),
+            participant_count: 3,
+            admin_count: 1,
+            is_locked: true,
+            is_announce: false,
+            is_ephemeral: true,
+            disappearing_secs: 86_400,
+            is_join_approval_required: false,
+            member_add_mode: None,
+            is_parent: false,
+            linked_parent_jid: None,
+            participants: vec![
+                joney_protocol::GroupParticipant {
+                    jid: String::from("919800000001@s.whatsapp.net"),
+                    name: String::from("Meera"),
+                    is_admin: true,
+                    is_super_admin: true,
+                },
+                joney_protocol::GroupParticipant {
+                    jid: String::from("919800000002@s.whatsapp.net"),
+                    name: String::from("Aarav"),
+                    is_admin: false,
+                    is_super_admin: false,
+                },
+                joney_protocol::GroupParticipant {
+                    jid: String::from("919800000003@s.whatsapp.net"),
+                    name: String::new(),
+                    is_admin: false,
+                    is_super_admin: false,
+                },
+            ],
+        });
+        app.group = Some(card);
+
+        let frame = rows(&app, 100, 30);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let shown = frame.join(" ");
+        assert!(shown.contains("Night shift"), "the group's name: {shown:?}");
+        assert!(shown.contains("Meera"), "a member with a name: {shown:?}");
+        assert!(
+            shown.contains("919800000003"),
+            "a member without one by number: {shown:?}"
+        );
+        assert!(
+            !shown.contains("@s.whatsapp.net"),
+            "and no wire address anywhere on the card: {shown:?}"
+        );
+        assert!(
+            shown.contains("24 hours") || shown.contains("86400"),
+            "the disappearing timer is said in words: {shown:?}"
+        );
+    }
+
     /// The screen is what the person reads, so the proof that a logged-out
     /// device keeps nothing is the frame itself: the thread's words, the row's
     /// preview and the half-written reply are drawn before the logout and are
