@@ -570,15 +570,19 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             }
             Some(crate::actions::Action::Copy) => match app.copied_text(&message_id) {
                 Some(text) => {
+                    // A note rather than the line: the line may be carrying a
+                    // failure or a download the person still has to read, and a
+                    // copy is not worth losing one of those. The note goes on its
+                    // own after four seconds.
                     let count = text.chars().count();
-                    app.status = format!("copied {count} characters");
+                    app.toast(&format!("copied {count} characters"));
                     Some(Outcome::Copy(text))
                 }
                 // A photo has no text, but the file it was saved as has a path,
                 // and that path is what a person can paste somewhere else.
                 None => match app.copied_path(&message_id) {
                     Some(path) => {
-                        app.status = String::from("copied the file's path");
+                        app.toast("copied the file's path");
                         Some(Outcome::Copy(path))
                     }
                     None => {
@@ -3022,12 +3026,27 @@ mod tests {
         assert_eq!(menu.message_id, "m1");
         assert_eq!(menu.preview, "the thing I said");
 
-        // c hands the text to the terminal's clipboard.
+        // c hands the text to the terminal's clipboard, and says so in a note
+        // rather than on the line: the line may be carrying a failure the person
+        // still has to read, and a copy is not worth losing it.
+        app.status = String::from("not sent \u{00b7} the network is down");
         match handle_key(&mut app, key(KeyCode::Char('c'))) {
             Some(Outcome::Copy(text)) => assert_eq!(text, "the thing I said"),
             _ => panic!("c copies the message's own text"),
         }
         assert!(app.actions.is_none(), "the menu closes on the choice");
+        assert!(
+            app.status.contains("not sent"),
+            "the copy leaves the line alone: {}",
+            app.status
+        );
+        assert!(
+            app.toasts
+                .iter()
+                .any(|toast| toast.text == "copied 16 characters"),
+            "the copy is said in a note: {:?}",
+            app.toasts
+        );
 
         // r is the same thing the thread's R does.
         let mut app = app_in_a_thread();
@@ -3470,9 +3489,11 @@ mod tests {
             _ => panic!("copy takes the path the file was saved to"),
         }
         assert!(
-            app.status.contains("file's path"),
-            "and the line says which it took: {}",
-            app.status
+            app.toasts
+                .iter()
+                .any(|toast| toast.text == "copied the file's path"),
+            "and the note says which it took: {:?}",
+            app.toasts
         );
     }
 
