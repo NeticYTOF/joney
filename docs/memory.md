@@ -128,5 +128,8 @@ about 3.9 MB for a small account and about 5.9 MB for a hundred chats, and what
 moves it is the chat count, not the messages: 45,000 and 200,000 messages read
 the same 5.9 MB, so the extra couple of megabytes is a bounded cache filling
 rather than a per-message structure. A hundred thousand messages is not a memory
-problem for either process. First frame from the same binary against the
-5,000-message store: 716 ms.
+problem for either process.
+
+First frame from the same binary: 716 ms against the 5,000-message store and
+617 ms against the 200,000-message one, so opening a window does not get slower
+with the size of the account.
