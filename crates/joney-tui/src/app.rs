@@ -1923,6 +1923,18 @@ impl App {
     /// Whether an event changes the one message the info card is showing. A
     /// receipt, an edit, a revoke, a delete or a reaction all change what the
     /// card says about it.
+    /// The message an event changes in place, when it changes one. A receipt is
+    /// not one of these: it changes what is known about a message, not what the
+    /// message says.
+    fn changed_message(event: &Event) -> Option<&str> {
+        match event {
+            Event::MessageEdit { id, .. }
+            | Event::MessageRevoked { id, .. }
+            | Event::MessageDeleted { id, .. } => Some(id.as_str()),
+            _ => None,
+        }
+    }
+
     fn touches_the_card(event: &Event, shown: &str) -> bool {
         match event {
             Event::MessageNew { message } => message.id == shown,
@@ -1948,6 +1960,34 @@ impl App {
                 chat_jid: card.chat_jid.clone(),
                 message_id: card.message_id.clone(),
             });
+        }
+        // A list on this screen is a snapshot of messages: the search box's
+        // hits and the starred list hold the words each one had when the list
+        // was asked for. An edit rewrites those words and a revoke or a delete
+        // takes them away, so the row for that message goes and the list asks
+        // again, rather than going on showing what it no longer says.
+        if let Some(id) = Self::changed_message(&event) {
+            // In the box the words are what decides whether a row belongs at
+            // all, so the query goes again even when no row was showing this
+            // message: an edit can make it match where it did not before.
+            if let Some(search) = &mut self.search
+                && !search.query.trim().is_empty()
+            {
+                search.forget(id);
+                if let Some(command) = search.command() {
+                    self.outbox.push(command);
+                }
+            }
+            // A starred row is in that list because of its star, not its words,
+            // so the list is asked again only when it was showing the message.
+            if let Some(list) = &mut self.starred
+                && list.hits.iter().any(|hit| hit.message.id == id)
+            {
+                list.remove_by_id(id);
+                self.outbox.push(Command::StarredList {
+                    limit: crate::starred::LIMIT,
+                });
+            }
         }
         match event {
             Event::MessageNew { message } => self.on_message(message),
@@ -8160,6 +8200,76 @@ mod tests {
         assert_eq!(list.hits.len(), 1, "the row the store unstarred is gone");
         assert_eq!(list.hits[0].message.id, "m2");
         assert!(list.pending.is_none(), "and nothing is being waited on");
+    }
+
+    /// A list on the screen is a snapshot of messages, and an edit or a delete
+    /// makes a line in it no longer true. The row goes and the list asks again,
+    /// so the screen never keeps words the message has stopped saying.
+    #[test]
+    fn an_edited_message_leaves_the_lists_that_were_showing_it() {
+        let mut app = App::default();
+        let mut hits = Vec::new();
+        for (id, chat) in [("m1", "a@s.whatsapp.net"), ("m2", "b@s.whatsapp.net")] {
+            let mut message = joney_protocol::Message::new(id, chat, 1);
+            message.text = Some(String::from("words"));
+            hits.push(joney_protocol::SearchHit {
+                chat_jid: chat.to_string(),
+                chat_name: String::from("Aarav"),
+                message,
+            });
+        }
+        let mut search = crate::search::Search::new(None);
+        search.query = String::from("words");
+        search.set_hits(hits.clone(), Some(10));
+        search.selected = 1;
+        app.search = Some(search);
+        let mut list = crate::starred::Starred::loading();
+        list.set_hits(hits);
+        app.starred = Some(list);
+        app.drain_pending();
+
+        app.on_event(Event::MessageEdit {
+            id: String::from("m2"),
+            chat_jid: String::from("b@s.whatsapp.net"),
+            text: String::from("other words"),
+            edited_at: 2,
+        });
+
+        let search = app.search.as_ref().expect("box");
+        assert_eq!(search.hits.len(), 1, "the edited row left the box");
+        assert_eq!(search.hits[0].message.id, "m1");
+        assert_eq!(search.selected, 0, "and the cursor is not past the end");
+        assert!(search.waiting, "the box says it is asking again");
+        let starred = app.starred.as_ref().expect("list");
+        assert_eq!(starred.hits.len(), 1, "the starred row went with it");
+        assert_eq!(starred.hits[0].message.id, "m1");
+        let queued = app.drain_pending();
+        assert!(
+            queued
+                .iter()
+                .any(|command| matches!(command, Command::SearchAll { .. })),
+            "the query goes again"
+        );
+        assert!(
+            queued
+                .iter()
+                .any(|command| matches!(command, Command::StarredList { .. })),
+            "and the starred list"
+        );
+
+        // A delete is the same rule with nothing left to show.
+        app.on_event(Event::MessageDeleted {
+            id: String::from("m1"),
+            chat_jid: String::from("a@s.whatsapp.net"),
+        });
+        assert!(
+            app.search.as_ref().expect("box").hits.is_empty(),
+            "the deleted row goes too"
+        );
+        assert!(
+            app.starred.as_ref().expect("list").hits.is_empty(),
+            "and it leaves the starred list"
+        );
     }
 
     #[test]
