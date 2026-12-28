@@ -740,17 +740,22 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             .min(box_area.y + box_area.height.saturating_sub(1));
         frame.set_cursor_position((x, y));
     }
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            " enter send · ctrl-j newline · esc back · ctrl-q quit",
-            Style::default().fg(palette::FAINT),
-        )),
-        Rect {
-            y: composer.y + composer.height - 1,
-            height: 1,
-            ..composer
-        },
-    );
+    // While a card is up the keyboard is the card's, and this line would be
+    // describing what enter does in a box that does not have the keyboard: the
+    // card says its own keys instead.
+    if !app.overlay_up() {
+        frame.render_widget(
+            Paragraph::new(Span::styled(
+                " enter send · ctrl-j newline · esc back · ctrl-q quit",
+                Style::default().fg(palette::FAINT),
+            )),
+            Rect {
+                y: composer.y + composer.height - 1,
+                height: 1,
+                ..composer
+            },
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1254,6 +1259,50 @@ mod anchor_tests {
         assert!(
             !shown.contains("@s.whatsapp.net"),
             "no wire address on the card: {shown:?}"
+        );
+    }
+
+    /// The composer's key line says what enter does in the composer. While the
+    /// starred list is up the keyboard is the list's, so the line has to go and
+    /// the list has to say its own keys: otherwise the screen tells a person that
+    /// enter sends a message when it opens the starred message instead.
+    #[test]
+    fn the_composer_stops_claiming_enter_sends_while_a_card_is_up() {
+        let mut app = app_with(3);
+        app.starred = Some(crate::starred::Starred::loading());
+        if let Some(list) = app.starred.as_mut() {
+            list.set_hits(
+                (0..20)
+                    .map(|i| joney_protocol::SearchHit {
+                        chat_jid: String::from("c@s.whatsapp.net"),
+                        chat_name: String::from("Meera"),
+                        message: message(i),
+                    })
+                    .collect(),
+            );
+        }
+        // A frame tall enough that the card does not cover the composer: at the
+        // smallest size the card covers it, and the line would be missing for the
+        // wrong reason.
+        let frame = rows(&app, 100, 30);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let shown = frame.join(" ");
+        assert!(
+            !shown.contains("enter send"),
+            "the composer no longer claims what enter does: {shown:?}"
+        );
+        assert!(shown.contains("u unstar"), "the card says its own keys: {shown:?}");
+        assert!(shown.contains("esc closes"), "including how to leave it: {shown:?}");
+
+        // And with no card up the composer's line is there, which is what makes
+        // the check above a check on the card and not on a line that never draws.
+        app.starred = None;
+        let plain = rows(&app, 100, 30).join(" ");
+        assert!(
+            plain.contains("enter send"),
+            "the line draws when nothing is up: {plain:?}"
         );
     }
 

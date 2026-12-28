@@ -126,7 +126,10 @@ impl Starred {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    /// The card's lines, for a frame with `rows` of them to fill. The list says
+    /// its own keys, so the window has to leave room for them: a page of hits
+    /// drawn to the bottom of the card would push the key line off it.
+    fn lines_within(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.summary(), width)),
@@ -155,8 +158,11 @@ impl Starred {
             return out;
         }
 
-        let start = self.selected.saturating_sub(VISIBLE - 1);
-        for (index, hit) in self.hits.iter().enumerate().skip(start).take(VISIBLE) {
+        // The summary, the rule and the key line are not the list, so the page is
+        // what is left of the card after them.
+        let page = VISIBLE.min(rows.saturating_sub(3)).max(1);
+        let start = self.selected.saturating_sub(page - 1);
+        for (index, hit) in self.hits.iter().enumerate().skip(start).take(page) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -184,12 +190,19 @@ impl Starred {
                 Span::styled(text, style),
             ]));
         }
+        // The list owns the keyboard while it is up, so it says what the keys do
+        // rather than leaving the composer's line to claim them.
+        out.push(Line::from(Span::styled(
+            " \u{2191}\u{2193} choose \u{00b7} enter opens \u{00b7} u unstar \u{00b7} esc closes",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
         out
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 64.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines_within(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 

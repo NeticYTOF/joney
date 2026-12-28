@@ -1941,6 +1941,35 @@ impl App {
         }
     }
 
+    /// Whether a card or a box is up over the panes.
+    ///
+    /// The composer draws its own key line inside itself, and that line says what
+    /// enter does in the box. While a card is up the keyboard belongs to the card,
+    /// so the line would be describing a key that does something else. This is the
+    /// list `ui::draw` draws from, in the same order, so the two cannot drift.
+    pub fn overlay_up(&self) -> bool {
+        self.settings.is_some()
+            || self.diagnostics.is_some()
+            || self.label_picker.is_some()
+            || self.info.is_some()
+            || self.starred.is_some()
+            || self.forward.is_some()
+            || self.actions.is_some()
+            || self.disappearing.is_some()
+            || self.react.is_some()
+            || self.poll.is_some()
+            || self.group.is_some()
+            || self.channel.is_some()
+            || self.channels.is_some()
+            || self.status_composer.is_some()
+            || self.jump.is_some()
+            || self.group_create.is_some()
+            || self.blocked.is_some()
+            || self.picker.is_some()
+            || self.search.is_some()
+            || self.overlay.is_some()
+    }
+
     pub fn on_event(&mut self, event: Event) {
         // The info card is a snapshot of one message, and a card that went on
         // saying "sent, not delivered" after the message was read would be
