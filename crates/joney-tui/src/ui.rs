@@ -273,6 +273,17 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     } else {
         app.selected + 1 - page
     };
+    // One width for the time column on the whole page, and the name padded to the
+    // room the row sets aside for it: measured per row, "Yesterday" sat a column
+    // further left than the clock above it and the list looked hand-typed.
+    let when_room = visible
+        .iter()
+        .skip(start)
+        .take(page)
+        .map(|chat| chat_time(chat.last_message_at, now).chars().count())
+        .max()
+        .unwrap_or(0)
+        .max(8);
     for (i, chat) in visible.into_iter().enumerate().skip(start).take(page) {
         let selected = i == app.selected;
         let base = if selected {
@@ -294,11 +305,17 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
         // a fixed count: a narrow panel would otherwise push the time off the
         // row, and a wide one would cut a name for no reason.
         let when = chat_time(chat.last_message_at, now);
-        let when_room = when.chars().count().max(8);
         let name_room = (area.width as usize)
             .saturating_sub(3 + 1 + when_room + 1)
             .max(6);
-        top.push(Span::styled(truncate(&chat.name, name_room), name_style));
+        top.push(Span::styled(
+            format!(
+                "{:<width$}",
+                truncate(&chat.name, name_room),
+                width = name_room
+            ),
+            name_style,
+        ));
         top.push(Span::raw(" "));
         top.push(Span::styled(
             format!("{when:>when_room$}"),
@@ -2637,6 +2654,31 @@ mod anchor_tests {
                 row_of(name)
             );
         }
+        // And the four labels end on one column, or the list reads as if it had
+        // been typed by hand. Columns, not bytes: the rail glyph is one cell but
+        // three bytes while "#" is one of each, which is what made four aligned
+        // rows read as 32, 32, 30 and 32.
+        let ends: Vec<usize> = [
+            ("Meera", crate::app::chat_time(now, now)),
+            ("Ravi", String::from("Yesterday")),
+            ("Kabir", this_year),
+            ("Sana", older),
+        ]
+        .iter()
+        .map(|(name, label)| {
+            let row = row_of(name);
+            row.find(label.as_str())
+                // The slice, not `chars().take(at)`: `at` is a byte offset, and
+                // taking that many characters ran past the label on rows whose
+                // rail glyph is three bytes.
+                .map(|at| row[..at].chars().count() + label.chars().count())
+                .unwrap_or_else(|| panic!("{label} on {name}'s row: {row}"))
+        })
+        .collect();
+        assert!(
+            ends.windows(2).all(|pair| pair[0] == pair[1]),
+            "the times end in one column: {ends:?}"
+        );
     }
 
     #[test]
