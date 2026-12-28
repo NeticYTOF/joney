@@ -429,7 +429,17 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             KeyCode::Esc => close = true,
             KeyCode::Up => picker.prev(),
             KeyCode::Down => picker.next(),
-            KeyCode::Enter => choose = true,
+            // A chat's timer is part of the account, so the answer is asked
+            // about once before it goes: the cursor opens on "off" for a chat
+            // this device was not told about, and one press must not turn a
+            // chat's disappearing messages off by accident.
+            KeyCode::Enter => {
+                if picker.asking {
+                    choose = true;
+                } else {
+                    picker.asking = true;
+                }
+            }
             _ => {}
         }
         let chat_jid = picker.chat_jid.clone();
@@ -3568,12 +3578,14 @@ mod tests {
         // Off is where it starts, because that is the chat's timer now; one
         // step down is a day.
         handle_key(&mut app, key(KeyCode::Down));
+        // Two presses: the first asks, the second sets what it asked about.
+        handle_key(&mut app, key(KeyCode::Enter));
         match handle_key(&mut app, key(KeyCode::Enter)) {
             Some(Outcome::Send(Command::Disappearing { chat_jid, secs })) => {
                 assert_eq!(chat_jid, "a@s.whatsapp.net");
                 assert_eq!(secs, 86_400);
             }
-            _ => panic!("enter sets the timer it is on"),
+            _ => panic!("the second press sets the timer it is on"),
         }
         assert!(app.disappearing.is_none(), "and the chooser closes");
 
@@ -4692,6 +4704,46 @@ mod tests {
             "the line names the limit: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn the_disappearing_chooser_asks_before_it_sets_a_timer() {
+        let mut app = App::default();
+        let mut picker = crate::disappearing::DisappearingPicker::new(
+            "c@s.whatsapp.net".into(),
+            "Aarav".into(),
+            None,
+        );
+        picker.next();
+        app.disappearing = Some(picker);
+
+        // The first press only asks, and the chooser stays up.
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::None) => {}
+            _ => panic!("the first press only asks"),
+        }
+        assert!(app.disappearing.is_some(), "the chooser stays up");
+        assert!(
+            app.disappearing.as_ref().expect("up").asking,
+            "and it is asking"
+        );
+
+        // Moving the cursor drops the question: an answer nobody meant must not
+        // fire on the next row.
+        handle_key(&mut app, key(KeyCode::Down));
+        assert!(!app.disappearing.as_ref().expect("up").asking);
+
+        // Back to 24 hours, then two presses on that row: the first asks, the
+        // second sets it.
+        handle_key(&mut app, key(KeyCode::Up));
+        handle_key(&mut app, key(KeyCode::Enter));
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::Disappearing { secs, .. })) => {
+                assert_eq!(secs, 86_400, "24 hours, the row the cursor is on")
+            }
+            _ => panic!("the second press sets the timer"),
+        }
+        assert!(app.disappearing.is_none(), "and the chooser closes");
     }
 
     #[test]

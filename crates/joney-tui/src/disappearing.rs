@@ -32,6 +32,11 @@ pub struct DisappearingPicker {
     pub now: Option<i64>,
     /// Which row is chosen.
     pub selected: usize,
+    /// Whether the chosen answer has been asked about and is waiting for a
+    /// second press. A chat's timer is part of the account, so one key must not
+    /// set it - and the cursor opens on "off" for a chat this device was not
+    /// told about, which is the last answer that should go out on one press.
+    pub asking: bool,
 }
 
 impl DisappearingPicker {
@@ -46,6 +51,7 @@ impl DisappearingPicker {
             chat_name,
             now,
             selected,
+            asking: false,
         }
     }
 
@@ -53,10 +59,12 @@ impl DisappearingPicker {
         if self.selected + 1 < CHOICES.len() {
             self.selected += 1;
         }
+        self.asking = false;
     }
 
     pub fn prev(&mut self) {
         self.selected = self.selected.saturating_sub(1);
+        self.asking = false;
     }
 
     /// The row the cursor is on: what it is called, and the seconds to send.
@@ -97,6 +105,12 @@ impl DisappearingPicker {
                 ));
             }
             out.push(Line::from(spans));
+        }
+        if self.asking {
+            out.push(Line::from(Span::styled(
+                format!(" press enter again to set {}", self.chosen().0),
+                Style::default().fg(palette::DANGER),
+            )));
         }
         if self.now.is_none() {
             // whatsmeow reports a group's timer and nothing for a one-to-one
