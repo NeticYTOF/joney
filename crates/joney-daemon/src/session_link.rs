@@ -4694,4 +4694,79 @@ mod stream_tests {
         assert_eq!(rows[2].text.as_deref(), Some("first"));
         task.abort();
     }
+
+    /// `label_remove` used to share `label_add`'s arm, so asking to take a chat
+    /// out of a label put the chat into it. Neither host has a route that
+    /// removes, so both say so and neither is asked to do anything.
+    #[tokio::test]
+    async fn taking_a_chat_out_of_a_label_is_refused_rather_than_adding_one() {
+        for (what, host) in [
+            ("bridge", Scripted::new(Vec::new())),
+            ("sidecar", Scripted::as_sidecar(Vec::new())),
+        ] {
+            let dir = scratch(&format!("label-remove-{what}"));
+            let mut config = crate::config::Config::default();
+            config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+            config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+            let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+            let reply = crate::commands::handle(
+                daemon,
+                String::from("1"),
+                joney_protocol::Command::LabelRemove {
+                    chat_jid: String::from("919800000001@s.whatsapp.net"),
+                    label_id: String::from("7"),
+                },
+            )
+            .await;
+            let error = reply.error.expect("a remove is refused on every host");
+            assert_eq!(
+                error.code,
+                joney_protocol::ErrorCode::Unsupported,
+                "{what}: the answer is a refusal, not a failed add"
+            );
+            assert!(
+                error.message.contains("label"),
+                "{what}: and it names the thing that is missing: {}",
+                error.message
+            );
+            assert!(
+                host.labels.lock().expect("labels").is_empty(),
+                "{what}: nothing was sent"
+            );
+        }
+    }
+
+    /// The sidecar has label edits and no association frame, so an add there
+    /// names the missing frame instead of reaching a bridge that is not running.
+    #[tokio::test]
+    async fn putting_a_chat_into_a_label_on_the_sidecar_says_the_frame_is_missing() {
+        let dir = scratch("label-add-sidecar");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::LabelAdd {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+                label_id: String::from("7"),
+            },
+        )
+        .await;
+        let error = reply.error.expect("the sidecar cannot put a chat into a label");
+        assert_eq!(error.code, joney_protocol::ErrorCode::Unsupported);
+        assert!(
+            error.message.contains("sidecar"),
+            "the refusal names the host that is missing the frame: {}",
+            error.message
+        );
+        assert!(
+            host.labels.lock().expect("labels").is_empty(),
+            "and nothing was sent"
+        );
+    }
 }

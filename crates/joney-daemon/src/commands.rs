@@ -1069,7 +1069,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::LabelAdd { chat_jid, label_id } | Command::LabelRemove { chat_jid, label_id } => {
+        // Putting a chat into a label is the bridge's one label route. The
+        // sidecar has label edits and no association frame, so it says what is
+        // missing rather than reaching a bridge that is not running.
+        Command::LabelAdd { .. } if daemon.session.name() == "sidecar" => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "putting a chat into a label needs a sidecar frame that does not exist yet: the sidecar can edit the labels themselves, and the bridge has the route that puts a chat into one",
+        ),
+
+        Command::LabelAdd { chat_jid, label_id } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             match client.chat_label(&target, &label_id).await {
@@ -1077,6 +1086,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
+
+        // Taking a chat out of a label is not a route either host has. This arm
+        // used to share the one above, so "remove" sent the add: the chat went
+        // into the label it was asked to leave. A refusal is the honest answer
+        // until a host grows the route.
+        Command::LabelRemove { .. } => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "taking a chat out of a label needs a route neither host has: the bridge can put a chat into a label and nothing more, and the sidecar can only edit the labels themselves",
+        ),
 
         Command::MessageEdit {
             chat_jid,

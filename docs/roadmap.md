@@ -337,9 +337,13 @@ written so the history of the list is not lost.*
    forwarding, polls and voting, pinning, muting and archiving a chat, contact
    checks, avatars, the account profile. None of these has a sidecar frame
    today, so on the sidecar host each one reaches a bridge client that is not
-   running. Pinning and muting already do their store work first, so the row
-   still moves; archiving and applying a label only do theirs when the bridge
-   says yes, which is worth fixing before the routes exist. None of these
+   running. Pinning, muting and archiving all ask the host first and move the
+   local row only when it says yes, so on the sidecar host none of the three
+   moves anything: the row follows the account rather than leading it, because a
+   row that moved while WhatsApp never heard about it flips back at the next
+   sync. Applying a label is the bridge's one label route, which adds a chat to
+   a label and cannot take one off, so `label_remove` refuses on both hosts
+   rather than adding the label it was asked to take away. None of these
    actions has a key in the terminal either, so the gap is not visible to a
    person yet: the route and the key should land together, one action at a time.
 
