@@ -2246,7 +2246,13 @@ impl App {
                     // may have said something while it was in flight - a file that
                     // failed to store, a notice - and a send that worked is not a
                     // reason to take that away.
-                    if self.status == SENDING_LINE {
+                    // A file or a voice note says "sending photo.jpg…" rather
+                    // than the bare line, and it is the same sentence about the
+                    // same send: both are the send's own line and both go when
+                    // the send lands. Two sends at once can only clear the other's
+                    // line early, which says less than it did rather than
+                    // claiming something untrue.
+                    if self.status == SENDING_LINE || self.status.starts_with("sending ") {
                         self.status.clear();
                     }
                 } else {
@@ -7915,6 +7921,36 @@ mod tests {
             app.drain_pending().is_empty(),
             "and a closed card costs nothing"
         );
+    }
+
+    /// A file send says which file it is sending, and that line has to clear when
+    /// the send lands like the bare one does.
+    #[test]
+    fn a_file_send_clears_its_own_line() {
+        let mut app = App::default();
+        app.status = String::from("sending photo.jpg…");
+        app.on_event(joney_protocol::Event::SendResult {
+            client_id: String::from("c1"),
+            ok: true,
+            message_id: Some(String::from("m1")),
+            error: None,
+        });
+        assert!(
+            app.status.is_empty(),
+            "the send landed, so the line clears: {:?}",
+            app.status
+        );
+
+        // A line about something else is left alone, as with the bare line.
+        let mut app = App::default();
+        app.status = String::from("holding that for you");
+        app.on_event(joney_protocol::Event::SendResult {
+            client_id: String::from("c2"),
+            ok: true,
+            message_id: Some(String::from("m2")),
+            error: None,
+        });
+        assert_eq!(app.status, "holding that for you");
     }
 
     /// A label edit answers with the list, and the line that said the edit was
