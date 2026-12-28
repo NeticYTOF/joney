@@ -28,6 +28,11 @@ pub struct LineIndex {
     heights: HashMap<String, usize>,
     /// The ids in order, and the first line each one starts on.
     ids: Vec<String>,
+    /// A stamp of everything `measure` reads, parallel to `ids`. A message
+    /// changed in place keeps its id: an edit rewrites its words, a poll's
+    /// options arrive, a reaction lands. The ids alone cannot say whether a
+    /// cached height is still right; the stamp can.
+    stamps: Vec<u64>,
     firsts: Vec<usize>,
     total: usize,
     /// The message the unread run starts at, as the caller named it.
@@ -45,6 +50,7 @@ impl Default for LineIndex {
             width: 0,
             heights: HashMap::new(),
             ids: Vec::new(),
+            stamps: Vec::new(),
             firsts: Vec::new(),
             total: 0,
             unread_from: None,
@@ -73,18 +79,32 @@ impl LineIndex {
             self.heights.clear();
             self.ids.clear();
         }
-        let same = self.ids.len() == messages.len()
+        let stamps: Vec<u64> = messages.iter().map(measure_stamp).collect();
+        let same_ids = self.ids.len() == messages.len()
             && self
                 .ids
                 .iter()
                 .zip(messages)
-                .all(|(id, message)| id == &message.id)
-            && self.unread_from.as_deref() == unread_from;
-        if same {
+                .all(|(id, message)| id == &message.id);
+        if same_ids
+            && self.stamps == stamps
+            && self.unread_from.as_deref() == unread_from
+        {
             return;
+        }
+        // The window is the same messages but one of them changed in place: its
+        // words, its poll, its reactions. A height that belonged to the old
+        // content draws the thread a row off, so those are measured again.
+        if same_ids {
+            for (index, message) in messages.iter().enumerate() {
+                if self.stamps.get(index) != Some(&stamps[index]) {
+                    self.heights.remove(&message.id);
+                }
+            }
         }
 
         self.ids.clear();
+        self.stamps = stamps;
         self.firsts.clear();
         self.total = 0;
         self.divider = None;
@@ -123,6 +143,7 @@ impl LineIndex {
     pub fn clear(&mut self) {
         self.heights.clear();
         self.ids.clear();
+        self.stamps.clear();
         self.firsts.clear();
         self.total = 0;
     }
@@ -230,6 +251,54 @@ impl LineIndex {
 /// wrapped lines, so the number the index holds is the number of rows the
 /// paragraph takes. Measuring and drawing must not be two opinions about the
 /// same message.
+/// A cheap fingerprint of everything `measure` reads. Hashing is far cheaper
+/// than wrapping, and it catches every change a message can make in place: the
+/// ids staying the same says nothing about what the rows will say.
+fn measure_stamp(message: &Message) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    std::mem::discriminant(&message.kind).hash(&mut hasher);
+    std::mem::discriminant(&message.ack).hash(&mut hasher);
+    message.sender_name.hash(&mut hasher);
+    message.ts.hash(&mut hasher);
+    message.from_me.hash(&mut hasher);
+    message.text.hash(&mut hasher);
+    message.reply_preview.hash(&mut hasher);
+    message.view_once.hash(&mut hasher);
+    message.forwarded.hash(&mut hasher);
+    message.expires_at.hash(&mut hasher);
+    if let Some(media) = message.media.as_ref() {
+        std::mem::discriminant(&media.state).hash(&mut hasher);
+        media.local_path.hash(&mut hasher);
+    }
+    if let Some(poll) = message.poll.as_ref() {
+        poll.question.hash(&mut hasher);
+        poll.max_answers.hash(&mut hasher);
+        poll.my_votes.hash(&mut hasher);
+        for option in &poll.options {
+            option.name.hash(&mut hasher);
+            option.votes.hash(&mut hasher);
+        }
+    }
+    for reaction in &message.reactions {
+        reaction.emoji.hash(&mut hasher);
+    }
+    if let Some(location) = message.location.as_ref() {
+        location.latitude.to_bits().hash(&mut hasher);
+        location.longitude.to_bits().hash(&mut hasher);
+        location.live.hash(&mut hasher);
+        location.name.hash(&mut hasher);
+        location.address.hash(&mut hasher);
+    }
+    if let Some(contacts) = message.contacts.as_ref() {
+        for contact in contacts {
+            contact.name.hash(&mut hasher);
+            contact.phone.hash(&mut hasher);
+        }
+    }
+    hasher.finish()
+}
+
 fn measure(message: &Message, width: u16, chat_name: &str) -> usize {
     if width == 0 {
         return 0;
@@ -305,8 +374,75 @@ fn row_to_line(row: Vec<(char, ratatui::style::Style)>) -> Line<'static> {
 
 #[cfg(test)]
 mod tests {
+    /// A message edited in place keeps its id and changes its words. The cached
+    /// height belonged to the old words, so the index has to measure it again or
+    /// the thread draws a row off the divider and the anchor.
+    #[test]
+    fn an_edit_that_makes_a_message_longer_is_measured_again() {
+        let mut index = LineIndex::default();
+        let mut message = Message::new("m1", "c@s.whatsapp.net", 1);
+        message.text = Some(String::from("short"));
+        index.sync(&[message.clone()], 40, "Meera", None);
+        let before = index.total();
+
+        message.text = Some(String::from(
+            "a much longer text that wraps over several lines at this width, quite long",
+        ));
+        message.edited_at = Some(2);
+        index.sync(&[message], 40, "Meera", None);
+        assert!(
+            index.total() > before,
+            "the index measured the new words: {} against {}",
+            index.total(),
+            before
+        );
+    }
+
+    /// A poll's card grows as its options arrive and its id never changes, so
+    /// the same stale-height trap applies: the question alone was measured
+    /// first, then every option adds a row under it.
+    #[test]
+    fn a_poll_whose_options_arrive_is_measured_again() {
+        let mut index = LineIndex::default();
+        let mut message = Message::new("p1", "c@s.whatsapp.net", 1);
+        message.kind = MessageKind::Poll;
+        message.poll = Some(Poll {
+            question: String::from("Where?"),
+            options: Vec::new(),
+            max_answers: 1,
+            my_votes: Vec::new(),
+        });
+        index.sync(&[message.clone()], 40, "Meera", None);
+        let before = index.total();
+
+        message.poll = Some(Poll {
+            question: String::from("Where?"),
+            options: vec![
+                PollOption {
+                    name: String::from("Here"),
+                    votes: 0,
+                    voters: None,
+                },
+                PollOption {
+                    name: String::from("There"),
+                    votes: 0,
+                    voters: None,
+                },
+            ],
+            max_answers: 1,
+            my_votes: Vec::new(),
+        });
+        index.sync(&[message], 40, "Meera", None);
+        assert!(
+            index.total() > before,
+            "the index measured the options: {} against {}",
+            index.total(),
+            before
+        );
+    }
+
     use super::*;
-    use joney_protocol::{Message, MessageKind};
+    use joney_protocol::{Message, MessageKind, Poll, PollOption};
 
     fn message(id: &str, text: &str) -> Message {
         let mut m = Message::new(id.to_string(), "c@s.whatsapp.net".to_string(), 1_700_000_000_000);
