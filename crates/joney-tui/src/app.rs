@@ -1868,19 +1868,33 @@ impl App {
                                     &message.sender_name,
                                     message.from_me,
                                 ),
+                                message.ts,
                             )
                         });
+                    let mut moved = false;
                     if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == chat_jid) {
                         match next {
-                            Some((kind, line)) => {
+                            Some((kind, line, ts)) => {
                                 chat.preview = Some(line);
                                 chat.preview_kind = Some(kind);
+                                // The row's time is the time of the last thing
+                                // said, and it sorts the list. That message is
+                                // gone, so the time follows the one before it.
+                                // A window with nothing left says nothing about
+                                // the chat's own time, so it is left alone.
+                                if ts != chat.last_message_at {
+                                    chat.last_message_at = ts;
+                                    moved = true;
+                                }
                             }
                             None => {
                                 chat.preview = None;
                                 chat.preview_kind = None;
                             }
                         }
+                    }
+                    if moved {
+                        self.sort_chats();
                     }
                 }
             }
@@ -7500,6 +7514,10 @@ mod tests {
             app.chats[0].preview.as_deref(),
             Some("the first thing"),
             "the row shows the message before the one that went"
+        );
+        assert_eq!(
+            app.chats[0].last_message_at, 10,
+            "and its time is the time of the message that is still there"
         );
 
         app.on_event(Event::MessageDeleted {
