@@ -144,6 +144,11 @@ impl Diagnostics {
                 ));
             }
         }
+        out.push(row(
+            "clear",
+            "x clears the downloaded files, after a second press".to_string(),
+            palette::FAINT,
+        ));
         out
     }
 

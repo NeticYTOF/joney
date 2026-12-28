@@ -2444,6 +2444,102 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn clearing_the_cache_removes_the_media_and_leaves_the_store() {
+        let dir = scratch("cache-clear");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        // A chat and a message in the store, and two files downloaded beside it.
+        let chat = joney_protocol::Chat {
+            jid: "919800000001@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            ..Default::default()
+        };
+        daemon.store.upsert_chat(&chat).expect("chat");
+        let message = joney_protocol::Message::new("m1", "919800000001@s.whatsapp.net", 10);
+        daemon.store.upsert_message(&message).expect("message");
+
+        let media = dir.join("media");
+        std::fs::create_dir_all(media.join("avatars")).expect("media dir");
+        std::fs::write(media.join("photo.jpg"), b"0123456789").expect("photo");
+        std::fs::write(media.join("avatars").join("a.jpg"), b"abc").expect("avatar");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ClearCache,
+        )
+        .await;
+        assert!(reply.error.is_none(), "clearing the cache is not refused");
+        let cleared: joney_protocol::CacheCleared =
+            serde_json::from_value(reply.result.expect("an answer")).expect("what was cleared");
+        assert_eq!(cleared.files, 2, "both files went, the avatar with the photo");
+        assert_eq!(cleared.bytes, 13, "and their bytes are counted");
+        assert!(
+            std::fs::read_dir(&media).expect("media").next().is_none(),
+            "nothing is left in the media folder"
+        );
+
+        // The store is untouched: its rows are still there and so is its file.
+        assert_eq!(
+            daemon.store.counts().expect("counts"),
+            (1, 1),
+            "the message store kept its message and its chat"
+        );
+        assert!(
+            dir.join("joney.sqlite3").exists(),
+            "and the store's own file is still on disk"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_media_folder_that_holds_the_store_is_refused() {
+        let dir = scratch("cache-clear-guard");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        // The cache pointed at the folder the store lives in. Clearing it would
+        // delete the store, so it is refused and nothing is deleted.
+        config.daemon.media_dir = dir.to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = joney_protocol::Chat {
+            jid: "919800000001@s.whatsapp.net".into(),
+            name: "Aarav".into(),
+            ..Default::default()
+        };
+        daemon.store.upsert_chat(&chat).expect("chat");
+        std::fs::write(dir.join("downloaded.jpg"), b"ten bytes!").expect("a file in the cache");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ClearCache,
+        )
+        .await;
+        let why = reply.error.map(|e| e.message).unwrap_or_default();
+        assert!(
+            why.contains("nothing was deleted"),
+            "the refusal says nothing was deleted: {why}"
+        );
+        assert!(
+            dir.join("joney.sqlite3").exists(),
+            "the store is still on disk"
+        );
+        assert!(
+            dir.join("downloaded.jpg").exists(),
+            "and so is the file the cache was pointing at"
+        );
+        assert_eq!(
+            daemon.store.counts().expect("counts").1,
+            1,
+            "and the store still has its chat"
+        );
+    }
+
+    #[tokio::test]
     async fn a_read_receipt_and_a_typing_notice_reach_a_sidecar_host() {
         let dir = scratch("receipts");
         let mut config = crate::config::Config::default();

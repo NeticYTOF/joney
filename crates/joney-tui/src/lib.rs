@@ -352,10 +352,15 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
-    // Diagnostics is read-only: escape or d closes it.
+    // Diagnostics is mostly read-only: escape or d closes it, and x asks before
+    // it deletes the files this device downloaded.
     if app.diagnostics.is_some() {
-        if matches!(code, KeyCode::Esc | KeyCode::Char('d')) {
-            app.diagnostics = None;
+        match code {
+            KeyCode::Esc | KeyCode::Char('d') => app.diagnostics = None,
+            KeyCode::Char('x') => {
+                app.open_overlay(crate::overlay::Overlay::confirm_clear_cache());
+            }
+            _ => {}
         }
         return Some(Outcome::None);
     }
@@ -4670,6 +4675,71 @@ mod tests {
             "the line names the limit: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn x_on_the_diagnostics_card_asks_before_it_clears_the_cache() {
+        let mut app = App::default();
+        app.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
+
+        // The first press only asks, and it opens on no: this deletes files.
+        match handle_key(&mut app, key(KeyCode::Char('x'))) {
+            Some(Outcome::None) => {}
+            _ => panic!("x asks first"),
+        }
+        let overlay = app.overlay.take().expect("a question is up");
+        assert_eq!(overlay.title(), "clear the media cache");
+        assert_eq!(overlay.selected(), Some(false), "and it opens on no");
+
+        // Closing it without answering deletes nothing.
+        match app.close_overlay() {
+            Outcome::None => {}
+            _ => panic!("closing the question clears nothing"),
+        }
+
+        // The second press is the one that does it.
+        app.open_overlay(crate::overlay::Overlay::confirm_clear_cache());
+        app.overlay_choose(true);
+        match app.accept_overlay() {
+            Outcome::Send(Command::ClearCache) => {}
+            _ => panic!("the second press clears the cache"),
+        }
+        assert!(
+            app.status.contains("clearing the media cache"),
+            "and says it is clearing: {}",
+            app.status
+        );
+    }
+
+    #[test]
+    fn a_cache_clear_answer_says_what_it_freed_and_asks_for_the_storage_again() {
+        let mut app = App::default();
+        app.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            joney_protocol::CacheCleared {
+                files: 2,
+                bytes: 3 * 1024,
+            },
+        ));
+        assert!(
+            app.status.contains("cleared 2 files") && app.status.contains("3.0 KB"),
+            "the sentence says what went and what it freed: {}",
+            app.status
+        );
+        assert!(
+            app.drain_pending()
+                .iter()
+                .any(|c| matches!(c, Command::StorageInfo)),
+            "the storage line is asked again so it draws what is on disk now"
+        );
+
+        // Nothing to clear is not an error, and it says so rather than "0 files".
+        app.on_reply(joney_protocol::Reply::ok(
+            "2",
+            joney_protocol::CacheCleared { files: 0, bytes: 0 },
+        ));
+        assert_eq!(app.status, "there was nothing in the media cache");
     }
 
     #[test]

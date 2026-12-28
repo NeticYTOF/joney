@@ -2230,11 +2230,20 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ),
             Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
         },
-        Command::ClearCache { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "cache clearing is declared and not built; storage reporting works",
-        ),
+        // Clearing the cache is a file operation on this device alone: what was
+        // downloaded goes, the message store stays.
+        Command::ClearCache => {
+            let media = daemon_media_dir(&daemon);
+            let db_path = daemon
+                .config
+                .read()
+                .map(|c| c.db_path())
+                .unwrap_or_default();
+            match clear_media_cache(&media, std::path::Path::new(&db_path)) {
+                Ok(cleared) => Reply::ok(id, cleared),
+                Err(why) => Reply::err(id, ErrorCode::Io, why),
+            }
+        }
 
         // -- built now -----------------------------------------------------
         Command::ChatDelete { chat_jid } => {
@@ -3001,6 +3010,48 @@ fn quote_csv(value: &str) -> String {
     } else {
         value.to_string()
     }
+}
+
+/// Remove what this device downloaded, and say what it cost.
+///
+/// The message store is the one thing this must never touch, so a media folder
+/// that holds the store - or is the store's own folder - is refused rather than
+/// cleared: a config that pointed the cache at the store would otherwise delete
+/// the store with it. Nothing else is refused, because nothing else here is the
+/// store.
+fn clear_media_cache(
+    media: &std::path::Path,
+    db_path: &std::path::Path,
+) -> Result<joney_protocol::CacheCleared, String> {
+    let mut cleared = joney_protocol::CacheCleared { files: 0, bytes: 0 };
+    // A folder that is not there is nothing to clear, not a failure.
+    let Ok(media) = std::fs::canonicalize(media) else {
+        return Ok(cleared);
+    };
+    if let Ok(store) = std::fs::canonicalize(db_path)
+        && store.starts_with(&media)
+    {
+        return Err(format!(
+            "the media folder is {} the message store, so clearing it would delete the store; nothing was deleted",
+            if store == media { "the same path as" } else { "around" }
+        ));
+    }
+    for entry in std::fs::read_dir(&media).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        let meta = entry.metadata().map_err(|e| e.to_string())?;
+        if meta.is_dir() {
+            let (bytes, files) = dir_size(&path);
+            cleared.bytes += bytes;
+            cleared.files += files;
+            std::fs::remove_dir_all(&path).map_err(|e| e.to_string())?;
+        } else {
+            cleared.files += 1;
+            cleared.bytes += meta.len();
+            std::fs::remove_file(&path).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(cleared)
 }
 
 fn daemon_media_dir(daemon: &Arc<Daemon>) -> std::path::PathBuf {

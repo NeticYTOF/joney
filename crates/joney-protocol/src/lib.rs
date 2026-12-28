@@ -711,7 +711,9 @@ pub enum Command {
     LoadAround { chat_jid: String, ts: Timestamp, limit: u32 },
     /// What the store and the media cache use (screen 10.20, storage).
     StorageInfo,
-    ClearCache { what: CacheKind },
+    /// Remove the files this device downloaded. The message store is not a
+    /// cache and is never touched by this.
+    ClearCache,
     /// Other people's statuses: declared because WhatsApp Web has them, and
     /// answered as unsupported because a linked device is not given them.
     StatusList,
@@ -823,7 +825,7 @@ impl Command {
             Command::SearchAll { .. } => "search_all",
             Command::LoadAround { .. } => "load_around",
             Command::StorageInfo => "storage_info",
-            Command::ClearCache { .. } => "clear_cache",
+            Command::ClearCache => "clear_cache",
             Command::StatusList => "status_list",
             Command::StatusPrivacy => "status_privacy",
             Command::Hello { .. } => "hello",
@@ -833,15 +835,11 @@ impl Command {
     }
 }
 
-/// What a cache clear should remove. Only ever decoded or downloaded files;
-/// never the message store.
+/// What a cache clear removed, so the screen can say what it cost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum CacheKind {
-    Media,
-    Avatars,
-    Decoded,
-    All,
+pub struct CacheCleared {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 /// One message's history, for the message-info overlay.

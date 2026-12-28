@@ -42,6 +42,8 @@ pub struct Confirm {
 pub enum Action {
     /// Unlink this device.
     Logout,
+    /// Clear the files downloaded to this device.
+    ClearCache,
 }
 
 /// What a key did to the overlay.
@@ -69,6 +71,20 @@ impl Overlay {
                    The phone keeps every message."
                 .into(),
             action: Action::Logout,
+            yes: false,
+        })
+    }
+
+    /// The cache question. It deletes files, so it opens on no.
+    pub fn confirm_clear_cache() -> Overlay {
+        Overlay::Confirm(Confirm {
+            title: "clear the media cache".into(),
+            body: "This deletes the files downloaded here: photos, videos, voice notes, \
+                   avatars and the tiles decoded from them. The message store stays and \
+                   nothing leaves this device. A file deleted now is downloaded again the \
+                   next time it is opened."
+                .into(),
+            action: Action::ClearCache,
             yes: false,
         })
     }

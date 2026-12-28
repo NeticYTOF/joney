@@ -684,6 +684,24 @@ impl App {
             return;
         }
 
+        // A cache clear answers with what it removed. The storage line is asked
+        // again, so the card draws what is on disk now rather than what was
+        // there before the clear.
+        if let Ok(cleared) = serde_json::from_value::<joney_protocol::CacheCleared>(result.clone())
+        {
+            self.status = if cleared.files == 0 {
+                String::from("there was nothing in the media cache")
+            } else {
+                format!(
+                    "cleared {} files \u{00b7} {} freed",
+                    cleared.files,
+                    crate::diagnostics::Diagnostics::size(cleared.bytes)
+                )
+            };
+            self.outbox.push(Command::StorageInfo);
+            return;
+        }
+
         // Diagnostics answers. Both arrive while the card is up, and either one
         // on its own is worth drawing.
         if let Some(card) = &mut self.diagnostics {
@@ -1508,6 +1526,10 @@ impl App {
                 Outcome::Send(Command::AccountLogout {
                     device_id: String::new(),
                 })
+            }
+            crate::overlay::Answer::Accepted(crate::overlay::Action::ClearCache) => {
+                self.status = String::from("clearing the media cache\u{2026}");
+                Outcome::Send(Command::ClearCache)
             }
             _ => Outcome::None,
         }

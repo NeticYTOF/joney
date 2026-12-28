@@ -201,6 +201,14 @@ WhatsApp takes (off, 24 hours, 7 days, 90 days), the chosen one goes through the
 sidecar to `SetDisappearingTimer`, and the chooser starts on the timer the chat
 is on when it knows it.
 
+**Clearing the cache** (10.20): `x` on the diagnostics card asks once and then
+deletes the files this device downloaded - photos, videos, voice notes, avatars
+and the tiles decoded from them - and says how many files went and how much
+space came back. The message store is not a cache and is not touched: a media
+folder that holds the store, or is the store's own folder, is refused with the
+reason and nothing is deleted. The storage line is asked again afterwards, so it
+draws what is on disk now rather than what was there before.
+
 ## Next, in order
 
 *Corrected 2026-12-26, from the code rather than from memory. Two of the items
