@@ -4842,4 +4842,34 @@ mod stream_tests {
             "and nothing went to the session"
         );
     }
+
+    /// Paging past what the store holds asks the phone, which is a bridge call.
+    /// A sidecar session has no frame for it, so it says so instead of reaching
+    /// a bridge that is not running.
+    #[tokio::test]
+    async fn asking_the_phone_for_older_messages_on_the_sidecar_says_it_cannot() {
+        let dir = scratch("older-sidecar");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::LoadOlder {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+                count: 50,
+            },
+        )
+        .await;
+        let error = reply.error.expect("the sidecar cannot ask the phone");
+        assert_eq!(error.code, joney_protocol::ErrorCode::Unsupported);
+        assert!(
+            error.message.contains("sidecar") && error.message.contains("history"),
+            "the refusal says what the sidecar does have: {}",
+            error.message
+        );
+    }
 }

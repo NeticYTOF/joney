@@ -227,6 +227,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             )
         }
 
+        // Asking the phone for older messages is a bridge call and nothing
+        // else: the sidecar keeps what the history sync gave it, and a linked
+        // device that was not sent a conversation has no way to ask for it.
+        Command::LoadOlder { .. } if daemon.session.name() == "sidecar" => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "asking the phone for older messages needs a bridge session: the sidecar has no frame for it and keeps only what the history sync sent",
+        ),
+
         Command::LoadOlder { chat_jid, count } => {
             let client = daemon.bridge_client();
             match client.request_history(&chat_jid, count.clamp(1, 500)).await {
