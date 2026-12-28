@@ -4926,4 +4926,44 @@ mod stream_tests {
         let row = daemon.store.message("m1").expect("store").expect("the message");
         assert!(!row.starred, "and the message is not starred");
     }
+
+    /// A chat kept unread is a flag on the account. When the host refuses, the
+    /// row is not set: a list that says unread here and read there is worse than
+    /// saying no, which is what the sidecar branch already did.
+    #[tokio::test]
+    async fn a_chat_is_not_marked_unread_when_the_host_refuses() {
+        let dir = scratch("unread-refused");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+        daemon
+            .store
+            .upsert_chat(&joney_protocol::Chat {
+                jid: chat.into(),
+                name: String::from("Aarav"),
+                ..Default::default()
+            })
+            .expect("chat");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::MarkUnread {
+                chat_jid: String::from(chat),
+            },
+        )
+        .await;
+        assert!(
+            reply.error.is_some(),
+            "a bridge that cannot take the flag is not a success"
+        );
+        let row = daemon.store.chat(chat).expect("read").expect("the chat");
+        assert!(
+            !row.unread,
+            "and the row does not claim unread the account does not have"
+        );
+    }
 }

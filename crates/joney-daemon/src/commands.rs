@@ -904,20 +904,42 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                             Ok(Some(message)) => (message.sender_jid, message.ts),
                             _ => (String::new(), at),
                         };
-                        let _ = daemon.session.mark_read(&chat_jid, &[up_to], &sender, ts).await;
+                        if let Err(err) =
+                            daemon.session.mark_read(&chat_jid, &[up_to], &sender, ts).await
+                        {
+                            tracing::warn!(
+                                error = %err,
+                                chat = %chat_jid,
+                                "the read receipt did not go"
+                            );
+                        }
                     } else {
                         for (sender, (mut ids, ts)) in by_sender {
                             // The page comes newest first; a receipt reads better
                             // oldest first, which is the order they were sent in.
                             ids.reverse();
-                            let _ = daemon.session.mark_read(&chat_jid, &ids, &sender, ts).await;
+                            if let Err(err) =
+                                daemon.session.mark_read(&chat_jid, &ids, &sender, ts).await
+                            {
+                                tracing::warn!(
+                                    error = %err,
+                                    chat = %chat_jid,
+                                    "a read receipt did not go"
+                                );
+                            }
                         }
                     }
                 }
             } else {
                 let client = daemon.bridge_client();
                 let target = joney_bridge::as_send_target(&chat_jid);
-                let _ = client.chat_read(&target, true).await;
+                if let Err(err) = client.chat_read(&target, true).await {
+                    tracing::warn!(
+                        error = %err,
+                        chat = %chat_jid,
+                        "the read receipt did not go"
+                    );
+                }
             }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
@@ -947,7 +969,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             } else {
                 let client = daemon.bridge_client();
                 let target = joney_bridge::as_send_target(&chat_jid);
-                let _ = client.chat_read(&target, false).await;
+                // The row is not set when the bridge refused, for the same reason
+                // as above: a row that says unread here and read there is worse
+                // than saying no.
+                if let Err(e) = client.chat_read(&target, false).await {
+                    return Reply::err(id, ErrorCode::BridgeError, e.to_string());
+                }
             }
             let _ = daemon.store.set_chat_flags(
                 &chat_jid,
