@@ -100,7 +100,7 @@ impl PollPicker {
             .collect()
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = vec![Line::from(Span::styled(
             format!(" {}", truncate(&self.question, width.saturating_sub(2))),
             Style::default().fg(palette::TEXT),
@@ -109,7 +109,22 @@ impl PollPicker {
             "─".repeat(width),
             Style::default().fg(palette::LINE),
         )));
-        for (index, row) in self.options.iter().enumerate() {
+        // The card is only as tall as the frame allows and a poll can carry
+        // twelve answers, so the list is a window that follows the cursor. It
+        // used to draw every answer from the top: the cursor walked below the
+        // bottom of the card, and the two lines under the list - the one that
+        // says no count is drawn, and the keys - were clipped off with it.
+        let fixed = 4;
+        let total = self.options.len();
+        let note = usize::from(total > rows.saturating_sub(fixed));
+        let visible = rows.saturating_sub(fixed + note).max(1);
+        let start = if self.selected < visible {
+            0
+        } else {
+            self.selected + 1 - visible
+        };
+        let end = (start + visible).min(total);
+        for (index, row) in self.options.iter().enumerate().take(end).skip(start) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -126,6 +141,16 @@ impl PollPicker {
                 Span::styled(format!(" {mark} "), style),
                 Span::styled(truncate(&row.name, width.saturating_sub(16)), style),
             ]));
+        }
+        if note == 1 {
+            let not_shown = total.saturating_sub(end - start);
+            out.push(Line::from(Span::styled(
+                format!(
+                    " {}",
+                    crate::ui::counted(not_shown, "more option", "more options")
+                ),
+                Style::default().fg(palette::FAINT),
+            )));
         }
         out.push(Line::from(Span::styled(
             " this device is not told the vote counts",
@@ -144,7 +169,8 @@ impl PollPicker {
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 52.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -217,6 +243,45 @@ mod tests {
         assert!(
             card.contains("not told the vote counts"),
             "and the card says why there is no count: {card}"
+        );
+    }
+
+    /// The card is only as tall as the frame allows, and a poll can carry twelve
+    /// answers. Without a window the cursor walked below the bottom of the card
+    /// and the lines under the list went with it.
+    #[test]
+    fn a_poll_with_more_answers_than_rows_keeps_the_cursor_and_the_keys() {
+        let names = [
+            "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+            "eleven", "twelve",
+        ];
+        // Twelve answers, the most WhatsApp takes on a poll.
+        let twelve = joney_protocol::Poll {
+            question: String::from("where do we eat"),
+            options: names
+                .iter()
+                .map(|name| joney_protocol::PollOption {
+                    name: String::from(*name),
+                    votes: 0,
+                    voters: None,
+                })
+                .collect(),
+            max_answers: 1,
+            my_votes: Vec::new(),
+        };
+        let mut picker = PollPicker::new("m1".into(), &twelve);
+        for _ in 0..11 {
+            picker.next();
+        }
+        let card = drawn(&picker, 64, 16);
+        for row in card.lines() {
+            println!("|{row}|");
+        }
+        assert!(card.contains("twelve"), "the cursor is on screen: {card}");
+        assert!(card.contains("esc closes"), "and the keys: {card}");
+        assert!(
+            card.contains("more option"),
+            "and the answers it cannot show are counted: {card}"
         );
     }
 
