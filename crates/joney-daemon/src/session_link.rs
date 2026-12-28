@@ -2496,6 +2496,34 @@ mod stream_tests {
     }
 
     #[tokio::test]
+    async fn a_media_folder_that_is_the_working_directory_is_refused() {
+        let dir = scratch("cache-clear-cwd");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        // The config lost its way and the cache is the directory the daemon was
+        // started in. Emptying that would take the whole checkout with it.
+        config.daemon.media_dir = String::from(".");
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ClearCache,
+        )
+        .await;
+        let why = reply.error.map(|e| e.message).unwrap_or_default();
+        assert!(
+            why.contains("nothing was deleted"),
+            "the refusal says nothing was deleted: {why}"
+        );
+        assert!(
+            std::path::Path::new("Cargo.toml").exists(),
+            "and the working directory is still there"
+        );
+    }
+
+    #[tokio::test]
     async fn a_media_folder_that_holds_the_store_is_refused() {
         let dir = scratch("cache-clear-guard");
         let mut config = crate::config::Config::default();

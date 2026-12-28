@@ -2233,7 +2233,17 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         // Clearing the cache is a file operation on this device alone: what was
         // downloaded goes, the message store stays.
         Command::ClearCache => {
-            let media = daemon_media_dir(&daemon);
+            // The media folder is read from the config rather than from the
+            // helper's fallback: a daemon that cannot read its own config does
+            // not know where the cache is, and the fallback is the working
+            // directory, which is not a cache and must not be emptied.
+            let Ok(media) = daemon.config.read().map(|c| c.media_dir()) else {
+                return Reply::err(
+                    id,
+                    ErrorCode::Store,
+                    "this daemon cannot read its own config, so it does not know where the cache is and will not delete anything",
+                );
+            };
             let db_path = daemon
                 .config
                 .read()
@@ -3028,6 +3038,16 @@ fn clear_media_cache(
     let Ok(media) = std::fs::canonicalize(media) else {
         return Ok(cleared);
     };
+    // A cache that is the working directory or a filesystem root is a config
+    // that lost its way, and emptying it would take the whole machine with it.
+    let here = std::env::current_dir()
+        .ok()
+        .and_then(|dir| std::fs::canonicalize(dir).ok());
+    if media.parent().is_none() || here.as_ref() == Some(&media) {
+        return Err(String::from(
+            "the media folder is the working directory or a root, which is not a cache; nothing was deleted",
+        ));
+    }
     if let Ok(store) = std::fs::canonicalize(db_path)
         && store.starts_with(&media)
     {
