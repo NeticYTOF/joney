@@ -90,6 +90,34 @@ Ack::Failed => "not sent",
             return out;
         };
 
+        // Who sent it and when. The card is about one message, and one that
+        // says how far that message got without saying whose it is or when it
+        // went leaves the reader to guess which message they opened.
+        let when = crate::app::message_time(info.message.ts);
+        let who = if info.message.from_me {
+            String::from("you")
+        } else if !info.message.sender_name.trim().is_empty() {
+            info.message.sender_name.clone()
+        } else {
+            // A person this device has no name for is named by their number,
+            // never by the wire address.
+            crate::ui::bare_jid(&info.message.sender_jid)
+        };
+        let room = width
+            .saturating_sub(1 + when.chars().count() + 2)
+            .max(6);
+        out.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled(
+                truncate(&who, room),
+                Style::default()
+                    .fg(palette::TEXT)
+                    .add_modifier(Modifier::BOLD),
+            ),
+            Span::raw("  "),
+            Span::styled(when, Style::default().fg(palette::DIM)),
+        ]));
+
         out.push(Line::from(vec![
             Span::raw(" "),
             Span::styled(
@@ -323,5 +351,55 @@ mod tests {
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_error("no such message".into());
         assert!(text_of(&card, 70, 20).contains("no such message"));
+    }
+
+    /// The card is titled "message info", so it says whose message it is and
+    /// when it was sent. Without that the reader has to guess which message they
+    /// opened from the words alone.
+    #[test]
+    fn the_card_says_who_sent_it_and_when() {
+        let mut arriving = info(Ack::Sent, false, Vec::new());
+        arriving.message.from_me = false;
+        arriving.message.sender_name = String::from("Meera");
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
+        card.set_info(arriving);
+        let drawn = text_of(&card, 70, 20);
+        assert!(drawn.contains("Meera"), "{drawn}");
+        assert!(
+            drawn.contains(&crate::app::message_time(10)),
+            "the time it was sent: {drawn}"
+        );
+    }
+
+    /// A message this account sent is not named after the account: the card says
+    /// "you", which is what the person reading it is.
+    #[test]
+    fn an_own_message_is_named_you() {
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
+        let mut own = info(Ack::Read, false, Vec::new());
+        own.message.from_me = true;
+        own.message.sender_name = String::from("Aarav Singh");
+        card.set_info(own);
+        let drawn = text_of(&card, 70, 20);
+        assert!(drawn.contains("you"), "{drawn}");
+        assert!(
+            !drawn.contains("Aarav Singh"),
+            "the card does not name the account holder: {drawn}"
+        );
+    }
+
+    /// A sender this device has no name for is named by their number. The wire
+    /// address is not something a person reads on screen.
+    #[test]
+    fn a_sender_with_no_name_is_named_by_their_number() {
+        let mut arriving = info(Ack::Sent, false, Vec::new());
+        arriving.message.from_me = false;
+        arriving.message.sender_name = String::new();
+        arriving.message.sender_jid = String::from("919988776655@s.whatsapp.net");
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
+        card.set_info(arriving);
+        let drawn = text_of(&card, 70, 20);
+        assert!(drawn.contains("+919988776655"), "{drawn}");
+        assert!(!drawn.contains("@s.whatsapp.net"), "{drawn}");
     }
 }

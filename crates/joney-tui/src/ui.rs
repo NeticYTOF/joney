@@ -1203,6 +1203,60 @@ mod anchor_tests {
         );
     }
 
+    /// The info card answers the questions a person actually asks about one
+    /// message: did it arrive, was it read, is it starred, and what did it say
+    /// before it was edited. This prints the frame for a message this account
+    /// sent, read, starred and edited once.
+    #[test]
+    fn an_info_frame_says_the_receipt_and_what_the_message_used_to_say() {
+        let mut app = App::default();
+        let mut message = Message::new("m1", "c@s.whatsapp.net", 10);
+        message.sender_name = String::from("Aarav");
+        message.from_me = true;
+        message.text = Some(String::from("the words as they are now"));
+        message.ack = joney_protocol::Ack::Read;
+        message.starred = true;
+        message.edited_at = Some(20);
+        let mut card = crate::info::InfoCard::loading(
+            String::from("c@s.whatsapp.net"),
+            String::from("m1"),
+        );
+        card.set_info(joney_protocol::MessageInfo {
+            message,
+            ack: joney_protocol::Ack::Read,
+            starred: true,
+            edited_at: Some(20),
+            edits: vec![joney_protocol::EditEntry {
+                old_text: String::from("the words as they were"),
+                at: 20,
+            }],
+        });
+        app.info = Some(card);
+
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let shown = frame.join(" ");
+        assert!(shown.contains("read"), "the receipt in words: {shown:?}");
+        assert!(
+            !shown.contains("delivered"),
+            "a read message is not described as merely delivered: {shown:?}"
+        );
+        assert!(
+            shown.contains("the words as they are now"),
+            "what it says now: {shown:?}"
+        );
+        assert!(
+            shown.contains("the words as they were"),
+            "and what it used to say: {shown:?}"
+        );
+        assert!(
+            !shown.contains("@s.whatsapp.net"),
+            "no wire address on the card: {shown:?}"
+        );
+    }
+
     /// The screen is what the person reads, so the proof that a logged-out
     /// device keeps nothing is the frame itself: the thread's words, the row's
     /// preview and the half-written reply are drawn before the logout and are
