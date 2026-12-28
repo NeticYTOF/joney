@@ -309,7 +309,11 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
             base.fg(palette::DIM),
         ));
         if chat.unread {
+            // The badge has four columns and a count can be any size: past a
+            // thousand it says 999+ rather than widening itself and pushing the
+            // time off the row.
             let badge = match chat.unread_count {
+                Some(n) if n > 999 => String::from("999+"),
                 Some(n) if n > 0 => n.to_string(),
                 _ => "•".to_string(),
             };
@@ -1066,6 +1070,39 @@ mod anchor_tests {
     /// long preview and an unread badge share those 24, and the time and the
     /// count are the two things that must not be pushed off the row: a name can
     /// lose its end, a number nobody can see cannot be acted on.
+    /// A count can be any size and the badge has four columns, so past a
+    /// thousand it says 999+ instead of widening and pushing the time off.
+    #[test]
+    fn a_huge_unread_count_stops_at_999_plus() {
+        let mut app = App::default();
+        app.chats = vec![joney_protocol::Chat {
+            jid: "919999999998@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            preview: Some(String::from("hello")),
+            last_message_at: chrono::Local::now().timestamp_millis(),
+            unread: true,
+            unread_count: Some(12_345),
+            ..Default::default()
+        }];
+        app.focus = Focus::List;
+
+        let drawn = rows(&app, 64, 16);
+        let all = drawn.join("\n");
+        assert!(all.contains("999+"), "the badge is capped: {all}");
+        assert!(
+            !all.contains("12345"),
+            "and it does not print the whole number: {all}"
+        );
+        let name_row = drawn
+            .iter()
+            .find(|row| row.contains("Meera"))
+            .unwrap_or_else(|| panic!("the name is on screen: {drawn:?}"));
+        assert!(
+            name_row.contains("am") || name_row.contains("pm"),
+            "the time stays on the row: {name_row:?}"
+        );
+    }
+
     #[test]
     fn the_list_keeps_its_time_and_badge_at_the_narrowest_panel() {
         let mut app = App::default();
