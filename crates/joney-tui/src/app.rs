@@ -734,6 +734,29 @@ impl App {
                 == Some(chat_jid.as_str())
         {
             self.pending_timer = None;
+            // The thread header draws the timer from the chat row, which came
+            // with the last chat list. The answer said what the timer is now, so
+            // the row and the open chat take it: without this the header went on
+            // saying "disappearing 24h" after the timer had been set to 7 days.
+            if let Some(secs) = reply
+                .result
+                .as_ref()
+                .and_then(|result| result.get("secs"))
+                .and_then(|secs| secs.as_i64())
+            {
+                if let Some(chat) = self
+                    .chats
+                    .iter_mut()
+                    .find(|chat| chat.jid == chat_jid)
+                {
+                    chat.ephemeral_secs = secs;
+                }
+                if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
+                {
+                    open.ephemeral_secs = secs;
+                }
+            }
             self.status = format!("{chat_name}: disappearing messages {word}");
         }
         // A star answer names the message it changed and where the star ended
@@ -7869,6 +7892,43 @@ mod tests {
         assert!(
             app.drain_pending().is_empty(),
             "and a closed card costs nothing"
+        );
+    }
+
+    /// The thread header draws the timer from the chat row, so the answer that
+    /// sets a timer has to reach that row too, or the header keeps the old one.
+    #[test]
+    fn the_answer_that_sets_a_timer_reaches_the_thread_header() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("c@s.whatsapp.net"),
+            name: String::from("Aarav"),
+            ..Default::default()
+        });
+        app.pending_timer = Some((
+            String::from("c@s.whatsapp.net"),
+            String::from("Aarav"),
+            String::from("7 days"),
+        ));
+        assert!(
+            !app.open
+                .as_ref()
+                .expect("open")
+                .header_note(0)
+                .contains("disappearing"),
+            "the chat had no timer before"
+        );
+
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            serde_json::json!({ "chat_jid": "c@s.whatsapp.net", "secs": 604_800 }),
+        ));
+        let open = app.open.as_ref().expect("open");
+        assert_eq!(open.ephemeral_secs, 604_800, "the header holds the new timer");
+        assert!(
+            open.header_note(0).contains("disappearing 7d"),
+            "and says it: {}",
+            open.header_note(0)
         );
     }
 
