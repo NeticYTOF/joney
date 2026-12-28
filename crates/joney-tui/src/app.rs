@@ -8341,6 +8341,71 @@ mod tests {
         assert_eq!(app.status, "that message was deleted for everyone");
     }
 
+    /// A vote landing on a poll changes the card itself: the mark moves to the
+    /// option this account picked, and with no counts known the card grows the
+    /// line that says the answer is all a linked device is told. The message is
+    /// not the newest one in the thread, which is exactly where a stale height
+    /// would push the rows below it off the divider.
+    #[test]
+    fn a_vote_that_grows_a_poll_card_is_measured_again() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 10)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+
+        let mut question = joney_protocol::Message::new("p1", "c@s.whatsapp.net", 10);
+        question.kind = joney_protocol::MessageKind::Poll;
+        question.poll = Some(joney_protocol::Poll {
+            question: String::from("Where?"),
+            options: vec![
+                joney_protocol::PollOption {
+                    name: String::from("Here"),
+                    votes: 0,
+                    voters: None,
+                },
+                joney_protocol::PollOption {
+                    name: String::from("There"),
+                    votes: 0,
+                    voters: None,
+                },
+            ],
+            max_answers: 1,
+            my_votes: Vec::new(),
+        });
+        let mut after = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        after.text = Some(String::from("after"));
+        {
+            let open = app.open.as_mut().expect("open");
+            open.messages.push(question);
+            open.messages.push(after);
+        }
+        app.index.borrow_mut().sync(
+            &app.open.as_ref().expect("open").messages,
+            40,
+            "Meera",
+            None,
+        );
+        let before = app.index.borrow().total();
+
+        app.on_event(Event::PollVotesChanged {
+            chat_jid: String::from("c@s.whatsapp.net"),
+            message_id: String::from("p1"),
+            my_votes: vec![String::from("Here")],
+        });
+        app.index.borrow_mut().sync(
+            &app.open.as_ref().expect("open").messages,
+            40,
+            "Meera",
+            None,
+        );
+        assert!(
+            app.index.borrow().total() > before,
+            "the index measured the card again: {} against {}",
+            app.index.borrow().total(),
+            before
+        );
+    }
+
     #[test]
     fn the_info_card_asks_again_when_its_message_changes() {
         let mut app = App::default();
