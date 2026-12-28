@@ -1073,6 +1073,69 @@ mod anchor_tests {
         );
     }
 
+    /// The actions menu is the one place every thing a person can do to a
+    /// message is listed, so it has to list exactly the things that message
+    /// allows: an edit row on somebody else's message would be an offer the
+    /// daemon refuses. This prints the frame for both cases.
+    #[test]
+    fn an_actions_frame_lists_only_what_the_message_allows() {
+        let mut app = App::default();
+        let mut message = Message::new("m1", "c@s.whatsapp.net", 10);
+        message.sender_name = "Meera".into();
+        message.text = Some(String::from("their words"));
+        app.open = Some(OpenChat {
+            jid: String::from("c@s.whatsapp.net"),
+            name: String::from("Meera"),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        // Somebody else's message: no edit, no delete for everyone.
+        let mut theirs = crate::actions::ActionsMenu::new(
+            String::from("m1"),
+            String::from("their words"),
+            false,
+        );
+        theirs.copy = crate::actions::CopyTarget::Text;
+        app.actions = Some(theirs);
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let shown = frame.join(" ");
+        assert!(shown.contains("reply"), "the menu lists reply: {shown:?}");
+        assert!(shown.contains("copy the text"), "and copy: {shown:?}");
+        assert!(
+            !shown.contains("edit the text"),
+            "but not an edit of words it does not own: {shown:?}"
+        );
+        assert!(
+            !shown.contains("delete for everyone"),
+            "nor a revoke of somebody else's message: {shown:?}"
+        );
+
+        // This account's own message: the two rows appear.
+        let mut mine =
+            crate::actions::ActionsMenu::new(String::from("m1"), String::from("my words"), false);
+        mine.mine = true;
+        mine.copy = crate::actions::CopyTarget::Text;
+        app.actions = Some(mine);
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("mine|{row}|");
+        }
+        let shown = frame.join(" ");
+        assert!(
+            shown.contains("edit the text"),
+            "own words can be edited: {shown:?}"
+        );
+        assert!(
+            shown.contains("delete for everyone"),
+            "and taken back: {shown:?}"
+        );
+    }
+
     /// The screen is what the person reads, so the proof that a logged-out
     /// device keeps nothing is the frame itself: the thread's words, the row's
     /// preview and the half-written reply are drawn before the logout and are
