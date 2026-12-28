@@ -395,11 +395,13 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         }
         if let Some((field, value)) = set {
             app.status = String::from(crate::app::CHANGING_PRIVACY_LINE);
-            // The row shows the value that was asked for until the account
-            // answers. Asking for the rules again after the change means the
-            // card ends up drawing what is true, whether the change was taken or
-            // refused - a row that kept a refused value would be a lie.
-            app.outbox.push(Command::PrivacyGet);
+            // The answer to the change carries every rule the account returned,
+            // so the card ends up drawing what is true whether the change was
+            // taken or refused - a row that kept a refused value would be a
+            // lie. Nothing is read again: a second read is only a chance for the
+            // two answers to disagree, and it lands last, so a read that says
+            // the account cannot write would put a read-only card over a change
+            // that had just been made.
             return Some(Outcome::Send(Command::PrivacySet {
                 field: field.to_string(),
                 value: value.to_string(),
@@ -3751,20 +3753,26 @@ mod tests {
             });
         let _ = app.drain_pending();
 
-        // Enter on a row asks the account to change it, and asks what the rules
-        // are again, so the card draws the answer rather than the keypress.
+        // Enter on a row asks the account to change it, and the answer to that
+        // change carries the rules, so the card draws the answer rather than the
+        // keypress. It used to ask for the rules a second time beside the change,
+        // which was a default and not a decision: the second answer arrives
+        // after the first and can disagree with it, and on the sidecar it says
+        // the account cannot write, which would leave a read-only card over a
+        // change that had just been made.
         match handle_key(&mut app, key(KeyCode::Enter)) {
-            Some(Outcome::Send(Command::PrivacySet { field, .. })) => {
+            Some(Outcome::Send(Command::PrivacySet { field, value })) => {
                 assert!(!field.is_empty(), "a row was chosen");
+                assert!(!value.is_empty(), "and a value to change it to");
             }
             _ => panic!("enter changes the row it is on"),
         }
         let queued = app.drain_pending();
         assert!(
-            queued
+            !queued
                 .iter()
                 .any(|command| matches!(command, Command::PrivacyGet)),
-            "the rules are asked for again after the change: {queued:?}"
+            "the change's own answer carries the rules, so nothing is read again: {queued:?}"
         );
     }
 
