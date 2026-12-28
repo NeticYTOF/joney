@@ -1299,14 +1299,29 @@ impl App {
             self.cursor_moved = true;
         }
         // Sitting on the newest message means nothing is left below the fold,
-        // so the count the header shows goes back to zero.
+        // so the count the header shows goes back to zero. Messages that arrived
+        // while the reader was further up were not receipted, because a receipt
+        // says somebody saw them; reaching the newest is where that becomes
+        // true, so the receipt goes now.
         let at_newest = open
             .messages
             .last()
             .map(|last| self.cursor.as_deref() == Some(last.id.as_str()))
             .unwrap_or(true);
-        if at_newest {
+        let mut caught_up = None;
+        if at_newest && open.below_fold > 0 {
+            caught_up = Some((
+                open.jid.clone(),
+                open.messages.last().map(|message| message.id.clone()),
+            ));
             open.below_fold = 0;
+        }
+        if let Some((jid, up_to)) = caught_up {
+            self.clear_unread(&jid);
+            self.outbox.push(Command::MarkRead {
+                chat_jid: jid,
+                up_to_message_id: up_to,
+            });
         }
     }
 
@@ -2227,16 +2242,6 @@ impl App {
         self.sort_chats();
 
         if self.open.as_ref().map(|o| o.jid.as_str()) == Some(message.chat_jid.as_str()) {
-            // It arrived in the chat that is on screen, so it has been read.
-            // The badge is cleared and the receipt goes out; one command a
-            // message is what every other client does here.
-            if !message.from_me {
-                self.clear_unread(&message.chat_jid);
-                self.outbox.push(Command::MarkRead {
-                    chat_jid: message.chat_jid.clone(),
-                    up_to_message_id: Some(message.id.clone()),
-                });
-            }
             // A message that lands while the reader is sitting on the newest
             // one belongs on screen under it, not below the fold. Anywhere else
             // the reader has scrolled up to read, and the view stays where it is
@@ -2249,6 +2254,18 @@ impl App {
                     None => true,
                 })
                 .unwrap_or(false);
+            // Only a message the reader can see has been read. One that arrives
+            // below the fold has not, and a receipt for it would put blue ticks
+            // on somebody's message that nobody looked at. The count below the
+            // fold says how many are waiting, and the receipt goes when the
+            // reader gets there.
+            if at_newest && !message.from_me {
+                self.clear_unread(&message.chat_jid);
+                self.outbox.push(Command::MarkRead {
+                    chat_jid: message.chat_jid.clone(),
+                    up_to_message_id: Some(message.id.clone()),
+                });
+            }
             let open = self.open.as_mut().expect("checked");
             let mut followed = None;
             let mut arrived_below = false;
@@ -6661,6 +6678,74 @@ mod tests {
             .find(|c| c.jid == "a@s.whatsapp.net")
             .expect("the chat");
         assert!(!open_chat.unread, "and its badge goes with it");
+    }
+
+    /// A message that arrives while the reader is scrolled up is not receipted:
+    /// the view stays where the reader put it, so nobody has seen the message,
+    /// and blue ticks on it would be a claim about somebody else's screen that
+    /// this box cannot make. The receipt goes when the reader reaches it.
+    #[test]
+    fn a_message_below_the_fold_is_not_receipted_until_it_is_seen() {
+        let mut app = App::default();
+        app.chats = vec![chat("c@s.whatsapp.net", 20)];
+        app.open_chat("c@s.whatsapp.net".into(), "Meera".into());
+        app.drain_pending();
+        let mut newest = joney_protocol::Message::new("m2", "c@s.whatsapp.net", 20);
+        newest.text = Some("two".into());
+        let mut older = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 10);
+        older.text = Some("one".into());
+        app.on_reply(Reply::ok(
+            "9",
+            joney_protocol::MessagePage {
+                messages: vec![newest, older],
+                has_more: false,
+                from_store: true,
+            },
+        ));
+        // Scrolled up to read the older message.
+        app.cursor = Some("m1".into());
+        app.cursor_moved = false;
+        app.drain_pending();
+
+        let mut fresh = joney_protocol::Message::new("m3", "c@s.whatsapp.net", 30);
+        fresh.text = Some("three".into());
+        app.on_event(Event::MessageNew { message: fresh });
+        let queued = app.drain_pending();
+        assert!(
+            !queued
+                .iter()
+                .any(|command| matches!(command, Command::MarkRead { .. })),
+            "a message off the screen is not receipted: {queued:?}"
+        );
+        assert_eq!(
+            app.open.as_ref().map(|o| o.below_fold),
+            Some(1),
+            "and the row says one is waiting below"
+        );
+
+        // Reaching the newest message is when the receipt becomes true.
+        app.cursor = Some("m3".into());
+        app.cursor_moved = false;
+        app.after_draw();
+        let queued = app.drain_pending();
+        match queued.iter().find_map(|command| match command {
+            Command::MarkRead {
+                chat_jid,
+                up_to_message_id,
+            } => Some((chat_jid.clone(), up_to_message_id.clone())),
+            _ => None,
+        }) {
+            Some((jid, up_to)) => {
+                assert_eq!(jid, "c@s.whatsapp.net");
+                assert_eq!(up_to.as_deref(), Some("m3"));
+            }
+            None => panic!("the held back receipt goes: {queued:?}"),
+        }
+        assert_eq!(
+            app.open.as_ref().map(|o| o.below_fold),
+            Some(0),
+            "and nothing is left below"
+        );
     }
 
     #[test]
