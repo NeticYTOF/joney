@@ -245,7 +245,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 Outcome::None
             }
             KeyCode::Char('r') if !ctrl => {
-                app.status = String::from("getting a code...");
+                app.status = String::from("getting a code…");
                 Outcome::Send(Command::AccountLoginQr {
                     device_id: String::new(),
                 })
@@ -1635,7 +1635,7 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
 
     // Ctrl-N is how a device gets paired: there is no other way into 10.2 yet.
     if ctrl && code == KeyCode::Char('n') {
-        app.status = String::from("getting a code...");
+        app.status = String::from("getting a code…");
         return Some(Outcome::Send(Command::AccountLoginQr {
             device_id: String::new(),
         }));

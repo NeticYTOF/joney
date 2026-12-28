@@ -1315,7 +1315,7 @@ impl App {
                 .any(|a| a.state == AccountState::LoggedIn)
                 && self.pairing.is_none()
             {
-                self.status = String::from("getting a code...");
+                self.status = String::from("getting a code…");
                 self.outbox.push(Command::AccountLoginQr {
                     device_id: String::new(),
                 });
