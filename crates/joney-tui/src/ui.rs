@@ -2681,6 +2681,38 @@ mod anchor_tests {
         );
     }
 
+    /// A muted chat looked exactly like an unmuted one inside the thread: the
+    /// list row said "muted" and the header above the messages said nothing, so
+    /// the one screen where a person wonders why nothing arrives was the screen
+    /// that did not say why.
+    #[test]
+    fn a_thread_frame_says_when_the_chat_is_muted() {
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut app = app_with(2);
+        app.open.as_mut().expect("open").muted_until = Some(now + 3_600_000);
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("{row}");
+        }
+        assert!(
+            frame.iter().take(2).any(|row| row.contains("muted")),
+            "the header says the chat is muted: {frame:#?}"
+        );
+        assert!(
+            frame.iter().take(2).any(|row| row.contains("Aarav")),
+            "and the name is still on that row: {frame:#?}"
+        );
+
+        // A mute that has run out is not a mute, and the header stops saying so.
+        let mut app = app_with(2);
+        app.open.as_mut().expect("open").muted_until = Some(now - 3_600_000);
+        let quiet = rows(&app, 64, 16);
+        assert!(
+            !quiet.iter().any(|row| row.contains("muted")),
+            "a mute that ended is not drawn: {quiet:#?}"
+        );
+    }
+
     #[test]
     fn a_chat_with_a_draft_says_so_instead_of_its_newest_message() {
         let mut app = App::default();

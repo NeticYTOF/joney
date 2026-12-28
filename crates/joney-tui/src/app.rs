@@ -171,12 +171,21 @@ impl OpenChat {
     pub fn header_note(&self, now: Timestamp) -> String {
         let presence = self.presence.line(now);
         let timer = timer_words(self.ephemeral_secs);
-        match (presence.is_empty(), timer.is_empty()) {
-            (true, true) => String::new(),
-            (false, true) => presence,
-            (true, false) => format!("disappearing {timer}"),
-            (false, false) => format!("{presence} \u{00b7} disappearing {timer}"),
+        // A mute that has run out is not a mute, so it is drawn only while it
+        // still holds: a header that said "muted" after the mute ended would
+        // stop a person looking for the notification they never got.
+        let muted = self.muted_until.is_some_and(|until| until > now);
+        let mut parts: Vec<String> = Vec::new();
+        if !presence.is_empty() {
+            parts.push(presence);
         }
+        if muted {
+            parts.push(String::from("muted"));
+        }
+        if !timer.is_empty() {
+            parts.push(format!("disappearing {timer}"));
+        }
+        parts.join(" \u{00b7} ")
     }
 }
 
@@ -206,6 +215,10 @@ pub struct OpenChat {
     /// sends it with the chat, and the header says it, because a message that
     /// vanishes with no warning on screen reads as a bug in this client.
     pub ephemeral_secs: i64,
+    /// When this chat's mute ends; `None` is not muted. The list row says a chat
+    /// is muted, but the thread did not: a quiet conversation with no sign of why
+    /// reads as a client that has stopped notifying for no reason.
+    pub muted_until: Option<Timestamp>,
 }
 
 /// A message a search result asked to land on, waiting for the page that
@@ -2312,6 +2325,15 @@ impl App {
                         moved = Some(chat.jid.clone());
                     }
                 }
+                // The open thread's header says whether this chat is muted, so a
+                // mute set on the phone reaches it the same way the list's row
+                // does rather than waiting for the next chat update.
+                if let Some(v) = muted_until
+                    && let Some(open) = self.open.as_mut()
+                    && open.jid == jid
+                {
+                    open.muted_until = v;
+                }
                 // Archiving from the inbox, or unarchiving from the archive,
                 // takes the chat out of the list on screen.
                 if let Some(jid) = moved {
@@ -2726,6 +2748,7 @@ impl App {
             && open.jid == chat.jid
         {
             open.ephemeral_secs = chat.ephemeral_secs;
+            open.muted_until = chat.muted_until;
         }
         let belongs = chat.archived == self.show_archived;
         let known = self.chats.iter().any(|c| c.jid == chat.jid);
@@ -3267,17 +3290,18 @@ impl App {
         }
         // A chat's disappearing timer comes with its row, so the thread knows
         // before its first page arrives whether what it shows will last.
-        let ephemeral_secs = self
+        let (ephemeral_secs, muted_until) = self
             .chats
             .iter()
             .find(|chat| chat.jid == jid)
-            .map(|chat| chat.ephemeral_secs)
-            .unwrap_or(0);
+            .map(|chat| (chat.ephemeral_secs, chat.muted_until))
+            .unwrap_or((0, None));
         self.open = Some(OpenChat {
             jid: jid.clone(),
             name,
             loading: true,
             ephemeral_secs,
+            muted_until,
             ..Default::default()
         });
         self.focus = Focus::Thread;
@@ -8686,6 +8710,31 @@ mod tests {
     /// next minute for the clock on the status row, a toast's moment, the typing
     /// notice this box sent to somebody else, and a call offer that stops
     /// ringing. Each one is a deadline a frame has to happen for.
+    /// A mute lives on the chat row, and the thread header is the other place a
+    /// person looks for it. It says so while the mute holds and stops saying so
+    /// when it runs out.
+    #[test]
+    fn the_header_says_a_chat_is_muted_while_the_mute_holds() {
+        let now = 1_700_000_000_000;
+        let mut open = OpenChat {
+            jid: String::from("a@s.whatsapp.net"),
+            name: String::from("Meera"),
+            muted_until: Some(now + 3_600_000),
+            ephemeral_secs: 86_400,
+            ..Default::default()
+        };
+        let note = open.header_note(now);
+        assert!(note.contains("muted"), "the header says the chat is quiet: {note}");
+        assert!(
+            note.contains("disappearing 24h"),
+            "and still says the timer, so one does not hide the other: {note}"
+        );
+        open.muted_until = Some(now - 1);
+        let note = open.header_note(now);
+        assert!(!note.contains("muted"), "a mute that ended says nothing: {note}");
+        assert!(note.contains("disappearing 24h"), "{note}");
+    }
+
     #[test]
     fn the_loop_wakes_for_every_deadline_the_screen_has() {
         let mut app = App::default();
