@@ -161,6 +161,14 @@ pub fn merge_refreshed(old: &Chat, mut fresh: Chat) -> Chat {
     fresh.last_message_at = fresh.last_message_at.max(old.last_message_at);
     fresh
 }
+/// One more unread message. A chat whose count nobody reported keeps having
+/// none: a count that was never given is not one, and the badge says unread
+/// without a number rather than claiming exactly one. The session path keeps the
+/// same rule, so a chat looks the same whichever host is behind it.
+fn next_unread_count(before: Option<u32>) -> Option<u32> {
+    before.map(|count| count + 1)
+}
+
 
 /// Whether a group-info change touched the group's subject.
 ///
@@ -631,14 +639,14 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
         && let Some(chat) = &chat_before
         && chat.last_read_at.unwrap_or(0) < message.ts
     {
-        let count = chat.unread_count.unwrap_or(0) + 1;
+        let count = next_unread_count(chat.unread_count);
         let _ = daemon.store.set_chat_flags(
             &message.chat_jid,
             None,
             None,
             None,
             Some(true),
-            Some(Some(count)),
+            Some(count),
             None,
         );
         daemon.emit(Event::ChatFlagChanged {
@@ -647,7 +655,7 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
             pinned: None,
             muted_until: None,
             unread: Some(true),
-            unread_count: Some(Some(count)),
+            unread_count: Some(count),
         });
     }
 
@@ -951,6 +959,17 @@ mod tests {
             "a description change does not touch the timer"
         );
         assert!(!timer_changed(&[]));
+    }
+
+    #[test]
+    fn a_message_does_not_turn_an_unknown_unread_count_into_one() {
+        assert_eq!(next_unread_count(Some(2)), Some(3), "one more of what was counted");
+        assert_eq!(next_unread_count(Some(0)), Some(1));
+        assert_eq!(
+            next_unread_count(None),
+            None,
+            "a count nobody reported stays unknown rather than becoming one"
+        );
     }
 
     #[test]
