@@ -8,6 +8,11 @@
 //! lines into commands, and a writer fed by a queue that carries both replies
 //! and pushes. A command that takes a moment therefore cannot delay a message
 //! arriving behind it.
+//!
+//! Each command is answered in its own task, so a long one - a send of a large
+//! file is the case that matters - does not stop the reader taking the next
+//! line: a keystroke behind it is still answered. Replies carry the id of the
+//! request they answer, so the order they finish in does not matter.
 
 use std::sync::Arc;
 
@@ -134,7 +139,54 @@ where
         }
     });
 
-    let mut lines = BufReader::new(rd).lines();
+    let answers = daemon.clone();
+    read_and_answer(
+        rd,
+        tx.clone(),
+        &subscribed,
+        move |id: String, command: Command| {
+            let daemon = answers.clone();
+            async move {
+                let name = command.name().to_string();
+                let mut reply = commands::handle(daemon, id, command).await;
+                reply.cmd = Some(name);
+                reply
+            }
+        },
+        MAX_IN_FLIGHT,
+    )
+    .await;
+
+    drop(tx);
+    pusher.abort();
+    let _ = writer.await;
+}
+
+/// How many commands one connection may have in flight at once. A long send
+/// holds one slot; the rest keep being answered. A client that floods the
+/// daemon queues here instead of growing a task for every line it sends.
+const MAX_IN_FLIGHT: usize = 4;
+
+/// Take requests off a connection and answer each one in its own task.
+///
+/// The reader never waits for an answer, which is the whole point: before this,
+/// a command that took a while held the loop, so nothing behind it was read and
+/// a keystroke during a large upload was not answered until the upload ended.
+/// At most `in_flight` commands run at once; a reply is written when its command
+/// finishes, whatever order that is.
+async fn read_and_answer<R, A, F>(
+    reader: R,
+    tx: mpsc::Sender<String>,
+    subscribed: &tokio::sync::Notify,
+    answer: A,
+    in_flight: usize,
+) where
+    R: AsyncRead + Unpin,
+    A: Fn(String, Command) -> F + Send + Sync + 'static,
+    F: std::future::Future<Output = Reply> + Send + 'static,
+{
+    let room = Arc::new(tokio::sync::Semaphore::new(in_flight.max(1)));
+    let mut lines = BufReader::new(reader).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let line = line.trim();
         if line.is_empty() {
@@ -156,23 +208,22 @@ where
         };
         let id = request.id.clone();
         let command = request.command;
-        let name = command.name();
-        let wants_pushes = matches!(command, Command::Subscribe);
-        if wants_pushes {
+        if matches!(command, Command::Subscribe) {
             subscribed.notify_one();
         }
-        let mut reply = commands::handle(daemon.clone(), id, command).await;
-        reply.cmd = Some(name.to_string());
-        if let Ok(text) = serde_json::to_string(&reply)
-            && tx.send(text).await.is_err()
-        {
+        let Ok(permit) = room.clone().acquire_owned().await else {
             break;
-        }
+        };
+        let tx = tx.clone();
+        let reply = answer(id, command);
+        tokio::spawn(async move {
+            let _permit = permit;
+            let reply = reply.await;
+            if let Ok(text) = serde_json::to_string(&reply) {
+                let _ = tx.send(text).await;
+            }
+        });
     }
-
-    drop(tx);
-    pusher.abort();
-    let _ = writer.await;
 }
 
 #[cfg(unix)]
@@ -234,5 +285,108 @@ mod platform {
         Ok(Conn {
             inner: Box::new(client),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    use tokio::io::AsyncWriteExt;
+
+    fn line(id: &str, command: Command) -> String {
+        serde_json::to_string(&Request {
+            id: id.to_string(),
+            command,
+        })
+        .expect("a request")
+            + "\n"
+    }
+
+    /// A command that takes a while must not hold up the one behind it. This is
+    /// the shape of a 2 GB upload with a keystroke after it: the key has to be
+    /// answered while the send is still going.
+    #[tokio::test]
+    async fn a_slow_command_does_not_hold_up_the_one_behind_it() {
+        let (mut client, server) = tokio::io::duplex(8192);
+        let (tx, mut rx) = mpsc::channel::<String>(8);
+        let subscribed = tokio::sync::Notify::new();
+
+        let answering = tokio::spawn(async move {
+            read_and_answer(
+                server,
+                tx,
+                &subscribed,
+                |id: String, command: Command| async move {
+                    if id == "slow" {
+                        tokio::time::sleep(Duration::from_millis(250)).await;
+                    }
+                    Reply::ok(id, command.name())
+                },
+                4,
+            )
+            .await;
+        });
+
+        client
+            .write_all(line("slow", Command::StorageInfo).as_bytes())
+            .await
+            .expect("the slow one");
+        client
+            .write_all(line("fast", Command::DaemonStatus).as_bytes())
+            .await
+            .expect("the quick one");
+
+        let first: Reply = serde_json::from_str(&rx.recv().await.expect("an answer")).expect("reply");
+        assert_eq!(
+            first.id, "fast",
+            "the command behind the slow one is answered first"
+        );
+        let second: Reply = serde_json::from_str(&rx.recv().await.expect("an answer")).expect("reply");
+        assert_eq!(second.id, "slow", "and the slow one answers when it is done");
+
+        drop(client);
+        let _ = answering.await;
+    }
+
+    /// A line that is not a request is refused, and the connection keeps going.
+    #[tokio::test]
+    async fn a_line_that_is_not_a_request_is_refused_and_the_rest_still_runs() {
+        let (mut client, server) = tokio::io::duplex(8192);
+        let (tx, mut rx) = mpsc::channel::<String>(8);
+        let subscribed = tokio::sync::Notify::new();
+
+        let answering = tokio::spawn(async move {
+            read_and_answer(
+                server,
+                tx,
+                &subscribed,
+                |id: String, command: Command| async move { Reply::ok(id, command.name()) },
+                4,
+            )
+            .await;
+        });
+
+        client.write_all(b"not a request\n").await.expect("rubbish");
+        client
+            .write_all(line("after", Command::DaemonStatus).as_bytes())
+            .await
+            .expect("a real one");
+
+        let first: Reply = serde_json::from_str(&rx.recv().await.expect("an answer")).expect("reply");
+        assert!(!first.ok, "the rubbish is refused");
+        assert!(
+            first
+                .error
+                .map(|e| e.message)
+                .unwrap_or_default()
+                .contains("could not read"),
+            "and says so"
+        );
+        let second: Reply = serde_json::from_str(&rx.recv().await.expect("an answer")).expect("reply");
+        assert_eq!(second.id, "after", "the next line is still answered");
+
+        drop(client);
+        let _ = answering.await;
     }
 }
