@@ -205,6 +205,11 @@ fn restore_terminal() -> anyhow::Result<()> {
 /// One key, applied. `None` means the key was not ours.
 fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
     use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+    // A paste is not a key, but it arrives on the same stream and only the box
+    // can take it, so it is handled here rather than in the loop.
+    if let TermEvent::Paste(text) = event {
+        return Some(app.on_paste(&text));
+    }
     let TermEvent::Key(KeyEvent {
         code, modifiers, kind, ..
     }) = event
@@ -4704,6 +4709,51 @@ mod tests {
             "the line names the limit: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn a_paste_lands_in_the_box_where_the_caret_is() {
+        let mut app = App::default();
+        app.focus = Focus::Composer;
+        app.composer = "look: ".into();
+        app.composer_caret = 6;
+        handle_key(&mut app, TermEvent::Paste("https://example.com/a-link".into()));
+        assert_eq!(app.composer, "look: https://example.com/a-link");
+        assert_eq!(
+            app.composer_caret,
+            "look: https://example.com/a-link".chars().count(),
+            "the caret is after what was pasted"
+        );
+
+        // A paste with newlines in it keeps them: a pasted paragraph is a
+        // message with paragraphs in it.
+        handle_key(&mut app, TermEvent::Paste("\r\nsecond line".into()));
+        assert_eq!(app.composer, "look: https://example.com/a-link\nsecond line");
+
+        // A paste that would take the message past the limit is refused whole.
+        let mut app = App::default();
+        app.focus = Focus::Composer;
+        app.composer = "kept".into();
+        app.composer_caret = 4;
+        handle_key(&mut app, TermEvent::Paste("x".repeat(app::MAX_MESSAGE_CHARS)));
+        assert_eq!(app.composer, "kept", "nothing of it was taken");
+        assert!(
+            app.status.contains("at most 65536"),
+            "and the line says why: {}",
+            app.status
+        );
+
+        // Nothing else takes a paste: not the list, and not the box under an
+        // overlay that owns the keyboard.
+        let mut app = App::default();
+        app.focus = Focus::List;
+        handle_key(&mut app, TermEvent::Paste("ignored".into()));
+        assert!(app.composer.is_empty(), "the list does not take text");
+        let mut app = App::default();
+        app.focus = Focus::Composer;
+        app.open_overlay(crate::overlay::Overlay::help());
+        handle_key(&mut app, TermEvent::Paste("ignored".into()));
+        assert!(app.composer.is_empty(), "an overlay owns the keyboard");
     }
 
     #[test]

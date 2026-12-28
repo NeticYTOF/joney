@@ -2224,6 +2224,38 @@ impl App {
         Outcome::None
     }
 
+    /// Text that arrived as one paste, into the box where the caret is.
+    ///
+    /// A terminal with bracketed paste on sends a paste as one event, so before
+    /// this a pasted link, a code or a paragraph did nothing at all. Only the
+    /// box takes it, and only when nothing is on top of the box: a paste that
+    /// landed in a card's field would be a surprise. The newlines a paste
+    /// carries are kept - a pasted paragraph is a message with paragraphs in
+    /// it - and a paste that would take the message past WhatsApp's limit is
+    /// refused whole, with the words left where they were.
+    pub fn on_paste(&mut self, text: &str) -> Outcome {
+        if self.focus != Focus::Composer || self.overlay.is_some() {
+            return Outcome::None;
+        }
+        // A carriage return is what a Windows clipboard puts at the end of a
+        // line; the box's own newline is what a message carries.
+        let pasted: String = text.chars().filter(|c| *c != '\r').collect();
+        let at = self.caret();
+        let mut whole: String = self.composer.chars().take(at).collect();
+        whole.push_str(&pasted);
+        whole.extend(self.composer.chars().skip(at));
+        if whole.chars().count() > MAX_MESSAGE_CHARS {
+            self.status = format!(
+                "a message is at most {MAX_MESSAGE_CHARS} characters, so the paste was not taken"
+            );
+            return Outcome::None;
+        }
+        self.composer = whole;
+        self.composer_caret = at + pasted.chars().count();
+        self.note_typing();
+        Outcome::None
+    }
+
     /// The caret, kept inside the text whatever the text is now.
     fn caret(&self) -> usize {
         self.composer_caret.min(self.composer.chars().count())
