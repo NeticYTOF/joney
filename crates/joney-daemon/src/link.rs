@@ -380,6 +380,10 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
         } => {
             let at = joney_bridge::events::parse_ts(&ts).unwrap_or_else(now_ms);
             if daemon.store.edit_text(&message_id, &body, at).is_ok() {
+                // The row in the list shows the last thing said, so a message
+                // that has been reworded somewhere else is a row that has been
+                // reworded: the old words would sit there as if they were said.
+                crate::session_link::refresh_preview(daemon, &chat_jid);
                 daemon.emit(Event::MessageEdit {
                     id: message_id,
                     chat_jid,

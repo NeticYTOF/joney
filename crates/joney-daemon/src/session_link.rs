@@ -3206,6 +3206,35 @@ mod stream_tests {
         );
     }
 
+    /// An edit from another device, through the bridge, is a new row: the row
+    /// shows the last thing said, and what it says has changed.
+    #[tokio::test]
+    async fn a_bridge_edit_rewrites_the_row() {
+        let jid = "9198@s.whatsapp.net";
+        let daemon = bridge_daemon("bridge-edit-row");
+        two_messages(&daemon, jid);
+
+        crate::link::apply(
+            &daemon,
+            joney_bridge::events::BridgeEvent::Edited {
+                chat_jid: String::from(jid),
+                message_id: String::from("M2"),
+                body: String::from("the last thing, reworded"),
+                from: String::from(jid),
+                from_me: false,
+                ts: String::from("2026-12-24T06:31:00Z"),
+            },
+        )
+        .await;
+
+        let row = daemon.store.chat(jid).ok().flatten().expect("the chat");
+        assert_eq!(
+            row.preview.as_deref(),
+            Some("the last thing, reworded"),
+            "the row shows what the message now says"
+        );
+    }
+
     /// A message deleted here through the bridge leaves the row with the message
     /// before it, rather than with words that are gone.
     #[tokio::test]
