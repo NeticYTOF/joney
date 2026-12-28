@@ -1912,7 +1912,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::SendStatus { .. } | Command::DeleteStatus { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "posting a status is declared and not built; the sidecar will send to status@broadcast",
+            "posting a status needs a sidecar session: the bridge has no route that sends one",
         ),
         // A sidecar session can answer who its statuses go to; the list of other
         // people's statuses is still declared and not built.
@@ -2172,7 +2172,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::PrivacyGet | Command::PrivacySet { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "privacy is declared and not built: the bridge can only read it, the sidecar will write it",
+            "changing a privacy setting needs a sidecar session: the bridge can only read it",
         ),
         // The blocklist and blocking go through whichever host holds the
         // session. The answer is the list the server returned, so the reply says
