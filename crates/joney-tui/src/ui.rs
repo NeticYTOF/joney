@@ -1163,6 +1163,10 @@ mod anchor_tests {
                 all.contains("message Meera"),
                 "{count} toast(s): the composer keeps its row: {all}"
             );
+            assert!(
+                all.contains("enter send"),
+                "{count} toast(s): and the key line under it keeps its row: {all}"
+            );
             let last = drawn.last().expect("a status row");
             assert!(
                 last.contains("am") || last.contains("pm"),
@@ -1206,11 +1210,21 @@ mod anchor_tests {
     /// not there.
     #[test]
     fn a_toast_draws_nothing_below_the_smallest_frame() {
-        let mut app = app_with_an_open_chat();
-        app.toast("a note");
-        let all = rows(&app, 30, 10).join("\n");
-        assert!(all.contains("at least 64x16"), "{all}");
-        assert!(!all.contains("a note"), "and no toast: {all}");
+        for count in 1..=3 {
+            let mut app = app_with_an_open_chat();
+            for i in 0..count {
+                app.toast(&format!("note {i}"));
+            }
+            let all = rows(&app, 30, 10).join("\n");
+            assert!(
+                all.contains("at least 64x16"),
+                "{count} toast(s) at 30x10: the size message is what draws: {all}"
+            );
+            assert!(
+                !all.contains("note 0"),
+                "{count} toast(s) at 30x10: and no toast: {all}"
+            );
+        }
     }
 
     #[test]
