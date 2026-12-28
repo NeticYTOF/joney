@@ -2574,6 +2574,71 @@ mod anchor_tests {
         );
     }
 
+    /// The chat list has one row per chat and a narrow column to say when it
+    /// last spoke, so a week-old conversation and a two-minute-old one must not
+    /// read the same. This frame is the narrowest screen the app draws.
+    #[test]
+    fn a_chat_row_says_how_long_ago_it_spoke_at_the_narrowest_screen() {
+        let now = chrono::Local::now().timestamp_millis();
+        let day = 86_400_000i64;
+        let chat = |name: &str, days_ago: i64| joney_protocol::Chat {
+            jid: format!("{name}@s.whatsapp.net"),
+            name: name.to_string(),
+            preview: Some(format!("the last thing {name} said")),
+            last_message_at: now - days_ago * day,
+            ..Default::default()
+        };
+        let mut app = App::default();
+        app.chats = vec![
+            chat("Meera", 0),
+            chat("Ravi", 1),
+            chat("Kabir", 40),
+            chat("Sana", 400),
+        ];
+        app.focus = Focus::List;
+        let rows = rows(&app, 64, 16);
+        for row in &rows {
+            println!("{row}");
+        }
+        let row_of = |name: &str| {
+            rows.iter()
+                .find(|row| row.contains(name))
+                .unwrap_or_else(|| panic!("{name}'s row is on screen: {rows:#?}"))
+                .clone()
+        };
+        let today = row_of("Meera");
+        assert!(
+            today.contains(" am") || today.contains(" pm"),
+            "today is the clock: {today}"
+        );
+        assert!(row_of("Ravi").contains("Yesterday"), "yesterday says so");
+        let this_year = (chrono::Local::now().date_naive() - chrono::Duration::days(40))
+            .format("%d/%m")
+            .to_string();
+        assert!(
+            row_of("Kabir").contains(&this_year),
+            "an older day this year is the date: {}",
+            row_of("Kabir")
+        );
+        let older = (chrono::Local::now().date_naive() - chrono::Duration::days(400))
+            .format("%d/%m/%y")
+            .to_string();
+        assert!(
+            row_of("Sana").contains(&older),
+            "another year keeps its year: {}",
+            row_of("Sana")
+        );
+        // The narrow column is what makes this hard: the label must not push the
+        // name off the row.
+        for name in ["Meera", "Ravi", "Kabir", "Sana"] {
+            assert!(
+                row_of(name).contains(name),
+                "the name is still on the row: {}",
+                row_of(name)
+            );
+        }
+    }
+
     #[test]
     fn a_chat_with_a_draft_says_so_instead_of_its_newest_message() {
         let mut app = App::default();

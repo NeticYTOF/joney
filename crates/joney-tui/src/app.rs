@@ -4212,15 +4212,22 @@ pub fn chat_time(ts: Timestamp, now: Timestamp) -> String {
         return String::new();
     };
     let local = t.with_timezone(&chrono::Local);
-    let today = n.with_timezone(&chrono::Local).date_naive();
+    let here = n.with_timezone(&chrono::Local);
+    let today = here.date_naive();
     let day = local.date_naive();
-    if day == today {
-        local.format("%-I:%M %p").to_string().to_lowercase()
-    } else if (today - day).num_days() == 1 {
+    let days = (today - day).num_days();
+    let clock = local.format("%-I:%M %p").to_string().to_lowercase();
+    if days <= 0 {
+        // A stamp ahead of the clock here is a wrong clock on the other side, not
+        // a day to name. The time is the one thing still true about it.
+        clock
+    } else if days == 1 {
         "Yesterday".into()
-    } else if (today - day).num_days() < 7 {
+    } else if days < 7 {
         local.format("%a").to_string()
-    } else if local.format("%Y").to_string() == chrono::Local::now().format("%Y").to_string() {
+    } else if local.format("%Y").to_string() == here.format("%Y").to_string() {
+        // The year is the year of the frame's clock, not of the machine's: the
+        // two are the same in the app, and only one of them can be tested.
         local.format("%d/%m").to_string()
     } else {
         local.format("%d/%m/%y").to_string()
@@ -8633,8 +8640,45 @@ mod tests {
     #[test]
     fn times_follow_the_spec() {
         let now = 1_700_000_000_000;
-        assert_eq!(chat_time(0, now), "");
-        assert!(chat_time(now, now).contains(':'));
+        assert_eq!(chat_time(0, now), "", "no stamp is no time, not midnight");
+        assert!(chat_time(now, now).contains(':'), "today is the clock");
+
+        // Every stamp is built off the local date of `now`, so the ladder is the
+        // same in any timezone the test happens to run in.
+        let here = chrono::DateTime::from_timestamp_millis(now)
+            .expect("a stamp")
+            .with_timezone(&chrono::Local);
+        let at = |days_ago: i64| {
+            (here.date_naive() - chrono::Duration::days(days_ago))
+                .and_hms_opt(9, 0, 0)
+                .expect("a time")
+                .and_local_timezone(chrono::Local)
+                .single()
+                .expect("one local time")
+                .timestamp_millis()
+        };
+        assert_eq!(chat_time(at(1), now), "Yesterday");
+        let three = here.date_naive() - chrono::Duration::days(3);
+        assert_eq!(
+            chat_time(at(3), now),
+            three.format("%a").to_string(),
+            "inside the week it is the weekday"
+        );
+        let earlier = here.date_naive() - chrono::Duration::days(40);
+        assert_eq!(
+            chat_time(at(40), now),
+            earlier.format("%d/%m").to_string(),
+            "this year it is the date, and the year is not needed"
+        );
+        let last_year = here.date_naive() - chrono::Duration::days(400);
+        assert_eq!(
+            chat_time(at(400), now),
+            last_year.format("%d/%m/%y").to_string(),
+            "an older year keeps its year"
+        );
+        // A stamp ahead of now is a wrong clock somewhere, not a day to name.
+        let ahead = chat_time(at(-2), now);
+        assert!(ahead.contains(':'), "a future stamp shows its clock: {ahead}");
     }
 
     /// The frame loop sleeps until the app says otherwise, so the app has to say
