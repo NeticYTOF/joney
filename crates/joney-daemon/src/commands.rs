@@ -2126,8 +2126,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "reading the account profile needs a sidecar session; the bridge has no route for it",
         ),
-        // A sidecar session reads privacy from the server itself; writing is
-        // still declared and not built, and says so.
+        // A sidecar session reads privacy from the server itself and writes it
+        // back through the same route; the bridge can only read it.
         Command::PrivacyGet if daemon.session.name() == "sidecar" => {
             match daemon.session.privacy().await {
                 Ok(privacy) => Reply::ok(
