@@ -332,6 +332,20 @@ mod tests {
         );
     }
 
+    /// The footer a writable card draws names the key that changes a rule. The
+    /// read-only footer is tested beside this one and the daemon says the sidecar
+    /// answers writable; this is the half that proves the card says so on screen,
+    /// which is what was broken: the answer said it could not write, so the card
+    /// offered nothing and told the person to use WhatsApp.
+    #[test]
+    fn a_writable_card_says_which_key_changes_a_rule() {
+        let mut card = Settings::loading();
+        card.set_privacy(writable());
+        let drawn = text_of(&card.lines(50));
+        assert!(drawn.contains("enter change"), "{drawn}");
+        assert!(!drawn.contains("read-only"), "{drawn}");
+    }
+
     #[test]
     fn a_read_only_card_offers_no_change() {
         let mut card = Settings::loading();
