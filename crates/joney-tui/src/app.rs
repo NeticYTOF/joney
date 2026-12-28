@@ -1113,9 +1113,6 @@ impl App {
             self.upsert_chat(chat);
             return;
         }
-        if let Ok(media) = serde_json::from_value::<joney_protocol::Media>(result.clone()) {
-            let _ = media;
-        }
     }
 
     /// Called on every frame tick while a pairing screen is up. A code that has
