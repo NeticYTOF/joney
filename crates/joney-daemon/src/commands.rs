@@ -1497,7 +1497,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     return Reply::err(
                         id,
                         ErrorCode::BadRequest,
-                        "a group photo is a file; the bridge has no read-back for it yet",
+                        "setting a group photo needs a sidecar session: this client has no bridge route that sends one",
                     );
                 }
             };
@@ -2004,8 +2004,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
         // Exporting the members is a local file: the list is already in the
-        // answer the card draws, so there is no wire for it. A photo is a file
-        // the other way, and needs SetGroupPhoto, which is not wired yet.
+        // answer the card draws, so there is no wire for it. A photo goes the
+        // other way, as a GroupSet carrying the path that was picked.
         Command::GroupExportParticipants { jid } => {
             let members: Vec<GroupParticipant> = if daemon.session.name() == "sidecar" {
                 match sidecar_group_info(&daemon, &jid).await {
@@ -2035,12 +2035,6 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Err(e) => Reply::err(id, ErrorCode::Io, e),
             }
         }
-
-        Command::GroupPhoto { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "a group photo is declared and not built: whatsmeow has SetGroupPhoto, and the daemon has no route to it yet",
-        ),
 
         // Making and leaving a group go through whichever host holds the
         // session; the sidecar asks whatsmeow and answers the group it made.

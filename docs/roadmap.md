@@ -15,8 +15,11 @@ is in it (add, remove, promote, demote, each after a second press), renames it,
 asks for its invite link, and writes its member list to a csv beside the media.
 A member change answers the group as the server now reports it, so the card
 redraws from the server rather than from what was asked for. On the sidecar the
-invite link and the rename are whatsmeow calls; the group's other settings and
-its photo are refused with a sentence saying which are missing and why.
+invite link, the rename, the four rules, the topic and the photo are all
+whatsmeow calls: a photo is picked as a file and travels to the sidecar as the
+path that was picked. On the bridge the photo is refused with the reason - this
+client has no bridge route that sends one - rather than with a claim that it is
+not built.
 
 **The workspace.** Six crates plus the sidecar, `cargo test` green on Windows
 with rustc 1.98.1. Unit tests cover the protocol's wire shapes, the store's

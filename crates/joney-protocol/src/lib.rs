@@ -712,8 +712,6 @@ pub enum Command {
     /// What the store and the media cache use (screen 10.20, storage).
     StorageInfo,
     ClearCache { what: CacheKind },
-    /// A group's photo, from a file path.
-    GroupPhoto { jid: String, path: String },
     /// Other people's statuses: declared because WhatsApp Web has them, and
     /// answered as unsupported because a linked device is not given them.
     StatusList,
@@ -826,7 +824,6 @@ impl Command {
             Command::LoadAround { .. } => "load_around",
             Command::StorageInfo => "storage_info",
             Command::ClearCache { .. } => "clear_cache",
-            Command::GroupPhoto { .. } => "group_photo",
             Command::StatusList => "status_list",
             Command::StatusPrivacy => "status_privacy",
             Command::Hello { .. } => "hello",

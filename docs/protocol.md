@@ -105,7 +105,7 @@ silently.
 Declared, answering `unsupported` with a sentence:
 
 `channel_update`, `delete_status`, `label_create`, `label_rename`,
-`label_delete`, `group_export_participants`, `group_photo`, `profile_get`,
+`label_delete`, `group_export_participants`, `profile_get`,
 `community_info`, `community_link`, `community_unlink`, `clear_cache`,
 `call_start`, `call_answer`, `call_reject`, `call_hangup`, `call_state`.
 
