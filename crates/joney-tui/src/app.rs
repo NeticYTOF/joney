@@ -315,6 +315,10 @@ pub struct App {
     pub blocked: Option<crate::blocked::Blocked>,
     /// A destructive list action waiting for a second press.
     pub danger_ask: Option<(String, Danger)>,
+    /// The chat this device asked to delete. A chat removed here and a chat
+    /// removed by the phone arrive as the same event, and the status says which
+    /// one happened, so the answer is kept until it is used.
+    pub deleting: Option<String>,
     /// A change to a chat that lives on the account - pinned or archived -
     /// waiting for a second press, and the chat it is for.
     pub chat_ask: Option<(ChatChange, String)>,
@@ -514,6 +518,7 @@ impl Default for App {
         block_ask: None,
         blocked: None,
         danger_ask: None,
+        deleting: None,
         picker_for: PickerFor::Send,
         pending_status: None,
         pending_group_create: false,
@@ -1685,11 +1690,21 @@ impl App {
                 // A chat deleted on the phone can be the one on screen. Leaving
                 // the thread open would keep showing messages that no longer
                 // exist anywhere, and the next key would act on a chat that is
-                // gone, so the thread closes and says why.
+                // gone, so the thread closes and says why. A chat this device
+                // deleted says so instead of blaming the phone: the account was
+                // only told where a host has a route for it.
+                let asked = self.deleting.as_deref() == Some(jid.as_str());
+                if asked {
+                    self.deleting = None;
+                }
                 if self.open.as_ref().map(|open| open.jid == jid).unwrap_or(false) {
                     self.open = None;
                     self.focus = Focus::List;
-                    self.status = String::from("that chat was deleted on the phone");
+                    self.status = if asked {
+                        String::from("that chat is gone from this device")
+                    } else {
+                        String::from("that chat was deleted on the phone")
+                    };
                 }
             }
             Event::ChatFlagChanged {
@@ -2925,6 +2940,7 @@ impl App {
             return match kind {
                 Danger::Delete => {
                     self.status = format!("deleting {name}…");
+                    self.deleting = Some(jid.clone());
                     Outcome::Send(Command::ChatDelete { chat_jid: jid })
                 }
                 Danger::Clear => {
@@ -6041,6 +6057,49 @@ mod tests {
                 Outcome::Send(Command::LoadMessages { .. })
             ),
             "a person's chat pages from the store, not the server"
+        );
+    }
+
+    /// A chat this device deleted and a chat the phone deleted arrive as the
+    /// same event, and the status has to say which one happened: the delete key
+    /// only promises that the chat is gone from here.
+    #[test]
+    fn a_chat_deleted_here_says_so_rather_than_blaming_the_phone() {
+        let mut app = App::default();
+        app.on_reply(Reply::ok(
+            "1",
+            joney_protocol::ChatList {
+                chats: vec![chat("a@s.whatsapp.net", 10)],
+            },
+        ));
+        app.selected = 0;
+        app.open = Some(OpenChat {
+            jid: String::from("a@s.whatsapp.net"),
+            name: String::from("Aarav"),
+            ..Default::default()
+        });
+
+        assert!(matches!(app.on_delete(), Outcome::None), "the first press asks");
+        match app.on_delete() {
+            Outcome::Send(Command::ChatDelete { chat_jid }) => {
+                assert_eq!(chat_jid, "a@s.whatsapp.net")
+            }
+            _ => panic!("the second press deletes"),
+        }
+
+        app.on_event(Event::ChatRemoved {
+            jid: String::from("a@s.whatsapp.net"),
+        });
+        assert!(app.open.is_none(), "the thread of a deleted chat closes");
+        assert!(
+            app.status.contains("this device"),
+            "the status says where it is gone from: {}",
+            app.status
+        );
+        assert!(
+            !app.status.contains("phone"),
+            "and does not blame the phone for it: {}",
+            app.status
         );
     }
 
