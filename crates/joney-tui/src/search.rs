@@ -162,7 +162,7 @@ impl Search {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(vec![
             Span::styled(" ", Style::default()),
@@ -190,8 +190,14 @@ impl Search {
             Style::default().fg(palette::LINE),
         )));
 
-        let start = self.selected.saturating_sub(VISIBLE - 1);
-        for (index, hit) in self.hits.iter().enumerate().skip(start).take(VISIBLE) {
+        // The query line, the rule, the footer and the key line are not the hits,
+        // so the page is what is left of the box after them. The box owns the
+        // keyboard while it is up, so it says what the keys do: a list of hits
+        // with only a scope line under it left a person guessing that enter opens
+        // one and esc leaves.
+        let page = VISIBLE.min(rows.saturating_sub(4)).max(1);
+        let start = self.selected.saturating_sub(page - 1);
+        for (index, hit) in self.hits.iter().enumerate().skip(start).take(page) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -222,13 +228,18 @@ impl Search {
             format!(" {}", self.footer()),
             Style::default().fg(palette::DIM),
         )));
+        out.push(Line::from(Span::styled(
+            " \u{2191}\u{2193} choose \u{00b7} enter opens \u{00b7} esc closes",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
         out
     }
 
     /// Draw the search box, centred over the frame.
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 64.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -335,7 +346,7 @@ mod tests {
             Some(1),
         );
         let rows: Vec<String> = search
-            .lines(60)
+            .lines(60, usize::MAX)
             .iter()
             .map(|line| {
                 line.spans
@@ -352,7 +363,7 @@ mod tests {
         let mut many = hit("m2", "b@s.whatsapp.net", "one\ntwo\nthree");
         many.chat_name = String::from("B");
         search.set_hits(vec![many], Some(1));
-        let rows = search.lines(60);
+        let rows = search.lines(60, usize::MAX);
         let hit_rows: Vec<String> = rows
             .iter()
             .map(|line| {
@@ -396,6 +407,46 @@ mod tests {
             everywhere.command(),
             Some(Command::SearchAll { .. })
         ));
+    }
+
+    /// The box owns the keyboard while it is up, so it says what the keys do, and
+    /// a full page of hits still shows them: the list drew eight rows whatever the
+    /// frame had room for.
+    #[test]
+    fn the_box_says_its_keys_and_keeps_them_on_a_full_page() {
+        let mut search = Search::new(None);
+        search.push('m');
+        search.set_hits(
+            (0..20)
+                .map(|i| joney_protocol::SearchHit {
+                    chat_jid: String::from("c@s.whatsapp.net"),
+                    chat_name: String::from("Meera"),
+                    message: joney_protocol::Message::new(
+                        format!("m{i}"),
+                        "c@s.whatsapp.net",
+                        i as i64,
+                    ),
+                })
+                .collect(),
+            Some(20),
+        );
+        for _ in 0..19 {
+            search.down();
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        search.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let mut drawn = String::new();
+        for y in 0..16 {
+            for x in 0..64 {
+                drawn.push_str(buf[(x, y)].symbol());
+            }
+            drawn.push('\n');
+        }
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(drawn.contains("esc closes"), "the keys: {drawn}");
+        assert!(drawn.contains("matches"), "and the scope: {drawn}");
     }
 
     #[test]
