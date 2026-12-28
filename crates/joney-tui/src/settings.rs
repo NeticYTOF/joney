@@ -1,6 +1,7 @@
 //!
-//! Settings (ui-spec 10.20), read-only for now: the account's privacy, as the
-//! transport reports it.
+//! Settings (ui-spec 10.20): the account's own profile, its privacy rules as the
+//! transport reports them, and the two things this client can change - the about
+//! text and the account's name.
 //!
 //! The values are kept in WhatsApp's own words all the way to here, and this
 //! screen is the only place they become English. That is deliberate: a mapping

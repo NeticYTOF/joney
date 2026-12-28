@@ -349,7 +349,8 @@ pub struct App {
     /// The poll picker, when one is up. It owns the keyboard while it is, and
     /// the vote it sends is about the poll it was opened on.
     pub poll: Option<crate::poll::PollPicker>,
-    /// The settings card, when one is up. It is read-only for now.
+    /// The settings card, when one is up: the account's own profile, its
+    /// privacy rules, and the two things this client can change about it.
     pub settings: Option<crate::settings::Settings>,
     /// The disappearing-message chooser, when one is up: it is about the chat
     /// under the cursor in the list.

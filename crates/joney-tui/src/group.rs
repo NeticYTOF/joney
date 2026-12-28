@@ -2,9 +2,10 @@
 //! The group card (ui-spec 10.15): what the group says about itself, and who is
 //! in it.
 //!
-//! The card is read-only for now. Everything that changes a group is a separate
-//! action with its own confirm, and this screen exists so a person can see who
-//! they are about to talk to before any of that.
+//! The card reads a group and changes it. Everything that changes it is a
+//! separate action with its own confirm - a member change, a rename, the rules,
+//! the topic, the photo, leaving - and the screen answers each one with what the
+//! server now reports rather than with what was asked for.
 
 use joney_protocol::{GroupInfo, GroupParticipant};
 use ratatui::buffer::Buffer;
