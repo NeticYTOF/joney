@@ -114,7 +114,11 @@ impl GroupCreate {
             format!(" name {}", self.name)
         };
         out.push(Line::from(Span::styled(
-            format!("{}{}", mark(self.field == Field::Name), truncate(&name, width)),
+            format!(
+                "{}{}",
+                mark(self.field == Field::Name),
+                truncate(&name, width.saturating_sub(1))
+            ),
             if self.field == Field::Name {
                 Style::default().fg(palette::TEXT)
             } else {
@@ -127,9 +131,44 @@ impl GroupCreate {
         } else {
             format!(" people {}", self.people)
         };
-        for line in wrap(&people, width) {
+        // The people field is a list of numbers and a group can carry fifty of
+        // them, so the field shows the first few lines and says the rest is there.
+        // Wrapping it with no limit pushed the card's own keys off the bottom of a
+        // 64x16 frame, which left a person typing numbers with no way to create
+        // the group or cancel it on screen.
+        const PEOPLE_LINES: usize = 3;
+        let mut wrapped = wrap(&people, width);
+        let cut = wrapped.len() > PEOPLE_LINES;
+        wrapped.truncate(PEOPLE_LINES);
+        let last = wrapped.len().saturating_sub(1);
+        let room = width.saturating_sub(2);
+        for (n, line) in wrapped.iter().enumerate() {
+            // A run of numbers separated by commas has no space to break at, so
+            // wrap hands back one line longer than the box and the row ran off the
+            // edge with nothing to say it had. The end of it is what is being
+            // typed, so the box shows the end and marks the cut at the start.
+            let count = line.chars().count();
+            let mut words = if count > room {
+                format!(
+                    "\u{2026}{}",
+                    line.chars()
+                        .skip(count - room)
+                        .collect::<String>()
+                        .trim_start_matches(',')
+                )
+            } else {
+                line.clone()
+            };
+            if cut && n == last {
+                let cut_line = truncate(&words, room);
+                words = if cut_line.ends_with('\u{2026}') {
+                    cut_line
+                } else {
+                    format!("{cut_line}\u{2026}")
+                };
+            }
             out.push(Line::from(Span::styled(
-                format!("{}{}", mark(self.field == Field::People), line),
+                format!("{}{}", mark(self.field == Field::People), words),
                 if self.field == Field::People {
                     Style::default().fg(palette::TEXT)
                 } else {
@@ -185,6 +224,7 @@ impl GroupCreate {
 }
 
 #[cfg(test)]
+
 mod tests {
     use super::*;
 
@@ -197,6 +237,27 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    /// A group can carry fifty numbers, and the card is only as tall as the frame.
+    /// The field used to wrap every line it was given, which pushed "enter create"
+    /// and "esc cancel" off the bottom of a 64x16 frame.
+    #[test]
+    fn a_long_list_of_numbers_keeps_the_keys_and_says_the_rest_is_there() {
+        let mut card = GroupCreate::new();
+        card.field = Field::People;
+        for c in "919988776655,".repeat(8).chars() {
+            card.type_char(c);
+        }
+        let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        let drawn = text(&buf, 64, 16);
+        for row in drawn.lines() {
+            println!("|{row}|");
+        }
+        assert!(drawn.contains("enter create"), "the keys: {drawn}");
+        assert!(drawn.contains("esc cancel"), "both of them: {drawn}");
+        assert!(drawn.contains('\u{2026}'), "and the cut is marked: {drawn}");
     }
 
     #[test]
