@@ -68,6 +68,23 @@ pub const CALL_RING_SECS: u64 = 60;
 /// rather than left there, and the box has to wake to do it.
 pub const TYPING_NOTICE_SECS: u64 = 10;
 
+/// How long to wait for a picture's pixels before asking again, and how many
+/// times to ask before leaving it as a placeholder.
+pub const TILE_WAIT_SECS: u64 = 5;
+pub const TILE_TRIES: u8 = 3;
+
+/// One ask for a picture's pixels. The moment it went and how many times it has
+/// gone are kept because an ask can be lost - a daemon that restarts drops
+/// everything in flight - and a picture that was asked for once would otherwise
+/// stay a placeholder for the life of the process.
+#[derive(Debug, Clone, Copy)]
+pub struct TileAsk {
+    pub cols: u16,
+    pub at: std::time::Instant,
+    pub tries: u8,
+    pub answered: bool,
+}
+
 /// How long until a deadline that a frame has to happen for: never zero, so a
 /// wake always makes progress, and short for a deadline that has already gone
 /// so the frame that clears it comes at once.
@@ -318,7 +335,7 @@ pub struct App {
     pub tiles: std::cell::RefCell<crate::tile::TileCache>,
     /// How wide each picture was asked for, so a redraw does not ask again at
     /// the same size, and a resize asks again at the new one.
-    pub tile_asks: std::cell::RefCell<std::collections::HashMap<String, u16>>,
+    pub tile_asks: std::cell::RefCell<std::collections::HashMap<String, TileAsk>>,
     /// The one thing on top of the frame, if anything is. While it is set it
     /// owns the keyboard.
     pub overlay: Option<crate::overlay::Overlay>,
@@ -1627,17 +1644,54 @@ impl App {
             }
         }
         let cols = tile_cols(self.thread_width.get());
+        let now = std::time::Instant::now();
         let mut asked = self.tile_asks.borrow_mut();
         for path in wanted {
-            if asked.get(&path) == Some(&cols) {
-                continue;
+            let send = match asked.get(&path).copied() {
+                // The same width, already answered: nothing to ask for.
+                Some(ask) if ask.cols == cols && ask.answered => false,
+                // The same width and still unanswered: wait for it, unless it
+                // has been long enough that the ask was lost, and unless it has
+                // been asked for as often as it is worth asking.
+                Some(ask) if ask.cols == cols => {
+                    if ask.tries >= TILE_TRIES
+                        || now.duration_since(ask.at).as_secs() < TILE_WAIT_SECS
+                    {
+                        false
+                    } else {
+                        asked.insert(
+                            path.clone(),
+                            TileAsk {
+                                cols,
+                                at: now,
+                                tries: ask.tries + 1,
+                                answered: false,
+                            },
+                        );
+                        true
+                    }
+                }
+                // A different width is a different picture.
+                _ => {
+                    asked.insert(
+                        path.clone(),
+                        TileAsk {
+                            cols,
+                            at: now,
+                            tries: 1,
+                            answered: false,
+                        },
+                    );
+                    true
+                }
+            };
+            if send {
+                self.outbox.push(Command::MediaTile {
+                    path,
+                    cols,
+                    rows: TILE_ROWS,
+                });
             }
-            asked.insert(path.clone(), cols);
-            self.outbox.push(Command::MediaTile {
-                path,
-                cols,
-                rows: TILE_ROWS,
-            });
         }
     }
 
@@ -1967,7 +2021,12 @@ impl App {
                 // A tile that does not match its own size is dropped rather than
                 // drawn as garbage; the line above it still says what it is.
                 if let Some(tile) = crate::tile::Tile::from_rgb(&rgb, width, height) {
-                    self.tiles.borrow_mut().insert(path, tile);
+                    self.tiles.borrow_mut().insert(path.clone(), tile);
+                }
+                // The answer arrived, so the ask is settled and is not made
+                // again at this width.
+                if let Some(ask) = self.tile_asks.borrow_mut().get_mut(&path) {
+                    ask.answered = true;
                 }
             }
             Event::BridgeState { state, detail } => {
@@ -6914,6 +6973,75 @@ mod tests {
         assert!(
             open.messages.iter().any(|message| message.id == cursor),
             "the cursor names a message that is still there, got {cursor}"
+        );
+    }
+
+    /// An ask for a picture's pixels can be lost, and the picture then has to be
+    /// asked for again rather than staying a placeholder for the life of the
+    /// process. An answer that arrives settles it, and a picture that keeps
+    /// failing is not asked for for ever.
+    #[test]
+    fn a_tile_that_never_arrives_is_asked_for_again() {
+        let mut app = App::default();
+        let mut message = joney_protocol::Message::new("m1", "c@s.whatsapp.net", 1);
+        message.kind = joney_protocol::MessageKind::Image;
+        let mut media = joney_protocol::Media::default();
+        media.state = joney_protocol::MediaState::Ready;
+        media.local_path = Some(String::from("a.png"));
+        message.media = Some(media);
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            messages: vec![message],
+            ..Default::default()
+        });
+        app.thread_width.set(80);
+        let path = String::from("a.png");
+
+        app.ask_for_tiles();
+        assert_eq!(app.drain_pending().len(), 1, "one ask for the picture");
+
+        // The same frame again, and one a second later: nothing more to ask.
+        app.ask_for_tiles();
+        assert!(app.drain_pending().is_empty(), "no second ask while it waits");
+
+        // Five seconds on, the ask has been lost, so it goes again.
+        if let Some(ask) = app.tile_asks.borrow_mut().get_mut(&path) {
+            ask.at = std::time::Instant::now() - std::time::Duration::from_secs(TILE_WAIT_SECS + 1);
+        }
+        app.ask_for_tiles();
+        assert_eq!(app.drain_pending().len(), 1, "the lost ask is made again");
+
+        // An answer settles it, so a later frame does not ask again.
+        app.on_event(joney_protocol::Event::TileReady {
+            path: path.clone(),
+            width: 1,
+            height: 1,
+            rgb: vec![0, 0, 0],
+        });
+        if let Some(ask) = app.tile_asks.borrow_mut().get_mut(&path) {
+            ask.at = std::time::Instant::now() - std::time::Duration::from_secs(TILE_WAIT_SECS + 1);
+        }
+        app.ask_for_tiles();
+        assert!(
+            app.drain_pending().is_empty(),
+            "an answered ask is not made again"
+        );
+
+        // A picture that keeps failing is asked for a few times and then left.
+        app.tile_asks.borrow_mut().insert(
+            path.clone(),
+            TileAsk {
+                cols: tile_cols(80),
+                at: std::time::Instant::now() - std::time::Duration::from_secs(TILE_WAIT_SECS + 1),
+                tries: TILE_TRIES,
+                answered: false,
+            },
+        );
+        app.ask_for_tiles();
+        assert!(
+            app.drain_pending().is_empty(),
+            "the ask gives up rather than hammering the daemon"
         );
     }
 
