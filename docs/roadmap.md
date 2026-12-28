@@ -100,8 +100,12 @@ files, following, unfollowing, muting and unmuting a channel, creating a channel
 creating a group, leaving a group, blocking and unblocking a number, changing a
 privacy setting, posting a text status, and posting a photo or video status. Each
 of these answers with what the server returned rather than with what the key
-asked for, so a screen cannot show a change that did not happen. Every write that
-changes the account asks for a second press first.
+asked for, so a screen cannot show a change that did not happen. A write that is
+hard to take back asks for a second press first - a member change, leaving a
+group, a rename, a group's rules or timer, a chat's disappearing timer, deleting
+a chat, blocking a number, unlinking, clearing the cache - and a flag that the
+same key toggles back (mute, pin, archive, star, unread) does not, because the
+second press there would be a press to undo it.
 
 **Sending files** (10.9): a picker that walks the filesystem and an `attach_file`
 path that names the media kind, proven through the sidecar's upload. WhatsApp
