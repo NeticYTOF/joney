@@ -74,7 +74,7 @@ impl ForwardPicker {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(
@@ -94,8 +94,12 @@ impl ForwardPicker {
             )));
             return out;
         }
-        let start = self.selected.saturating_sub(VISIBLE - 1);
-        for (index, chat) in self.chats.iter().enumerate().skip(start).take(VISIBLE) {
+        // The preview, the rule and the key line are not the list, so the page is
+        // what is left of the card after them. A fixed page of twelve chats drew
+        // to the bottom of a 64x16 frame and took the key line with it.
+        let page = VISIBLE.min(rows.saturating_sub(3)).max(1);
+        let start = self.selected.saturating_sub(page - 1);
+        for (index, chat) in self.chats.iter().enumerate().skip(start).take(page) {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
@@ -119,7 +123,8 @@ impl ForwardPicker {
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect) {
         let width = 52.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let rows = area.height.saturating_sub(2) as usize;
+        let lines = self.lines(width.saturating_sub(2) as usize, rows);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -150,6 +155,26 @@ mod tests {
             name: name.into(),
             ..Default::default()
         }
+    }
+
+    /// The card is only as tall as the frame allows. A fixed page of twelve chats
+    /// drew to the bottom of a 64x16 frame and took "enter forwards, esc cancels"
+    /// off it, and the cursor could walk onto a chat nobody could see.
+    #[test]
+    fn a_long_chat_list_keeps_the_cursor_and_the_keys() {
+        let chats: Vec<Chat> = (0..20)
+            .map(|n| chat(&format!("{n}@s.whatsapp.net"), &format!("chat {n}")))
+            .collect();
+        let mut picker = ForwardPicker::new(chats, "m1".into(), "the invoice is late".into());
+        for _ in 0..19 {
+            picker.down();
+        }
+        let card = drawn(&picker, 64, 16);
+        for row in card.lines() {
+            println!("|{row}|");
+        }
+        assert!(card.contains("chat 19"), "the cursor is on screen: {card}");
+        assert!(card.contains("esc cancels"), "and the keys: {card}");
     }
 
     fn drawn(picker: &ForwardPicker, width: u16, height: u16) -> String {
