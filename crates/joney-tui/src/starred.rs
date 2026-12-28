@@ -102,11 +102,16 @@ impl Starred {
 
         if self.hits.is_empty() {
             if !self.loading && self.error.is_none() {
-                // No key is named here on purpose: starring a message from the
-                // thread is not built yet, and a hint that named a key which
-                // does nothing would be worse than no hint.
+                // The line says how a message gets starred. It used to name no
+                // key, because starring from the thread was not built then; it
+                // is built, so the hint is true and a person who has never
+                // starred anything can find out how.
                 out.push(Line::from(Span::styled(
                     " nothing is starred on this device yet",
+                    Style::default().fg(palette::FAINT),
+                )));
+                out.push(Line::from(Span::styled(
+                    " s in a thread stars the message under the cursor",
                     Style::default().fg(palette::FAINT),
                 )));
             }
@@ -167,6 +172,21 @@ impl Starred {
 mod tests {
     use super::*;
     use joney_protocol::Message;
+
+    #[test]
+    fn an_empty_list_says_how_a_message_gets_starred() {
+        // The card used to say nothing about the key, because starring from the
+        // thread was not built then. It is built, so the line names it: a person
+        // who has never starred anything needs to know how.
+        let mut list = Starred::loading();
+        list.set_hits(Vec::new());
+        let drawn = text_of(&list, 70, 20);
+        assert!(drawn.contains("nothing is starred"), "{drawn}");
+        assert!(
+            drawn.contains("s in a thread stars the message under the cursor"),
+            "the card says how to star one: {drawn}"
+        );
+    }
 
     #[test]
     fn a_starred_photo_says_what_it_is_instead_of_no_text() {
