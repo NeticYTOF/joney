@@ -63,6 +63,20 @@ pub struct IncomingCall {
 /// terminated would otherwise sit there as if the call were still coming.
 pub const CALL_RING_SECS: u64 = 60;
 
+/// How long a typing notice stays up on somebody else's screen without being
+/// renewed. WhatsApp clients drop it themselves, so it has to be taken back
+/// rather than left there, and the box has to wake to do it.
+pub const TYPING_NOTICE_SECS: u64 = 10;
+
+/// How long until a deadline that a frame has to happen for: never zero, so a
+/// wake always makes progress, and short for a deadline that has already gone
+/// so the frame that clears it comes at once.
+fn until(now: std::time::Instant, deadline: std::time::Instant) -> std::time::Duration {
+    deadline
+        .saturating_duration_since(now)
+        .max(std::time::Duration::from_millis(20))
+}
+
 impl IncomingCall {
     /// The line above the panes.
     pub fn line(&self) -> String {
@@ -1186,12 +1200,25 @@ impl App {
         // minute rather than a hair before it.
         let to_minute = 60_000 - chrono::Local::now().timestamp_millis().rem_euclid(60_000) + 25;
         let mut wait = std::time::Duration::from_millis(to_minute.clamp(1, 60_000) as u64);
-        if let Some(until) = self.toasts.iter().map(|toast| toast.until).min() {
-            // Never zero: a wake with no time passed would spin the loop.
-            let left = until
-                .saturating_duration_since(now)
-                .max(std::time::Duration::from_millis(20));
-            wait = wait.min(left);
+        // Everything else that goes away on its own: a toast's moment, the
+        // typing notice this box has put on somebody else's screen, and a call
+        // offer that stops ringing. Each one is taken back by a frame, so the
+        // loop has to draw one when it runs out rather than when a message
+        // happens to arrive.
+        if let Some(deadline) = self.toasts.iter().map(|toast| toast.until).min() {
+            wait = wait.min(until(now, deadline));
+        }
+        if let Some(at) = self.typing_at {
+            wait = wait.min(until(
+                now,
+                at + std::time::Duration::from_secs(TYPING_NOTICE_SECS),
+            ));
+        }
+        if let Some(call) = &self.call {
+            wait = wait.min(until(
+                now,
+                call.at + std::time::Duration::from_secs(CALL_RING_SECS),
+            ));
         }
         wait
     }
@@ -2450,7 +2477,7 @@ impl App {
         let Some(at) = self.typing_at else {
             return;
         };
-        if now.duration_since(at).as_secs() >= 10 {
+        if now.duration_since(at).as_secs() >= TYPING_NOTICE_SECS {
             self.stop_typing();
         }
     }
@@ -6821,11 +6848,12 @@ mod tests {
     }
 
     /// The frame loop sleeps until the app says otherwise, so the app has to say
-    /// the soonest of the three things that change a frame on their own: the next
-    /// minute for the clock on the status row, a toast's moment, and a pairing
-    /// screen's countdown. The hour the loop used to sleep hid all three.
+    /// the soonest of the things that change a frame with nothing arriving: the
+    /// next minute for the clock on the status row, a toast's moment, the typing
+    /// notice this box sent to somebody else, and a call offer that stops
+    /// ringing. Each one is a deadline a frame has to happen for.
     #[test]
-    fn the_loop_wakes_for_the_clock_and_for_a_toast() {
+    fn the_loop_wakes_for_every_deadline_the_screen_has() {
         let mut app = App::default();
         let clock = app.idle_wait();
         assert!(
@@ -6837,22 +6865,51 @@ mod tests {
             "and not so soon that it spins, got {clock:?}"
         );
 
+        // A toast sooner than the minute is what the loop wakes for, and one
+        // that has already gone wakes it at once so the frame can drop it.
         app.toast("a note");
         for toast in &mut app.toasts {
             toast.until = std::time::Instant::now() + std::time::Duration::from_secs(1);
         }
         assert!(
             app.idle_wait() <= std::time::Duration::from_secs(1),
-            "a toast sooner than the minute is what the loop wakes for, got {:?}",
+            "a toast sooner than the minute wins, got {:?}",
             app.idle_wait()
         );
-
         for toast in &mut app.toasts {
             toast.until = std::time::Instant::now() - std::time::Duration::from_millis(1);
         }
         assert!(
             app.idle_wait() <= std::time::Duration::from_millis(20),
-            "an expired toast wakes the loop at once so tick can drop it, got {:?}",
+            "an expired toast wakes the loop at once, got {:?}",
+            app.idle_wait()
+        );
+        app.toasts.clear();
+
+        // A typing notice nine seconds old has a second left on somebody else's
+        // screen, and the frame that takes it back has to come then.
+        app.typing_at = Some(
+            std::time::Instant::now() - std::time::Duration::from_secs(TYPING_NOTICE_SECS - 1),
+        );
+        assert!(
+            app.idle_wait() <= std::time::Duration::from_secs(2),
+            "the typing notice is taken back on time, got {:?}",
+            app.idle_wait()
+        );
+        app.typing_at = None;
+
+        // A call that has been ringing for all but a second of its minute.
+        app.on_event(joney_protocol::Event::CallOffer {
+            call_id: String::from("c1"),
+            from_jid: String::from("9199@s.whatsapp.net"),
+            group_jid: None,
+        });
+        if let Some(call) = app.call.as_mut() {
+            call.at = std::time::Instant::now() - std::time::Duration::from_secs(CALL_RING_SECS - 1);
+        }
+        assert!(
+            app.idle_wait() <= std::time::Duration::from_secs(2),
+            "the call offer is taken off on time, got {:?}",
             app.idle_wait()
         );
     }
