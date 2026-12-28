@@ -1103,6 +1103,28 @@ mod anchor_tests {
         );
     }
 
+    /// The status row holds the connection state, the sentence and the clock, and
+    /// it is one row. A long sentence used to run past the right edge and take
+    /// the clock with it; it is cut to what is left now, and says so with an
+    /// ellipsis, because a refusal's reason is often at the end of it.
+    #[test]
+    fn a_long_status_line_keeps_the_clock_on_the_row() {
+        let mut app = App::default();
+        app.status = String::from(
+            "taking a chat out of a label needs a route neither host has: the bridge can put a chat into a label and nothing more",
+        );
+        let drawn = rows(&app, 80, 24);
+        let last = drawn.last().expect("a status row").clone();
+        assert!(
+            last.contains("am") || last.contains("pm"),
+            "the clock stays on the row: {last:?}"
+        );
+        assert!(
+            last.contains('…'),
+            "and the sentence says it was cut: {last:?}"
+        );
+    }
+
     #[test]
     fn the_list_keeps_its_time_and_badge_at_the_narrowest_panel() {
         let mut app = App::default();
@@ -2697,24 +2719,25 @@ fn draw_tiles(
 }
 
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {
-    let connection = match app.bridge {
-        joney_protocol::BridgeConnState::Ok => Span::styled("● connected", Style::default().fg(palette::OK)),
-        joney_protocol::BridgeConnState::Offline => {
-            Span::styled("○ offline", Style::default().fg(palette::DANGER))
-        }
-        joney_protocol::BridgeConnState::Reconnecting => {
-            Span::styled("◐ reconnecting", Style::default().fg(palette::WARN))
-        }
-        joney_protocol::BridgeConnState::LoggedOut => {
-            Span::styled("○ logged out", Style::default().fg(palette::DANGER))
-        }
+    use unicode_width::UnicodeWidthStr;
+    let (connection, colour) = match app.bridge {
+        joney_protocol::BridgeConnState::Ok => ("● connected", palette::OK),
+        joney_protocol::BridgeConnState::Offline => ("○ offline", palette::DANGER),
+        joney_protocol::BridgeConnState::Reconnecting => ("◐ reconnecting", palette::WARN),
+        joney_protocol::BridgeConnState::LoggedOut => ("○ logged out", palette::DANGER),
     };
     let clock = chrono::Local::now().format("%-I:%M %p").to_string().to_lowercase();
+    // The row holds the connection state, the sentence and the clock, and it is
+    // one row. A sentence longer than the room it had ran past the right edge and
+    // took the clock with it, so it is cut to what is left and the ellipsis says
+    // it was cut. A refusal's reason is often at the end of it.
+    let fixed = 1 + connection.width() + 2 + 1 + clock.width();
+    let room = (area.width as usize).saturating_sub(fixed);
     let line = Line::from(vec![
         Span::raw(" "),
-        connection,
+        Span::styled(connection, Style::default().fg(colour)),
         Span::raw("  "),
-        Span::styled(app.status.clone(), Style::default().fg(palette::DIM)),
+        Span::styled(truncate(&app.status, room), Style::default().fg(palette::DIM)),
         Span::raw(" "),
         Span::styled(clock, Style::default().fg(palette::DIM)),
     ]);
