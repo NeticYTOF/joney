@@ -265,6 +265,11 @@ mod tests {
         );
     }
 
+    /// The whole way through the composer: a question, two answers, how many
+    /// can be picked, then a send that carries all three. This had no `#[test]`
+    /// on it, so it was compiled and never run, and the path a person actually
+    /// takes to make a poll was the one path nothing proved.
+    #[test]
     fn a_question_and_two_answers_become_a_poll() {
         let mut poll = composer();
         type_line(&mut poll, "where do we eat");
