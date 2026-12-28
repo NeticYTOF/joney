@@ -812,6 +812,76 @@ mod anchor_tests {
             .collect()
     }
 
+    /// A frame holding the three things that make a thread hard to measure - a
+    /// message long enough to wrap, a poll card that grows under its question,
+    /// and a message that was edited - with the unread divider above them. The
+    /// rows are printed so the frame can be read the way a person reads it, and
+    /// the assertions are the order they have to come in.
+    #[test]
+    fn a_thread_frame_with_a_wrapped_message_a_poll_and_an_edit_reads_in_order() {
+        let mut app = App::default();
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 10);
+        first.sender_name = "Meera".into();
+        first.text = Some(String::from(
+            "a message long enough to wrap more than once at the narrowest width, so its height is what every row below it is measured by",
+        ));
+        let mut poll = Message::new("m2", "c@s.whatsapp.net", 20);
+        poll.sender_name = "Aarav".into();
+        poll.kind = MessageKind::Poll;
+        poll.poll = Some(joney_protocol::Poll {
+            question: String::from("Where?"),
+            options: vec![
+                joney_protocol::PollOption {
+                    name: String::from("Here"),
+                    votes: 0,
+                    voters: None,
+                },
+                joney_protocol::PollOption {
+                    name: String::from("There"),
+                    votes: 0,
+                    voters: None,
+                },
+            ],
+            max_answers: 1,
+            my_votes: vec![String::from("Here")],
+        });
+        let mut edited = Message::new("m3", "c@s.whatsapp.net", 30);
+        edited.sender_name = "Meera".into();
+        edited.text = Some(String::from("the words after the edit"));
+        edited.edited_at = Some(31);
+        app.open = Some(OpenChat {
+            jid: String::from("c@s.whatsapp.net"),
+            name: String::from("Meera"),
+            unread_from: Some(String::from("m2")),
+            messages: vec![first, poll, edited],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        // 64x20 is the smallest frame the app draws at all; anything narrower
+        // says so instead of drawing.
+        let frame = rows(&app, 64, 20);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        let at = |needle: &str| {
+            frame
+                .iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("the frame does not show {needle:?}"))
+        };
+        let tail = at("measured");
+        let question = at("Where?");
+        let answer = at("your answer, not the counts");
+        let words = at("the words after the edit");
+        assert!(tail < question, "the wrapped message comes first");
+        assert!(
+            question < answer,
+            "the card's own line sits under its question"
+        );
+        assert!(answer < words, "and the edited message comes after the card");
+    }
+
     /// The screen is what the person reads, so the proof that a logged-out
     /// device keeps nothing is the frame itself: the thread's words, the row's
     /// preview and the half-written reply are drawn before the logout and are
