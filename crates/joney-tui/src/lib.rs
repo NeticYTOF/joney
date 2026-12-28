@@ -4350,7 +4350,7 @@ mod tests {
         app.composer = String::from("the edited text");
         app.editing = Some((String::from("c@s.whatsapp.net"), String::from("m1")));
         match handle_key(&mut app, key(KeyCode::Enter)) {
-            Some(Outcome::Send(Command::MessageEdit { .. })) => {}
+            Some(Outcome::Send(Command::Edit { .. })) => {}
             _ => panic!("enter sends the edit"),
         }
         assert_eq!(

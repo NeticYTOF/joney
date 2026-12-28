@@ -4769,4 +4769,77 @@ mod stream_tests {
             "and nothing was sent"
         );
     }
+
+    /// An id names a message only inside its own chat, so an edit that names a
+    /// message in another one is refused before it leaves the machine.
+    #[tokio::test]
+    async fn an_edit_naming_a_message_in_another_chat_is_refused() {
+        let dir = scratch("edit-wrong-chat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let mut message = joney_protocol::Message::new("m1", "919800000001@s.whatsapp.net", 10);
+        message.from_me = true;
+        message.text = Some(String::from("teh words"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::Edit {
+                chat_jid: String::from("919800000002@s.whatsapp.net"),
+                message_id: String::from("m1"),
+                text: String::from("the words"),
+            },
+        )
+        .await;
+        let error = reply.error.expect("an edit in another chat is refused");
+        assert_eq!(error.code, joney_protocol::ErrorCode::NotFound);
+        assert!(
+            error.message.contains("not in that chat"),
+            "the refusal says what is wrong: {}",
+            error.message
+        );
+        assert!(
+            !host.asks.lock().expect("asks").iter().any(|a| a.0 == "edit"),
+            "and nothing went to the session"
+        );
+        let row = daemon.store.message("m1").expect("store").expect("the message");
+        assert_eq!(
+            row.text.as_deref(),
+            Some("teh words"),
+            "the message still says what it said"
+        );
+    }
+
+    /// An edit with no words in it is refused rather than sent as an empty one.
+    #[tokio::test]
+    async fn an_edit_with_no_words_is_refused() {
+        let dir = scratch("edit-empty");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::Edit {
+                chat_jid: String::from("919800000001@s.whatsapp.net"),
+                message_id: String::from("m1"),
+                text: String::from("   "),
+            },
+        )
+        .await;
+        let error = reply.error.expect("an empty edit is refused");
+        assert_eq!(error.code, joney_protocol::ErrorCode::BadRequest);
+        assert!(
+            !host.asks.lock().expect("asks").iter().any(|a| a.0 == "edit"),
+            "and nothing went to the session"
+        );
+    }
 }

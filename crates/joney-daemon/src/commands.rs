@@ -542,29 +542,41 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // sidecar builds it with whatsmeow, the bridge has its own call.
             // This arm called the bridge client directly once, which meant an
             // edit on the host this client actually runs never left the machine.
+            let trimmed = text.trim_end().to_string();
+            if trimmed.trim().is_empty() {
+                return Reply::err(id, ErrorCode::BadRequest, "an edit needs some text");
+            }
+            // An id names a message only inside its own chat, so an edit naming
+            // a message in another one is refused before anything leaves the
+            // machine: the host would otherwise edit that message.
+            if let Ok(Some(message)) = daemon.store.message(&message_id)
+                && message.chat_jid != chat_jid
+            {
+                return Reply::err(id, ErrorCode::NotFound, "that message is not in that chat");
+            }
             let result = if daemon.session.name() == "sidecar" {
                 daemon
                     .session
-                    .edit_message(&chat_jid, &message_id, &text)
+                    .edit_message(&chat_jid, &message_id, &trimmed)
                     .await
                     .map_err(|e| e.to_string())
             } else {
                 let client = daemon.bridge_client();
                 let target = joney_bridge::as_send_target(&chat_jid);
                 client
-                    .message_edit(&message_id, &target, &text)
+                    .message_edit(&message_id, &target, &trimmed)
                     .await
                     .map_err(|e| e.to_string())
             };
             match result {
                 Ok(()) => {
                     let at = now_ms();
-                    let _ = daemon.store.edit_text(&message_id, &text, at);
+                    let _ = daemon.store.edit_text(&message_id, &trimmed, at);
                     crate::session_link::refresh_preview(&daemon, &chat_jid);
                     daemon.emit(Event::MessageEdit {
                         id: message_id,
                         chat_jid,
-                        text,
+                        text: trimmed,
                         edited_at: at,
                     });
                     Reply::ok_empty(id)
@@ -1096,40 +1108,6 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "taking a chat out of a label needs a route neither host has: the bridge can put a chat into a label and nothing more, and the sidecar can only edit the labels themselves",
         ),
-
-        Command::MessageEdit {
-            chat_jid,
-            message_id,
-            text,
-        } => {
-            let trimmed = text.trim_end().to_string();
-            if trimmed.trim().is_empty() {
-                return Reply::err(id, ErrorCode::BadRequest, "an edit needs some text");
-            }
-            match daemon
-                .session
-                .edit_message(&chat_jid, &message_id, &trimmed)
-                .await
-            {
-                Ok(()) => {
-                    let edited_at = now_ms();
-                    if let Ok(Some(mut message)) = daemon.store.message(&message_id) {
-                        message.text = Some(trimmed.clone());
-                        message.edited_at = Some(edited_at);
-                        let _ = daemon.store.upsert_message(&message);
-                    }
-                    crate::session_link::refresh_preview(&daemon, &chat_jid);
-                    daemon.emit(Event::MessageEdit {
-                        id: message_id,
-                        chat_jid,
-                        text: trimmed,
-                        edited_at,
-                    });
-                    Reply::ok_empty(id)
-                }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
-        }
 
         Command::LabelsList => match daemon.store.labels() {
             Ok(labels) => Reply::ok(id, labels),

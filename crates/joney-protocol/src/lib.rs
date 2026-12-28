@@ -617,12 +617,6 @@ pub enum Command {
     /// Send a group's invite link to these numbers instead of adding them: the
     /// add request has no invite option, so the invite is the link in a message.
     GroupInvitePeople { jid: String, participants: Vec<String> },
-    /// Change the text of a message this account sent.
-    MessageEdit {
-        chat_jid: String,
-        message_id: String,
-        text: String,
-    },
     LabelsList,
 
     // --- calls ------------------------------------------------------------
@@ -777,8 +771,7 @@ impl Command {
             Command::GroupJoin { .. } => "group_join",
             Command::GroupLeave { .. } => "group_leave",
             Command::GroupRequests { .. } => "group_requests",
-        Command::GroupInvitePeople { .. } => "group_invite_people",
-        Command::MessageEdit { .. } => "message_edit",
+            Command::GroupInvitePeople { .. } => "group_invite_people",
             Command::GroupRequest { .. } => "group_request",
             Command::LabelsList => "labels_list",
             Command::ChannelInfo { .. } => "channel_info",

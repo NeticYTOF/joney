@@ -3237,7 +3237,7 @@ impl App {
             self.composer_caret = self.composer.chars().count();
             self.status = String::from("saving the edit…");
             self.unsent_edit = Some((chat_jid.clone(), message_id.clone(), text.clone()));
-            return Outcome::Send(Command::MessageEdit {
+            return Outcome::Send(Command::Edit {
                 chat_jid,
                 message_id,
                 text,
@@ -5061,7 +5061,7 @@ mod tests {
         app.focus = Focus::Composer;
 
         match app.on_enter() {
-            Outcome::Send(Command::MessageEdit { message_id, .. }) => {
+            Outcome::Send(Command::Edit { message_id, .. }) => {
                 assert_eq!(message_id, "m1");
             }
             _ => panic!("expected an edit"),
