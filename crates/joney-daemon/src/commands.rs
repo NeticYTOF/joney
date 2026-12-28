@@ -2904,11 +2904,11 @@ pub fn wire_to_message(wire: &joney_bridge::models::WireMessage) -> Message {
             ..Default::default()
         });
     }
-    m.ack = if wire.is_from_me {
-        joney_protocol::Ack::Sent
-    } else {
-        joney_protocol::Ack::Sent
-    };
+    // Both directions are `Sent`: the REST view carries no ack state at all, so a
+    // message fetched here says it left the account until the socket says
+    // otherwise. The branch that used to sit here had the same answer in both
+    // arms, which read as if the two cases differed.
+    m.ack = joney_protocol::Ack::Sent;
     m
 }
 
