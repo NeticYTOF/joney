@@ -156,12 +156,20 @@ impl Settings {
                         },
                     ),
                 ] {
+                    // The value gets the room the label leaves, and a value
+                    // that does not fit is cut with a mark: an about at its 139
+                    // character limit ran off the box and stopped mid-word with
+                    // nothing to say it had been cut, so it read as the whole
+                    // thing.
                     out.push(Line::from(vec![
                         Span::styled(
                             format!(" {label:<14}"),
                             Style::default().fg(palette::DIM),
                         ),
-                        Span::styled(value, Style::default().fg(palette::TEXT)),
+                        Span::styled(
+                            crate::ui::truncate(&value, width.saturating_sub(15)),
+                            Style::default().fg(palette::TEXT),
+                        ),
                     ]));
                 }
             }
@@ -213,7 +221,7 @@ impl Settings {
             let value = Self::word(self.current(field)).to_string();
             out.push(Line::from(vec![
                 Span::styled(format!(" {label:<14}"), label_style),
-                Span::styled(value, value_style),
+                Span::styled(crate::ui::truncate(&value, width.saturating_sub(15)), value_style),
             ]));
         }
         // The profile text is shown above, from the profile answer. The privacy
@@ -278,6 +286,22 @@ mod tests {
             .flat_map(|line| line.spans.iter().map(|span| span.content.clone()))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// A value that does not fit its row is cut with a mark. An about at its
+    /// 139 character limit ran off the box and stopped mid-word, which read as
+    /// the whole thing.
+    #[test]
+    fn a_long_value_is_cut_with_a_mark_rather_than_stopping_mid_word() {
+        let mut card = Settings::loading();
+        card.set_profile(joney_protocol::AccountProfile {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            push_name: String::from("Aarav"),
+            about: "a".repeat(139),
+            devices: 2,
+        });
+        let drawn = text_of(&card.lines(50));
+        assert!(drawn.contains('…'), "the cut is marked: {drawn}");
     }
 
     #[test]
