@@ -3776,6 +3776,71 @@ mod tests {
         );
     }
 
+    /// The whole chain, on a sidecar session: a card that may write, enter on a
+    /// rule, and the change's own answer carrying every rule. The card holds
+    /// what the account took, it can change another one, and nothing is left on
+    /// the status row claiming a change is in flight.
+    #[test]
+    fn a_change_lands_on_the_card_from_the_changes_own_answer() {
+        let mut app = App::default();
+        handle_key(
+            &mut app,
+            TermEvent::Key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL)),
+        );
+        app.settings
+            .as_mut()
+            .expect("the card is up")
+            .set_privacy(joney_protocol::PrivacySettings {
+                last_seen: String::from("contacts"),
+                profile_photo: String::from("all"),
+                about: String::from("contacts"),
+                status: String::from("contacts"),
+                read_receipts: String::from("all"),
+                group_add: String::from("contacts"),
+                writable: true,
+            });
+        let _ = app.drain_pending();
+
+        match handle_key(&mut app, key(KeyCode::Enter)) {
+            Some(Outcome::Send(Command::PrivacySet { field, value })) => {
+                assert_eq!(field, "last_seen", "the row the card opens on");
+                assert_eq!(value, "contact_blacklist", "the next rule in its list");
+            }
+            _ => panic!("enter changes the row it is on"),
+        }
+        assert_eq!(
+            app.status,
+            crate::app::CHANGING_PRIVACY_LINE,
+            "the line says a change is being made while it waits"
+        );
+
+        // The account takes it and answers with every rule it now holds.
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            serde_json::json!({
+                "last_seen": "contact_blacklist",
+                "profile_photo": "all",
+                "about": "contacts",
+                "status": "contacts",
+                "read_receipts": "all",
+                "group_add": "contacts",
+                "writable": true
+            }),
+        ));
+
+        let card = app.settings.as_ref().expect("the card stays up");
+        assert_eq!(
+            card.next_value(),
+            Some(("last_seen", "none")),
+            "the card holds what the account took, and offers the rule after it"
+        );
+        assert!(
+            app.status.is_empty(),
+            "and nothing is left claiming a change is in flight: {:?}",
+            app.status
+        );
+    }
+
     #[test]
     fn ctrl_p_asks_who_this_account_is_as_well_as_its_privacy() {
         let mut app = App::default();
