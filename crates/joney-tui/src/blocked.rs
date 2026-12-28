@@ -103,7 +103,7 @@ impl Blocked {
 
         if let Some(asking) = &self.asking {
             out.push(Line::from(Span::styled(
-                format!(" press u again to unblock {asking}"),
+                format!(" press u again to unblock {}", crate::ui::bare_jid(asking)),
                 Style::default().fg(palette::DANGER),
             )));
         }
@@ -119,8 +119,11 @@ impl Blocked {
             } else {
                 Style::default().fg(palette::TEXT)
             };
+            // A blocked number is somebody's number, not the server it lives
+            // on: "9199...@s.whatsapp.net" is a wire address, and the same rule
+            // the group card's member list follows applies to a list of people.
             out.push(Line::from(Span::styled(
-                format!(" {}", truncate(jid, width)),
+                format!(" {}", truncate(&crate::ui::bare_jid(jid), width)),
                 style,
             )));
         }
@@ -225,6 +228,24 @@ mod tests {
             card.asking, None,
             "an unblock nobody answered must not fire on the next number"
         );
+    }
+
+    #[test]
+    fn the_blocked_numbers_are_drawn_as_numbers_not_wire_addresses() {
+        let mut card = Blocked::loading();
+        card.set_ids(vec!["91995550123@s.whatsapp.net".into()]);
+        let picture = drawn(&card);
+        assert!(picture.contains("+91995550123"), "{picture}");
+        assert!(
+            !picture.contains("@s.whatsapp.net"),
+            "a wire address is not something to read in a list of people: {picture}"
+        );
+
+        // The question names the same number the row does.
+        assert_eq!(card.ask_unblock(), None, "the first press only asks");
+        let asking = drawn(&card);
+        assert!(asking.contains("unblock +91995550123"), "{asking}");
+        assert!(!asking.contains("@s.whatsapp.net"), "{asking}");
     }
 
     #[test]
