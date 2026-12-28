@@ -462,6 +462,11 @@ pub struct App {
     /// When that notice last had a key behind it, so a run nobody renewed is
     /// taken back instead of left on the other person's screen.
     pub typing_at: Option<std::time::Instant>,
+    /// When the typing line on the status row was last renewed by somebody
+    /// else's client. It is taken back after the same ten seconds as this box's
+    /// own notice, because a sender that never says it stopped would otherwise
+    /// leave "typing" on this screen for as long as the chat stays open.
+    pub typing_line_at: Option<std::time::Instant>,
     /// The message whose text is in the box, when the box is editing one rather
     /// than writing a new message: the chat, and the message in it. The chat is
     /// carried so an edit begun in one conversation can never be sent to
@@ -576,6 +581,7 @@ poll_compose: None,
             show_archived: false,
             typing_sent: false,
             typing_at: None,
+            typing_line_at: None,
             settings: None,
         disappearing: None,
         about_edit: false,
@@ -1214,6 +1220,12 @@ impl App {
                 at + std::time::Duration::from_secs(TYPING_NOTICE_SECS),
             ));
         }
+        if let Some(at) = self.typing_line_at {
+            wait = wait.min(until(
+                now,
+                at + std::time::Duration::from_secs(TYPING_NOTICE_SECS),
+            ));
+        }
         if let Some(call) = &self.call {
             wait = wait.min(until(
                 now,
@@ -1230,6 +1242,17 @@ impl App {
         // A toast goes when its moment passes, whatever else is on the screen.
         let now = std::time::Instant::now();
         self.toasts.retain(|toast| toast.until > now);
+        // Somebody else's typing line goes after the same ten seconds as this
+        // box's own notice: their client may never send "paused", and a line
+        // that said they were typing an hour ago is a lie on the screen.
+        if let Some(at) = self.typing_line_at {
+            if now.duration_since(at).as_secs() >= TYPING_NOTICE_SECS {
+                if self.status == TYPING_LINE || self.status == RECORDING_LINE {
+                    self.status.clear();
+                }
+                self.typing_line_at = None;
+            }
+        }
         let Some(pairing) = &mut self.pairing else {
             return;
         };
@@ -1866,8 +1889,10 @@ impl App {
                         if was_typing {
                             self.status.clear();
                         }
+                        self.typing_line_at = None;
                     } else if self.status.is_empty() || was_typing {
                         self.status = label.to_string();
+                        self.typing_line_at = Some(std::time::Instant::now());
                     }
                 }
             }
@@ -4709,6 +4734,58 @@ mod tests {
             state: joney_protocol::ChatPresenceState::Typing,
         });
         assert!(app.status.is_empty(), "{}", app.status);
+    }
+
+    /// Somebody else's typing line is taken back after ten seconds, because a
+    /// client may never send "paused": the line would otherwise say they were
+    /// typing for as long as the chat stayed open. A line of this box's own that
+    /// took the row since then is not wiped by that.
+    #[test]
+    fn somebody_elses_typing_line_goes_after_ten_seconds() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: "c@s.whatsapp.net".into(),
+            name: "Meera".into(),
+            ..Default::default()
+        });
+        // A default app says "connecting" on the line, and a typing notice does
+        // not talk over a line like that. An empty line is the indicator's.
+        app.status.clear();
+        app.on_event(joney_protocol::Event::ChatPresence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::ChatPresenceState::Typing,
+        });
+        assert_eq!(app.status, TYPING_LINE);
+
+        // Nine seconds in, the frame that takes it back is one second away.
+        app.typing_line_at = Some(
+            std::time::Instant::now() - std::time::Duration::from_secs(TYPING_NOTICE_SECS - 1),
+        );
+        assert!(
+            app.idle_wait() <= std::time::Duration::from_secs(2),
+            "the loop wakes for the typing line, got {:?}",
+            app.idle_wait()
+        );
+
+        // And the frame ten seconds in takes it back.
+        app.typing_line_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(TYPING_NOTICE_SECS));
+        app.tick();
+        assert!(app.status.is_empty(), "the typing line goes: {}", app.status);
+        assert!(app.typing_line_at.is_none(), "and is not remembered as up");
+
+        // A line that matters, with the typing line's moment running out: the
+        // expiry must drop the moment and leave the words alone.
+        app.on_event(joney_protocol::Event::ChatPresence {
+            jid: "c@s.whatsapp.net".into(),
+            state: joney_protocol::ChatPresenceState::Typing,
+        });
+        app.status = String::from("not sent \u{00b7} the network is down");
+        app.typing_line_at =
+            Some(std::time::Instant::now() - std::time::Duration::from_secs(TYPING_NOTICE_SECS));
+        app.tick();
+        assert!(app.status.contains("not sent"), "{}", app.status);
+        assert!(app.typing_line_at.is_none(), "the moment is dropped anyway");
     }
 
     #[test]
