@@ -336,6 +336,16 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
+/// A count with the right word after it: "1 answer", "3 answers". A line that
+/// says "answer(s)" is a line nobody wrote for a person to read.
+pub fn counted(n: usize, one: &str, many: &str) -> String {
+    if n == 1 {
+        format!("1 {one}")
+    } else {
+        format!("{n} {many}")
+    }
+}
+
 /// A jid with its server part taken off: "9199...@s.whatsapp.net" becomes the
 /// number, and a group or a channel keeps its own id. A wire address is not
 /// something a person should read on screen.
@@ -2778,6 +2788,17 @@ pub const ACCENT: Color = palette::ACCENT;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_count_reads_the_way_a_person_says_it() {
+        assert_eq!(crate::ui::counted(1, "answer", "answers"), "1 answer");
+        assert_eq!(crate::ui::counted(3, "answer", "answers"), "3 answers");
+        assert_eq!(crate::ui::counted(0, "answer", "answers"), "0 answers");
+        assert_eq!(
+            crate::ui::counted(1, "earlier version", "earlier versions"),
+            "1 earlier version"
+        );
+    }
 
     #[test]
     fn truncation_counts_display_columns() {

@@ -137,7 +137,10 @@ Ack::Failed => palette::WARN,
             Style::default().fg(palette::LINE),
         )));
         out.push(Line::from(Span::styled(
-            format!(" {} earlier version(s)", info.edits.len()),
+            format!(
+                " {}",
+                crate::ui::counted(info.edits.len(), "earlier version", "earlier versions")
+            ),
             Style::default().fg(palette::DIM),
         )));
         for edit in info.edits.iter().take(VISIBLE_EDITS) {

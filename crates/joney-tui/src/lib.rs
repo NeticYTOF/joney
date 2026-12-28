@@ -376,7 +376,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             KeyCode::Down => picker.next(),
             KeyCode::Char(' ') => {
                 if !picker.toggle() {
-                    app.status = format!("this poll takes {} answer(s)", picker.max);
+                    app.status = format!(
+                    "this poll takes {}",
+                    crate::ui::counted(picker.max as usize, "answer", "answers")
+                );
                 }
             }
             KeyCode::Char(c) if ('1'..='9').contains(&c) => {
