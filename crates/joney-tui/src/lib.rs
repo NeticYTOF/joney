@@ -650,7 +650,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
                 // back.
                 match app.open.as_ref().map(|open| open.jid.clone()) {
                     Some(chat_jid) => {
-                        app.info = Some(crate::info::InfoCard::loading(message_id.clone()));
+                        app.info = Some(crate::info::InfoCard::loading(
+                    String::from("c@s.whatsapp.net"),
+                    message_id.clone(),
+                ));
                         Some(Outcome::Send(Command::MessageInfo {
                             chat_jid,
                             message_id,
@@ -1686,7 +1689,10 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             // Info is about one message, so it needs the thread's cursor.
             match (app.open.as_ref().map(|open| open.jid.clone()), app.cursor.clone()) {
                 (Some(chat_jid), Some(message_id)) => {
-                    app.info = Some(crate::info::InfoCard::loading(message_id.clone()));
+                    app.info = Some(crate::info::InfoCard::loading(
+                        chat_jid.clone(),
+                        message_id.clone(),
+                    ));
                     Outcome::Send(Command::MessageInfo {
                         chat_jid,
                         message_id,

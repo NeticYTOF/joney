@@ -22,14 +22,18 @@ pub const VISIBLE_EDITS: usize = 6;
 /// The overlay, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct InfoCard {
+    /// The chat the message is in. The card is a snapshot of one message, and
+    /// asking again when that message changes needs both halves of its address.
+    pub chat_jid: String,
     pub message_id: String,
     pub info: Option<MessageInfo>,
     pub error: Option<String>,
 }
 
 impl InfoCard {
-    pub fn loading(message_id: String) -> InfoCard {
+    pub fn loading(chat_jid: String, message_id: String) -> InfoCard {
         InfoCard {
+            chat_jid,
             message_id,
             ..Default::default()
         }
@@ -239,13 +243,13 @@ mod tests {
 
     #[test]
     fn a_card_that_has_not_answered_says_it_is_asking() {
-        let card = InfoCard::loading("m1".into());
+        let card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         assert!(text_of(&card, 70, 20).contains("asking the store"));
     }
 
     #[test]
     fn the_card_says_the_receipt_the_star_and_the_text() {
-        let mut card = InfoCard::loading("m1".into());
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(info(Ack::Read, true, Vec::new()));
         let drawn = text_of(&card, 70, 20);
         assert!(drawn.contains("read"), "{drawn}");
@@ -257,7 +261,7 @@ mod tests {
 
     #[test]
     fn an_edited_message_shows_how_many_versions_and_what_they_said() {
-        let mut card = InfoCard::loading("m1".into());
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(info(
             Ack::Delivered,
             false,
@@ -281,7 +285,7 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence() {
-        let mut card = InfoCard::loading("m1".into());
+        let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_error("no such message".into());
         assert!(text_of(&card, 70, 20).contains("no such message"));
     }

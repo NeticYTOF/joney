@@ -1780,7 +1780,35 @@ impl App {
 
     // -- pushes ---------------------------------------------------------
 
+    /// Whether an event changes the one message the info card is showing. A
+    /// receipt, an edit, a revoke, a delete or a reaction all change what the
+    /// card says about it.
+    fn touches_the_card(event: &Event, shown: &str) -> bool {
+        match event {
+            Event::MessageNew { message } => message.id == shown,
+            Event::MessageEdit { id, .. }
+            | Event::MessageRevoked { id, .. }
+            | Event::MessageDeleted { id, .. } => id == shown,
+            Event::ReactionChanged { message_id, .. } => message_id == shown,
+            Event::Receipt { message_ids, .. } => message_ids.iter().any(|id| id == shown),
+            _ => false,
+        }
+    }
+
     pub fn on_event(&mut self, event: Event) {
+        // The info card is a snapshot of one message, and a card that went on
+        // saying "sent, not delivered" after the message was read would be
+        // claiming a state that had stopped being true. When an event changes
+        // that message, the card asks again, and the answer redraws it.
+        if let Some(card) = &self.info
+            && !card.message_id.is_empty()
+            && Self::touches_the_card(&event, &card.message_id)
+        {
+            self.outbox.push(Command::MessageInfo {
+                chat_jid: card.chat_jid.clone(),
+                message_id: card.message_id.clone(),
+            });
+        }
         match event {
             Event::MessageNew { message } => self.on_message(message),
             Event::MessageRevoked { id, chat_jid } => {
@@ -7612,6 +7640,51 @@ mod tests {
             "and the line stopped claiming a change was in flight: {:?}",
             app.status
         );
+    }
+
+    /// The info card says what happened to one message. When that message
+    /// changes under it - a receipt arrives, it is edited, it is revoked - the
+    /// card must ask again, or it goes on saying "sent, not delivered" about a
+    /// message that has since been read.
+    #[test]
+    fn the_info_card_asks_again_when_its_message_changes() {
+        let mut app = App::default();
+        app.info = Some(crate::info::InfoCard::loading(
+            String::from("c@s.whatsapp.net"),
+            String::from("m1"),
+        ));
+
+        // A receipt for another message leaves this card alone.
+        app.on_event(Event::Receipt {
+            message_ids: vec![String::from("m2")],
+            chat_jid: String::from("c@s.whatsapp.net"),
+            kind: joney_protocol::Ack::Read,
+            from_jid: String::from("d@s.whatsapp.net"),
+        });
+        assert!(
+            app.drain_pending().is_empty(),
+            "a receipt for a different message is not this card's business"
+        );
+
+        // A receipt for the message on the card asks for it again, in the chat
+        // it is in.
+        app.on_event(Event::Receipt {
+            message_ids: vec![String::from("m1")],
+            chat_jid: String::from("c@s.whatsapp.net"),
+            kind: joney_protocol::Ack::Read,
+            from_jid: String::from("d@s.whatsapp.net"),
+        });
+        let queued = app.drain_pending();
+        match queued.as_slice() {
+            [Command::MessageInfo {
+                chat_jid,
+                message_id,
+            }] => {
+                assert_eq!(chat_jid, "c@s.whatsapp.net", "the chat the message is in");
+                assert_eq!(message_id, "m1", "and the message the card shows");
+            }
+            other => panic!("the card asks for its message again: {other:?}"),
+        }
     }
 
     #[test]
