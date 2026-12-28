@@ -952,6 +952,64 @@ mod anchor_tests {
         );
     }
 
+    /// The list pane is what a person looks at first, and it has to hold four
+    /// things on one row: a name, a preview, a time and a count. This prints the
+    /// frame at the smallest screen and asserts the parts that must not be
+    /// pushed off it.
+    #[test]
+    fn a_list_frame_keeps_the_time_and_the_count_on_their_rows() {
+        let make = |jid: &str, ts: i64, name: &str| joney_protocol::Chat {
+            jid: jid.to_string(),
+            name: name.to_string(),
+            last_message_at: ts,
+            ..Default::default()
+        };
+        let mut app = App::default();
+        let mut long = make(
+            "919800000001@s.whatsapp.net",
+            300,
+            "Meera Ramanathan the third of her name",
+        );
+        long.preview = Some(String::from(
+            "a preview long enough that it cannot fit on the row beside a time",
+        ));
+        long.unread = true;
+        long.unread_count = Some(12);
+        let mut pinned = make("919800000002@s.whatsapp.net", 200, "Office");
+        pinned.preview = Some(String::from("see you at six"));
+        pinned.pinned = true;
+        let mut draft = make("919800000003@s.whatsapp.net", 100, "Aarav");
+        draft.preview = Some(String::from("where were we"));
+        draft.draft = Some(String::from("half a reply"));
+        app.chats = vec![long, pinned, draft];
+        app.selected = 1;
+
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("|{row}|");
+        }
+        // The pane is a share of the width, not a fixed count, so the rows are
+        // read whole: what matters is that every chat has its time, the count is
+        // on the unread one, and a draft shows as the preview.
+        let with_times = frame.iter().filter(|row| row.contains('/')).count();
+        assert!(
+            with_times >= 3,
+            "each of the three chats shows its time: {frame:?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("12")),
+            "the unread count is on its row: {frame:?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("Draft: half a reply")),
+            "a draft is shown as the preview: {frame:?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("pick a chat")),
+            "and an empty thread says what to do: {frame:?}"
+        );
+    }
+
     /// The screen is what the person reads, so the proof that a logged-out
     /// device keeps nothing is the frame itself: the thread's words, the row's
     /// preview and the half-written reply are drawn before the logout and are
