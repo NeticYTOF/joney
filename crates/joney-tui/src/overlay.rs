@@ -173,7 +173,7 @@ impl Overlay {
                     ("J", "jump to the quote"),
                     ("o", "download the file"),
                     ("f", "forward it"),
-                    ("y", "send it again"),
+                    ("y", "resend a failed one"),
                     ("b", "block the chat under the cursor"),
                     ("p", "pin a chat, or say a voice note was played"),
                     ("e", "archive the chat under the cursor"),
@@ -191,7 +191,7 @@ impl Overlay {
                     ("ctrl-s", "starred messages"),
                     ("ctrl-g", "a group's info, or make one"),
                     ("ctrl-k", "a channel, or the ones you follow"),
-                    ("ctrl-i", "who received the cursor's message"),
+                    ("ctrl-i", "its receipt and edits"),
                     ("ctrl-o", "send a file"),
                     ("ctrl-v", "send the attached recording as a voice note"),
                     ("ctrl-p", "privacy settings, and change them"),
@@ -407,7 +407,9 @@ mod tests {
         Overlay::help().draw(&mut buf, Rect::new(0, 0, 76, 26));
         let all = text(&buf, Rect::new(0, 0, 76, 26));
         // Each of these is a key the client answers to, and a key list that
-        // does not name them leaves them to be found by accident.
+        // does not name them leaves them to be found by accident. The phrases
+        // are the list's own wording, so a line that is reworded is reworded
+        // here with it rather than dropped from the sample.
         for what in [
             "left/right",
             "home/end",
@@ -421,7 +423,7 @@ mod tests {
             "jump to the quote",
             "download the file",
             "forward it",
-            "send it again",
+            "resend a failed one",
         ] {
             assert!(all.contains(what), "{what} is named in the list: {all}");
         }
