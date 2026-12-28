@@ -1359,6 +1359,11 @@ impl Push {
 /// pre-truncated strings (spec section 2.3): the list must never measure and
 /// slice on every frame.
 pub fn one_line(text: &str, max: usize) -> String {
+    // A budget of nothing leaves nothing: an ellipsis is one column wide and
+    // would be the one thing drawn in a place with no room for it.
+    if max == 0 {
+        return String::new();
+    }
     let mut out = String::with_capacity(max.min(text.len()));
     let mut count = 0;
     for ch in text.chars() {
@@ -1450,6 +1455,15 @@ mod tests {
         let m = Push::new(Event::MessageRevoked { id: "1".into(), chat_jid: "c".into() });
         let s = serde_json::to_string(&m).unwrap();
         assert!(s.contains(r#""event":"MessageRevoked""#), "{s}");
+    }
+
+    #[test]
+    fn a_line_with_no_room_is_empty_rather_than_an_ellipsis() {
+        assert_eq!(one_line("hello", 0), "");
+        // The budget is characters before the ellipsis, which is what this
+        // function has always meant by it.
+        assert_eq!(one_line("hello", 1), "h\u{2026}");
+        assert_eq!(one_line("hello", 3), "hel\u{2026}");
     }
 
     #[test]

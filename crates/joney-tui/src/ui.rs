@@ -1790,6 +1790,13 @@ mod anchor_tests {
     }
 
     #[test]
+    fn a_cut_with_no_room_draws_nothing() {
+        assert_eq!(truncate("hello", 0), "");
+        assert_eq!(truncate("hello", 1), "\u{2026}");
+        assert_eq!(truncate("hello", 3), "he\u{2026}");
+    }
+
+    #[test]
     fn a_picture_with_no_words_says_only_what_it_is() {
         let mut photo = Message::new("m1", "c@s.whatsapp.net", 1);
         photo.kind = MessageKind::Image;
@@ -2592,6 +2599,11 @@ fn wrap_text(text: &str, width: usize) -> Vec<String> {
 
 pub(crate) fn truncate(text: &str, max: usize) -> String {
     use unicode_width::UnicodeWidthChar;
+    // A budget of nothing leaves nothing: the ellipsis is a column of its own
+    // and would overflow the room it was given.
+    if max == 0 {
+        return String::new();
+    }
     let mut out = String::new();
     let mut used = 0;
     for ch in text.chars() {
