@@ -2196,10 +2196,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         status: privacy.status,
                         read_receipts: privacy.read_receipts,
                         group_add: privacy.group_add,
-                        // Read-only: the sidecar has the read route and no write
-                        // one yet, and a screen that offered to change these
-                        // would be lying.
-                        writable: false,
+                        // The sidecar has the write route too (`privacy_set`
+                        // on the host), so the card may offer the change; this
+                        // said read-only while that route existed, which left
+                        // the screen unable to change a rule on the one session
+                        // type that can.
+                        writable: true,
                     },
                 ),
                 Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),

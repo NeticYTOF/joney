@@ -780,6 +780,8 @@ mod stream_tests {
         labels: Mutex<Vec<(String, String, i32, bool)>>,
         /// What pair_start answers, if a test wants an answer at all.
         pairing: Mutex<Option<Pairing>>,
+        /// What the privacy read and write answer, if a test wants an answer.
+        privacy: Mutex<Option<joney_session::SessionPrivacy>>,
     }
 
     impl Scripted {
@@ -798,6 +800,7 @@ mod stream_tests {
                 plays: Mutex::new(Vec::new()),
                 labels: Mutex::new(Vec::new()),
                 pairing: Mutex::new(None),
+                privacy: Mutex::new(None),
             })
         }
 
@@ -816,7 +819,13 @@ mod stream_tests {
                 plays: Mutex::new(Vec::new()),
                 labels: Mutex::new(Vec::new()),
                 pairing: Mutex::new(None),
+                privacy: Mutex::new(None),
             })
+        }
+
+        /// Answer the privacy read and write with this.
+        fn with_privacy(&self, answer: joney_session::SessionPrivacy) {
+            *self.privacy.lock().expect("privacy") = Some(answer);
         }
     }
 
@@ -932,20 +941,28 @@ mod stream_tests {
             _field: &str,
             _value: &str,
         ) -> SessionFuture<'_, joney_session::SessionPrivacy> {
-            Box::pin(async {
-                Err(joney_session::SessionError::unsupported(
-                    "privacy",
-                    "the scripted host writes nothing",
-                ))
+            let answer = self.privacy.lock().expect("privacy").clone();
+            Box::pin(async move {
+                match answer {
+                    Some(privacy) => Ok(privacy),
+                    None => Err(joney_session::SessionError::unsupported(
+                        "privacy",
+                        "the scripted host writes nothing",
+                    )),
+                }
             })
         }
 
         fn privacy(&self) -> SessionFuture<'_, joney_session::SessionPrivacy> {
-            Box::pin(async {
-                Err(joney_session::SessionError::unsupported(
-                    "privacy",
-                    "the scripted host has none",
-                ))
+            let answer = self.privacy.lock().expect("privacy").clone();
+            Box::pin(async move {
+                match answer {
+                    Some(privacy) => Ok(privacy),
+                    None => Err(joney_session::SessionError::unsupported(
+                        "privacy",
+                        "the scripted host has none",
+                    )),
+                }
             })
         }
 
@@ -4823,6 +4840,69 @@ mod stream_tests {
         assert_eq!(rows[0].text.as_deref(), Some("third"));
         assert_eq!(rows[2].text.as_deref(), Some("first"));
         task.abort();
+    }
+
+    /// The sidecar host has a write route for these rules (`privacy_set`), so
+    /// the card must be told it may offer a change. It answered `writable:
+    /// false` while that route existed, and the card refuses enter on a
+    /// read-only answer: the settings screen could not change a single rule on
+    /// the one session type that can write, and its footer told the person to
+    /// go and do it in WhatsApp instead.
+    #[tokio::test]
+    async fn the_sidecar_card_is_told_it_can_change_a_privacy_rule() {
+        let dir = scratch("privacy-get-sidecar");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        host.with_privacy(joney_session::SessionPrivacy {
+            last_seen: String::from("contacts"),
+            profile_photo: String::from("all"),
+            status: String::from("contacts"),
+            read_receipts: String::from("all"),
+            group_add: String::from("contact_blacklist"),
+        });
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::PrivacyGet,
+        )
+        .await;
+        assert!(reply.error.is_none(), "the rules came back: {:?}", reply.error);
+        let settings: joney_protocol::PrivacySettings =
+            serde_json::from_value(reply.result.expect("an answer")).expect("a privacy answer");
+        assert!(
+            settings.writable,
+            "the sidecar can write these rules, so the card may offer the change"
+        );
+        assert_eq!(
+            settings.last_seen, "contacts",
+            "and the rules are the ones the server gave"
+        );
+    }
+
+    /// The bridge has no privacy write route at all, so its answer stays
+    /// read-only: the card must not offer a change the host cannot make.
+    #[tokio::test]
+    async fn the_bridge_card_is_told_it_cannot_change_one() {
+        let dir = scratch("privacy-get-bridge");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        host.with_privacy(joney_session::SessionPrivacy::default());
+        let daemon = Daemon::with_session(config, host.clone()).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon,
+            String::from("1"),
+            joney_protocol::Command::PrivacyGet,
+        )
+        .await;
+        let error = reply.error.expect("the bridge has no privacy route");
+        assert_eq!(error.code, joney_protocol::ErrorCode::Unsupported);
     }
 
     /// `label_remove` used to share `label_add`'s arm, so asking to take a chat
