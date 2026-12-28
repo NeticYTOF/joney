@@ -89,11 +89,16 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         ]));
     }
     let banner_rows = notices.len() as u16;
+    // Toasts sit above the status row, one row each, and they are counted out of
+    // the panes' room rather than over it: the panes keep at least three rows,
+    // so a screen with three toasts still has a list, a thread and a composer.
+    let toast_rows = app.toasts.len().min(crate::app::TOAST_LIMIT) as u16;
     let rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
             Constraint::Min(3),
             Constraint::Length(banner_rows),
+            Constraint::Length(toast_rows),
             Constraint::Length(1),
         ])
         .split(area);
@@ -124,7 +129,10 @@ pub fn draw(frame: &mut Frame<'_>, app: &App) {
         cols[2],
     );
     draw_thread(frame, app, cols[3]);
-    draw_status(frame, app, rows[2]);
+    if toast_rows > 0 {
+        draw_toasts(frame, app, rows[2]);
+    }
+    draw_status(frame, app, rows[3]);
 
     // The picker and the search box, then the overlay: the overlay is the most
     // modal of the three, and all of them sit on the frame already laid out.
@@ -778,6 +786,17 @@ mod anchor_tests {
         app
     }
 
+    fn app_with_an_open_chat() -> App {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("919800000001@s.whatsapp.net"),
+            name: String::from("Meera"),
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        app
+    }
+
     fn rows(app: &App, width: u16, height: u16) -> Vec<String> {
         let mut terminal = Terminal::new(TestBackend::new(width, height)).expect("terminal");
         terminal.draw(|frame| draw(frame, app)).expect("draw");
@@ -1123,6 +1142,77 @@ mod anchor_tests {
     /// The thread header holds the chat's name and, in the dim slot beside it,
     /// the presence line and whether its messages disappear. A long name used to
     /// run past the edge and take the slot with it, so the name is cut instead.
+    /// One, two and three toasts draw above the status row at the smallest frame
+    /// the UI draws, and the composer and the status line keep their rows.
+    #[test]
+    fn toasts_stack_above_the_status_row_without_eating_the_composer() {
+        for count in 1..=3 {
+            let mut app = app_with_an_open_chat();
+            for i in 0..count {
+                app.toast(&format!("note {i}"));
+            }
+            let drawn = rows(&app, 80, 24);
+            let all = drawn.join("\n");
+            for i in 0..count {
+                assert!(
+                    all.contains(&format!("note {i}")),
+                    "{count} toast(s): note {i} is on screen: {all}"
+                );
+            }
+            assert!(
+                all.contains("message Meera"),
+                "{count} toast(s): the composer keeps its row: {all}"
+            );
+            let last = drawn.last().expect("a status row");
+            assert!(
+                last.contains("am") || last.contains("pm"),
+                "{count} toast(s): the status row, with its clock, is the last row: {last:?}"
+            );
+        }
+    }
+
+    /// Three at a time: a fourth pushes the oldest out, and the frame shows the
+    /// three that are left.
+    #[test]
+    fn a_fourth_toast_pushes_the_oldest_out() {
+        let mut app = app_with_an_open_chat();
+        for i in 0..4 {
+            app.toast(&format!("note {i}"));
+        }
+        assert_eq!(app.toasts.len(), crate::app::TOAST_LIMIT);
+        let all = rows(&app, 80, 24).join("\n");
+        assert!(!all.contains("note 0"), "the oldest went: {all}");
+        assert!(all.contains("note 1") && all.contains("note 2") && all.contains("note 3"));
+    }
+
+    /// A toast goes when its moment passes, whether or not anything else is
+    /// happening: the frame after the four seconds does not have it.
+    #[test]
+    fn a_toast_goes_when_its_moment_passes() {
+        let mut app = app_with_an_open_chat();
+        app.toast("a note");
+        assert_eq!(app.toasts.len(), 1);
+        for toast in &mut app.toasts {
+            toast.until = std::time::Instant::now() - std::time::Duration::from_millis(1);
+        }
+        app.tick();
+        assert!(app.toasts.is_empty(), "the note has gone");
+        let all = rows(&app, 80, 24).join("\n");
+        assert!(!all.contains("a note"), "{all}");
+    }
+
+    /// Below the smallest frame the UI draws the size it needs and nothing else,
+    /// so a toast cannot push that message around or draw on a screen that is
+    /// not there.
+    #[test]
+    fn a_toast_draws_nothing_below_the_smallest_frame() {
+        let mut app = app_with_an_open_chat();
+        app.toast("a note");
+        let all = rows(&app, 30, 10).join("\n");
+        assert!(all.contains("at least 64x16"), "{all}");
+        assert!(!all.contains("a note"), "and no toast: {all}");
+    }
+
     #[test]
     fn a_long_chat_name_does_not_push_the_header_note_off_the_row() {
         let mut app = App::default();
@@ -2779,6 +2869,33 @@ fn draw_tiles(
         };
         crate::tile::draw_from(buf, area, tile, skip);
     }
+}
+
+/// The notes that only need a moment: newest at the bottom, right-aligned so
+/// they do not sit on top of the status line's own words, and cut to the frame
+/// where one is longer than the screen.
+fn draw_toasts(frame: &mut Frame<'_>, app: &App, area: Rect) {
+    let room = area.width.saturating_sub(3) as usize;
+    let lines: Vec<Line> = app
+        .toasts
+        .iter()
+        .take(crate::app::TOAST_LIMIT)
+        .map(|toast| {
+            Line::from(vec![
+                Span::styled(
+                    truncate(&toast.text, room),
+                    Style::default().fg(palette::TEXT),
+                ),
+                Span::raw(" "),
+            ])
+        })
+        .collect();
+    frame.render_widget(
+        Paragraph::new(lines)
+            .alignment(ratatui::layout::Alignment::Right)
+            .style(Style::default().bg(palette::GROUND)),
+        area,
+    );
 }
 
 fn draw_status(frame: &mut Frame<'_>, app: &App, area: Rect) {

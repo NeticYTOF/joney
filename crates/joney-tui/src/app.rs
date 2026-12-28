@@ -196,6 +196,20 @@ pub struct PendingJump {
 pub const SENDING_LINE: &str = "sending…";
 /// The line the app starts on, before anything has happened. A routine note may
 /// replace it: it is not news, it is the absence of any.
+/// One transient note, and when it goes.
+#[derive(Debug, Clone)]
+pub struct Toast {
+    pub text: String,
+    pub until: std::time::Instant,
+}
+
+/// Three at a time: the spec asks for three toasts maximum.
+pub const TOAST_LIMIT: usize = 3;
+
+/// Long enough to read a sentence, short enough not to sit in front of the
+/// screen: four seconds, counted from when it was said.
+pub const TOAST_LIFETIME: std::time::Duration = std::time::Duration::from_secs(4);
+
 pub const STARTUP_LINE: &str = "connecting…";
 pub const TYPING_LINE: &str = "typing…";
 pub const RECORDING_LINE: &str = "recording audio…";
@@ -256,6 +270,9 @@ pub struct App {
     /// The daemon's protocol when it is not the one this client speaks. The
     /// banner says it, and this keeps a status reply from taking it down.
     pub protocol_mismatch: Option<String>,
+    /// The notes that came and are going, newest last. The status line carries
+    /// what stays; these are the confirmations that only need a moment.
+    pub toasts: Vec<Toast>,
     /// A call this device has been offered. Answering it is not something this
     /// client can do, so the banner says a call is happening rather than the
     /// screen staying quiet while a phone rings.
@@ -495,6 +512,7 @@ impl Default for App {
             status: String::from(STARTUP_LINE),
             banner: None,
         protocol_mismatch: None,
+        toasts: Vec::new(),
             call: None,
             bridge: BridgeConnState::Reconnecting,
             bridge_detail: None,
@@ -1157,6 +1175,9 @@ impl App {
     /// expired is replaced by the next one the sidecar is already producing,
     /// asked for once so a stale screen does not spam the daemon.
     pub fn tick(&mut self) {
+        // A toast goes when its moment passes, whatever else is on the screen.
+        let now = std::time::Instant::now();
+        self.toasts.retain(|toast| toast.until > now);
         let Some(pairing) = &mut self.pairing else {
             return;
         };
@@ -2201,10 +2222,17 @@ impl App {
         }
     }
 
-    fn toast(&mut self, text: &str) {
-        // The shell has one status line; the toast stack arrives with the
-        // overlay work. Saying it here is better than losing it.
-        self.status = text.to_string();
+    /// Say something that only needs a moment. The status line keeps what stays
+    /// up; a toast goes when its moment passes, and three are all that are ever
+    /// up at once, because a screen full of them is not a screen.
+    pub(crate) fn toast(&mut self, text: &str) {
+        self.toasts.push(Toast {
+            text: text.to_string(),
+            until: std::time::Instant::now() + TOAST_LIFETIME,
+        });
+        while self.toasts.len() > TOAST_LIMIT {
+            self.toasts.remove(0);
+        }
     }
 
     /// Whether the status line is free for a routine note: nothing on it, or one
