@@ -983,17 +983,23 @@ impl App {
             return;
         }
 
-        // The blocklist card redraws from the server's own list, whether the
-        // list was asked for or a block changed it.
-        if let Some(card) = &mut self.blocked
-            && let serde_json::Value::Object(answer) = &result
+        // A block or unblock answers with the server's own list. The card redraws
+        // from it when it is up, and the line that said the change was being made
+        // stops saying it whether or not the card is: a block from the thread left
+        // "blocking Meera…" on the row with nothing left to clear it.
+        if let serde_json::Value::Object(answer) = &result
             && let Some(ids) = answer.get("blocked").and_then(|v| v.as_array())
         {
-            card.set_ids(
-                ids.iter()
-                    .filter_map(|id| id.as_str().map(str::to_string))
-                    .collect(),
-            );
+            let ids: Vec<String> = ids
+                .iter()
+                .filter_map(|id| id.as_str().map(str::to_string))
+                .collect();
+            if let Some(card) = &mut self.blocked {
+                card.set_ids(ids);
+            }
+            if self.status == "unblocking…" || self.status.starts_with("blocking ") {
+                self.status.clear();
+            }
             return;
         }
 
@@ -7893,6 +7899,41 @@ mod tests {
             app.drain_pending().is_empty(),
             "and a closed card costs nothing"
         );
+    }
+
+    /// A block or unblock answers with the server's list, and the line that said
+    /// the change was being made has to stop saying it: blocking from the thread
+    /// used to leave "blocking Meera…" on the row for good.
+    #[test]
+    fn a_block_answer_clears_the_line_that_announced_it() {
+        let mut app = App::default();
+        app.status = String::from("blocking Meera…");
+        app.on_reply(joney_protocol::Reply::ok(
+            "1",
+            serde_json::json!({ "blocked": ["919800000001@s.whatsapp.net"] }),
+        ));
+        assert!(
+            app.status.is_empty(),
+            "the block landed, so the line clears: {:?}",
+            app.status
+        );
+
+        let mut app = App::default();
+        app.status = String::from("unblocking…");
+        app.on_reply(joney_protocol::Reply::ok(
+            "2",
+            serde_json::json!({ "blocked": [] }),
+        ));
+        assert!(app.status.is_empty(), "and so does an unblock: {:?}", app.status);
+
+        // A line about something else is not this answer's business.
+        let mut app = App::default();
+        app.status = String::from("holding that for you");
+        app.on_reply(joney_protocol::Reply::ok(
+            "3",
+            serde_json::json!({ "blocked": [] }),
+        ));
+        assert_eq!(app.status, "holding that for you");
     }
 
     /// The thread header draws the timer from the chat row, so the answer that
