@@ -1524,6 +1524,20 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             KeyCode::Right => app.overlay_choose(true),
             KeyCode::Enter => app.accept_overlay(),
             KeyCode::Char('?') => app.close_overlay(),
+            // The key list is a reference and longer than one box: these turn
+            // its pages. On a confirm they do nothing.
+            KeyCode::PageDown | KeyCode::Char(' ') => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.turn_page(true);
+                }
+                Outcome::None
+            }
+            KeyCode::PageUp => {
+                if let Some(overlay) = &mut app.overlay {
+                    overlay.turn_page(false);
+                }
+                Outcome::None
+            }
             _ => Outcome::None,
         };
         return Some(outcome);
@@ -4675,6 +4689,19 @@ mod tests {
             "the line names the limit: {}",
             app.status
         );
+    }
+
+    #[test]
+    fn pgdn_turns_a_page_of_the_key_list() {
+        let mut app = App::default();
+        app.open_overlay(crate::overlay::Overlay::help());
+        handle_key(&mut app, key(KeyCode::PageDown));
+        assert_eq!(app.overlay.as_ref().and_then(|o| o.page()), Some(1));
+        handle_key(&mut app, key(KeyCode::PageUp));
+        assert_eq!(app.overlay.as_ref().and_then(|o| o.page()), Some(0));
+        // Space turns it forward as well: a page of keys reads like a page.
+        handle_key(&mut app, key(KeyCode::Char(' ')));
+        assert_eq!(app.overlay.as_ref().and_then(|o| o.page()), Some(1));
     }
 
     #[test]

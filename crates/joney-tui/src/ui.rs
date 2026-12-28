@@ -2293,7 +2293,9 @@ mod anchor_tests {
         app.open_overlay(crate::overlay::Overlay::help());
         let frame = rows(&app, 90, 30);
         assert!(frame.iter().any(|row| row.contains("keys")), "{frame:?}");
-        assert!(frame.iter().any(|row| row.contains("ctrl-n")));
+        // The first page of the list; the rest is a pgdn away.
+        assert!(frame.iter().any(|row| row.contains("ctrl-f")));
+        assert!(frame.iter().any(|row| row.contains("page 1 of 2")));
         assert!(
             frame.iter().any(|row| row.contains("message 0")),
             "the thread is still there behind the box"

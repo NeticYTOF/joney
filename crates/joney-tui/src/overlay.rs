@@ -21,7 +21,7 @@ use crate::ui::{overlay_block, palette, truncate};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Overlay {
     /// The key list.
-    Help,
+    Help { page: usize },
     /// A question with two answers, defaulting to no.
     Confirm(Confirm),
 }
@@ -36,6 +36,14 @@ pub struct Confirm {
     /// on yes turns a stray enter into an unlink.
     pub yes: bool,
 }
+
+/// How many rows of keys one column of the key list shows. Eighteen keeps the
+/// box short enough that the thread behind it stays visible on a 30-row
+/// terminal; the keys past that go on the next page.
+const HELP_ROWS: usize = 18;
+
+/// How wide the key list wants to be: three columns of a key and a description.
+const HELP_WIDTH: u16 = 116;
 
 /// What a confirmed dialog does. Named, so the dialog cannot invent an action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,7 +68,7 @@ pub enum Answer {
 impl Overlay {
     /// The key list.
     pub fn help() -> Overlay {
-        Overlay::Help
+        Overlay::Help { page: 0 }
     }
 
     /// The unlink question.
@@ -91,7 +99,7 @@ impl Overlay {
 
     pub fn title(&self) -> &str {
         match self {
-            Overlay::Help => "keys",
+            Overlay::Help { .. } => "keys",
             Overlay::Confirm(confirm) => &confirm.title,
         }
     }
@@ -108,14 +116,14 @@ impl Overlay {
     pub fn selected(&self) -> Option<bool> {
         match self {
             Overlay::Confirm(confirm) => Some(confirm.yes),
-            Overlay::Help => None,
+            Overlay::Help { .. } => None,
         }
     }
 
     /// Enter, or y on a confirm.
     pub fn accept(&self) -> Answer {
         match self {
-            Overlay::Help => Answer::Closed,
+            Overlay::Help { .. } => Answer::Closed,
             Overlay::Confirm(confirm) if confirm.yes => Answer::Accepted(confirm.action),
             Overlay::Confirm(_) => Answer::Closed,
         }
@@ -126,12 +134,32 @@ impl Overlay {
         Answer::Closed
     }
 
+    /// Turn a page of the key list. A confirm has no pages, so this does
+    /// nothing to one rather than pretending it moved.
+    pub fn turn_page(&mut self, forward: bool) {
+        if let Overlay::Help { page } = self {
+            *page = if forward {
+                page.saturating_add(1)
+            } else {
+                page.saturating_sub(1)
+            };
+        }
+    }
+
+    /// Which page of the key list is up, for a test and for nothing else.
+    pub fn page(&self) -> Option<usize> {
+        match self {
+            Overlay::Help { page } => Some(*page),
+            Overlay::Confirm(_) => None,
+        }
+    }
+
     /// The lines inside the box, without the border.
     fn lines(&self, width: u16) -> Vec<Line<'static>> {
         let inner = width.saturating_sub(4).max(8) as usize;
         match self {
-            Overlay::Help => {
-                let entries: [(&str, &str); 36] = [
+            Overlay::Help { page } => {
+                let entries: [(&str, &str); 41] = [
                     ("enter", "open the chat under the cursor"),
                     ("esc", "leave the thread, or clear the box"),
                     ("left/right", "move the caret in the box"),
@@ -141,14 +169,19 @@ impl Overlay {
                     ("tab", "move the message cursor in the thread"),
                     ("G", "back to the newest message"),
                     ("s", "star the message under the cursor"),
+                    ("R", "reply to a message"),
+                    ("J", "jump to the quote"),
+                    ("o", "download the file"),
+                    ("f", "forward it"),
+                    ("y", "send it again"),
                     ("b", "block the chat under the cursor"),
-        ("p", "pin a chat, or say a voice note was played"),
-        ("e", "archive the chat under the cursor"),
-        ("m / M", "mute a chat for 8 hours, or until you unmute it"),
+                    ("p", "pin a chat, or say a voice note was played"),
+                    ("e", "archive the chat under the cursor"),
+                    ("m / M", "mute a chat for 8 hours, or until you unmute it"),
                     ("d / c", "delete a chat, or clear its history"),
                     ("a", "the archived chats, and back to the inbox"),
                     ("u", "mark the chat unread again"),
-        ("t", "how long the chat's messages last"),
+                    ("t", "how long the chat's messages last"),
                     ("P", "write a poll in the chat under the cursor"),
                     ("n", "start a chat with a number"),
                     ("ctrl-x", "blocked numbers"),
@@ -169,21 +202,30 @@ impl Overlay {
                     ("ctrl-l", "unlink this device"),
                     ("?", "this list"),
                 ];
-                // Two columns once the list is taller than a small terminal, so
-                // the last keys are not cut off the bottom of the box. One
-                // column would be twenty-two rows including the border.
-                let two_columns = entries.len() > 12;
-                let rows = if two_columns {
-                    entries.len().div_ceil(2)
+                // Three columns where the box is wide enough, two where it is
+                // not, one when the terminal is narrow: the list is a reference
+                // and every key on it has to be readable somewhere.
+                let columns = if inner >= 108 {
+                    3
+                } else if inner >= 56 {
+                    2
                 } else {
-                    entries.len()
+                    1
                 };
-                let column = if two_columns { inner / 2 } else { inner };
-                let mut lines = Vec::with_capacity(rows);
+                // Rows are capped so the box never covers the whole frame: what
+                // is behind it has to stay visible, and the keys that do not fit
+                // go on the next page rather than off the bottom.
+                let rows = HELP_ROWS.min(entries.len().div_ceil(columns).max(1));
+                let per_page = rows * columns;
+                let pages = entries.len().div_ceil(per_page).max(1);
+                let page = (*page).min(pages - 1);
+                let start = page * per_page;
+                let column = inner / columns;
+                let mut lines = Vec::with_capacity(rows + 1);
                 for row in 0..rows {
                     let mut spans: Vec<Span<'static>> = Vec::new();
-                    for side in 0..if two_columns { 2 } else { 1 } {
-                        let Some((key, what)) = entries.get(row + side * rows) else {
+                    for side in 0..columns {
+                        let Some((key, what)) = entries.get(start + side * rows + row) else {
                             continue;
                         };
                         spans.push(Span::styled(
@@ -199,6 +241,15 @@ impl Overlay {
                         ));
                     }
                     lines.push(Line::from(spans));
+                }
+                if pages > 1 {
+                    lines.push(Line::from(Span::styled(
+                        format!(
+                            " page {} of {pages} · pgup/pgdn for the rest",
+                            page + 1
+                        ),
+                        Style::default().fg(palette::FAINT),
+                    )));
                 }
                 lines
             }
@@ -237,9 +288,10 @@ impl Overlay {
     /// How wide the box wants to be, before it is shrunk to fit.
     fn wanted_width(&self) -> u16 {
         match self {
-            // Wide enough for two columns of key and description: one column
-            // would be taller than a small terminal and cut the last keys off.
-            Overlay::Help => 76,
+            // Wide enough for three columns of key and description. A key list
+            // is the one overlay worth a wide box: it is a reference, and a
+            // reference that hides keys is worse than one that takes the room.
+            Overlay::Help { .. } => HELP_WIDTH,
             Overlay::Confirm(_) => 56,
         }
     }
@@ -341,8 +393,10 @@ mod tests {
         Overlay::help().draw(&mut buf, Rect::new(0, 0, 70, 26));
         let all = text(&buf, Rect::new(0, 0, 70, 26));
         assert!(all.contains("keys"), "the title is drawn: {all}");
-        assert!(all.contains("ctrl-l"), "and the keys are: {all}");
-        assert!(all.contains("unlink this device"));
+        // The list pages now that it holds more keys than one box: this checks
+        // the first page, and the paging test checks that the rest is reachable.
+        assert!(all.contains("ctrl-f"), "and the keys are: {all}");
+        assert!(all.contains("search"));
         assert_eq!(buf[(0, 0)].symbol(), "#", "outside the box is untouched");
         assert_eq!(buf[(69, 25)].symbol(), "#");
     }
@@ -363,9 +417,46 @@ mod tests {
             "unread again",
             "start a chat with a number",
             "write a poll",
+            "reply to a message",
+            "jump to the quote",
+            "download the file",
+            "forward it",
+            "send it again",
         ] {
             assert!(all.contains(what), "{what} is named in the list: {all}");
         }
+    }
+
+    #[test]
+    fn the_key_list_pages_rather_than_dropping_keys() {
+        // Two columns at 90 wide hold 36 of the 41 keys, so the last five are on
+        // a second page rather than gone.
+        let mut buf = Buffer::empty(Rect::new(0, 0, 90, 30));
+        Overlay::help().draw(&mut buf, Rect::new(0, 0, 90, 30));
+        let first = text(&buf, Rect::new(0, 0, 90, 30));
+        assert!(first.contains("page 1 of 2"), "{first}");
+
+        let mut overlay = Overlay::help();
+        overlay.turn_page(true);
+        assert_eq!(overlay.page(), Some(1));
+        let mut buf = Buffer::empty(Rect::new(0, 0, 90, 30));
+        overlay.draw(&mut buf, Rect::new(0, 0, 90, 30));
+        let second = text(&buf, Rect::new(0, 0, 90, 30));
+        assert!(second.contains("page 2 of 2"), "{second}");
+        assert!(
+            second.contains("this list"),
+            "the last key is on the second page: {second}"
+        );
+
+        // A wide box has the room for three columns and the whole list fits.
+        let mut buf = Buffer::empty(Rect::new(0, 0, 124, 30));
+        Overlay::help().draw(&mut buf, Rect::new(0, 0, 124, 30));
+        let wide = text(&buf, Rect::new(0, 0, 124, 30));
+        assert!(
+            !wide.contains("page 1 of"),
+            "three columns hold the whole list: {wide}"
+        );
+        assert!(wide.contains("this list"), "{wide}");
     }
 
     #[test]
