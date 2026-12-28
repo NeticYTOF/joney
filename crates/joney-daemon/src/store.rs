@@ -570,6 +570,14 @@ impl Store {
                     // would go back to the old words while still marked edited.
                     merged.text = old.text;
                     merged.edited_at = old.edited_at;
+                } else if let (Some(old_at), Some(new_at)) = (old.edited_at, merged.edited_at)
+                    && new_at < old_at
+                {
+                    // The bridge replays history, so an older edit can arrive
+                    // after a newer one. The row keeps the words the phone is
+                    // showing instead of walking back to the ones before them.
+                    merged.text = old.text;
+                    merged.edited_at = Some(old_at);
                 } else if merged.text.is_none() {
                     merged.text = old.text;
                 }
@@ -1484,6 +1492,32 @@ mod tests {
         s.edit_text("m1", "after", 99).unwrap();
         assert_eq!(s.message("m1").unwrap().unwrap().text.as_deref(), Some("after"));
         assert_eq!(s.edit_history("m1").unwrap()[0].0, "before");
+    }
+
+    /// An edit can arrive after a newer one, because the bridge replays history
+    /// and a sync hands over the message as it was before the last edit. The row
+    /// has to keep the words the phone is showing rather than walk backwards to
+    /// the older ones, which nobody would see change back.
+    #[test]
+    fn an_edit_that_arrives_late_does_not_undo_a_newer_one() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+
+        let mut second = msg("m1", "a@s.whatsapp.net", 1, "the second words");
+        second.edited_at = Some(200);
+        s.upsert_message(&second).unwrap();
+
+        let mut first = msg("m1", "a@s.whatsapp.net", 1, "the first words");
+        first.edited_at = Some(100);
+        s.upsert_message(&first).unwrap();
+
+        let got = s.message("m1").unwrap().unwrap();
+        assert_eq!(
+            got.text.as_deref(),
+            Some("the second words"),
+            "the newer edit is the one the row keeps"
+        );
+        assert_eq!(got.edited_at, Some(200), "and the row stays marked edited");
     }
 
     #[test]
