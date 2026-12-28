@@ -3287,4 +3287,89 @@ mod tests {
             "the sidecar answers no case for these requests: {unknown:?}"
         );
     }
+
+    /// The other half of the guard above: the daemon parses the sidecar's frames
+    /// by name, and a frame this enum does not know is dropped without a word.
+    /// Every `T:` the Go side sends has to be a variant here.
+    #[test]
+    fn every_frame_the_sidecar_sends_is_one_this_crate_parses() {
+        let source = include_str!("lib.rs");
+        let start = source
+            .find("pub enum Frame {")
+            .expect("the frame enum is here");
+        let mut known: Vec<String> = Vec::new();
+        let mut renamed: Option<String> = None;
+        for line in source[start..].lines().skip(1) {
+            if line == "}" {
+                break;
+            }
+            let line = line.trim();
+            if let Some(rest) = line.strip_prefix("#[serde(rename = \"") {
+                renamed = rest.split('\"').next().map(str::to_string);
+                continue;
+            }
+            let first = line
+                .split(|c: char| c.is_whitespace() || c == '{' || c == '(' || c == ',')
+                .next();
+            let Some(first) = first else { continue };
+            let is_variant = first.starts_with(|c: char| c.is_ascii_uppercase())
+                && first.chars().all(|c| c.is_ascii_alphanumeric());
+            if !is_variant {
+                renamed = None;
+                continue;
+            }
+            known.push(match renamed.take() {
+                Some(name) => name,
+                None => {
+                    let mut out = String::new();
+                    for (i, c) in first.char_indices() {
+                        if i > 0 && c.is_ascii_uppercase() {
+                            out.push('_');
+                        }
+                        out.push(c.to_ascii_lowercase());
+                    }
+                    out
+                }
+            });
+        }
+        assert!(
+            known.len() >= 40,
+            "the frame enum should have been found, saw {}",
+            known.len()
+        );
+
+        let mut sent: Vec<String> = Vec::new();
+        for go in [
+            include_str!("../../../sidecar/main.go"),
+            include_str!("../../../sidecar/session.go"),
+        ] {
+            let mut rest = go;
+            while let Some(at) = rest.find("Frame{") {
+                rest = &rest[at + "Frame{".len()..];
+                let window = &rest[..rest.len().min(240)];
+                let Some(t) = window.find("T:") else { continue };
+                let after = window[t + 2..].trim_start();
+                let Some(after) = after.strip_prefix('"') else { continue };
+                let Some(end) = after.find('"') else { continue };
+                let name = &after[..end];
+                if !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c == '_' || c.is_ascii_digit())
+                {
+                    sent.push(name.to_string());
+                }
+            }
+        }
+        assert!(
+            sent.len() >= 40,
+            "the Go frames should have been found, saw {}",
+            sent.len()
+        );
+        let unknown: Vec<&String> = sent.iter().filter(|name| !known.contains(name)).collect();
+        assert!(
+            unknown.is_empty(),
+            "the sidecar sends frames this crate does not parse: {unknown:?}"
+        );
+    }
 }
