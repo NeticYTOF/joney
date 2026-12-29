@@ -130,11 +130,11 @@ impl LineIndex {
         // depends on the message before it, which changes as pages arrive, so the
         // line is counted here and not in the cache.
         let mut previous_day: Option<i64> = None;
-        for message in messages {
+        for (at, message) in messages.iter().enumerate() {
             let own = match self.heights.get(&message.id) {
                 Some(height) => *height,
                 None => {
-                    let height = measure(message, width, names);
+                    let height = measure(message, width, named(at, messages, names));
                     self.heights.insert(message.id.clone(), height);
                     height
                 }
@@ -277,7 +277,7 @@ impl LineIndex {
                 )));
             }
             lines.extend(wrap_lines(
-                message_lines(&messages[index], width, names),
+                message_lines(&messages[index], width, named(index, messages, names)),
                 width,
             ));
             for (offset, line) in lines.into_iter().enumerate() {
@@ -375,11 +375,31 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn measure(message: &Message, width: u16, names: bool) -> usize {
+/// Whether a message carries its sender's name.
+///
+/// A name says who is speaking, so it is drawn where that changes: the first
+/// message of a run from one person, in a chat where several people speak. The
+/// messages after it in the run are theirs by position, and repeating the name on
+/// each one is a row spent to say nothing - which is what WhatsApp Web does, and
+/// what the index has to measure so that the lines and the cursor still agree.
+fn named(index: usize, messages: &[Message], names: bool) -> bool {
+    if !names {
+        return false;
+    }
+    let message = &messages[index];
+    if message.sender_name.is_empty() {
+        return false;
+    }
+    index == 0
+        || messages[index - 1].sender_name != message.sender_name
+        || messages[index - 1].from_me != message.from_me
+}
+
+fn measure(message: &Message, width: u16, name: bool) -> usize {
     if width == 0 {
         return 0;
     }
-    let lines = message_lines(message, width, names);
+    let lines = message_lines(message, width, name);
     wrap_lines(lines, width).len().max(1)
 }
 

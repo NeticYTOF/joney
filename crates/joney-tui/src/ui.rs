@@ -2770,6 +2770,42 @@ mod anchor_tests {
     /// WhatsApp Web does not do: the name is the same on every row and the header
     /// already carries it, and the row it costs is one of the few at 64x16. A
     /// group keeps the name, because there it says who spoke.
+    /// A run of messages from one person is named once, at its start, and the next
+    /// person's first message is named again. Repeating the name on every row of
+    /// the run costs a row each time to say what the row above already said.
+    #[test]
+    fn a_group_names_a_run_of_messages_once() {
+        let mut app = App::default();
+        let mut first = Message::new("m1", "1203630@g.us", 1_700_000_000_000);
+        first.sender_name = "Meera".into();
+        first.text = Some("the first thing".into());
+        let mut second = Message::new("m2", "1203630@g.us", 1_700_000_001_000);
+        second.sender_name = "Meera".into();
+        second.text = Some("and another".into());
+        let mut third = Message::new("m3", "1203630@g.us", 1_700_000_002_000);
+        third.sender_name = "Rahul".into();
+        third.text = Some("something from me".into());
+        app.open = Some(OpenChat {
+            jid: "1203630@g.us".into(),
+            name: "the group".into(),
+            messages: vec![first, second, third],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("{row}");
+        }
+        let named = |who: &str| frame.iter().filter(|row| row.contains(who)).count();
+        assert_eq!(named("Meera"), 1, "the run is named once: {frame:#?}");
+        assert_eq!(named("Rahul"), 1, "and the next person is named: {frame:#?}");
+        assert!(
+            frame.iter().any(|row| row.contains("and another")),
+            "the second message of the run is still drawn: {frame:#?}"
+        );
+    }
+
     #[test]
     fn a_one_to_one_thread_does_not_repeat_the_name_on_every_message() {
         let app = app_with(2);
@@ -3691,7 +3727,7 @@ pub(crate) fn day_line(ts: i64, now: i64) -> String {
     format!("  {words}")
 }
 
-pub(crate) fn message_lines(message: &Message, width: u16, names: bool) -> Vec<Line<'static>> {
+pub(crate) fn message_lines(message: &Message, width: u16, name: bool) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let body_style = if message.from_me {
         Style::default().fg(palette::TEXT).bg(palette::BUBBLE_SELF)
@@ -3723,10 +3759,11 @@ pub(crate) fn message_lines(message: &Message, width: u16, names: bool) -> Vec<L
     let name_room = (width as usize)
         .saturating_sub(2 + when.chars().count() + 2 + tick_room)
         .max(6);
-    // In a one-to-one chat the head is the time alone: the name on every row is
-    // the same name, and the header above the thread already carries it.
+    // The name is drawn where it says who is speaking: never in a one-to-one
+    // chat, where the header above the thread already carries it, and once per run
+    // in a group. The index decides which rows those are, so the two agree.
     let mut head = Vec::new();
-    if names {
+    if name {
         head.push(Span::styled(
             format!(" {}", truncate(&message.sender_name, name_room)),
             name_style,
