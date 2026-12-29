@@ -79,7 +79,7 @@ impl LineIndex {
         &mut self,
         messages: &[Message],
         width: u16,
-        chat_name: &str,
+        names: bool,
         unread_from: Option<&str>,
     ) {
         let divider = unread_from.and_then(|id| {
@@ -134,7 +134,7 @@ impl LineIndex {
             let own = match self.heights.get(&message.id) {
                 Some(height) => *height,
                 None => {
-                    let height = measure(message, width, chat_name);
+                    let height = measure(message, width, names);
                     self.heights.insert(message.id.clone(), height);
                     height
                 }
@@ -233,7 +233,7 @@ impl LineIndex {
         width: u16,
         height: usize,
         from_bottom: usize,
-        chat_name: &str,
+        names: bool,
     ) -> Vec<Line<'static>> {
         if height == 0 || self.firsts.is_empty() {
             return Vec::new();
@@ -277,7 +277,7 @@ impl LineIndex {
                 )));
             }
             lines.extend(wrap_lines(
-                message_lines(&messages[index], width, chat_name.to_string()),
+                message_lines(&messages[index], width, names),
                 width,
             ));
             for (offset, line) in lines.into_iter().enumerate() {
@@ -375,11 +375,11 @@ fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
-fn measure(message: &Message, width: u16, chat_name: &str) -> usize {
+fn measure(message: &Message, width: u16, names: bool) -> usize {
     if width == 0 {
         return 0;
     }
-    let lines = message_lines(message, width, chat_name.to_string());
+    let lines = message_lines(message, width, names);
     wrap_lines(lines, width).len().max(1)
 }
 
@@ -526,14 +526,14 @@ mod tests {
         let mut index = LineIndex::default();
         let mut message = Message::new("m1", "c@s.whatsapp.net", 1);
         message.text = Some(String::from("short"));
-        index.sync(&[message.clone()], 40, "Meera", None);
+        index.sync(&[message.clone()], 40, true, None);
         let before = index.total();
 
         message.text = Some(String::from(
             "a much longer text that wraps over several lines at this width, quite long",
         ));
         message.edited_at = Some(2);
-        index.sync(&[message], 40, "Meera", None);
+        index.sync(&[message], 40, true, None);
         assert!(
             index.total() > before,
             "the index measured the new words: {} against {}",
@@ -556,7 +556,7 @@ mod tests {
             max_answers: 1,
             my_votes: Vec::new(),
         });
-        index.sync(&[message.clone()], 40, "Meera", None);
+        index.sync(&[message.clone()], 40, true, None);
         let before = index.total();
 
         message.poll = Some(Poll {
@@ -576,7 +576,7 @@ mod tests {
             max_answers: 1,
             my_votes: Vec::new(),
         });
-        index.sync(&[message], 40, "Meera", None);
+        index.sync(&[message], 40, true, None);
         assert!(
             index.total() > before,
             "the index measured the options: {} against {}",
@@ -613,7 +613,7 @@ mod tests {
             ),
         ];
         let mut index = LineIndex::default();
-        index.sync(&messages, 30, "Aarav", None);
+        index.sync(&messages, 30, true, None);
         let sum: usize = messages
             .iter()
             .map(|m| index.height_of(&m.id).expect("measured"))
@@ -641,7 +641,7 @@ mod tests {
         c.ts = start + 2 * day;
         let messages = vec![a, b, c];
         let mut index = LineIndex::default();
-        index.sync(&messages, 40, "Aarav", None);
+        index.sync(&messages, 40, true, None);
         let heights: usize = messages
             .iter()
             .map(|m| index.height_of(&m.id).expect("measured"))
@@ -652,7 +652,7 @@ mod tests {
             "one separator above each day's first message, and none above the second message of a day"
         );
         let texts: Vec<String> = index
-            .visible(&messages, 40, 12, 0, "Aarav")
+            .visible(&messages, 40, 12, 0, true)
             .iter()
             .map(line_text)
             .collect();
@@ -679,9 +679,9 @@ mod tests {
     fn a_second_sync_of_the_same_window_measures_nothing_again() {
         let messages = vec![message("a", "hello"), message("b", "hi")];
         let mut index = LineIndex::default();
-        index.sync(&messages, 40, "Aarav", None);
+        index.sync(&messages, 40, true, None);
         let total = index.total();
-        index.sync(&messages, 40, "Aarav", None);
+        index.sync(&messages, 40, true, None);
         assert_eq!(index.total(), total);
     }
 
@@ -689,10 +689,10 @@ mod tests {
     fn a_new_page_at_the_top_keeps_the_heights_it_already_had() {
         let mut messages = vec![message("b", "hi"), message("c", "there")];
         let mut index = LineIndex::default();
-        index.sync(&messages, 40, "Aarav", None);
+        index.sync(&messages, 40, true, None);
         let before = index.total();
         messages.insert(0, message("a", "hello"));
-        index.sync(&messages, 40, "Aarav", None);
+        index.sync(&messages, 40, true, None);
         assert!(index.total() > before);
         assert!(index.height_of("c").is_some_and(|height| height > 0));
     }
@@ -705,9 +705,9 @@ mod tests {
         );
         let messages = vec![long];
         let mut index = LineIndex::default();
-        index.sync(&messages, 20, "Aarav", None);
+        index.sync(&messages, 20, true, None);
         let narrow = index.total();
-        index.sync(&messages, 120, "Aarav", None);
+        index.sync(&messages, 120, true, None);
         let wide = index.total();
         assert!(
             narrow > wide,
@@ -721,8 +721,8 @@ mod tests {
             .map(|i| message(&format!("m{i}"), &format!("message number {i}")))
             .collect();
         let mut index = LineIndex::default();
-        index.sync(&messages, 60, "Aarav", None);
-        let visible = index.visible(&messages, 60, 5, 0, "Aarav");
+        index.sync(&messages, 60, true, None);
+        let visible = index.visible(&messages, 60, 5, 0, true);
         assert_eq!(visible.len(), 5);
     }
 
@@ -732,9 +732,9 @@ mod tests {
             .map(|i| message(&format!("m{i}"), &format!("message {i}")))
             .collect();
         let mut index = LineIndex::default();
-        index.sync(&messages, 60, "Aarav", None);
-        let bottom = index.visible(&messages, 60, 3, 0, "Aarav");
-        let up = index.visible(&messages, 60, 3, 2, "Aarav");
+        index.sync(&messages, 60, true, None);
+        let bottom = index.visible(&messages, 60, 3, 0, true);
+        let up = index.visible(&messages, 60, 3, 2, true);
         assert_eq!(bottom.len(), 3);
         assert_eq!(up.len(), 3);
         let bottom_text: Vec<String> = bottom.iter().map(line_text).collect();

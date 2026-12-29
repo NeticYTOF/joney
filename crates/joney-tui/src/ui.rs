@@ -622,12 +622,15 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         "  older messages above · pgup"
     };
     index.set_more_above(open.has_more, more_above_line);
-    index.sync(
-        &open.messages,
-        body.width,
-        &open.name,
-        open.unread_from.as_deref(),
+    // The name above a message carries information in a group, where several
+    // people speak, and none in a one-to-one chat, where it is the same name on
+    // every row. WhatsApp Web draws it only in groups, and at 64x16 the row it
+    // costs is one of the few there are.
+    let names = matches!(
+        joney_protocol::ChatKind::of_jid(&open.jid),
+        joney_protocol::ChatKind::Group | joney_protocol::ChatKind::Broadcast
     );
+    index.sync(&open.messages, body.width, names, open.unread_from.as_deref());
     let height = body.height as usize;
     let total = index.total();
     let max_scroll = total.saturating_sub(height);
@@ -662,7 +665,7 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             view.anchor = None;
         }
     }
-    let visible = index.visible(&open.messages, body.width, height, from_bottom, &open.name);
+    let visible = index.visible(&open.messages, body.width, height, from_bottom, names);
     // Remember the top of the view for the next frame.
     if from_bottom == 0 {
         view.anchor = None;
@@ -1008,7 +1011,9 @@ mod anchor_tests {
         after.sender_name = "Aarav".into();
         after.text = Some(String::from("after the photo"));
         app.open = Some(OpenChat {
-            jid: String::from("c@s.whatsapp.net"),
+            // A group, because this test reads the name rows above a quote and a
+            // photo: a one-to-one chat does not draw them.
+            jid: String::from("1203630@g.us"),
             name: String::from("Meera"),
             messages: vec![quote, photo, after],
             ..Default::default()
@@ -1746,7 +1751,7 @@ mod anchor_tests {
         for text in cases {
             let mut message = message(1);
             message.text = Some(text.clone());
-            let logical = message_lines(&message, width, "Aarav".into());
+            let logical = message_lines(&message, width, true);
             // The thread draws the index's own wrapped lines, so this is the pair
             // that has to agree: the wrapped lines, and the rows the Paragraph
             // makes of them.
@@ -2761,6 +2766,42 @@ mod anchor_tests {
     /// screen at the newest message would be a claim about the wrong place.
     /// A channel's history is posts. Calling them messages on screen tells the
     /// reader about a different thing than the one they are scrolling.
+    /// A one-to-one chat repeated the sender's name above every message, which
+    /// WhatsApp Web does not do: the name is the same on every row and the header
+    /// already carries it, and the row it costs is one of the few at 64x16. A
+    /// group keeps the name, because there it says who spoke.
+    #[test]
+    fn a_one_to_one_thread_does_not_repeat_the_name_on_every_message() {
+        let app = app_with(2);
+        let direct = rows(&app, 64, 16);
+        for row in &direct {
+            println!("{row}");
+        }
+        assert!(
+            !direct.iter().any(|row| row.contains("Aarav  3:43")),
+            "no name row above a message in a one-to-one chat: {direct:#?}"
+        );
+        assert!(
+            direct.iter().any(|row| row.contains("3:43")),
+            "the time is still on every message: {direct:#?}"
+        );
+        assert!(
+            direct.iter().any(|row| row.contains("message 1")),
+            "and the messages are there: {direct:#?}"
+        );
+
+        let mut group = app_with(2);
+        group.open.as_mut().expect("open").jid = String::from("1203630@g.us");
+        let in_group = rows(&group, 64, 16);
+        for row in &in_group {
+            println!("{row}");
+        }
+        assert!(
+            in_group.iter().any(|row| row.contains("Aarav  3:43")),
+            "a group keeps the name of who spoke: {in_group:#?}"
+        );
+    }
+
     #[test]
     fn a_channel_frame_calls_the_history_above_it_posts() {
         let mut app = app_with(30);
@@ -3064,7 +3105,9 @@ mod anchor_tests {
         theirs.text = Some("see you there".into());
         theirs.ack = joney_protocol::Ack::Read;
         app.open = Some(OpenChat {
-            jid: "c@s.whatsapp.net".into(),
+            // A group, because this test reads the line that names the sender of
+            // each message: a one-to-one chat draws only the time.
+            jid: "1203630@g.us".into(),
             name: "The chat".into(),
             messages: vec![mine, theirs],
             ..Default::default()
@@ -3549,10 +3592,10 @@ mod anchor_tests {
         assert!(frame.iter().any(|row| row.contains("ctrl-f")));
         assert!(frame.iter().any(|row| row.contains("page 1 of 2")));
         // The box covers the body of the thread, so the row that proves the thread
-        // is still drawn behind it is the name line of the message at the top of
-        // the pane, above the box.
+        // is still drawn behind it is the head of the message at the top of the
+        // pane, above the box: in a one-to-one chat that head is the time.
         assert!(
-            frame.iter().any(|row| row.contains("Aarav  3:43")),
+            frame.iter().any(|row| row.contains("3:43")),
             "the thread is still there behind the box: {frame:?}"
         );
     }
@@ -3648,8 +3691,7 @@ pub(crate) fn day_line(ts: i64, now: i64) -> String {
     format!("  {words}")
 }
 
-pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) -> Vec<Line<'static>> {
-    let _ = chat_name;
+pub(crate) fn message_lines(message: &Message, width: u16, names: bool) -> Vec<Line<'static>> {
     let mut out = Vec::new();
     let body_style = if message.from_me {
         Style::default().fg(palette::TEXT).bg(palette::BUBBLE_SELF)
@@ -3681,11 +3723,19 @@ pub(crate) fn message_lines(message: &Message, width: u16, chat_name: String) ->
     let name_room = (width as usize)
         .saturating_sub(2 + when.chars().count() + 2 + tick_room)
         .max(6);
-    let mut head = vec![
-        Span::styled(format!(" {}", truncate(&message.sender_name, name_room)), name_style),
-        Span::raw("  "),
-        Span::styled(when, Style::default().fg(palette::DIM)),
-    ];
+    // In a one-to-one chat the head is the time alone: the name on every row is
+    // the same name, and the header above the thread already carries it.
+    let mut head = Vec::new();
+    if names {
+        head.push(Span::styled(
+            format!(" {}", truncate(&message.sender_name, name_room)),
+            name_style,
+        ));
+        head.push(Span::raw("  "));
+    } else {
+        head.push(Span::raw(" "));
+    }
+    head.push(Span::styled(when, Style::default().fg(palette::DIM)));
     if !tick.is_empty() {
         head.push(Span::raw(" "));
         head.push(Span::styled(

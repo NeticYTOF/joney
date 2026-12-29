@@ -8508,7 +8508,7 @@ mod tests {
         app.index.borrow_mut().sync(
             &app.open.as_ref().expect("open").messages,
             40,
-            "Meera",
+            true,
             None,
         );
         let before = app.index.borrow().total();
@@ -8521,7 +8521,7 @@ mod tests {
         app.index.borrow_mut().sync(
             &app.open.as_ref().expect("open").messages,
             40,
-            "Meera",
+            true,
             None,
         );
         assert!(
