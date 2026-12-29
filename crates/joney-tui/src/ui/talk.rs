@@ -88,16 +88,6 @@ pub(super) fn draw(pen: &mut Pen, area: Rect, open: &OpenChat) {
         let words = if open.loading { " Getting your messages… " } else { " Nothing here yet. Say hello! " };
         return chip(pen, area, area.y + area.height / 2, words);
     }
-    // the find line takes the first row, and the thread starts under it
-    let full = area;
-    let area = match &app.thread_find {
-        Some(find) => {
-            let words = find_line(find);
-            chip(pen, full, full.y, &words);
-            Rect { x: full.x, y: full.y + 1, width: full.width, height: full.height.saturating_sub(1) }
-        }
-        None => full,
-    };
     let room = (usize::from(area.width) * 74 / 100).clamp(8, WIDEST).min(usize::from(area.width) - 6);
     let items = items(pen, open, room);
     let total: usize = items.iter().map(Item::tall).sum::<usize>() + 1;
@@ -134,14 +124,6 @@ pub(super) fn draw(pen: &mut Pen, area: Rect, open: &OpenChat) {
         pen.pill(spot.x, spot.y, words, s.on_accent, s.accent, BOLD);
         pen.hit(spot, Hit::Newest);
     }
-}
-
-/// The line under the thread's header: what is being looked for, and how far in.
-fn find_line(find: &crate::app::ThreadFind) -> String {
-    if find.query.trim().is_empty() {
-        return String::from(" find \u{b7} type to look in this chat \u{b7} Esc close ");
-    }
-    format!(" find \u{b7} {} \u{b7} {} ", clip(&find.query, 40), find.counter())
 }
 
 /// Keep the page where it was when something new lands below it, and bring a
@@ -581,85 +563,6 @@ mod tests {
             "and older pages are asked for: {:?}",
             app.out
         );
-    }
-
-    #[test]
-    fn a_find_with_no_matches_says_nothing_was_found() {
-        let mut find = crate::app::ThreadFind::default();
-        find.query = String::from("zebra");
-        find.searched = Some(240);
-        assert_eq!(find.counter(), "nothing in 240");
-        let line = find_line(&find);
-        assert!(line.contains("nothing in 240"), "{line}");
-    }
-
-    #[test]
-    fn enter_steps_to_the_next_match_and_picks_it() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let mut app = crate::app::App::default();
-        let mut open = crate::app::OpenChat::default();
-        open.jid = String::from("c@s.whatsapp.net");
-        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_000);
-        first.text = Some("ice".into());
-        let mut second = Message::new("m2", "c@s.whatsapp.net", 2_000);
-        second.text = Some("more ice".into());
-        open.messages = vec![first, second];
-        app.open = Some(open);
-        app.focus = crate::app::Focus::Talk;
-        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
-        {
-            let find = app.thread_find.as_mut().expect("the find line is open");
-            find.query = String::from("ice");
-            find.ids = vec![String::from("m1"), String::from("m2")];
-            find.waiting = false;
-        }
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(
-            app.open.as_ref().unwrap().picked.as_deref(),
-            Some("m2"),
-            "enter moves to the next match and picks it"
-        );
-        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
-        assert_eq!(
-            app.open.as_ref().unwrap().picked.as_deref(),
-            Some("m1"),
-            "and round to the first again"
-        );
-    }
-
-    #[test]
-    fn the_find_line_says_the_word_and_how_far_in() {
-        let mut find = crate::app::ThreadFind::default();
-        assert!(find_line(&find).contains("Esc close"), "{}", find_line(&find));
-        find.query = String::from("ice");
-        find.ids = vec![String::from("a"), String::from("b")];
-        find.at = 1;
-        let line = find_line(&find);
-        assert!(line.contains("find \u{b7} ice"), "{line}");
-        assert!(line.contains("2 of 2"), "{line}");
-    }
-
-    #[test]
-    fn slash_finds_a_word_in_the_open_chat() {
-        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-        let mut app = crate::app::App::default();
-        let mut open = crate::app::OpenChat::default();
-        open.jid = String::from("c@s.whatsapp.net");
-        app.open = Some(open);
-        app.focus = crate::app::Focus::Talk;
-        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
-        assert!(app.thread_find.is_some(), "slash opens the find line");
-        for ch in ['i', 'c', 'e'] {
-            app.key(KeyEvent::new(KeyCode::Char(ch), KeyModifiers::NONE));
-        }
-        assert_eq!(app.thread_find.as_ref().unwrap().query, "ice");
-        assert!(
-            app.out.iter().any(|c| matches!(c, joney_protocol::Command::SearchInChat { query, .. } if query == "ice")),
-            "typing asks the daemon: {:?}",
-            app.out
-        );
-        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
-        assert!(app.thread_find.is_none(), "esc closes it");
     }
 
     #[test]

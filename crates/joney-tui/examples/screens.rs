@@ -3,7 +3,7 @@
 //!
 //! `cargo run --example screens -- 110x34 "theme:scene" ...` where scene is one of
 //! group, chat, welcome, menu, message, themes, emoji, help, confirm, contacts, linking,
-//! find, answers, jumped.
+//! answers, jumped.
 
 use joney_tui::app::{App, Focus};
 use joney_tui::popup::{Act, Popup};
@@ -112,23 +112,6 @@ fn stage(theme: &str, scene: &str, terminal: &mut Terminal<TestBackend>) -> App 
             if let Some(m) = answered {
                 app.popup = Some(Popup::message_menu(&m, false));
             }
-        }
-        "find" => {
-            let words = String::from("ice");
-            let mut find = joney_tui::app::ThreadFind::default();
-            find.ids = app
-                .open
-                .as_ref()
-                .map(|o| {
-                    o.messages
-                        .iter()
-                        .filter(|m| m.text.as_deref().is_some_and(|t| t.contains(&words)))
-                        .map(|m| m.id.clone())
-                        .collect()
-                })
-                .unwrap_or_default();
-            find.query = words;
-            app.thread_find = Some(find);
         }
         _ => {}
     }

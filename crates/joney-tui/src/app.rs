@@ -95,39 +95,6 @@ pub struct OpenChat {
     asked_phone: bool,
 }
 
-/// Finding a word in the open chat: the line under its header, the matches the
-/// daemon found, and which one the cursor is on.
-#[derive(Debug, Clone, Default)]
-pub struct ThreadFind {
-    pub query: String,
-    /// The matching messages in this chat.
-    pub ids: Vec<String>,
-    pub at: usize,
-    /// True between asking and the answer.
-    pub waiting: bool,
-    /// How many messages the daemon looked at, once it has answered.
-    pub searched: Option<u64>,
-}
-
-impl ThreadFind {
-    /// `2 of 3`, or why there is nothing to count.
-    pub fn counter(&self) -> String {
-        if self.ids.is_empty() {
-            if self.waiting {
-                return String::from("\u{2026}");
-            }
-            if self.query.trim().is_empty() {
-                return String::new();
-            }
-            return match self.searched {
-                Some(n) => format!("nothing in {n}"),
-                None => String::from("nothing"),
-            };
-        }
-        format!("{} of {}", self.at + 1, self.ids.len())
-    }
-}
-
 /// Linking this device to a phone.
 #[derive(Debug, Clone)]
 pub struct Linking {
@@ -154,7 +121,6 @@ pub struct App {
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
     pub linking: Option<Linking>,
-    pub thread_find: Option<ThreadFind>,
     /// A message to land on once the page that holds it arrives.
     pub pending_jump: Option<String>,
     pub toast: Option<(String, Tone, Instant)>,
@@ -219,7 +185,6 @@ impl Default for App {
             link: BridgeConnState::Reconnecting,
             link_detail: None,
             linking: None,
-            thread_find: None,
             pending_jump: None,
             toast: None,
             typing: HashMap::new(),
@@ -321,26 +286,6 @@ impl App {
             }
         }
         let Some(result) = reply.result else { return };
-        // the find line's answer: the matches the daemon found in this chat
-        if self.thread_find.is_some()
-            && let Ok(answer) = serde_json::from_value::<joney_protocol::SearchResults>(result.clone())
-        {
-            let jid = self.open.as_ref().map(|open| open.jid.clone());
-            let ids: Vec<String> = answer
-                .hits
-                .iter()
-                .filter(|hit| Some(hit.chat_jid.as_str()) == jid.as_deref())
-                .map(|hit| hit.message.id.clone())
-                .collect();
-            if let Some(find) = self.thread_find.as_mut() {
-                find.ids = ids;
-                find.at = 0;
-                find.waiting = false;
-                find.searched = Some(answer.searched);
-            }
-            self.find_land();
-            return;
-        }
         match command.as_str() {
             "chats_list" => {
                 if let Ok(list) = serde_json::from_value::<joney_protocol::ChatList>(result) {
@@ -1167,78 +1112,10 @@ impl App {
         self.older();
     }
 
-    /// Find a word in the open chat. There is nothing to look in without one.
-    pub fn start_find(&mut self) {
-        if self.open.is_none() {
-            self.say("open a chat first", Tone::Plain);
-            return;
-        }
-        self.thread_find = Some(ThreadFind::default());
-    }
-
-    fn find_push(&mut self, ch: char) {
-        if let Some(find) = self.thread_find.as_mut() {
-            find.query.push(ch);
-            find.waiting = true;
-        }
-        self.ask_find();
-    }
-
-    fn find_pop(&mut self) {
-        if let Some(find) = self.thread_find.as_mut() {
-            find.query.pop();
-            find.waiting = true;
-        }
-        self.ask_find();
-    }
-
-    /// Ask the daemon for the words in the line. No words is not a search: the
-    /// matches go with them, the way the chat list's do.
-    fn ask_find(&mut self) {
-        let Some(open) = &self.open else { return };
-        let jid = open.jid.clone();
-        let query = self.thread_find.as_ref().map_or_else(String::new, |f| f.query.trim().to_string());
-        if query.is_empty()
-            && let Some(find) = self.thread_find.as_mut()
-        {
-            find.ids.clear();
-            find.at = 0;
-            find.waiting = false;
-            return;
-        }
-        self.out.push(Command::SearchInChat { chat_jid: jid, query, limit: 200 });
-    }
-
-    fn find_step(&mut self, by: isize) {
-        let Some(find) = self.thread_find.as_mut() else { return };
-        if find.ids.is_empty() {
-            return;
-        }
-        let count = find.ids.len() as isize;
-        find.at = (find.at as isize + by).rem_euclid(count) as usize;
-        self.find_land();
-    }
-
-    /// Put the match the cursor is on where the eye is.
-    fn find_land(&mut self) {
-        let Some(id) = self.thread_find.as_ref().and_then(|f| f.ids.get(f.at).cloned()) else { return };
-        if let Some(open) = &mut self.open {
-            open.picked = Some(id);
-        }
-        self.focus = Focus::Talk;
-        self.seek.set(true);
-    }
-
     fn talk_key(&mut self, key: KeyEvent, command: bool) {
         let picked = self.open.as_ref().and_then(|o| o.picked.clone());
         match key.code {
-            KeyCode::Esc if self.thread_find.is_some() => self.thread_find = None,
-            KeyCode::Backspace if self.thread_find.is_some() => self.find_pop(),
-            KeyCode::Enter | KeyCode::Down if self.thread_find.is_some() => self.find_step(1),
-            KeyCode::Up if self.thread_find.is_some() => self.find_step(-1),
-            KeyCode::Char('/') if self.thread_find.is_none() => self.start_find(),
-            KeyCode::Char('g') if picked.is_some() && self.thread_find.is_none() => self.jump_to_quoted(),
-            KeyCode::Char(c) if self.thread_find.is_some() => self.find_push(c),
+            KeyCode::Char('g') if picked.is_some() => self.jump_to_quoted(),
             KeyCode::Up => self.pick(-1),
             KeyCode::Down => self.pick(1),
             KeyCode::Esc if self.can_write() => self.back_to_box(),
