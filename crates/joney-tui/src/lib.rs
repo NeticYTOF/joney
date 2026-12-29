@@ -5111,6 +5111,26 @@ mod tests {
         assert!(app.disappearing.is_none(), "and the chooser closes");
     }
 
+    /// PageUp at the top of a thread where the store has nothing older says so
+    /// and asks for nothing: a key that sends a request the daemon can only
+    /// answer with an empty page is a round trip spent on nothing.
+    #[test]
+    fn pgup_at_the_start_of_a_thread_asks_for_nothing_and_says_why() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("a@s.whatsapp.net"),
+            name: String::from("Meera"),
+            messages: vec![joney_protocol::Message::new("m1", "a@s.whatsapp.net", 10)],
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        match handle_key(&mut app, key(KeyCode::PageUp)) {
+            Some(Outcome::None) => {}
+            _ => panic!("pgup at the start asks for nothing"),
+        }
+        assert_eq!(app.status, "nothing older on this device");
+    }
+
     #[test]
     fn pgdn_turns_a_page_of_the_key_list() {
         let mut app = App::default();

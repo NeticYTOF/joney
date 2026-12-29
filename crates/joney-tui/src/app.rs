@@ -4194,11 +4194,22 @@ impl App {
             };
         }
         match &self.open {
-            Some(open) if !open.messages.is_empty() => Outcome::Send(Command::LoadMessages {
-                chat_jid: open.jid.clone(),
-                before: Some(open.messages.first().expect("non-empty").id.clone()),
-                limit: 50,
-            }),
+            Some(open) if !open.messages.is_empty() => {
+                // A page that has already said there is nothing older would be
+                // asked for again on every press, and the daemon would answer
+                // with an empty page each time. The words say what is true of
+                // this device: the store may simply not have more history, which
+                // is not the same as the conversation having started here.
+                if !open.has_more {
+                    self.status = String::from("nothing older on this device");
+                    return Outcome::None;
+                }
+                Outcome::Send(Command::LoadMessages {
+                    chat_jid: open.jid.clone(),
+                    before: Some(open.messages.first().expect("non-empty").id.clone()),
+                    limit: 50,
+                })
+            }
             _ => Outcome::None,
         }
     }
@@ -6852,6 +6863,7 @@ mod tests {
         app.open = Some(OpenChat {
             jid: "a@s.whatsapp.net".into(),
             messages: vec![Message::new("m1", "a@s.whatsapp.net", 10)],
+            has_more: true,
             ..Default::default()
         });
         assert!(
@@ -6861,6 +6873,25 @@ mod tests {
             ),
             "a person's chat pages from the store, not the server"
         );
+    }
+
+    /// At the start of the history there is nothing to ask for, and asking anyway
+    /// spends a round trip to be told nothing. The status says where the history
+    /// ends, in the words that are true here: the store may not hold more.
+    #[test]
+    fn at_the_start_of_the_history_nothing_older_is_asked_for() {
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "a@s.whatsapp.net".into(),
+            messages: vec![Message::new("m1", "a@s.whatsapp.net", 10)],
+            has_more: false,
+            ..Default::default()
+        });
+        assert!(
+            matches!(app.on_load_older(), Outcome::None),
+            "nothing is asked for past the start of the history"
+        );
+        assert_eq!(app.status, "nothing older on this device");
     }
 
     /// A chat this device deleted and a chat the phone deleted arrive as the
