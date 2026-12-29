@@ -817,6 +817,8 @@ Row plan, two lines, fixed:
 
 ### 10.6 Search
 
+**Status: one of the two modes is built.** The global search is a centred card titled `search`: the query line, the hits with the chat's name, `20 matches in 20 messages on this device`, and `↑↓ choose · enter opens · esc closes`. The in-conversation mode is not built: `Ctrl-F` in a thread opens nothing, and the `3 of 12` counter and `n`/`N` between matches do not exist. What follows describes both; only the card is there.
+
 **Two modes, one visual language.** Both read the backend's local index, so both are instant and both work offline.
 
 **In-conversation (`Ctrl-F` in the thread).** A search line appears under the header and the thread filters to matching messages, term highlighted in `accent`, with `3 of 12` and `n`/`N` moving between matches and scrolling to each. `Esc` clears and restores the unfiltered thread. The query is scoped to the open chat, but not to the loaded window: the index covers everything the backend has stored for that chat, so a match 8,000 messages back is found and loads its page around itself.
@@ -1453,11 +1455,13 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **Purpose.** WhatsApp labels: create, rename, recolour, delete, apply.
 
+**Status: a chooser card, not the screen below.** `labels.rs` draws a centred card titled `labels` with the line `filter the list by label`, one row per label, `↑↓ choose · enter filters · esc closes` and `n new · r rename · d delete`. There is no colour swatch, no chat count, no two-pane layout, and no `c` key; the screen described next is the plan.
+
 **Regions.** Full screen: label list left, 24 columns, colour swatch and chat count per row; the chats carrying the selected label on the right.
 
 **States.** No labels (`no labels yet` / `n to create one`, plus a note that WhatsApp may refuse labels on a non-business account), empty label (`no chats with this label`), create failed (`whatsapp refused the label`), rename failed, delete confirm (`deleting a label doesn't delete the chats`), apply failed (toast, the chat's row reverts).
 
-**Keys.** `n` new, `r` rename, `c` colour (palette of 20), `Delete` delete (confirm), `Enter` open the label as a filtered chat list, `↑↓` moves the cursor, `Esc`.
+**Keys.** As built: `n` new, `r` rename, `d` delete (confirm), `Enter` filters the chat list by the label, `↑↓` moves, `Esc` closes. The plan adds `c` colour from a palette of 20.
 
 **Data.** `label_create`, `label_rename`, `label_delete`, `label_add`, `label_remove`, `labels`.
 
