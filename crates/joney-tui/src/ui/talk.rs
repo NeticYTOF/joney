@@ -584,6 +584,50 @@ mod tests {
     }
 
     #[test]
+    fn a_find_with_no_matches_says_nothing_was_found() {
+        let mut find = crate::app::ThreadFind::default();
+        find.query = String::from("zebra");
+        find.searched = Some(240);
+        assert_eq!(find.counter(), "nothing in 240");
+        let line = find_line(&find);
+        assert!(line.contains("nothing in 240"), "{line}");
+    }
+
+    #[test]
+    fn enter_steps_to_the_next_match_and_picks_it() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = crate::app::App::default();
+        let mut open = crate::app::OpenChat::default();
+        open.jid = String::from("c@s.whatsapp.net");
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_000);
+        first.text = Some("ice".into());
+        let mut second = Message::new("m2", "c@s.whatsapp.net", 2_000);
+        second.text = Some("more ice".into());
+        open.messages = vec![first, second];
+        app.open = Some(open);
+        app.focus = crate::app::Focus::Talk;
+        app.key(KeyEvent::new(KeyCode::Char('/'), KeyModifiers::NONE));
+        {
+            let find = app.thread_find.as_mut().expect("the find line is open");
+            find.query = String::from("ice");
+            find.ids = vec![String::from("m1"), String::from("m2")];
+            find.waiting = false;
+        }
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.open.as_ref().unwrap().picked.as_deref(),
+            Some("m2"),
+            "enter moves to the next match and picks it"
+        );
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert_eq!(
+            app.open.as_ref().unwrap().picked.as_deref(),
+            Some("m1"),
+            "and round to the first again"
+        );
+    }
+
+    #[test]
     fn the_find_line_says_the_word_and_how_far_in() {
         let mut find = crate::app::ThreadFind::default();
         assert!(find_line(&find).contains("Esc close"), "{}", find_line(&find));
