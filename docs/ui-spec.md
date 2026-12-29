@@ -309,7 +309,7 @@ Single-width only. The full allowed set for chrome:
 ▁▂▃▄▅ voice waveform (5 levels)
 │ quote bar      ┄ divider       ␣ space
 • unread dot    ‹ › collapse    + add
-⚑ pinned        ⌦ muted         ★ starred
+⚑ pin, in the chat info pane only, never on a list row
 @ mention       # channel       ▸ collapsed group
 ```
 
@@ -321,14 +321,14 @@ Box drawing for overlay frames: `┌ ┐ └ ┘ ─ │ ├ ┤`. One cell thic
 - Overlays: one blank row inside the frame on all sides. Content never touches a border.
 - Row heights are 1 for list rows, 1 per wrapped line in the thread.
 - Headers are 1 row: name left, metadata right, `line` divider under it.
-
 ### 4.5 Time and dates
 
 **12-hour clock, always.** `9:41 pm`, `12:05 am`. Never `21:41`.
 
-- List row: `9:41 pm` for today, `Yesterday`, `Mon` within the last week, `22/12` within this year, `22/12/25` beyond.
-- Thread date dividers: `Today`, `Yesterday`, `Monday 22 December`, `22 December 2025`.
-- Message hover/tooltip and message info: full `Thu 24 Dec 2026, 11:44 am`.
+- Chat row: `9:41 pm` for today, `Yesterday`, the weekday (`Mon`) from two to six days back, `22/12` within this year, `22/12/25` beyond it. A stamp ahead of the clock - a wrong clock on the other end - shows its clock rather than a day this week.
+- The row's ladder is computed from the frame's clock, not the machine's, so the same frame drawn for a fixed moment says the same thing anywhere.
+- Thread date divider: `Today`, `Yesterday`, the weekday alone (`Monday`) from two to six days back, then `22/12/2025`. Left-aligned two spaces in, `dim`, one row, above the first message of each day. The first message of the loaded window always carries one, because the message before it is not loaded.
+- Message info: the full `Thu 24 Dec 2026, 11:44 am`.
 - Relative times only where a duration is the point: "expires in 6 days", "muted for 8 hours".
 
 ### 4.6 Width and Unicode
@@ -397,9 +397,9 @@ This is a hard rule, because it is the thing naive implementations get wrong: **
 
 | State | Where it appears | What it says | What the pane shows |
 |---|---|---|---|
-| **Loading** (first load, nothing yet) | Status bar left slot, and only there | `loading chats…`, `loading messages…`, `searching…` | Empty rows, no skeleton animation, no spinner inside the pane |
+| **Loading** (first load, nothing yet) | Status bar left slot, and only there | `loading messages…`, `searching…`; the chat list has no loading line of its own | Empty rows, no skeleton animation, no spinner inside the pane |
 | **Empty** (loaded, genuinely nothing) | Inside the pane, centred | `no chats yet` plus one hint line naming the key that fixes it | Nothing else |
-| **No results** | Inside the pane, centred | `no chats match "rahul"` plus `esc to clear` | The query is echoed so the user sees why it is empty |
+| **No results** | Inside the pane, centred | `nothing in <label>` plus `Ctrl-B for every chat` | The label is named so the user sees why it is empty |
 | **Error** (a request failed) | Toast, plus the status bar's left slot in `danger` for 8 s | `couldn't load messages · Ctrl-R to retry` | The pane keeps whatever it had; it never blanks on error |
 | **Offline** (backend unreachable) | Banner, persistent | `offline · retrying in 4s · Ctrl-R now` | Cached content stays readable; the composer accepts text and queues it |
 | **Reconnecting** | Same banner, different text | `reconnecting · attempt 3 · next in 8s` | Same as offline |
@@ -710,7 +710,6 @@ The QR is drawn with half blocks from the backend's QR image, decoded once at 33
 **Data.** `account_list`, `account_list`, `account_add`, `account_remove`, `account_logout`, `account_reconnect`.
 
 **Gaps.** These are accounts held by joney, not WhatsApp's linked-devices list. The screen is titled "Accounts" and says `these are the accounts joney holds, not the devices linked to your phone` in one `dim` line at the bottom.
-
 ### 10.4 Chat list
 
 **Purpose.** The home screen. Everything starts here.
@@ -718,38 +717,35 @@ The QR is drawn with half blocks from the backend's QR image, decoded once at 33
 **Regions.**
 
 ```
-┌─────┬──────────────────────────────────┐
-│  ●  │ [all] [unread 4] [groups] [+]    │  filter chips, 1 row
-│  ▸  │ ──────────────────────────────── │  divider
-│     │ ⚑ Design crew            9:41 pm │  row: name left, time right
-│  #  │   rahul: shipped the build  ● 2  │  preview line, dim, unread badge
-│     │ ──────────────────────────────── │
-│  ☎  │ Rachael                  9:38 pm │
-│     │   ✓✓ voice note 0:12             │
-│     │                                  │
-│  ⚙  │                                  │
-└─────┴──────────────────────────────────┘
+┌─────┬────────────────────────────────────────────┐
+│     │  ●  Meera                        9:41 pm  │  row: kind glyph, name, time
+│     │     the last thing she said        ● 2     │  preview, badge
+│     │  #  the news                       19/11   │
+│     │     today's post                           │
+└─────┴────────────────────────────────────────────┘
 ```
 
-Row plan, 2 lines, fixed:
+Row plan, two lines, fixed:
 
-- Line 1: `⚑` if pinned, name (truncated with `…`), spacer, time (`dim`, 8 columns right-aligned).
-- Line 2: `✓✓` for own last message, `sender: ` prefix in groups only, preview text (`dim`), spacer, unread badge (`accent`, count or `•`).
-- Presence dot (`●` `○` `◐`) sits immediately before the name for DMs, and only when presence is enabled.
-- Muted chats: the time and badge render in `faint` and the badge loses its fill.
-- Archived: not in the main list; the `+` chip opens them, or `a` moves a chat there.
+- Line 1: a space, the chat-kind glyph (`●` DM, `▸` group, `#` channel, `◐` status, `•` broadcast), a space, the name padded to the room the row sets aside for it, a space, the time right-aligned in the time column.
+- The time column is one width for the whole page: the longest label on it (`Yesterday` is nine columns), never narrower than eight. Every row's time ends on the same column, and a short name does not pull its own time left.
+- Line 2: three spaces, the preview (`dim`), then the unread badge (`accent`, a count, `999+` past a thousand, or `•` when the count is unknown), then ` muted` while a mute holds.
+- A chat with a draft says `Draft: …` in place of its newest message. A chat whose preview the daemon has not sent says `no preview yet`, which is not the same as an empty conversation.
+- Pinned chats sort to the top and carry no mark on the row: there is no pin glyph.
+- Muted chats draw the badge `dim` rather than `accent` and end the row with ` muted`; a mute that has run out is not drawn at all.
+- Presence is not drawn in the list. The open thread's header carries it.
+- Archived chats are out of the inbox; `a` switches the list to the archive and back.
+- When the window starts below the first chat its first row reads `more chats above`; when there are chats under it its last row reads `more chats below`. Each note costs a row, so the page is shrunk until the notes and the chats fit between them.
 
 **States.**
 
 | State | Shows |
 |---|---|
-| Loading | Empty rows, `loading chats…` in the status bar |
-| Empty | `no chats yet` / `Ctrl-N to start one` |
-| No results (filtered) | `no chats match "rahul"` / `esc to clear` |
-| Offline | Cached list, banner, previews already fetched stay |
-| Reconnecting | Same, different banner text |
-| Preview not yet fetched | Line 2 shows only the tick state; nothing else. No placeholder text, no shimmer |
-| Error loading | Keeps the cached list, toast, `Ctrl-R` |
+| Empty | `no chats yet` centred, `Ctrl-N to start one` under it |
+| Empty because of a label filter | `nothing in <label>`, `Ctrl-B for every chat` |
+| Loading | No rows: the pane is empty until the first page of chats arrives, and it says nothing it cannot back up |
+| Offline / reconnecting | The cached list, with the banner over the panes |
+| Preview not sent yet | `no preview yet` on line 2 |
 
 **Keys.** Section 8.3. Plus `Space` opens the action menu for the selected chat.
 
@@ -765,15 +761,13 @@ Row plan, 2 lines, fixed:
 
 ```
 ┌──────────────────────────────────────────────────────────────┐
-│ Design crew  12 members  ● 3 online        ⌦  ⚑        i     │  header, 1 row
+│ Meera  last seen 9:41 pm                       3 new below · G│  header, 1 row
 │ ──────────────────────────────────────────────────────────── │
-│                    Today 24 December                         │  date divider, centred, dim
-│                                                              │
-│  rahul  9:38 pm                                              │  sender line, groups only
-│  shipped the build                                           │  body, wrapped
-│  ✓✓                                                          │  receipt, own only, right
+│   15/11/2023                                                 │  date divider, 1 row, dim
+│   9:38 pm                                                    │  head row: time, and a name
+│   shipped the build                                          │  body, wrapped
 │  ┌─────────────────────────────────────────────────────────┐ │
-│  │ rahul  you said: send me the logs                        │ │  quote block, 1..3 lines
+│  │ the words being answered                                 │ │  quote block, 1..3 lines
 │  │ here they are                                            │ │
 │  └─────────────────────────────────────────────────────────┘ │
 │  👍 2  ❤️ 1                                                  │  reactions, dim
@@ -781,37 +775,42 @@ Row plan, 2 lines, fixed:
   composer: reply bar (optional) + input + hint line
 ```
 
-- **Header.** Chat name, member or subscriber count for groups and channels, presence summary for DMs, mute and pin glyphs, `i` hint at the right edge. 1 row, `line` divider under.
-- **Date dividers.** Centred, `dim`, 1 row, only where the day changes.
-- **Sender lines.** Groups and channels only, 1 row, before the first message of a run.
-- **Message grouping.** Consecutive messages from the same sender within 5 minutes share one sender line and one time, shown at the end of the run. A message that is a reply, has a different type, or is more than 5 minutes later breaks the run.
-- **Own messages.** No sender line. Body aligned to the left like everyone else (a terminal is not a phone), but with `bubble_self` background and the receipt line right-aligned under the run. Right-aligning text in a terminal makes long messages unreadable; the background does the work instead.
+- **Header.** One row: the chat name cut to its room, then the dim slot, then `N new below · G` at the right edge while messages have arrived under the reader. The dim slot carries what is known, in this order and separated by `·`: presence (`online`, `last seen 9:41 pm`), `muted` while the mute holds, `disappearing 24h`, or `loading…` while the first page is on its way.
+- **Date dividers.** One row, `dim`, left-aligned two spaces in, only where the day changes and above the first message of the loaded window.
+- **Head row.** Every message has one: a space, then its time, and before the time the sender's name where the name carries information. The tick for an own message sits at the end of the same row.
+- **Sender names.** Drawn in groups and broadcast lists only, and only on the first message of a run: the same sender, in the same direction, continuing from the message above. A one-to-one chat draws no name, and an own message never draws one, because the tick already says whose it is.
+- **Message grouping.** Consecutive messages from one person share one name, not one row: every message keeps its own time. A run breaks when the sender changes, when the direction changes, and at a day divider.
+- **Own messages.** No sender name. Body aligned left like everyone else (a terminal is not a phone) with `bubble_self` background and the tick at the end of the head row: `✓` sent, `✓✓` delivered or read, `✓✓♪` played, `✗` failed.
 - **Body rendering per kind.** text: wrapped, up to 12 lines then `… 4 more lines · Enter to expand`. image/video/gif: half-block tile 40x12 cells max, caption under. sticker: 16x8 tile, no caption. voice: `▁▂▅▃▂` waveform, duration, `▶`. audio: filename, duration, `▶`. document: filename, size, `↓`. location: name, coordinates, `Enter` for a text map. contact: name, phone, `Enter` to message. poll: question, options with bars, vote count. system: centred `dim` line, no bubble. call: `☎ missed voice call` as a system line, with duration when known.
 - **Quote block.** 1 to 3 lines, `│` bar in `accent_dim`, sender name then the quoted body in `dim`.
 - **Reactions.** One line under the message: emoji and count, `dim`, `accent` when the account is among the reactors.
 - **Edited.** `(edited)` in `faint` after the body.
 - **Revoked.** `You deleted this message` / `This message was deleted` in `faint` italic-ish (use `dim`), the row stays in place.
+- **Unread divider.** One row above the first message that was unread when the chat opened: ` unread messages`, `accent`, bold. It stays put while the chat is open.
+- **More history above.** When the store has more history than it has handed over, the thread's first line reads `older messages above · pgup`, or `older posts above · pgup` in a channel. It is drawn only while the view is at the top, and the index counts it, so the day dividers, the unread divider, the photo rows and the cursor all land on the lines they are drawn on.
 
 **States.**
 
 | State | Shows |
 |---|---|
-| Loading (cached exists) | Content, `syncing…` in the status bar |
-| Loading (nothing cached) | Empty pane, `loading messages…` |
-| Empty chat | `no messages yet` / `say something` and the composer focused |
+| Loading (cached exists) | The messages it already has; nothing is announced, because the page is readable |
+| Loading (nothing cached) | `loading messages…` centred in the body |
+| Empty chat | `no messages here yet` centred in the body, composer focused |
 | Offline | Cached messages, banner, composer still accepts and queues |
 | Reconnecting | Same, banner with attempt count |
-| Load older in flight | `loading older…` in the status bar; no row inserted |
+| Load older in flight | `loading older posts…` in the status bar; no row inserted |
+| Nothing older on this device | `nothing older on this device` in the status bar when pgup is pressed at the top of what the store holds |
+| Nothing older to ask for | `no older posts to ask for` when a channel's history is asked of the server and it has none |
 | Load older failed | Toast `couldn't load older messages`, `Ctrl-R` retries |
 | Media failed | The tile becomes `couldn't load · r to retry` inside the message, not a toast |
 | Message not found (jump target) | `that message isn't in this chat any more` toast |
-| No permission (announcement group, not admin) | Composer replaced by `only admins can post here` |
+| No permission (announcement group, not admin) | Not built: the composer does not know whether the account may post, so it accepts text in every chat |
 
 **Keys.** Section 8.4.
 
-**Data.** `load_messages{chat_jid, limit: 50}` (returns newest-first; the UI reverses for display), `load_older` for older, `mark_read`, `mark_read`, `mark_played`, `download_media`, `typing` for typing.
+**Data.** `load_messages{chat_jid, limit: 50}` (returns newest-first; the UI reverses for display), `load_older` for older, `mark_read`, `mark_played`, `download_media`, `typing` for typing.
 
-**Gaps.** Ticks before any receipt event are `sent` only. Edits made before Joney's first run are unmarked (3.2). A delete-for-me removes the row entirely rather than leaving a tombstone, because that is what it means.
+**Gaps.** Ticks before any receipt event are `sent` only. Edits made before Joney's first run are unmarked (3.2). A delete-for-me removes the row entirely rather than leaving a tombstone, because that is what it means. The header does not draw a member or subscriber count: the protocol carries no count for the open chat, only the group card's roster.
 
 ### 10.6 Search
 
@@ -1093,7 +1092,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 │ topic                          │
 │   weekly planning, thursdays   │
 │ ────────────────────────────── │
-│ ⌦ muted until 9:41 pm    ⚑ pin │
+│ muted until 9:41 pm    ⚑ pin │
 │ disappearing: 24 hours         │
 │ invite link          copy      │
 │ ────────────────────────────── │
