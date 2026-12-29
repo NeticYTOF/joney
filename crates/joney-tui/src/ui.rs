@@ -3172,6 +3172,26 @@ mod anchor_tests {
         }
     }
 
+    /// An own message says how far it got once. The thread drew the tick at the
+    /// end of the head row and then again on a row of its own, so a reader saw it
+    /// twice and the index counted a row nobody needed.
+    #[test]
+    fn an_own_message_shows_its_tick_once() {
+        let mut app = app_with(1);
+        {
+            let message = &mut app.open.as_mut().expect("open").messages[0];
+            message.from_me = true;
+            message.sender_name = String::from("Aarav");
+            message.ack = Ack::Read;
+        }
+        let frame = rows(&app, 96, 18);
+        for row in &frame {
+            println!("{row}");
+        }
+        let ticks = frame.iter().filter(|row| row.contains('✓')).count();
+        assert_eq!(ticks, 1, "one tick, not two: {frame:#?}");
+    }
+
     #[test]
     fn a_thread_frame_says_when_the_chat_is_muted() {
         let now = chrono::Utc::now().timestamp_millis();
@@ -4195,19 +4215,9 @@ pub(crate) fn message_lines(message: &Message, width: u16, name: bool) -> Vec<Li
         )));
     }
 
-    if message.from_me {
-        // Played is past read, so it keeps the accent colour rather than
-        // dropping back to dim as if it had only been delivered.
-        let style = match message.ack {
-            Ack::Read | Ack::Played => Style::default().fg(palette::ACCENT),
-            Ack::Failed => Style::default().fg(palette::WARN),
-            _ => Style::default().fg(palette::DIM),
-        };
-        out.push(Line::from(Span::styled(
-            format!("  {}", ack_glyph(message.ack)),
-            style,
-        )));
-    }
+    // The tick is not drawn again here. It sits at the end of the head row, and
+    // this block drew it a second time on a row of its own: an own message showed
+    // its tick twice, and the index counted a row the reader did not need.
     out.push(Line::from(""));
     out
 }
