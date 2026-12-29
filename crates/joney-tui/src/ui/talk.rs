@@ -566,6 +566,61 @@ mod tests {
     }
 
     #[test]
+    fn a_jump_to_a_message_that_is_here_picks_it() {
+        let mut app = crate::app::App::default();
+        let mut open = crate::app::OpenChat::default();
+        open.jid = String::from("c@s.whatsapp.net");
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_000);
+        first.text = Some("the first".into());
+        let mut second = Message::new("m2", "c@s.whatsapp.net", 2_000);
+        second.text = Some("the second".into());
+        open.messages = vec![first, second];
+        app.open = Some(open);
+        app.jump_to("m1");
+        assert_eq!(app.open.as_ref().unwrap().picked.as_deref(), Some("m1"));
+        assert!(app.pending_jump.is_none(), "a jump that landed straight away is not remembered");
+    }
+
+    #[test]
+    fn a_waiting_jump_lands_when_the_page_arrives() {
+        let mut app = crate::app::App::default();
+        let mut open = crate::app::OpenChat::default();
+        open.jid = String::from("c@s.whatsapp.net");
+        let mut here = Message::new("m9", "c@s.whatsapp.net", 3_000);
+        here.text = Some("here".into());
+        open.messages = vec![here];
+        app.open = Some(open);
+        app.pending_jump = Some(String::from("m1"));
+        let mut above = Message::new("m1", "c@s.whatsapp.net", 1_000);
+        above.text = Some("the one above".into());
+        app.on_page(joney_protocol::MessagePage { messages: vec![above], has_more: false, from_store: true });
+        assert_eq!(
+            app.open.as_ref().unwrap().picked.as_deref(),
+            Some("m1"),
+            "the jump lands on the page it was waiting for"
+        );
+        assert!(app.pending_jump.is_none(), "and the wait is spent");
+    }
+
+    #[test]
+    fn g_on_a_message_that_answers_nothing_says_so() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = crate::app::App::default();
+        let mut open = crate::app::OpenChat::default();
+        open.jid = String::from("c@s.whatsapp.net");
+        let mut plain = Message::new("m1", "c@s.whatsapp.net", 1_000);
+        plain.text = Some("nothing quoted".into());
+        open.messages = vec![plain];
+        open.picked = Some(String::from("m1"));
+        app.open = Some(open);
+        app.focus = crate::app::Focus::Talk;
+        app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        let said = app.toast.as_ref().map(|(words, _, _)| words.clone()).unwrap_or_default();
+        assert!(said.contains("answers nothing"), "it says why: {said:?}");
+        assert_eq!(app.open.as_ref().unwrap().picked.as_deref(), Some("m1"), "and the pick does not move");
+    }
+
+    #[test]
     fn a_photo_keeps_its_shape_and_fits() {
         assert_eq!(fit(1600, 900, 64), (44, 12));
         assert_eq!(fit(900, 1600, 64), (15, 14));
