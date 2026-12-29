@@ -371,7 +371,6 @@ written so the history of the list is not lost.*
 - Viewing other people's statuses: a linked device is not given them.
 - Group voice and video calls: not in the bridge.
 - Anything that reads messages with a model.
-- A theme system: one dark palette, and later one light one for accessibility.
 
 ## Measured on the laptop
 

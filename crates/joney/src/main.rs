@@ -23,26 +23,15 @@ struct Cli {
 enum Cmd {
     /// Open the terminal client. Starts a daemon if none is running.
     Ui,
+    /// Look round with made-up chats. No phone, no network, nothing kept.
+    Demo,
     /// Run the daemon in the foreground.
     Daemon,
     /// Check the bridge, the config and the store, then exit.
     Doctor,
-    /// Decode an image file to terminal cells and print it. A check on the
-    /// decode path, not a feature: the UI draws tiles inside the thread.
-    #[command(hide = true)]
-    Tile {
-        path: String,
-        /// How many cells wide the tile may be.
-        #[arg(long, default_value_t = 40)]
-        cols: u16,
-        /// Print brightness instead of colour, so a pipe or a log keeps the shape.
-        #[arg(long)]
-        plain: bool,
-    },
 }
 
 fn main() -> anyhow::Result<()> {
-    joney_tui::mark_start();
     let cli = Cli::parse();
     init_tracing();
 
@@ -61,59 +50,15 @@ fn main() -> anyhow::Result<()> {
                 }
             }
         }),
-        Cmd::Tile { path, cols, plain } => print_tile(&path, cols, plain),
+        Cmd::Demo => runtime.block_on(async { joney_tui::run_with(joney_tui::demo::conn(), None).await }),
         Cmd::Ui => {
             let socket = daemon_socket();
             runtime.block_on(async move {
                 let conn = ensure_daemon(&socket).await?;
-                joney_tui::run_with(conn).await
+                joney_tui::run_with(conn, Some(ui_settings())).await
             })
         }
     }
-}
-
-/// Decode one image through the sidecar and print it. The sidecar is started
-/// for this one frame and shut down again: nothing here pairs, connects or
-/// touches an account.
-fn print_tile(path: &str, cols: u16, plain: bool) -> anyhow::Result<()> {
-    let config = joney_daemon::config::Config::load_or_create(&joney_daemon::default_config_path())?;
-    let section = &config.session;
-    // The config wins, then the environment, then PATH. A build tree that has
-    // not been installed sets nothing, and JONEY_SIDECAR_EXE is the one line
-    // that points this at `sidecar\joney-sidecar.exe` without touching config.
-    let exe = if !section.sidecar_exe.trim().is_empty() {
-        std::path::PathBuf::from(section.sidecar_exe.trim())
-    } else if let Ok(from_env) = std::env::var("JONEY_SIDECAR_EXE") {
-        std::path::PathBuf::from(from_env)
-    } else {
-        std::path::PathBuf::from("joney-sidecar")
-    };
-    let data = if section.sidecar_data.trim().is_empty() {
-        config
-            .db_path()
-            .parent()
-            .map(|dir| dir.join("session"))
-            .unwrap_or_else(|| std::path::PathBuf::from("session"))
-    } else {
-        std::path::PathBuf::from(section.sidecar_data.trim())
-    };
-    let mut sidecar = joney_sidecar::Sidecar::spawn(&exe, &data)?;
-    let rows = (cols / 2).max(1);
-    let (width, height, rgb) =
-        sidecar.media_tile(path, cols, rows, Duration::from_secs(20))?;
-    let _ = sidecar.shutdown();
-    let tile = joney_tui::tile::Tile::from_rgb(&rgb, width, height).ok_or_else(|| {
-        anyhow::anyhow!(
-            "the sidecar sent {} bytes for a {width}x{height} tile, which is not three a pixel",
-            rgb.len()
-        )
-    })?;
-    if plain {
-        print!("{}", joney_tui::tile::to_plain(&tile));
-    } else {
-        print!("{}", joney_tui::tile::to_ansi(&tile));
-    }
-    Ok(())
 }
 
 fn init_tracing() {
@@ -123,6 +68,11 @@ fn init_tracing() {
         .with_env_filter(filter)
         .with_writer(std::io::stderr)
         .try_init();
+}
+
+/// Where the interface keeps its theme: beside the config.
+fn ui_settings() -> std::path::PathBuf {
+    joney_daemon::default_config_path().with_file_name("ui.json")
 }
 
 /// The socket path, read from the config the daemon would use.
