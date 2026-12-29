@@ -2773,6 +2773,53 @@ mod anchor_tests {
     /// A run of messages from one person is named once, at its start, and the next
     /// person's first message is named again. Repeating the name on every row of
     /// the run costs a row each time to say what the row above already said.
+    /// A message can start a day, start a run of its own person's messages, and be
+    /// the first unread one, all at once. The rows above it then stack in one
+    /// order: where the reading left off, which day it is, who is speaking.
+    #[test]
+    fn the_rows_above_a_message_stack_in_one_order() {
+        let mut first = Message::new("m1", "1203630@g.us", 1_700_000_000_000);
+        first.sender_name = "Meera".into();
+        first.text = Some("the day before".into());
+        let mut second = Message::new("m2", "1203630@g.us", 1_700_000_000_000 + 86_400_000);
+        second.sender_name = "Rahul".into();
+        second.text = Some("the next day, from somebody else".into());
+        let mut app = App::default();
+        app.open = Some(OpenChat {
+            jid: "1203630@g.us".into(),
+            name: "the group".into(),
+            messages: vec![first, second],
+            unread_from: Some(String::from("m2")),
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+
+        let frame = rows(&app, 64, 16);
+        for row in &frame {
+            println!("{row}");
+        }
+        let at = |needle: &str| {
+            frame
+                .iter()
+                .position(|row| row.contains(needle))
+                .unwrap_or_else(|| panic!("the frame does not show {needle:?}: {frame:#?}"))
+        };
+        let unread = at("unread messages");
+        let day = at("16/11/2023");
+        let who = at("Rahul");
+        let said = at("the next day, from somebody else");
+        assert!(
+            unread < day && day < who && who < said,
+            "where the reading left off, then the day, then who is speaking, then the words: \
+             {unread} {day} {who} {said}"
+        );
+        assert_eq!(
+            frame.iter().filter(|row| row.contains("unread messages")).count(),
+            1,
+            "and the divider is drawn once: {frame:#?}"
+        );
+    }
+
     #[test]
     fn a_group_names_a_run_of_messages_once() {
         let mut app = App::default();
