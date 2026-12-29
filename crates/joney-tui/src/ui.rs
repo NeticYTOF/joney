@@ -2869,15 +2869,21 @@ mod anchor_tests {
         let mut third = Message::new("m3", "1203630@g.us", 1_700_000_002_000);
         third.sender_name = "Rahul".into();
         third.text = Some("something from me".into());
+        let mut mine = Message::new("m4", "1203630@g.us", 1_700_000_003_000);
+        mine.from_me = true;
+        mine.sender_name = "Aarav".into();
+        mine.text = Some("what I said".into());
         app.open = Some(OpenChat {
             jid: "1203630@g.us".into(),
             name: "the group".into(),
-            messages: vec![first, second, third],
+            messages: vec![first, second, third, mine],
             ..Default::default()
         });
         app.focus = Focus::Thread;
 
-        let frame = rows(&app, 64, 16);
+        // Tall enough for every message in the window: a run that scrolled off the
+        // top would be a test of nothing.
+        let frame = rows(&app, 90, 24);
         for row in &frame {
             println!("{row}");
         }
@@ -2887,6 +2893,15 @@ mod anchor_tests {
         assert!(
             frame.iter().any(|row| row.contains("and another")),
             "the second message of the run is still drawn: {frame:#?}"
+        );
+        assert_eq!(
+            named("Aarav"),
+            0,
+            "an own message carries no name of its own: {frame:#?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("what I said")),
+            "and is drawn: {frame:#?}"
         );
     }
 
@@ -3235,13 +3250,18 @@ mod anchor_tests {
         app.focus = Focus::Thread;
 
         let frame = rows(&app, 90, 30);
-        let own = frame
+        let said = frame
             .iter()
-            .find(|row| row.contains("Aarav"))
-            .expect("the own message's line is drawn");
+            .position(|row| row.contains("on my way"))
+            .expect("the own message is drawn");
+        let own = &frame[said - 1];
         assert!(
-            own.contains("✓✓"),
-            "an own message says it was read: {own:?}"
+            own.contains('✓'),
+            "an own message says how far it got: {own:?}"
+        );
+        assert!(
+            !own.contains("Aarav"),
+            "and carries no name of its own, the tick says whose it is: {own:?}"
         );
         let their = frame
             .iter()
@@ -3259,10 +3279,11 @@ mod anchor_tests {
             open.messages[0].ack = joney_protocol::Ack::Played;
         }
         let frame = rows(&app, 90, 30);
+        // Found by the note's own mark: an own message draws no name to look for.
         let own = frame
             .iter()
-            .find(|row| row.contains("Aarav"))
-            .expect("the own message's line is drawn");
+            .find(|row| row.contains('♪'))
+            .expect("the played note's line is drawn");
         assert!(
             own.contains("✓✓♪"),
             "a played voice note says so: {own:?}"

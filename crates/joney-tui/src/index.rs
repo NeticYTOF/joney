@@ -387,7 +387,10 @@ fn named(index: usize, messages: &[Message], names: bool) -> bool {
         return false;
     }
     let message = &messages[index];
-    if message.sender_name.is_empty() {
+    // An own message is nobody else's, so its name says nothing: WhatsApp Web does
+    // not draw one, and the tick on that row already says the message is this
+    // account's.
+    if message.from_me || message.sender_name.is_empty() {
         return false;
     }
     index == 0
