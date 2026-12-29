@@ -1,5 +1,15 @@
 # Joney - terminal WhatsApp client: UI specification
 
+> **On this branch the terminal UI is not the one this document describes.**
+> `integrate/themed-tui` is the merged line: the daemon, protocol, store, bridge,
+> sidecar and CLI are the agent's, and the TUI is the themed client (themes,
+> wallpapers, scenery, `ui/` split). This file describes the agent's own TUI, which
+> still lives intact on `work/agent-night` at d095884. Read it as the spec for that
+> UI, not as a description of what this branch draws. Anything here that the themed
+> client also does - find in a chat, jump to the answered message, the message
+> actions menu - was ported into its structure and is listed in PR #1.
+
+
 Version 1.1, 24 December 2026. Version 1.1 moves the ceiling from what a REST wrapper exposed to what a linked device can do, and adds the screens that follow from that: group admin, polls, channels including creation, communities, profile and photo, writable privacy, status, and calls as a declared surface. Version 1.0 was written against a wrapper's endpoint list. Written for the person (or model) building the interface. It is a build document, not a proposal: where it says a key does something, that is the binding; where it says a region is 32 columns, that is the default.
 
 Read sections 1 to 9 before writing any code. Sections 10 onward are the screens. Section 11 is the build order.

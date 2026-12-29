@@ -5,6 +5,16 @@
 The build order is the UI spec's (`docs/ui-spec.md` section 11). This file says
 where joney is in it, and what is deliberately not done.
 
+> **On this branch the terminal UI is not the one this document describes.**
+> `integrate/themed-tui` is the merged line: the daemon, protocol, store, bridge,
+> sidecar and CLI are the agent's, and the TUI is the themed client (themes,
+> wallpapers, scenery, `ui/` split). This file describes the agent's own TUI, which
+> still lives intact on `work/agent-night` at d095884. Read it as the spec for that
+> UI, not as a description of what this branch draws. Anything here that the themed
+> client also does - find in a chat, jump to the answered message, the message
+> actions menu - was ported into its structure and is listed in PR #1.
+
+
 Nothing on the "done" list is claimed because it compiles. Each line says how it
 was checked.
 
