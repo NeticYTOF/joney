@@ -174,6 +174,39 @@ pub struct WireReaction {
     pub timestamp: String,
 }
 
+/// One post in a channel, as `GET /newsletter/messages` and
+/// `GET /newsletter/message-updates` report it.
+///
+/// The counters are the whole point of the type: the words and the media come
+/// from the chat endpoint, and these two numbers do not.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct WireNewsletterMessage {
+    /// The channel's own ordering key. `message-updates` is asked for "after"
+    /// one of these.
+    pub server_id: Option<i64>,
+    /// WhatsApp's message id, the same id the chat endpoint hands out.
+    pub message_id: String,
+    /// Reported only to a channel's admins, and 0 to everyone else, which is why
+    /// it is an `Option` here rather than a number to trust.
+    pub views_count: Option<i64>,
+    pub forwards_count: Option<i64>,
+    pub reaction_counts: std::collections::HashMap<String, i64>,
+    pub text: Option<String>,
+    pub timestamp: Option<String>,
+}
+
+/// One page of `GET /newsletter/messages` or `/newsletter/message-updates`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct NewsletterMessagePage {
+    pub data: Vec<WireNewsletterMessage>,
+    /// The next page backwards, for the messages endpoint.
+    pub next_before: Option<i64>,
+    /// The next page forwards, for the updates endpoint.
+    pub next_after: Option<i64>,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct MessagePage {

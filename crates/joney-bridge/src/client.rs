@@ -333,6 +333,44 @@ impl Client {
         self.get("/chats", &q).await
     }
 
+    /// The query `GET /newsletter/messages` is asked with. Kept apart from the
+    /// request so what it sends is a thing a test can read.
+    fn newsletter_messages_query(newsletter_id: &str, count: u32) -> Vec<(&'static str, String)> {
+        vec![
+            ("newsletter_id", newsletter_id.to_string()),
+            ("count", count.to_string()),
+        ]
+    }
+
+    /// `GET /newsletter/messages`. A channel's latest posts with their counters.
+    /// Following the channel is not required; WhatsApp keeps about a month.
+    pub async fn newsletter_messages(
+        &self,
+        newsletter_id: &str,
+        count: u32,
+    ) -> Result<NewsletterMessagePage, BridgeError> {
+        let q = Self::newsletter_messages_query(newsletter_id, count);
+        self.get("/newsletter/messages", &q).await
+    }
+
+    /// `GET /newsletter/message-updates`. Counters only, for the posts after a
+    /// server id: cheaper than fetching the posts again to refresh two numbers,
+    /// which is what the bridge's own docs say it is for.
+    pub async fn newsletter_message_updates(
+        &self,
+        newsletter_id: &str,
+        after: i64,
+        since: Option<i64>,
+        count: u32,
+    ) -> Result<NewsletterMessagePage, BridgeError> {
+        let mut q = Self::newsletter_messages_query(newsletter_id, count);
+        q.push(("after", after.to_string()));
+        if let Some(since) = since {
+            q.push(("since", since.to_string()));
+        }
+        self.get("/newsletter/message-updates", &q).await
+    }
+
     /// `GET /chat/{jid}/messages`. Newest first, as the bridge returns it.
     pub async fn messages(
         &self,
@@ -964,6 +1002,49 @@ pub(crate) fn base64_encode(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A channel post's counters come out of the envelope the bridge really
+    /// sends, with the two numbers kept apart from the words.
+    #[test]
+    fn newsletter_posts_carry_their_counters() {
+        let body = r#"{
+          "code": "SUCCESS",
+          "message": "Success get newsletter messages",
+          "results": {
+            "data": [
+              {"server_id": 123, "message_id": "3EB0AAAA", "type": "text",
+               "timestamp": "2026-06-30T10:00:00Z", "views_count": 42,
+               "forwards_count": 7, "reaction_counts": {"thumbs": 5}, "text": "hello"},
+              {"server_id": 124, "message_id": "3EB0BBBB", "views_count": 0,
+               "forwards_count": 0}
+            ],
+            "next_before": 123
+          }
+        }"#;
+        let env: crate::models::Envelope<crate::models::NewsletterMessagePage> =
+            serde_json::from_str(body).expect("the bridge's own body parses");
+        let page = env.results;
+        assert_eq!(page.data.len(), 2, "both posts are read");
+        assert_eq!(page.data[0].message_id, "3EB0AAAA");
+        assert_eq!(page.data[0].views_count, Some(42), "views are read");
+        assert_eq!(page.data[0].forwards_count, Some(7), "forwards are read");
+        assert_eq!(page.data[0].reaction_counts.get("thumbs"), Some(&5));
+        assert_eq!(page.data[0].server_id, Some(123));
+        assert_eq!(page.next_before, Some(123), "the next page's cursor is kept");
+        // A post on a channel the account does not administer reports zero views,
+        // which is the number that must not be drawn as a fact.
+        assert_eq!(page.data[1].views_count, Some(0));
+        assert_eq!(page.data[1].forwards_count, Some(0));
+    }
+
+    /// The query the messages call sends, including the channel's jid with its
+    /// `@`, which a query string carries as it is.
+    #[test]
+    fn the_newsletter_query_names_the_channel_and_the_count() {
+        let q = Client::newsletter_messages_query("1203630@newsletter", 25);
+        assert!(q.contains(&("newsletter_id", String::from("1203630@newsletter"))));
+        assert!(q.contains(&("count", String::from("25"))));
+    }
 
     #[test]
     fn basic_auth_encoding() {
