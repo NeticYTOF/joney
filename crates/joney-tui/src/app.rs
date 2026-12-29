@@ -914,6 +914,10 @@ impl App {
                 (self.replying, self.editing) = (Some(id), None);
                 self.back_to_box();
             }
+            Act::JumpTo(id) => {
+                self.popup = None;
+                self.jump_to(&id);
+            }
             Act::Edit(id) => {
                 self.composer = Field::with(self.message(&id).and_then(|m| m.text.clone()).unwrap_or_default());
                 (self.editing, self.replying) = (Some(id), None);

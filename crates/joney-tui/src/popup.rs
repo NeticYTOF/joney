@@ -32,6 +32,8 @@ pub enum Act {
     Emoji(String),
     React(String, String),
     Reply(String),
+    /// Go to the message a message answers.
+    JumpTo(String),
     Edit(String),
     Copy(String),
     Star(String, bool),
@@ -309,6 +311,9 @@ impl Popup {
         }
         if m.kind != MessageKind::Revoked && m.kind != MessageKind::System {
             rows.push(Row::new("Reply", "", Act::Reply(id())));
+            if let Some(answered) = m.reply_to.clone() {
+                rows.push(Row::new("Go to the message it answers", "", Act::JumpTo(answered)));
+            }
             rows.push(Row::new("React", "", Act::EmojiMenu(Some(id()))));
             if m.media.is_some() {
                 rows.push(Row::new("Open", "", Act::Media(id())));
