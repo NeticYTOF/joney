@@ -1361,6 +1361,8 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 ---
 ### 10.22 Settings
 
+**Status: read-only, and it says so.** The card is titled `settings`. While it is still asking it says `asking the server who this account is…` and `asking the server…`; once it has an answer it draws this account's settings as they are and one line: `read-only: this account's settings are changed in WhatsApp`. There is no field to edit, because the bridge exposes `GET /user/my/privacy` and little else.
+
 **Purpose.** Everything configurable, with the line between what WhatsApp owns and what Joney owns drawn on every row.
 
 Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearance, Storage, Accounts, Presence, Calls, About). Right: the section's fields. Every row shows its owner: `whatsapp` for things the session writes, `joney` for local settings, `read-only` where nothing can write.
@@ -1473,7 +1475,9 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.27 Diagnostics
 
-`Ctrl-L`. One screen, read-only, for when something is wrong. Sections: session (sidecar state, paired JID, last event time, reconnects since start), backend (version, socket path, store size, media cache size, queue depth), UI (frame time p50 and p99, resident memory, decoded images held, LRU entries), and the last 20 errors with their times. `Ctrl-R` reconnects the session, `Ctrl-Shift-R` restarts the backend, `y` copies everything as text for a bug report.
+**Status: built, and not the screen this section describes.** `diagnostics.rs` draws a card titled `diagnostics` with three rows - `daemon`, `storage`, `clear` - each `asking…` until it answers, `not answered yet` when it stays unanswered, and `version unknown` rather than a made-up version; `clear` says `x clears the downloaded files, after a second press`. There is no metrics graph and no per-chat inspector; those are the plan half.
+
+`Ctrl-L`. One card, read-only, for when something is wrong. Its rows are `daemon` (is it up, what does it say), `storage` (what the store and the downloads cost) and `clear` (which needs a second press). The sections this paragraph used to list - session, backend, counters - are the plan.
 
 **Data.** `metrics`, the backend's own counters, the UI's counters.
 
