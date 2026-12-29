@@ -2776,6 +2776,43 @@ mod anchor_tests {
     /// A message can start a day, start a run of its own person's messages, and be
     /// the first unread one, all at once. The rows above it then stack in one
     /// order: where the reading left off, which day it is, who is speaking.
+    /// Reading back in a busy chat is the one time a new message must not move the
+    /// screen. Scrolling by hand moves the view and leaves the cursor where it
+    /// was, so a rule that reads only the cursor thinks the reader is at the
+    /// bottom and drags them down to every arriving line.
+    #[test]
+    fn a_message_that_arrives_while_reading_up_does_not_drag_the_view_down() {
+        let mut app = app_with(40);
+        app.after_draw();
+        app.focus = Focus::Thread;
+        for _ in 0..8 {
+            app.on_up();
+        }
+        app.after_draw();
+        let scrolled = rows(&app, 90, 24);
+        assert!(
+            !scrolled.iter().any(|row| row.contains("message 39")),
+            "the reader is reading further up: {scrolled:#?}"
+        );
+
+        let mut next = message(40);
+        next.text = Some(String::from("message 40"));
+        app.on_event(joney_protocol::Event::MessageNew { message: next });
+        app.after_draw();
+        let frame = rows(&app, 90, 24);
+        for row in &frame {
+            println!("{row}");
+        }
+        assert!(
+            !frame.iter().any(|row| row.contains("message 40")),
+            "the view stayed where the reader put it: {frame:#?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("1 new below")),
+            "and the header says one arrived below: {frame:#?}"
+        );
+    }
+
     #[test]
     fn the_rows_above_a_message_stack_in_one_order() {
         let mut first = Message::new("m1", "1203630@g.us", 1_700_000_000_000);

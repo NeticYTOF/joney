@@ -2685,7 +2685,13 @@ impl App {
                 .open
                 .as_ref()
                 .map(|o| match o.messages.last() {
-                    Some(last) => self.cursor.as_deref() == Some(last.id.as_str()),
+                    Some(last) => {
+                        self.cursor.as_deref() == Some(last.id.as_str())
+                            // Scrolling by hand moves the view without moving the
+                            // cursor, so the cursor alone would say the reader is
+                            // at the bottom while they are reading further up.
+                            && self.view.borrow().from_bottom == 0
+                    }
                     None => true,
                 })
                 .unwrap_or(false);
