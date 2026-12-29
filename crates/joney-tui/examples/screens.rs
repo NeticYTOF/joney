@@ -87,6 +87,23 @@ fn stage(theme: &str, scene: &str, terminal: &mut Terminal<TestBackend>) -> App 
                 App::startup_commands().remove(0),
             ));
         }
+        "find" => {
+            let words = String::from("ice");
+            let mut find = joney_tui::app::ThreadFind::default();
+            find.ids = app
+                .open
+                .as_ref()
+                .map(|o| {
+                    o.messages
+                        .iter()
+                        .filter(|m| m.text.as_deref().is_some_and(|t| t.contains(&words)))
+                        .map(|m| m.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            find.query = words;
+            app.thread_find = Some(find);
+        }
         _ => {}
     }
     demo::settle(&mut app, &mut phone, 0);
