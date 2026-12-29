@@ -213,6 +213,19 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 );
             }
 
+            // A channel's two numbers are a separate call: the chat endpoint does
+            // not carry them. Only the bridge session has the newsletter routes,
+            // so the sidecar says nothing rather than failing.
+            if chat_jid.ends_with("@newsletter") && daemon.session.name() != "sidecar" {
+                let d = daemon.clone();
+                let jid = chat_jid.clone();
+                tokio::spawn(async move {
+                    if let Err(err) = fetch_channel_counters(&d, &jid).await {
+                        tracing::debug!(error = %err, chat = %jid, "could not read a channel's counters");
+                    }
+                });
+            }
+
             // Empty window: fill it from the bridge in the background and tell
             // the UI when it lands. The reply stays instant.
             if messages.is_empty() && before.is_none() {
@@ -2830,6 +2843,36 @@ pub(crate) fn finish_send<F>(
             });
         }
     }
+}
+
+/// A channel's posts carry two numbers the chat endpoint does not: how many
+/// views and how many forwards each one has. They are asked for separately and
+/// pushed as they arrive, one event per post, so the row under a post can say
+/// what is true rather than nothing.
+pub(crate) async fn fetch_channel_counters(
+    daemon: &Arc<Daemon>,
+    chat_jid: &str,
+) -> anyhow::Result<()> {
+    let client = daemon.bridge_client();
+    let page = client.newsletter_messages(chat_jid, 50).await?;
+    for post in &page.data {
+        let views = post.views_count.and_then(|v| u32::try_from(v).ok());
+        let forwards = post.forwards_count.and_then(|v| u32::try_from(v).ok());
+        // Nothing reported is not the same as zero views: WhatsApp gives the view
+        // count only to a channel's admins, and 0 to everyone else. A post with
+        // neither number is left alone rather than drawn as a row of zeros.
+        if views.unwrap_or(0) == 0 && forwards.unwrap_or(0) == 0 {
+            continue;
+        }
+        daemon.emit(Event::NewsletterUpdate {
+            jid: chat_jid.to_string(),
+            message_id: Some(post.message_id.clone()),
+            reactions: None,
+            views,
+            forwards,
+        });
+    }
+    Ok(())
 }
 
 /// Fetch one window from the bridge, store it, and tell the UI it landed.

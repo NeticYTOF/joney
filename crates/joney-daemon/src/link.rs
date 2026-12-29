@@ -511,16 +511,21 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             }
         }
         BridgeEvent::NewsletterMessage { id } => {
-            daemon.emit(Event::NewsletterUpdate {
-                jid: id,
-                reactions: None,
-                views: None,
-                forwards: None,
+            // A post arrived in a channel, so the numbers a reader sees on it are
+            // what changed. They come from the newsletter endpoints rather than
+            // the message, and the fetch is a call of its own: the event names the
+            // channel, and the counters arrive per post.
+            let d = std::sync::Arc::clone(&daemon);
+            tokio::spawn(async move {
+                if let Err(err) = crate::commands::fetch_channel_counters(&d, &id).await {
+                    tracing::debug!(error = %err, channel = %id, "could not read a channel's counters");
+                }
             });
         }
         BridgeEvent::NewsletterJoined { id } | BridgeEvent::NewsletterLeft { id } => {
             daemon.emit(Event::NewsletterUpdate {
                 jid: id,
+                message_id: None,
                 reactions: None,
                 views: None,
                 forwards: None,
@@ -529,6 +534,7 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
         BridgeEvent::NewsletterMute { id } => {
             daemon.emit(Event::NewsletterUpdate {
                 jid: id,
+                message_id: None,
                 reactions: None,
                 views: None,
                 forwards: None,

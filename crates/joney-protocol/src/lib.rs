@@ -1127,6 +1127,12 @@ pub enum Event {
     },
     NewsletterUpdate {
         jid: String,
+        /// The post these numbers belong to. A channel's counters arrive one post
+        /// at a time, and an event that named only the channel could not say which
+        /// post changed. `None` is a channel-level change: a follow, a leave, a
+        /// mute.
+        #[serde(default)]
+        message_id: Option<String>,
         reactions: Option<u32>,
         views: Option<u32>,
         forwards: Option<u32>,
