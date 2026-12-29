@@ -41,6 +41,9 @@ pub struct LineIndex {
     /// a day separator, so it comes into view exactly when the reader reaches the
     /// top of what is loaded.
     more_above: bool,
+    /// What that line says. A channel's history is posts, and calling them
+    /// messages on screen is the client telling the reader about the wrong thing.
+    more_above_line: &'static str,
     total: usize,
     /// The message the unread run starts at, as the caller named it.
     unread_from: Option<String>,
@@ -61,6 +64,7 @@ impl Default for LineIndex {
             firsts: Vec::new(),
             bodies: Vec::new(),
             more_above: false,
+            more_above_line: "  older messages above · pgup",
             total: 0,
             unread_from: None,
             divider: None,
@@ -206,10 +210,11 @@ impl LineIndex {
         self.ids.get(index)
     }
 
-    /// Say whether the store has more history above the oldest message on screen.
-    /// Set before `sync`, which counts the line that says so.
-    pub fn set_more_above(&mut self, more: bool) {
+    /// Say whether the store has more history above the oldest message on screen,
+    /// and in whose words. Set before `sync`, which counts the line that says so.
+    pub fn set_more_above(&mut self, more: bool, line: &'static str) {
         self.more_above = more;
+        self.more_above_line = line;
     }
 
     /// The line where this message's own content begins, under its day separator.
@@ -251,7 +256,7 @@ impl LineIndex {
         // gone as soon as they scroll away from it.
         if self.more_above && start == 0 {
             out.push(Line::from(ratatui::text::Span::styled(
-                "  older messages above · pgup",
+                self.more_above_line,
                 ratatui::style::Style::default().fg(crate::ui::palette::DIM),
             )));
         }

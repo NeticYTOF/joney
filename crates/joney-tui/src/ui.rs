@@ -613,8 +613,15 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     app.thread_width.set(body.width);
     let mut index = app.index.borrow_mut();
     // The store says whether there is more history than it has handed over, and
-    // the index counts the line that says so above the oldest message.
-    index.set_more_above(open.has_more);
+    // the index counts the line that says so above the oldest message. A channel's
+    // history is posts and pgup there asks the server, not the store, so the line
+    // says posts rather than calling everything a message.
+    let more_above_line = if open.jid.ends_with("@newsletter") {
+        "  older posts above · pgup"
+    } else {
+        "  older messages above · pgup"
+    };
+    index.set_more_above(open.has_more, more_above_line);
     index.sync(
         &open.messages,
         body.width,
@@ -2752,6 +2759,35 @@ mod anchor_tests {
     /// A thread whose history is longer than what the store has handed over says
     /// so at the top of what is loaded, and only there: a note that stayed on
     /// screen at the newest message would be a claim about the wrong place.
+    /// A channel's history is posts. Calling them messages on screen tells the
+    /// reader about a different thing than the one they are scrolling.
+    #[test]
+    fn a_channel_frame_calls_the_history_above_it_posts() {
+        let mut app = app_with(30);
+        {
+            let open = app.open.as_mut().expect("open");
+            open.jid = String::from("1203630@newsletter");
+            open.has_more = true;
+        }
+        {
+            let mut view = app.view.borrow_mut();
+            view.from_bottom = 10_000;
+            view.anchor = None;
+        }
+        let top = rows(&app, 64, 16);
+        for row in &top {
+            println!("{row}");
+        }
+        assert!(
+            top.iter().any(|row| row.contains("older posts above")),
+            "a channel says posts above it: {top:#?}"
+        );
+        assert!(
+            !top.iter().any(|row| row.contains("older messages above")),
+            "and not messages: {top:#?}"
+        );
+    }
+
     #[test]
     fn a_thread_frame_says_when_there_is_more_history_above() {
         let mut app = app_with(30);
