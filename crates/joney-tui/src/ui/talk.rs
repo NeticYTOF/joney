@@ -542,6 +542,48 @@ mod tests {
     }
 
     #[test]
+    fn g_goes_to_the_message_that_was_answered() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+        let mut app = crate::app::App::default();
+        let mut open = crate::app::OpenChat::default();
+        open.jid = String::from("c@s.whatsapp.net");
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_000);
+        first.text = Some("the first word".into());
+        let mut second = Message::new("m2", "c@s.whatsapp.net", 2_000);
+        second.text = Some("answering it".into());
+        second.reply_to = Some(String::from("m1"));
+        open.messages = vec![first, second];
+        open.picked = Some(String::from("m2"));
+        app.open = Some(open);
+        app.focus = crate::app::Focus::Talk;
+        app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::NONE));
+        assert_eq!(
+            app.open.as_ref().unwrap().picked.as_deref(),
+            Some("m1"),
+            "g goes to the message that was answered"
+        );
+    }
+
+    #[test]
+    fn a_jump_to_a_message_that_is_not_here_asks_for_older_pages() {
+        let mut app = crate::app::App::default();
+        let mut open = crate::app::OpenChat::default();
+        open.jid = String::from("c@s.whatsapp.net");
+        let mut only = Message::new("m9", "c@s.whatsapp.net", 1_000);
+        only.text = Some("here".into());
+        open.messages = vec![only];
+        open.has_more = true;
+        app.open = Some(open);
+        app.jump_to("far-above");
+        assert_eq!(app.pending_jump.as_deref(), Some("far-above"), "the jump waits for its page");
+        assert!(
+            app.out.iter().any(|c| matches!(c, joney_protocol::Command::LoadMessages { .. })),
+            "and older pages are asked for: {:?}",
+            app.out
+        );
+    }
+
+    #[test]
     fn the_find_line_says_the_word_and_how_far_in() {
         let mut find = crate::app::ThreadFind::default();
         assert!(find_line(&find).contains("Esc close"), "{}", find_line(&find));

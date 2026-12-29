@@ -155,6 +155,8 @@ pub struct App {
     pub link_detail: Option<String>,
     pub linking: Option<Linking>,
     pub thread_find: Option<ThreadFind>,
+    /// A message to land on once the page that holds it arrives.
+    pub pending_jump: Option<String>,
     pub toast: Option<(String, Tone, Instant)>,
     pub typing: HashMap<String, (ChatPresenceState, Instant)>,
     pub online: HashMap<String, (bool, Option<Timestamp>)>,
@@ -218,6 +220,7 @@ impl Default for App {
             link_detail: None,
             linking: None,
             thread_find: None,
+            pending_jump: None,
             toast: None,
             typing: HashMap::new(),
             online: HashMap::new(),
@@ -420,6 +423,13 @@ impl App {
             }
         }
         open.messages.sort_by_key(|m| m.ts);
+        // a jump that was waiting for this page lands now
+        if let Some(id) = self.pending_jump.clone()
+            && open.messages.iter().any(|m| m.id == id)
+        {
+            open.picked = Some(id);
+            self.pending_jump = None;
+        }
         let unread = std::mem::take(&mut open.unread);
         if unread > 0 {
             open.fresh = open.messages.iter().rev().filter(|m| !m.from_me).take(unread).last().map(|m| m.id.clone());
@@ -1125,6 +1135,34 @@ impl App {
         }
     }
 
+    /// Go to the message the picked message answers.
+    fn jump_to_quoted(&mut self) {
+        let Some(open) = &self.open else { return };
+        let Some(id) = open.picked.clone() else { return };
+        let Some(m) = open.messages.iter().find(|m| m.id == id) else { return };
+        let Some(target) = m.reply_to.clone() else {
+            self.say("that message answers nothing", Tone::Plain);
+            return;
+        };
+        self.jump_to(&target);
+    }
+
+    /// Put a message where the eye is. One that is not on this page yet is
+    /// remembered, and older pages are asked for until it lands.
+    pub fn jump_to(&mut self, id: &str) {
+        let here = self.open.as_ref().is_some_and(|open| open.messages.iter().any(|m| m.id == id));
+        if here {
+            if let Some(open) = &mut self.open {
+                open.picked = Some(id.to_string());
+            }
+            self.focus = Focus::Talk;
+            self.seek.set(true);
+            return;
+        }
+        self.pending_jump = Some(id.to_string());
+        self.older();
+    }
+
     /// Find a word in the open chat. There is nothing to look in without one.
     pub fn start_find(&mut self) {
         if self.open.is_none() {
@@ -1195,6 +1233,7 @@ impl App {
             KeyCode::Enter | KeyCode::Down if self.thread_find.is_some() => self.find_step(1),
             KeyCode::Up if self.thread_find.is_some() => self.find_step(-1),
             KeyCode::Char('/') if self.thread_find.is_none() => self.start_find(),
+            KeyCode::Char('g') if picked.is_some() && self.thread_find.is_none() => self.jump_to_quoted(),
             KeyCode::Char(c) if self.thread_find.is_some() => self.find_push(c),
             KeyCode::Up => self.pick(-1),
             KeyCode::Down => self.pick(1),
