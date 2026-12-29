@@ -376,18 +376,32 @@ impl App {
     }
 
     fn on_pairing(&mut self, pairing: Pairing) {
-        let Some(linking) = &mut self.linking else { return };
-        linking.problem = None;
-        match pairing {
-            Pairing::Qr { png, expires_in, .. } => match crate::pictures::Qr::read(&png) {
-                Some(qr) => {
-                    linking.qr = Some(qr);
-                    linking.until = Some(Instant::now() + Duration::from_secs(expires_in.max(5).into()));
-                }
-                None => linking.problem = Some("The code that came back could not be read.".into()),
-            },
-            Pairing::Code { code, phone } => linking.code = Some((code, phone)),
-            Pairing::QrCode { .. } | Pairing::Paired { .. } => {}
+        let mut paired = false;
+        if let Some(linking) = &mut self.linking {
+            linking.problem = None;
+            match pairing {
+                Pairing::Qr { png, expires_in, .. } => match crate::pictures::Qr::read(&png) {
+                    Some(qr) => {
+                        linking.qr = Some(qr);
+                        linking.until = Some(Instant::now() + Duration::from_secs(expires_in.max(5).into()));
+                    }
+                    None => linking.problem = Some("The code that came back could not be read.".into()),
+                },
+                Pairing::Code { code, phone } => linking.code = Some((code, phone)),
+                Pairing::QrCode { code, expires_in } => match crate::qr::Matrix::encode(&code) {
+                    Some(matrix) => {
+                        linking.qr = Some(crate::pictures::Qr::from_matrix(&matrix));
+                        linking.until = Some(Instant::now() + Duration::from_secs(expires_in.max(5).into()));
+                    }
+                    None => linking.problem = Some("The code that came back could not be drawn.".into()),
+                },
+                Pairing::Paired { .. } => paired = true,
+            }
+        }
+        if paired {
+            self.linking = None;
+            self.say("Linked. Your chats are on their way.", Tone::Plain);
+            self.out.push(Command::ChatsList { archived: false });
         }
     }
 

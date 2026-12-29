@@ -13,6 +13,7 @@ pub mod motion;
 mod pace;
 pub mod pictures;
 pub mod popup;
+mod qr;
 pub mod scenery;
 pub mod text;
 pub mod themes;

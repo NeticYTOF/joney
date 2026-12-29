@@ -128,6 +128,13 @@ impl Qr {
         x < self.side && y < self.side && self.dark[y * self.side + x]
     }
 
+    /// The same squares, from a code encoded here rather than from a picture of one.
+    pub fn from_matrix(matrix: &crate::qr::Matrix) -> Qr {
+        let side = matrix.width;
+        let dark = (0..side * side).map(|i| matrix.get(i % side, i / side)).collect();
+        Qr { side, dark }
+    }
+
     pub fn read(png: &[u8]) -> Option<Qr> {
         let image = image::load_from_memory(png).ok()?.to_luma_alpha8();
         let dark = |x: u32, y: u32| {
