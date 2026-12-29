@@ -87,6 +87,22 @@ fn stage(theme: &str, scene: &str, terminal: &mut Terminal<TestBackend>) -> App 
                 App::startup_commands().remove(0),
             ));
         }
+        "jumped" => {
+            let answered = app
+                .open
+                .as_ref()
+                .and_then(|o| o.messages.iter().rev().find(|m| m.reply_to.is_some()).map(|m| m.id.clone()));
+            if let Some(id) = answered {
+                if let Some(open) = &mut app.open {
+                    open.picked = Some(id);
+                }
+                app.focus = Focus::Talk;
+                app.key(ratatui::crossterm::event::KeyEvent::new(
+                    ratatui::crossterm::event::KeyCode::Char('g'),
+                    ratatui::crossterm::event::KeyModifiers::NONE,
+                ));
+            }
+        }
         "answers" => {
             let answered = app
                 .open
