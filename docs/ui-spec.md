@@ -1479,7 +1479,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.29 New group (built)
 
-`groupcreate.rs`. A card with two fields and nothing else: `name` and `people (numbers, separated by commas)`, `tab next field · enter create · esc cancel`. A create is refused before it is sent with `a group needs a name and at least one person`, and the count is shown as `{count} people`. The bridge takes numbers rather than a contact picker, so this card asks for numbers: a contact picker here would be a promise the route cannot keep.
+`groupcreate.rs`. A card titled `new group` with two fields and nothing else: `name`, and `people`, where the numbers are typed separated by commas. Under the fields the card shows the count it read (`8 people`), and the key line is `tab next field · enter create · esc cancel`. A create is refused before it is sent with `a group needs a name and at least one person`, and the count is shown as `{count} people`. The bridge takes numbers rather than a contact picker, so this card asks for numbers: a contact picker here would be a promise the route cannot keep.
 
 ### 10.30 Composing a poll (built)
 
