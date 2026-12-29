@@ -818,7 +818,7 @@ Row plan, two lines, fixed:
 
 ### 10.6 Search
 
-**Status: one of the two modes is built.** The global search is a centred card titled `search`: the query line, the hits with the chat's name, `20 matches in 20 messages on this device`, and `↑↓ choose · enter opens · esc closes`. The in-conversation mode is not built: `Ctrl-F` in a thread opens nothing, and the `3 of 12` counter and `n`/`N` between matches do not exist. What follows describes both; only the card is there.
+**Status: both modes are built, and they are different things.** The in-conversation mode is a find line in the divider row under the header: `find · <query>`, then the counter and the keys on the right (`2 of 3  enter next · N back · esc`). Typing asks the daemon for matches in this chat, `enter` and `N` move the cursor to the next and previous match so the thread follows it, `esc` puts the line away, and an empty line says `esc closes` rather than claiming a count of nothing. It does not filter the thread and it does not highlight the word: the thread stays whole and the cursor is what moves. Filtering and a highlight are the plan half. The global search is a centred card titled `search`: the query line, the hits with the chat's name, `20 matches in 20 messages on this device`, and `↑↓ choose · enter opens · esc closes`. The in-conversation mode is not built: `Ctrl-F` in a thread opens nothing, and the `3 of 12` counter and `n`/`N` between matches do not exist. What follows describes both; only the card is there.
 
 **Two modes, one visual language.** Both read the backend's local index, so both are instant and both work offline.
 

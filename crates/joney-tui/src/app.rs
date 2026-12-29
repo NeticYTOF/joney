@@ -189,6 +189,36 @@ impl OpenChat {
     }
 }
 
+/// Finding a word in the open chat: the line under its header, the matches the
+/// daemon found, and which one the cursor is on.
+#[derive(Debug, Clone, Default)]
+pub struct ThreadFind {
+    pub query: String,
+    /// The matching messages in this chat.
+    pub ids: Vec<String>,
+    pub at: usize,
+    /// True between asking and the answer.
+    pub waiting: bool,
+    /// How many messages the daemon looked at, once it has answered.
+    pub searched: Option<u64>,
+}
+
+impl ThreadFind {
+    /// `2 of 3`, or why there is nothing to count.
+    pub fn counter(&self) -> String {
+        if self.ids.is_empty() {
+            if self.waiting {
+                return String::from("…");
+            }
+            if self.query.trim().is_empty() {
+                return String::new();
+            }
+            return String::from("no matches");
+        }
+        format!("{} of {}", self.at + 1, self.ids.len())
+    }
+}
+
 /// One open conversation.
 #[derive(Debug, Default)]
 pub struct OpenChat {
@@ -360,6 +390,8 @@ pub struct App {
     pub overlay: Option<crate::overlay::Overlay>,
     /// The search box, when one is up. It owns the keyboard while it is.
     pub search: Option<crate::search::Search>,
+    /// Finding a word in the open chat, drawn as a line under its header.
+    pub thread_find: Option<ThreadFind>,
     /// The file picker, when one is up. It owns the keyboard while it is.
     pub picker: Option<crate::picker::Picker>,
     /// The group card, when one is up. It owns the keyboard while it is.
@@ -592,6 +624,7 @@ impl Default for App {
             tile_asks: std::cell::RefCell::new(std::collections::HashMap::new()),
             overlay: None,
             search: None,
+        thread_find: None,
             picker: None,
             group: None,
         channel: None,
@@ -1121,6 +1154,31 @@ impl App {
             return;
         }
 
+        // The find line's answer comes back as a reply, not an event: the
+        // matches in this chat, and the cursor goes to the first of them so the
+        // thread shows where it found something.
+        if self.thread_find.is_some()
+            && self.search.is_none()
+            && let Ok(answer) =
+                serde_json::from_value::<joney_protocol::SearchResults>(result.clone())
+        {
+            let jid = self.open.as_ref().map(|open| open.jid.clone());
+            let ids: Vec<String> = answer
+                .hits
+                .iter()
+                .filter(|hit| Some(hit.chat_jid.as_str()) == jid.as_deref())
+                .map(|hit| hit.message.id.clone())
+                .collect();
+            if let Some(find) = self.thread_find.as_mut() {
+                find.ids = ids;
+                find.at = 0;
+                find.waiting = false;
+                find.searched = Some(answer.searched);
+            }
+            self.find_land();
+            return;
+        }
+
         // A block answers with the server's own list, so the sentence says what
         // is true now rather than what the key asked for.
         if let serde_json::Value::Object(answer) = &result
@@ -1536,6 +1594,107 @@ impl App {
         self.focus = Focus::Composer;
         self.status = String::from("replying · esc cancels");
         Outcome::None
+    }
+
+    /// Ctrl-F in a thread: a line under the header that finds a word in the chat
+    /// being read. The card is for every chat; this is for this one.
+    pub fn open_thread_find(&mut self) -> Outcome {
+        if self.open.is_none() {
+            self.status = String::from("open a chat first");
+            return Outcome::None;
+        }
+        self.thread_find = Some(ThreadFind::default());
+        Outcome::None
+    }
+
+    pub fn close_thread_find(&mut self) {
+        self.thread_find = None;
+    }
+
+    pub fn find_type(&mut self, ch: char) {
+        if let Some(find) = self.thread_find.as_mut() {
+            find.query.push(ch);
+            find.waiting = true;
+        }
+        self.ask_thread_find();
+    }
+
+    pub fn find_backspace(&mut self) {
+        if let Some(find) = self.thread_find.as_mut() {
+            find.query.pop();
+            find.waiting = true;
+        }
+        self.ask_thread_find();
+    }
+
+    /// Ask the daemon for the words now in the find line. Empty words are not a
+    /// search: the matches go with them, the way the card's do.
+    fn ask_thread_find(&mut self) {
+        let Some(open) = self.open.as_ref() else {
+            return;
+        };
+        let jid = open.jid.clone();
+        let query = self
+            .thread_find
+            .as_ref()
+            .map(|find| find.query.trim().to_string())
+            .unwrap_or_default();
+        if query.is_empty() {
+            if let Some(find) = self.thread_find.as_mut() {
+                find.ids.clear();
+                find.at = 0;
+                find.waiting = false;
+            }
+            return;
+        }
+        self.outbox.push(Command::SearchInChat {
+            chat_jid: jid,
+            query,
+            limit: 50,
+        });
+    }
+
+    /// The next match, and the cursor goes to it. It wraps, because a find that
+    /// stopped at the end would make the last match the one nobody can reach.
+    pub fn find_next(&mut self) {
+        let Some(find) = self.thread_find.as_mut() else {
+            return;
+        };
+        if find.ids.is_empty() {
+            return;
+        }
+        find.at = (find.at + 1) % find.ids.len();
+        self.find_land();
+    }
+
+    pub fn find_prev(&mut self) {
+        let Some(find) = self.thread_find.as_mut() else {
+            return;
+        };
+        if find.ids.is_empty() {
+            return;
+        }
+        find.at = (find.at + find.ids.len() - 1) % find.ids.len();
+        self.find_land();
+    }
+
+    /// Put the cursor on the match being shown, which is what scrolls the thread
+    /// to it: the thread follows the cursor.
+    fn find_land(&mut self) {
+        let Some(find) = self.thread_find.as_ref() else {
+            return;
+        };
+        let Some(id) = find.ids.get(find.at).cloned() else {
+            return;
+        };
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| open.messages.iter().any(|message| message.id == id))
+        {
+            self.cursor = Some(id);
+            self.cursor_moved = true;
+        }
     }
 
     /// `J` in a thread, or the menu: move to the message this one replies to.

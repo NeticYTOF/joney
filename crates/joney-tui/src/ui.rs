@@ -600,17 +600,64 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
             },
         );
     }
-    frame.render_widget(
-        Paragraph::new(Span::styled(
-            "─".repeat(area.width as usize),
-            Style::default().fg(palette::LINE),
-        )),
-        Rect {
-            y: area.y + 1,
-            height: 1,
-            ..area
-        },
-    );
+    // The row under the header is the divider, or the find line when one is up:
+    // the line takes the divider's row, so nothing below it moves and the index
+    // measures the same messages it did a moment ago.
+    match &app.thread_find {
+        Some(find) => {
+            let counter = find.counter();
+            let hint = if find.ids.is_empty() {
+                "esc closes"
+            } else {
+                "enter next · N back · esc"
+            };
+            // The counter and the keys are one right-aligned run: two runs with
+            // their own rooms left the keys cut to a single ellipsis.
+            let right = format!("{counter}  {hint}");
+            let right = truncate(&right, (area.width as usize / 2).max(8));
+            let right_room = right.chars().count();
+            let left_room = (area.width as usize).saturating_sub(right_room + 1).max(6);
+            let left = Line::from(vec![
+                Span::styled(" find · ", Style::default().fg(palette::ACCENT_DIM)),
+                Span::styled(
+                    truncate(find.query.trim(), left_room.saturating_sub(8)),
+                    Style::default().fg(palette::TEXT),
+                ),
+            ]);
+            frame.render_widget(
+                Paragraph::new(left),
+                Rect {
+                    y: area.y + 1,
+                    height: 1,
+                    width: left_room as u16,
+                    ..area
+                },
+            );
+            frame.render_widget(
+                Paragraph::new(Span::styled(right, Style::default().fg(palette::DIM))),
+                Rect {
+                    x: area.x + area.width.saturating_sub(right_room as u16),
+                    y: area.y + 1,
+                    height: 1,
+                    width: right_room as u16,
+                    ..area
+                },
+            );
+        }
+        None => {
+            frame.render_widget(
+                Paragraph::new(Span::styled(
+                    "─".repeat(area.width as usize),
+                    Style::default().fg(palette::LINE),
+                )),
+                Rect {
+                    y: area.y + 1,
+                    height: 1,
+                    ..area
+                },
+            );
+        }
+    }
 
     // Only the messages the viewport touches are laid out. The index says which
     // ones those are, and holds numbers rather than lines, so a chat that is
@@ -3190,6 +3237,57 @@ mod anchor_tests {
         }
         let ticks = frame.iter().filter(|row| row.contains('✓')).count();
         assert_eq!(ticks, 1, "one tick, not two: {frame:#?}");
+    }
+
+    /// The find line takes the divider's row and says which match the cursor is
+    /// on. It does not move the thread: the same row is used, so nothing below it
+    /// shifts and the index measures the messages it measured before.
+    #[test]
+    fn the_find_line_says_which_match_the_cursor_is_on() {
+        let mut app = app_with(3);
+        let ids: Vec<String> = app
+            .open
+            .as_ref()
+            .expect("open")
+            .messages
+            .iter()
+            .map(|message| message.id.clone())
+            .collect();
+        let mut find = crate::app::ThreadFind::default();
+        find.query = String::from("message");
+        find.ids = ids;
+        find.at = 1;
+        app.thread_find = Some(find);
+        let frame = rows(&app, 96, 18);
+        for row in &frame {
+            println!("{row}");
+        }
+        assert!(
+            frame.iter().any(|row| row.contains("find · message")),
+            "the line names the query: {frame:#?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("2 of 3")),
+            "and which match the cursor is on: {frame:#?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("enter next")),
+            "and the keys that move: {frame:#?}"
+        );
+
+        // No words, no search: the line says how to leave rather than claiming a
+        // count of nothing.
+        let mut app = app_with(3);
+        app.thread_find = Some(crate::app::ThreadFind::default());
+        let empty = rows(&app, 96, 18);
+        assert!(
+            empty.iter().any(|row| row.contains("esc closes")),
+            "an empty find line says how to close it: {empty:#?}"
+        );
+        assert!(
+            !empty.iter().any(|row| row.contains("no matches")),
+            "and does not claim there are none before asking: {empty:#?}"
+        );
     }
 
     #[test]

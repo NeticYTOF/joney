@@ -1020,6 +1020,20 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
         return Some(Outcome::None);
     }
 
+    // The find line under a thread's header owns the keyboard while it is up:
+    // typing goes into it, enter moves to the next match, esc puts it away.
+    if app.thread_find.is_some() && app.focus != Focus::Composer && !app.overlay_up() {
+        match code {
+            KeyCode::Esc => app.close_thread_find(),
+            KeyCode::Enter => app.find_next(),
+            KeyCode::Backspace => app.find_backspace(),
+            KeyCode::Char('N') if !ctrl => app.find_prev(),
+            KeyCode::Char(c) if !ctrl => app.find_type(c),
+            _ => {}
+        }
+        return Some(Outcome::None);
+    }
+
     // The status composer owns the keyboard: typing goes into it, enter posts.
     // The picker is modal over the composer: while it is up its keys are its own.
     if app.status_composer.is_some() && app.picker.is_none() {
@@ -1659,11 +1673,16 @@ fn handle_key(app: &mut App, event: TermEvent) -> Option<Outcome> {
             Outcome::None
         }
         KeyCode::Char('f') if ctrl => {
-            // Scoped to the open thread when there is one, which is what the
-            // spec asks for first: find it in the conversation you are reading.
-            let in_chat = app.open.as_ref().map(|open| open.jid.clone());
-            app.search = Some(crate::search::Search::new(in_chat));
-            Outcome::None
+            // In a thread, find it in the conversation being read: a line under
+            // the header that jumps to each match. Anywhere else, the card, which
+            // searches every chat.
+            if app.focus == Focus::Thread && app.open.is_some() {
+                app.open_thread_find()
+            } else {
+                let in_chat = app.open.as_ref().map(|open| open.jid.clone());
+                app.search = Some(crate::search::Search::new(in_chat));
+                Outcome::None
+            }
         }
         KeyCode::Char('s') if ctrl => {
             app.starred = Some(crate::starred::Starred::loading());
