@@ -786,7 +786,7 @@ Row plan, two lines, fixed:
 - **Reactions.** One line under the message: emoji and count, `dim`, `accent` when the account is among the reactors.
 - **Loading a channel's posts.** A channel with nothing cached offers `enter  load the last posts` rather than an empty thread, because a channel's history is asked of the server and not of the store.
 - **Channel counters.** One row under a channel post: `42 views · 1 forward`, `dim`, singular and plural. Views are reported to a channel's admins only, so a zero is left out rather than claimed and a post with neither number gets no row at all. The numbers are asked for when the channel opens and refreshed when a post arrives; they are not stored, because a stored view count is stale the moment it lands.
-- **Edited.** `(edited)` in `faint` after the body.
+- **Edited.** The thread draws no mark of its own: an edited message is its new words, and the edit history is in the info card (`edited`, then `10 earlier versions`). A `(edited)` suffix in the thread would be a row the index has to count and the frame does not draw, so a builder should not add one without deciding that.
 - **A receipt that is not the message's own.** The info card says `an incoming message borrows no receipt`: a message that arrived carries no tick, whatever the message above it says, because a tick is about something this account sent.
 - **Revoked.** `You deleted this message` / `This message was deleted` in `faint` italic-ish (use `dim`), the row stays in place.
 - **Unread divider.** One row above the first message that was unread when the chat opened: ` unread messages`, `accent`, bold. It stays put while the chat is open.
