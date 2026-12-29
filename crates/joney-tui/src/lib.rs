@@ -4897,6 +4897,30 @@ mod tests {
         }
     }
 
+    /// Enter in a status broadcast must not send. A linked device cannot post
+    /// there, so a send would be a write that goes nowhere, and the words stay in
+    /// the box rather than looking sent.
+    #[test]
+    fn enter_in_a_status_broadcast_sends_nothing() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("status@broadcast"),
+            name: String::from("Status"),
+            ..Default::default()
+        });
+        app.focus = crate::app::Focus::Composer;
+        app.composer = String::from("hello");
+        app.composer_caret = 5;
+        let outcome = handle_key(&mut app, key(KeyCode::Enter));
+        assert!(matches!(outcome, Some(Outcome::None)), "nothing is sent");
+        assert!(
+            app.status.contains("status broadcast"),
+            "and the line says why: {}",
+            app.status
+        );
+        assert_eq!(app.composer, "hello", "the words stay in the box");
+    }
+
     #[test]
     fn a_status_over_the_limit_says_so_instead_of_posting() {
         let mut app = App::default();

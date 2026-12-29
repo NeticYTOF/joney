@@ -3775,6 +3775,20 @@ impl App {
     }
 
     fn send_composer(&mut self) -> Outcome {
+        // A status broadcast is not a conversation: a linked device is never given
+        // other people's statuses and cannot post to them, so a send from here
+        // would be a write that goes nowhere. Saying why is the whole of what this
+        // client can do about the statuses it cannot read.
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| ChatKind::of_jid(&open.jid) == ChatKind::Status)
+        {
+            self.status = String::from(
+                "a linked device cannot post to a status broadcast; ctrl-t posts your own status",
+            );
+            return Outcome::None;
+        }
         // A file waiting for its caption goes with whatever is in the box, and an
         // empty box is a file with no caption rather than nothing to send.
         if let Some((path, kind)) = self.pending_file.clone() {

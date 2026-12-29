@@ -512,6 +512,13 @@ pub fn body_text(message: &Message) -> String {
     }
 }
 
+/// A status broadcast is the one chat a linked device cannot read: WhatsApp never
+/// gives a companion other people's statuses, so a thread there that looks empty
+/// is not an empty conversation and must not say it is one.
+fn is_status_broadcast(open: &crate::app::OpenChat) -> bool {
+    ChatKind::of_jid(&open.jid) == ChatKind::Status
+}
+
 fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     let block = Block::default().style(Style::default().bg(palette::GROUND));
     frame.render_widget(block, area);
@@ -694,6 +701,8 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     if open.messages.is_empty() {
         let words = if open.loading {
             "loading messages…"
+        } else if is_status_broadcast(open) {
+            "a linked device is not given other people's statuses"
         } else {
             "no messages here yet"
         };
@@ -737,7 +746,11 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     } else {
         Style::default().fg(palette::DIM)
     };
-    let placeholder = format!("message {}", open.name);
+    let placeholder = if is_status_broadcast(open) {
+        String::from("statuses are posted from your phone")
+    } else {
+        format!("message {}", open.name)
+    };
     let mut box_area = composer;
     if quoting {
         let who = match app.quoted() {
@@ -845,7 +858,14 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     if !app.overlay_up() {
         frame.render_widget(
             Paragraph::new(Span::styled(
-                " enter send · ctrl-j newline · esc back · ctrl-q quit",
+                if is_status_broadcast(open) {
+                    // Short enough to survive a narrow pane: the placeholder above
+                    // already says where statuses are posted from, and this is the
+                    // one key that does something here.
+                    " ctrl-t posts yours"
+                } else {
+                    " enter send · ctrl-j newline · esc back · ctrl-q quit"
+                },
                 Style::default().fg(palette::FAINT),
             )),
             Rect {
@@ -3036,6 +3056,44 @@ mod anchor_tests {
         assert!(
             !full.iter().any(|row| row.contains("no messages here yet")),
             "a chat with messages is not called empty: {full:#?}"
+        );
+    }
+
+    /// A status broadcast is not an empty conversation. The thread used to say
+    /// "no messages here yet" there, which reads as a chat nobody has written in
+    /// rather than a thing a linked device is never given.
+    #[test]
+    fn a_status_broadcast_says_why_it_is_empty() {
+        let mut app = App::default();
+        app.open = Some(crate::app::OpenChat {
+            jid: String::from("status@broadcast"),
+            name: String::from("Status"),
+            ..Default::default()
+        });
+        app.focus = Focus::Thread;
+        // Wide enough that neither the reason nor the key line is cut off: at 64
+        // columns the thread pane is about a third of that.
+        let frame = rows(&app, 96, 18);
+        for row in &frame {
+            println!("{row}");
+        }
+        assert!(
+            frame
+                .iter()
+                .any(|row| row.contains("not given other people's statuses")),
+            "the reason is on screen: {frame:#?}"
+        );
+        assert!(
+            !frame.iter().any(|row| row.contains("no messages here yet")),
+            "and it is not called an empty chat: {frame:#?}"
+        );
+        assert!(
+            frame.iter().any(|row| row.contains("ctrl-t posts yours")),
+            "the box points at the one thing that works: {frame:#?}"
+        );
+        assert!(
+            !frame.iter().any(|row| row.contains("enter send")),
+            "and does not claim enter sends here: {frame:#?}"
         );
     }
 
