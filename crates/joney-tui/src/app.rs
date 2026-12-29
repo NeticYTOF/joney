@@ -6900,6 +6900,44 @@ mod tests {
         assert_eq!(app.status, "nothing older on this device");
     }
 
+    /// G is the way back to the newest message, and the count in the header is
+    /// what tells a reader there is something to come back for. Landing on the
+    /// newest has to clear that count and send the receipt for what it passed, or
+    /// the header keeps claiming messages the reader is looking at.
+    #[test]
+    fn g_clears_what_arrived_below_and_receipts_it() {
+        let mut app = App::default();
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 10);
+        first.sender_name = String::from("Meera");
+        let mut second = Message::new("m2", "c@s.whatsapp.net", 20);
+        second.sender_name = String::from("Meera");
+        app.open = Some(OpenChat {
+            jid: String::from("c@s.whatsapp.net"),
+            name: String::from("Meera"),
+            messages: vec![first, second],
+            below_fold: 2,
+            ..Default::default()
+        });
+        app.cursor = Some(String::from("m1"));
+        app.focus = Focus::Thread;
+        app.drain_pending();
+
+        app.jump_to_newest();
+        app.after_draw();
+
+        assert_eq!(
+            app.open.as_ref().map(|open| open.below_fold),
+            Some(0),
+            "the count of what arrived below goes back to nothing"
+        );
+        assert!(
+            app.drain_pending()
+                .iter()
+                .any(|command| matches!(command, Command::MarkRead { .. })),
+            "and the messages it passed are receipted"
+        );
+    }
+
     /// A chat this device deleted and a chat the phone deleted arrive as the
     /// same event, and the status has to say which one happened: the delete key
     /// only promises that the chat is gone from here.
