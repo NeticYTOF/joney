@@ -3097,6 +3097,41 @@ mod anchor_tests {
         );
     }
 
+    /// A channel post says how far it went, and says nothing when WhatsApp
+    /// reported nothing: a zero view count is what everyone but an admin sees.
+    #[test]
+    fn a_channel_post_says_its_views_and_forwards() {
+        let mut app = app_with(1);
+        app.open.as_mut().expect("open").jid = String::from("1203630@newsletter");
+        {
+            let message = &mut app.open.as_mut().expect("open").messages[0];
+            message.views = Some(42);
+            message.forwards = Some(1);
+        }
+        let frame = rows(&app, 96, 18);
+        for row in &frame {
+            println!("{row}");
+        }
+        assert!(
+            frame.iter().any(|row| row.contains("42 views · 1 forward")),
+            "the numbers sit under the post: {frame:#?}"
+        );
+
+        // A zero is not a fact about a post: WhatsApp reports views only to a
+        // channel's admins, so nothing is drawn rather than a row of zeros.
+        let mut app = app_with(1);
+        {
+            let message = &mut app.open.as_mut().expect("open").messages[0];
+            message.views = Some(0);
+            message.forwards = None;
+        }
+        let quiet = rows(&app, 96, 18);
+        assert!(
+            !quiet.iter().any(|row| row.contains("view")),
+            "a zero is not claimed: {quiet:#?}"
+        );
+    }
+
     #[test]
     fn a_thread_frame_says_when_the_chat_is_muted() {
         let now = chrono::Utc::now().timestamp_millis();
@@ -4094,6 +4129,28 @@ pub(crate) fn message_lines(message: &Message, width: u16, name: bool) -> Vec<Li
             .join(" ");
         out.push(Line::from(Span::styled(
             format!("  {summary}"),
+            Style::default().fg(palette::DIM),
+        )));
+    }
+
+    // A channel post carries two numbers the chat endpoint does not: how far it
+    // went. Views are reported only to a channel's admins, so a zero is left out
+    // rather than claimed, and a post with neither number gets no line at all.
+    let views = message.views.unwrap_or(0);
+    let forwards = message.forwards.unwrap_or(0);
+    if views > 0 || forwards > 0 {
+        let mut parts: Vec<String> = Vec::new();
+        if views > 0 {
+            parts.push(format!("{views} view{}", if views == 1 { "" } else { "s" }));
+        }
+        if forwards > 0 {
+            parts.push(format!(
+                "{forwards} forward{}",
+                if forwards == 1 { "" } else { "s" }
+            ));
+        }
+        out.push(Line::from(Span::styled(
+            format!("  {}", parts.join(" · ")),
             Style::default().fg(palette::DIM),
         )));
     }

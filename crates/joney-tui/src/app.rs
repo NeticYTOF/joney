@@ -1938,6 +1938,12 @@ impl App {
             Event::MessageEdit { id, .. }
             | Event::MessageRevoked { id, .. }
             | Event::MessageDeleted { id, .. } => Some(id.as_str()),
+            // A channel post whose counters changed is measured again: the line
+            // under it is a row the index has to count.
+            Event::NewsletterUpdate {
+                message_id: Some(id),
+                ..
+            } => Some(id.as_str()),
             _ => None,
         }
     }
@@ -1984,6 +1990,31 @@ impl App {
     }
 
     pub fn on_event(&mut self, event: Event) {
+        // A channel post's counters are not part of the message the chat endpoint
+        // hands out: they arrive on their own, one post at a time, and land on the
+        // message they name.
+        if let Event::NewsletterUpdate {
+            jid,
+            message_id: Some(id),
+            views,
+            forwards,
+            ..
+        } = &event
+        {
+            if let Some(open) = self.open.as_mut()
+                && &open.jid == jid
+                && let Some(message) = open.messages.iter_mut().find(|m| &m.id == id)
+            {
+                // An update carrying one of the two leaves the other where it was:
+                // a forward is not news about views.
+                if views.is_some() {
+                    message.views = *views;
+                }
+                if forwards.is_some() {
+                    message.forwards = *forwards;
+                }
+            }
+        }
         // The info card is a snapshot of one message, and a card that went on
         // saying "sent, not delivered" after the message was read would be
         // claiming a state that had stopped being true. When an event changes

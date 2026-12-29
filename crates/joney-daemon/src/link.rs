@@ -760,6 +760,11 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
         edited_at: None,
         starred: false,
         forwarded: p.forwarding_score.unwrap_or(0),
+        // A channel post's counters come from the newsletter endpoints, not from
+        // the message that arrives on the socket, so a message starts without
+        // them and they land on it afterwards.
+        views: None,
+        forwards: None,
         view_once: p.view_once.unwrap_or(false),
         expires_at: p.expiration.filter(|e| *e > 0).map(|e| ts + e * 1000),
         ack: if p.is_from_me { Ack::Sent } else { Ack::Sent },

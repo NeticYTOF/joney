@@ -1249,6 +1249,11 @@ fn row_to_message(r: &rusqlite::Row<'_>) -> rusqlite::Result<Message> {
         edited_at: r.get(11)?,
         starred: r.get::<_, i32>(12)? != 0,
         forwarded: r.get(13)?,
+        // A channel post's counters are live numbers, asked for when the channel
+        // opens: a stored view count would be stale the moment it landed, so they
+        // are not columns and a row read back starts without them.
+        views: None,
+        forwards: None,
         view_once: r.get::<_, i32>(14)? != 0,
         expires_at: r.get(15)?,
         ack: serde_json::from_value(serde_json::Value::String(ack)).unwrap_or(Ack::Sent),

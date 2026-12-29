@@ -326,6 +326,15 @@ pub struct Message {
     pub starred: bool,
     /// WhatsApp's forwarding score; 0 when the message was not forwarded.
     pub forwarded: i32,
+    /// How many times a channel post has been seen, when WhatsApp reports it. It
+    /// reports the number only to a channel's admins and 0 to everyone else, so
+    /// this is absent rather than zero when nothing was reported: a zero drawn as
+    /// a fact is a lie about a post.
+    #[serde(default)]
+    pub views: Option<u32>,
+    /// How many times a channel post has been forwarded.
+    #[serde(default)]
+    pub forwards: Option<u32>,
     pub view_once: bool,
     pub expires_at: Option<Timestamp>,
     /// Own messages only.
@@ -354,6 +363,8 @@ impl Message {
             edited_at: None,
             starred: false,
             forwarded: 0,
+            views: None,
+            forwards: None,
             view_once: false,
             expires_at: None,
             ack: Ack::Sent,
