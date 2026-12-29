@@ -267,29 +267,29 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     // It drew every chat from the top, which meant that with more chats than the
     // pane holds the cursor walked below the bottom of the list: the highlight
     // vanished and the arrows seemed to do nothing.
-    let mut page = ((area.height as usize) / 2).max(1);
-    let mut start = if app.selected < page {
-        0
-    } else {
-        app.selected + 1 - page
-    };
     // A window whose top row is a chat gives no sign that there are chats above
-    // it, which reads as the top of the list. The row that says so takes one of
-    // the pane's rows, so the page shrinks by one while it is drawn and the
-    // window is worked out again for the smaller page.
-    if start > 0 {
-        // The note takes one of the pane's rows, so the page is worked out again
-        // for what is left of the pane: a page that ignored it would push the last
-        // chat's preview off the bottom, which is the clipping this window was
-        // built to avoid.
-        page = ((area.height as usize).saturating_sub(1) / 2).max(1);
-        start = if app.selected < page {
+    // it, and one whose last row is a chat reads as the end of the list. Each
+    // note costs one of the pane's rows, so the page is shrunk until the notes
+    // and the chats fit between them: a page that ignored them pushed the last
+    // chat's preview off the bottom, which is the clipping this window was built
+    // to avoid.
+    let rows = area.height as usize;
+    let total = visible.len();
+    let mut page = (rows / 2).max(1);
+    let (start, above, below) = loop {
+        let start = if app.selected < page {
             0
         } else {
             app.selected + 1 - page
         };
-    }
-    if start > 0 {
+        let above = start > 0;
+        let below = start + page < total;
+        if usize::from(above) + usize::from(below) + page * 2 <= rows || page == 1 {
+            break (start, above, below);
+        }
+        page -= 1;
+    };
+    if above {
         lines.push(Line::from(Span::styled(
             "  more chats above",
             Style::default().fg(palette::FAINT),
@@ -394,6 +394,12 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
             bottom.push(Span::styled(" muted", base.fg(palette::FAINT)));
         }
         lines.push(Line::from(bottom));
+    }
+    if below {
+        lines.push(Line::from(Span::styled(
+            "  more chats below",
+            Style::default().fg(palette::FAINT),
+        )));
     }
 
     let block = Block::default().style(Style::default().bg(palette::PANEL));
@@ -2900,6 +2906,26 @@ mod anchor_tests {
                 .iter()
                 .any(|row| row.contains(&format!("the last thing {last}"))),
             "the last chat's preview is on screen too: {scrolled:#?}"
+        );
+        // And the bottom of the pane says there are chats below it, which the
+        // last chat's row would otherwise deny.
+        assert!(
+            scrolled.iter().any(|row| row.contains("more chats below")),
+            "with chats under the pane the pane says so: {scrolled:#?}"
+        );
+
+        // At the end of the list there is nothing below, and the note goes.
+        while app.selected + 1 < app.visible_chats().len() {
+            app.on_down();
+        }
+        let end = rows(&app, 64, 16);
+        assert!(
+            !end.iter().any(|row| row.contains("more chats below")),
+            "at the end of the list nothing is claimed below it: {end:#?}"
+        );
+        assert!(
+            end.iter().any(|row| row.contains("more chats above")),
+            "and the chats above are still named: {end:#?}"
         );
     }
 
