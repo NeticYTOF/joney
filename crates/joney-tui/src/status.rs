@@ -1,9 +1,10 @@
-//! Posting a status: one line of text, sent to the account's own audience.
+//! Posting a status: words, a photo or a video, sent to the account's own audience.
 //!
 //! The audience is the phone's status privacy, which this client reads on the
 //! settings card and never sets, so the composer says nothing about who will see
-//! it: a guess there would be a privacy claim. A photo or video status is not
-//! built, and the card says so rather than offering a key that would refuse.
+//! it: a guess there would be a privacy claim. Reading other people's statuses is
+//! not built and cannot be from a linked device: the daemon refuses `status_list`
+//! with exactly that reason (spec 3.2).
 
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
