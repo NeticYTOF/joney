@@ -267,12 +267,34 @@ fn draw_list(frame: &mut Frame<'_>, app: &App, area: Rect) {
     // It drew every chat from the top, which meant that with more chats than the
     // pane holds the cursor walked below the bottom of the list: the highlight
     // vanished and the arrows seemed to do nothing.
-    let page = ((area.height as usize) / 2).max(1);
-    let start = if app.selected < page {
+    let mut page = ((area.height as usize) / 2).max(1);
+    let mut start = if app.selected < page {
         0
     } else {
         app.selected + 1 - page
     };
+    // A window whose top row is a chat gives no sign that there are chats above
+    // it, which reads as the top of the list. The row that says so takes one of
+    // the pane's rows, so the page shrinks by one while it is drawn and the
+    // window is worked out again for the smaller page.
+    if start > 0 {
+        // The note takes one of the pane's rows, so the page is worked out again
+        // for what is left of the pane: a page that ignored it would push the last
+        // chat's preview off the bottom, which is the clipping this window was
+        // built to avoid.
+        page = ((area.height as usize).saturating_sub(1) / 2).max(1);
+        start = if app.selected < page {
+            0
+        } else {
+            app.selected + 1 - page
+        };
+    }
+    if start > 0 {
+        lines.push(Line::from(Span::styled(
+            "  more chats above",
+            Style::default().fg(palette::FAINT),
+        )));
+    }
     // One width for the time column on the whole page, and the name padded to the
     // room the row sets aside for it: measured per row, "Yesterday" sat a column
     // further left than the clock above it and the list looked hand-typed.
@@ -2824,6 +2846,60 @@ mod anchor_tests {
         assert!(
             !quiet.iter().any(|row| row.contains("muted")),
             "a mute that ended is not drawn: {quiet:#?}"
+        );
+    }
+
+    /// The list is a window over the chats, and a window whose top row is a chat
+    /// reads as the top of the list. The row that says there are chats above is
+    /// drawn only while there are, and the chat under the cursor stays on screen
+    /// while it is.
+    #[test]
+    fn a_chat_list_frame_says_when_there_are_chats_above() {
+        let chat = |i: usize| joney_protocol::Chat {
+            jid: format!("{i}@s.whatsapp.net"),
+            name: format!("chat {i}"),
+            preview: Some(format!("the last thing {i} said")),
+            last_message_at: 1_700_000_000_000 - i as i64,
+            ..Default::default()
+        };
+        let mut app = App::default();
+        app.chats = (0..20).map(chat).collect();
+        app.focus = Focus::List;
+
+        let top = rows(&app, 64, 16);
+        for row in &top {
+            println!("{row}");
+        }
+        assert!(
+            !top.iter().any(|row| row.contains("more chats above")),
+            "at the top of the list there is nothing above it: {top:#?}"
+        );
+
+        // Walk the cursor down past the first page.
+        for _ in 0..12 {
+            app.on_down();
+        }
+        let scrolled = rows(&app, 64, 16);
+        for row in &scrolled {
+            println!("{row}");
+        }
+        assert!(
+            scrolled.iter().any(|row| row.contains("more chats above")),
+            "with chats off the top the pane says so: {scrolled:#?}"
+        );
+        let selected = format!("chat {}", app.selected);
+        assert!(
+            scrolled.iter().any(|row| row.contains(&selected)),
+            "and the chat under the cursor is still on screen: {scrolled:#?}"
+        );
+        // Every chat in the window is drawn whole, preview and all: the note costs
+        // a row, not the last row of the last chat.
+        let last = app.selected;
+        assert!(
+            scrolled
+                .iter()
+                .any(|row| row.contains(&format!("the last thing {last}"))),
+            "the last chat's preview is on screen too: {scrolled:#?}"
         );
     }
 
