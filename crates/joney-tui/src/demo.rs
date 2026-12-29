@@ -141,6 +141,10 @@ impl Phone {
                     is_business: false,
                 }]);
             }
+            Command::AccountLoginQr { .. } => {
+                // what the daemon really answers: the string a phone scans, not a picture of it
+                result = give(&joney_protocol::Pairing::QrCode { code: "2@demo,key,DEMO-DEMO".into(), expires_in: 60 });
+            }
             Command::ChatsList { .. } => result = give(&ChatList { chats: self.chats.clone() }),
             Command::LoadMessages { chat_jid, before, .. } => {
                 let all = self.talk.get(chat_jid).cloned().unwrap_or_default();
