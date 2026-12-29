@@ -777,6 +777,7 @@ Row plan, two lines, fixed:
 
 - **Header.** One row: the chat name cut to its room, then the dim slot, then `N new below · G` at the right edge while messages have arrived under the reader. The dim slot carries what is known, in this order and separated by `·`: presence (`online`, `last seen 9:41 pm`), `muted` while the mute holds, `disappearing 24h`, or `loading…` while the first page is on its way.
 - **Date dividers.** One row, `dim`, left-aligned two spaces in, only where the day changes and above the first message of the loaded window.
+- **Stacking.** When a day line and the unread line fall on the same message, the day line comes first, then `unread messages`, then the message's own head row. The frame draws them in that order and the index counts them in that order, so a message is measured on the same rows it is drawn on.
 - **Head row.** Every message has one: a space, then its time, and before the time the sender's name where the name carries information. The tick for an own message sits at the end of the same row.
 - **Sender names.** Drawn in groups and broadcast lists only, and only on the first message of a run: the same sender, in the same direction, continuing from the message above. A one-to-one chat draws no name, and an own message never draws one, because the tick already says whose it is.
 - **Message grouping.** Consecutive messages from one person share one name, not one row: every message keeps its own time. A run breaks when the sender changes, when the direction changes, and at a day divider.
