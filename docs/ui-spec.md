@@ -781,7 +781,7 @@ Row plan, two lines, fixed:
 - **Sender names.** Drawn in groups and broadcast lists only, and only on the first message of a run: the same sender, in the same direction, continuing from the message above. A one-to-one chat draws no name, and an own message never draws one, because the tick already says whose it is.
 - **Message grouping.** Consecutive messages from one person share one name, not one row: every message keeps its own time. A run breaks when the sender changes, when the direction changes, and at a day divider.
 - **Own messages.** No sender name. Body aligned left like everyone else (a terminal is not a phone) with `bubble_self` background and the tick at the end of the head row: `✓` sent, `✓✓` delivered or read, `✓✓♪` played, `✗` failed.
-- **Body rendering per kind.** text: wrapped, up to 12 lines then `… 4 more lines · Enter to expand`. image/video/gif: half-block tile 40x12 cells max, caption under. sticker: 16x8 tile, no caption. voice: `▁▂▅▃▂` waveform, duration, `▶`. audio: filename, duration, `▶`. document: filename, size, `↓`. location: name, coordinates, `Enter` for a text map. contact: name, phone, `Enter` to message. poll: question, options with bars, vote count. system: centred `dim` line, no bubble. call: `☎ missed voice call` as a system line, with duration when known.
+- **Body rendering per kind.** text: wrapped, up to 12 lines then `… 4 more lines · Enter to expand`. image/video/gif: half-block tile 40x12 cells max, caption under. sticker: 16x8 tile, no caption. voice: `▁▂▅▃▂` waveform, duration, `▶`. audio: filename, duration, `▶`. document: filename, size, `↓`. location: name, coordinates, `Enter` for a text map. contact: name, phone, `Enter` to message. poll: the question, then one row per option with `●` for a vote this account cast and `○` for one it did not, then `your answer, not the counts: a linked device is not told them`. system: centred `dim` line, no bubble. call: `☎ missed voice call` as a system line, with duration when known.
 - **Quote block.** 1 to 3 lines, `│` bar in `accent_dim`, sender name then the quoted body in `dim`.
 - **Reactions.** One line under the message: emoji and count, `dim`, `accent` when the account is among the reactors.
 - **Loading a channel's posts.** A channel with nothing cached offers `enter  load the last posts` rather than an empty thread, because a channel's history is asked of the server and not of the store.
@@ -1495,7 +1495,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.33 Disappearing messages (built)
 
-`disappearing.rs`. A card of the four timers — off, `24 hours`, `7 days`, `90 days` — with `↑↓ choose · enter sets it · esc closes` and `press enter again to set <label>` before it commits. A one-to-one chat's timer is not readable from a linked device, so the card says `a linked device is not told a 1:1 chat's timer` rather than showing a value it does not have, and `we have not asked` before the first read.
+`disappearing.rs`. A card of the four timers — off, `24 hours`, `7 days`, `90 days` — with `↑↓ choose · enter sets it · esc close` and `press enter again to set <label>` before it commits. A one-to-one chat's timer is not readable from a linked device, so the card says `a linked device is not told a 1:1 chat's timer` rather than showing a value it does not have, and `we have not asked` before the first read.
 
 ### 10.34 Forwarding (built)
 

@@ -3132,6 +3132,46 @@ mod anchor_tests {
         );
     }
 
+    /// Five cards have tests of their own that assert without printing. This
+    /// prints them, so the frame pass can read what the spec says about them
+    /// rather than trusting a passing assertion.
+    #[test]
+    fn the_cards_that_assert_without_printing_also_print() {
+        let mut app = App::default();
+        app.settings = Some(crate::settings::Settings::loading());
+        for row in &rows(&app, 80, 24) {
+            println!("SETTINGS {row}");
+        }
+
+        let mut app = App::default();
+        app.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
+        for row in &rows(&app, 80, 24) {
+            println!("DIAGNOSTICS {row}");
+        }
+
+        let mut app = App::default();
+        app.jump = Some(crate::jump::JumpToDate::new());
+        for row in &rows(&app, 80, 24) {
+            println!("JUMP {row}");
+        }
+
+        let mut app = App::default();
+        app.disappearing = Some(crate::disappearing::DisappearingPicker::new(
+            String::from("a@s.whatsapp.net"),
+            String::from("Meera"),
+            Some(1_700_000_000_000),
+        ));
+        for row in &rows(&app, 80, 24) {
+            println!("DISAPPEARING {row}");
+        }
+
+        let mut app = App::default();
+        app.react = Some(crate::react::ReactPicker::new(String::from("m1")));
+        for row in &rows(&app, 80, 24) {
+            println!("REACT {row}");
+        }
+    }
+
     #[test]
     fn a_thread_frame_says_when_the_chat_is_muted() {
         let now = chrono::Utc::now().timestamp_millis();
