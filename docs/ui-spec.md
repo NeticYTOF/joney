@@ -958,22 +958,27 @@ Row plan, two lines, fixed:
 
 ### 10.12 Message actions and message info
 
-**Actions.** `Space` on a message, or `Enter` on a text message, opens a menu anchored to the row:
+**Actions.** `Space` on a message opens a menu titled `message`, the message quoted at the top, one row per action, `↑↓ choose · enter does it · esc closes`:
 
 ```
-│ react        e
-│ reply        r
-│ forward      f
-│ star         s
-│ copy         y
-│ edit         E     (own, under 15 min)
-│ delete       d
-│ info         i
+│ “the invoice is late”                    │
+│──────────────────────────────────────────│
+│ f  forward                               │
+│ c  copy the text                         │
+│ i  info                                  │
+│ +  react                                 │
+│ o  download the file                     │
+│ v  vote on the poll                      │
+│ p  say the voice note was played         │
+│ j  jump to the message it replies to     │
+│ e  edit the text                         │
+│ d  delete from this device               │
+│ 3 more actions                           │
 ```
 
-Unavailable actions are present but `faint` with the reason in the status bar on selection (`edit window closed`). Destructive actions route through a confirm (7.3).
+The rows are the actions this message can take: a photo has `download the file`, a poll has `vote on the poll`, a voice note has `say the voice note was played`, a reply has `jump to the message it replies to`. What does not fit on the card is counted - `3 more actions` - never dropped silently. Destructive actions route through a confirm (7.3).
 
-**Info.** An overlay, 50 columns: sender name and JID, time in full, message id (copyable with `y`), delivery state for own messages with the time of each receipt, edit history when the backend has it (old text in `dim`, newest first), and whether it is starred locally.
+**Info.** An overlay titled `message info`: who sent it and when (`you  5:30 am`), the receipt in words (`delivered`), then `not starred` and `edited` as they apply, the text, and the edit history (`10 earlier versions`, each version's text, `and 5 older versions`, `esc closes`). It does not draw the message id or the sender's jid: the client holds both and the card does not show them, and a builder should decide what copying one means before adding it.
 
 **Data.** `react`, `star`, `forward`, `edit`, `revoke`, `delete_local`.
 
@@ -1225,7 +1230,9 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** Following and reading channels.
 
-**Regions.** Rail section 2. The list is channels: name, subscriber count, last post time, `⌦` when muted. The thread is the channel: posts as messages, with reaction counts under each post, and `views`/`forwards` only when the account owns the channel.
+**Regions.** Rail section 2. The list is channels: name, follower count, last post time, and ` muted` in words when the mute still holds. The thread is the channel: posts as messages, reaction counts under a post, and the counter row (`42 views · 1 forward`) with forwards whenever there is a number and views only when WhatsApp reports them, which it does only to a channel's admins.
+
+**The channel card** (built, `channel.rs`) draws: the name, `<n> followers, verified by WhatsApp` when it is, the description, `enter  load the last posts`, `f follow · u unfollow · m mute`, and the invite code as `invite <code>`.
 
 ```
 │ Design Weekly · 48.2k subscribers            ⌦        i    │
@@ -1238,7 +1245,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Channel info pane.** Name, description, subscriber count, verification, invite code, mute toggle, follow/unfollow, and `owned` with an `edit` action when this account created it.
 
-**Find channels.** `Ctrl-F` in the channel section opens the directory: search line, a `view` row of chips (Recommended, Trending, Popular, New, Featured), category filters, and results with name, description and subscriber count. `Enter` opens, `f` follows. Paging follows the backend's cursor.
+**Find channels: not built.** No directory screen exists and `Ctrl-F` does not open one. The design below is the plan: `Ctrl-F` in the channel section would open the directory - search line, a `view` row of chips (Recommended, Trending, Popular, New, Featured), category filters, and results with name, description and subscriber count. `Enter` opens, `f` follows. Paging follows the backend's cursor.
 
 **States.**
 
