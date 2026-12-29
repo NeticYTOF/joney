@@ -87,6 +87,15 @@ fn stage(theme: &str, scene: &str, terminal: &mut Terminal<TestBackend>) -> App 
                 App::startup_commands().remove(0),
             ));
         }
+        "answers" => {
+            let answered = app
+                .open
+                .as_ref()
+                .and_then(|o| o.messages.iter().rev().find(|m| m.reply_to.is_some()).cloned());
+            if let Some(m) = answered {
+                app.popup = Some(Popup::message_menu(&m, false));
+            }
+        }
         "find" => {
             let words = String::from("ice");
             let mut find = joney_tui::app::ThreadFind::default();
