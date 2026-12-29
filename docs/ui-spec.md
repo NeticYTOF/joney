@@ -430,10 +430,10 @@ This is a hard rule, because it is the thing naive implementations get wrong: **
 
 | Type | Shape | Keys |
 |---|---|---|
-| **Picker** (emoji, sticker, GIF, filter, label, forward target) | Framed grid or list, search line on top, `Esc` close | arrows or `j/k`, `Enter` choose, `Esc` close, `/` focus search |
+| **Picker** (emoji, sticker, GIF, filter, label, forward target) | Framed grid or list, search line on top, `Esc` close | arrows or `↑↓` moves the cursor, `Enter` choose, `Esc` close, `/` focus search |
 | **Prompt** (one text field: rename group, jump to date, set about) | Framed, label line, input line, hint line | `Enter` submit, `Esc` cancel |
 | **Confirm** | Framed, question, the exact consequence in `dim`, two buttons | `Enter` confirm, `Esc` cancel, `y`/`n` |
-| **Menu** (message actions, chat actions) | Unframed list anchored at the row, `raised` background | `j/k`, `Enter`, `Esc` |
+| **Menu** (message actions, chat actions) | Unframed list anchored at the row, `raised` background | `↑↓` moves the cursor, `Enter`, `Esc` |
 | **Viewer** (image, document preview, poll results) | Full screen minus status bar | `Esc` close, `o` open external, `+`/`-` zoom where applicable |
 | **Call** | Full-width band at the top of the frame, not modal | `Ctrl-A` answer, `Ctrl-D` decline, `Esc` dismiss |
 
@@ -705,7 +705,7 @@ The QR is drawn with half blocks from the backend's QR image, decoded once at 33
 | A slot whose session died | `logged out · Enter to re-pair`, cached data still readable |
 | Bridge unreachable | The list from the local cache, dimmed, banner above |
 
-**Keys.** `j/k`, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account (creates a slot, goes to 10.2), `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
+**Keys.** `↑↓` moves the cursor, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account (creates a slot, goes to 10.2), `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
 
 **Data.** `account_list`, `account_list`, `account_add`, `account_remove`, `account_logout`, `account_reconnect`.
 
@@ -784,8 +784,10 @@ Row plan, two lines, fixed:
 - **Body rendering per kind.** text: wrapped, up to 12 lines then `… 4 more lines · Enter to expand`. image/video/gif: half-block tile 40x12 cells max, caption under. sticker: 16x8 tile, no caption. voice: `▁▂▅▃▂` waveform, duration, `▶`. audio: filename, duration, `▶`. document: filename, size, `↓`. location: name, coordinates, `Enter` for a text map. contact: name, phone, `Enter` to message. poll: question, options with bars, vote count. system: centred `dim` line, no bubble. call: `☎ missed voice call` as a system line, with duration when known.
 - **Quote block.** 1 to 3 lines, `│` bar in `accent_dim`, sender name then the quoted body in `dim`.
 - **Reactions.** One line under the message: emoji and count, `dim`, `accent` when the account is among the reactors.
+- **Loading a channel's posts.** A channel with nothing cached offers `enter  load the last posts` rather than an empty thread, because a channel's history is asked of the server and not of the store.
 - **Channel counters.** One row under a channel post: `42 views · 1 forward`, `dim`, singular and plural. Views are reported to a channel's admins only, so a zero is left out rather than claimed and a post with neither number gets no row at all. The numbers are asked for when the channel opens and refreshed when a post arrives; they are not stored, because a stored view count is stale the moment it lands.
 - **Edited.** `(edited)` in `faint` after the body.
+- **A receipt that is not the message's own.** The info card says `an incoming message borrows no receipt`: a message that arrived carries no tick, whatever the message above it says, because a tick is about something this account sent.
 - **Revoked.** `You deleted this message` / `This message was deleted` in `faint` italic-ish (use `dim`), the row stays in place.
 - **Unread divider.** One row above the first message that was unread when the chat opened: ` unread messages`, `accent`, bold. It stays put while the chat is open.
 - **More history above.** When the store has more history than it has handed over, the thread's first line reads `older messages above · pgup`, or `older posts above · pgup` in a channel. It is drawn only while the view is at the top, and the index counts it, so the day dividers, the unread divider, the photo rows and the cursor all land on the lines they are drawn on.
@@ -847,7 +849,7 @@ Row plan, two lines, fixed:
 | Offline | Works normally. The index is local, and the footer says nothing about the network |
 | Query too short | One character searches; no minimum is imposed |
 
-**Keys.** `Enter` jumps to the message in its chat and selects it, `j/k` move, `Tab` switches between hit groups, `Ctrl-G` next group, `Esc` closes.
+**Keys.** `Enter` jumps to the message in its chat and selects it, `↑↓` moves the cursor move, `Tab` switches between hit groups, `Ctrl-G` next group, `Esc` closes.
 
 **Data.** `search{query, chat_jid?, limit}`, `index_status{}`, `Backlog` when a jump needs a page the UI does not hold.
 
@@ -894,7 +896,7 @@ Row plan, two lines, fixed:
 
 **One overlay type, three datasets.**
 
-**Emoji (`Ctrl-E` or `:` shortcode).** 8 columns of emoji at 2 cells each, 6 rows visible, a search line, and a recent row of 8 on top. `j/k` move by row, `h/l` by cell, `Enter` insert at the cursor, `Tab` cycles category, `Esc` close. Search accepts `:fire` and plain words (`fire`, `laugh`) against a bundled name table. The table ships in the binary, roughly 1,800 emoji, no network.
+**Emoji (`Ctrl-E` or `:` shortcode).** 8 columns of emoji at 2 cells each, 6 rows visible, a search line, and a recent row of 8 on top. `↑↓` moves the cursor move by row, `h/l` by cell, `Enter` insert at the cursor, `Tab` cycles category, `Esc` close. Search accepts `:fire` and plain words (`fire`, `laugh`) against a bundled name table. The table ships in the binary, roughly 1,800 emoji, no network.
 
 **Sticker (`Ctrl-S`).** A grid of stickers seen in this chat and in recent chats, 4 per row, each 8x4 cells. First frame only. `Enter` sends immediately (stickers are not captioned). A `+` tile opens the file browser filtered to `.webp`, `.png`, `.jpg`, `.gif`; the backend converts on send.
 
@@ -918,7 +920,7 @@ Row plan, two lines, fixed:
 
 **Flow.** `Enter` on a file opens a small confirm strip under the browser: `send report.pdf (2.1 MB) as a document · ctrl-o to add another · enter to send`. Images get a caption field; documents do not. `Enter` on a directory descends.
 
-**Keys.** `j/k`, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close.
+**Keys.** `↑↓` moves the cursor, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close.
 
 **Data.** `send_media{kind: document}`, `send_media{kind: image}`, `send_media{kind: video}`, each with `caption`, `reply_to` and `view_once` where the session supports it.
 
@@ -979,7 +981,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** Creating a poll, voting in one, and reading results. One surface, three modes.
 
-**Compose.** `Ctrl-P` in the composer when the input is empty opens the poll dialog, 56 columns:
+**Compose.** `P` in the list in the composer when the input is empty opens the poll dialog, 56 columns:
 
 ```
 ┌ New poll ───────────────────────────────────────────┐
@@ -998,8 +1000,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 ```
 
 - `Enter` on a non-empty last option adds a new one. `Backspace` on an empty option removes it, never below two.
-- `max answers` steps 1 to 12 with `‹ ›` or `+`/`-`; the hint under it changes with the value (`only one answer`, `up to 3 answers`).
-- `Ctrl-Enter` sends. It is disabled, with the reason in the hint line, until the question and two options are non-empty.
+- `up to two` (the card asks "how many may one person pick? 1 or 2") steps 1 to 12 with `space` picks the option under the cursor or `+`/`-`; the hint under it changes with the value (`only one answer`, `up to 3 answers`).
+- `enter` sends the vote sends. It is disabled, with the reason in the hint line, until the question and two options are non-empty.
 - The poll is sent as a message in the chat, so it appears optimistically like any other send.
 
 **Vote.** `Enter` on a poll message opens it full width, 60 columns:
@@ -1017,11 +1019,11 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 ```
 
 - Options the account voted for carry a `✓` and `accent` on their bar.
-- `x` toggles the option under the cursor. Selecting more than `max_answers` moves the oldest selection off rather than refusing the key, and says `that's 2, your limit` once in the hint line.
+- `x` toggles the option under the cursor. Selecting more than `max_answers` moves the oldest selection off rather than refusing the key, and says `up to two` once in the hint line.
 - `Enter` submits the current selection, or withdraws the vote if nothing is selected. The bars update optimistically and revert on failure.
 - Voter names: `v` expands the voter list under an option, loaded on demand. If the backend has no voter list for a poll, `v` is absent rather than empty.
 
-**Results on the message itself.** In the thread, a poll renders as the question, then up to 3 option rows with a compact bar (12 cells), count and percentage, and `and 2 more · enter to open`. A closed poll says `poll closed`. A poll the account created says `your poll` in `dim`.
+**Results on the message itself.** In the thread, a poll renders as the question, then up to 3 option rows with a compact bar (12 cells), count and percentage, and `more options`. A closed poll says `0 votes` when the card has a count of none, and `this device is not told the vote counts` when the bridge does not report them. A poll the account created says `more options` when the card has more than it can show in `dim`.
 
 **States.**
 
@@ -1029,14 +1031,14 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 |---|---|
 | Composing, invalid | Send disabled, reason in the hint line |
 | Sending | The message in the thread with `◌` |
-| Send failed | Row turns `danger`, `not sent · enter to retry`, the dialog is gone but the draft is kept in the composer |
-| Voting | Bars update immediately, `saving vote…` in the status bar for the round trip |
-| Vote failed | Bars revert, toast `couldn't record that vote` |
+| Send failed | Row turns `danger`, `that answer is N characters, and an answer takes at most 100` for a vote that cannot be sent, the dialog is gone but the draft is kept in the composer |
+| Voting | Bars update immediately, `space picks · enter sends · esc closes · N of M` in the status bar for the round trip |
+| Vote failed | Bars revert, toast `this device is not told the vote counts` |
 | No votes yet | `no votes yet` under the question, bars at zero |
-| Closed | `poll closed`, bars frozen, `x` does nothing and says so |
-| Loading voters | `loading voters…` in the status bar, the list keeps its previous content |
+| Closed | `0 votes` when the card has a count of none, and `this device is not told the vote counts` when the bridge does not report them, bars frozen, `x` does nothing and says so |
+| Loading voters | `this device is not told the vote counts` in the status bar, the list keeps its previous content |
 
-**Keys.** Compose: `Enter`, `Backspace`, `Tab` between fields, `Ctrl-Enter` send, `Esc` cancel. Vote: `j/k`, `x`, `Enter`, `v`, `Esc`.
+**Keys.** Compose: `Enter`, `Backspace`, `Tab` between fields, `enter` sends the vote send, `Esc` cancel. Vote: `↑↓` moves the cursor, `x`, `Enter`, `v`, `Esc`.
 
 **Data.** `send_poll{chat_jid, question, options[], max_answers}`, `poll_vote{chat_jid, message_id, options[]}` (empty array withdraws), `poll` on `Message`, `ReactionChanged`-style updates arrive as `MessageEdit` carrying new poll counts.
 
@@ -1121,9 +1123,9 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 | Restricted info | `only admins can see the member list` where the list would be |
 | Member without a name | Phone digits when known, else `member ··1234` from the JID's tail, never a raw `@lid` |
 
-**Keys.** `a` opens the admin panel (10.16), `i` invite link (show and copy), `e` edit menu (name, topic, photo), `L` leave (confirm), `j/k` scroll, `Enter` on a member opens their contact info, `Esc` close.
+**Keys.** `a` opens the admin panel (10.16), `i` invite link (show and copy), `e` edit menu (name, topic, photo), `L` leave (confirm), `↑↓` moves the cursor scroll, `Enter` on a member opens their contact info, `Esc` close.
 
-**Data.** `group_info{jid}`, `group_participants{jid}`, `group_invite{jid}`, `group_set{jid, field, value}`, `group_leave{jid}`.
+**Data.** `group_info{jid}`, `group_participants{jid}`, `group_invite{jid}`, `GroupSet`, `GroupAdd`, `GroupRemove`, `GroupPromote`, `GroupLeave`, `GroupInvite`, `group_leave{jid}`.
 
 ### 10.16 Group admin
 
@@ -1183,17 +1185,17 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 | State | Shows |
 |---|---|
-| Not an admin | The screen opens read-only: settings rows `faint`, admin keys explain `only admins can do this` in the status bar, `L` and `c` still work |
+| Not an admin | The screen opens read-only: settings rows `faint`, admin keys explain `only an admin can do this` (the client does not yet know whether the account is one, so a refused call says it) in the status bar, `L` and `c` still work |
 | Action in flight | The row shows `…` in `dim` on the right; the rest of the screen stays usable |
 | Action succeeded | Row updates in place, toast with the result |
 | Action refused by WhatsApp | Toast with the reason, the row reverts |
-| Invite link not readable | `only admins can read the link` where the link would be |
-| Photo upload too big | `that image is 4.1 MB, the limit is 2 MB` in the confirm, before upload |
-| Requests list empty | `no one is waiting to join` |
+| Invite link not readable | `only an admin can read the link` where the link would be |
+| Photo upload too big | `a file over the limit is not attached` in the confirm, before upload |
+| Requests list empty | `nobody is waiting to join` |
 
-**Keys.** As the table, plus `j/k` to move, `Enter` to activate, `Esc` back to group info.
+**Keys.** As the table, plus `↑↓` moves the cursor to move, `Enter` to activate, `Esc` back to group info.
 
-**Data.** `group_set{jid, field, value}` for every setting, `group_add` (with `send_invite`), `group_remove`, `group_promote`, `group_demote`, `group_requests`, `group_request`, `group_invite`, `group_revoke_invite`, `group_leave`, `group_export`.
+**Data.** `GroupSet`, `GroupAdd`, `GroupRemove`, `GroupPromote`, `GroupLeave`, `GroupInvite` for every setting, `group_add` (with `send_invite`), `group_remove`, `group_promote`, `group_demote`, `group_requests`, `group_request`, `group_invite`, `group_revoke_invite`, `group_leave`, `group_export`.
 
 **Gaps.** None. Every action here is achievable.
 
@@ -1213,7 +1215,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 | Restricted | `only admins can see the member list` where the list would be |
 | Read-only notice | Always present, one `dim` line at the bottom |
 
-**Keys.** `j/k`, `Enter` open a group as a chat, `Esc` back.
+**Keys.** `↑↓` moves the cursor, `Enter` open a group as a chat, `Esc` back.
 
 **Data.** `community_info{jid}`, `group_info` for the parent and each child.
 
@@ -1251,7 +1253,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 | Followed or muted | Row updates in place, toast confirms |
 | Post reaction attempted | `reactions on channels can't be sent from a linked device` in the status bar, nothing else happens |
 
-**Keys.** `f` follow/unfollow, `m` mute, `i` info, `Enter` open, `Ctrl-F` directory, `j/k`, `Esc`.
+**Keys.** `f` follow/unfollow, `m` mute, `i` info, `Enter` open, `Ctrl-F` directory, `↑↓` moves the cursor, `Esc`.
 
 **Data.** `channel_info`, `channel_messages`, `channel_follow`, `channel_mute`, `channel_directory`, `channel_update`.
 
@@ -1261,7 +1263,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** The surfaces a channel owner needs, since creating one is achievable.
 
-**Create.** `n` in the channel section opens a 52-column dialog: name (required, 1 to 25 characters) and description (optional, up to 512). `Ctrl-Enter` creates. On success the channel is opened and its info pane says `you own this channel`.
+**Create.** `n` in the channel section opens a 52-column dialog: name (required, 1 to 25 characters) and description (optional, up to 512). `enter` sends the vote creates. On success the channel is opened and its info pane says `you own this channel`.
 
 **Owner panel.** `e` on an owned channel opens a panel: rename, change description, change the picture, copy the invite link, and a `views` summary for recent posts. Each edit is a prompt or a file browser, saved on `Enter`, confirmed by a toast and the value changing in place.
 
@@ -1269,7 +1271,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 | State | Shows |
 |---|---|
-| Create: name empty | `Ctrl-Enter` disabled, `a name is required` in the hint |
+| Create: name empty | `enter` sends the vote disabled, `a name is required` in the hint |
 | Create: terms not accepted | `WhatsApp needs you to accept channel terms in the app first`, with the app's exact wording, and the dialog stays open |
 | Create: failed | Toast with the reason, dialog stays open with the text intact |
 | Owner edit in flight | The row shows `…`, the rest stays usable |
@@ -1317,7 +1319,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 | Deleting | Confirm: `delete this status? it disappears for everyone who hasn't seen it.` |
 | Expired | Posts older than 24 hours drop off the list on their own; no tombstone |
 
-**Keys.** `Enter` post, `a` attach, `Tab` move between background, font and attach, `d` delete the selected post (confirm), `j/k`, `Esc`.
+**Keys.** `Enter` post, `a` attach, `Tab` move between background, font and attach, `d` delete the selected post (confirm), `↑↓` moves the cursor, `Esc`.
 
 **Data.** `send_status{kind, text?, path?, background?, font?}`, `delete_status{post_id}`, `StatusChanged` events.
 
@@ -1341,7 +1343,7 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 
 **States.** Missed while away (a row appears in the log, no toast), declined (row appears), unsupported action attempted (one status bar line), calls disabled by the backend (`calls are disabled in this build` in the log's footer).
 
-**Keys.** `Ctrl-D` decline, `j/k`, `Enter` (explains), `Esc`.
+**Keys.** `Ctrl-D` decline, `↑↓` moves the cursor, `Enter` (explains), `Esc`.
 
 **Data.** `CallState` events, `call_log`, `call_reject`. The start, answer and hangup commands exist in the contract and return `unsupported` until the media path lands.
 
@@ -1364,7 +1366,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 | Read-only row focused | `this is read-only` in the status bar, no toggle responds |
 | No account | Sections that need one are `faint` with `not connected` on the right |
 
-**Keys.** `j/k`, `Enter` edit or toggle, `Ctrl-S` save a text field, `r` reset a row to default, `Esc` back.
+**Keys.** `↑↓` moves the cursor, `Enter` edit or toggle, `Ctrl-S` save a text field, `r` reset a row to default, `Esc` back.
 
 **Data.** `profile_get`, `privacy_get`, `account_list`, plus Joney's own settings file.
 
@@ -1396,7 +1398,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 | Name empty | `a name can't be empty`, save disabled |
 | About too long | Counter at 130 characters, limit 139 |
 | Photo upload | `uploading…` on the row, progress in the status bar |
-| Photo too large | `that image is 4.1 MB, the limit is 2 MB`, nothing uploaded |
+| Photo too large | `a file over the limit is not attached`, nothing uploaded |
 | Upload failed | Toast, previous photo restored |
 | Remove photo | Confirm: `remove your profile photo? contacts will see initials.` |
 
@@ -1434,7 +1436,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 | Refused | Toast with the reason, value reverts |
 | Read receipts off | The consequence line appears under the rows, in `dim` |
 
-**Keys.** `Enter` open the value menu, `j/k`, `Space` toggles read receipts, `Esc` back.
+**Keys.** `Enter` open the value menu, `↑↓` moves the cursor, `Space` toggles read receipts, `Esc` back.
 
 **Data.** `privacy_get`, `privacy_set{field, value}`, `PrivacyChanged`.
 
@@ -1448,7 +1450,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **States.** No labels (`no labels yet` / `n to create one`, plus a note that WhatsApp may refuse labels on a non-business account), empty label (`no chats with this label`), create failed (`whatsapp refused the label`), rename failed, delete confirm (`deleting a label doesn't delete the chats`), apply failed (toast, the chat's row reverts).
 
-**Keys.** `n` new, `r` rename, `c` colour (palette of 20), `Delete` delete (confirm), `Enter` open the label as a filtered chat list, `j/k`, `Esc`.
+**Keys.** `n` new, `r` rename, `c` colour (palette of 20), `Delete` delete (confirm), `Enter` open the label as a filtered chat list, `↑↓` moves the cursor, `Esc`.
 
 **Data.** `label_create`, `label_rename`, `label_delete`, `label_add`, `label_remove`, `labels`.
 
@@ -1463,6 +1465,34 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 `Ctrl-L`. One screen, read-only, for when something is wrong. Sections: session (sidecar state, paired JID, last event time, reconnects since start), backend (version, socket path, store size, media cache size, queue depth), UI (frame time p50 and p99, resident memory, decoded images held, LRU entries), and the last 20 errors with their times. `Ctrl-R` reconnects the session, `Ctrl-Shift-R` restarts the backend, `y` copies everything as text for a bug report.
 
 **Data.** `metrics`, the backend's own counters, the UI's counters.
+
+### 10.29 New group (built)
+
+`groupcreate.rs`. A card with two fields and nothing else: `name` and `people (numbers, separated by commas)`, `tab next field · enter create · esc cancel`. A create is refused before it is sent with `a group needs a name and at least one person`, and the count is shown as `{count} people`. The bridge takes numbers rather than a contact picker, so this card asks for numbers: a contact picker here would be a promise the route cannot keep.
+
+### 10.30 Composing a poll (built)
+
+`poll_compose.rs`. Three steps in one card, each with its own line: `poll to <chat> · question: … · enter goes to the answers, esc cancels`, then the answers, then `poll to <chat> · how many may one person pick? 1 or 2, enter keeps <n>`. Answers are added one per line; `with <n> answers, <m> each · enter sends it, esc goes back` says what is about to be sent. An answer over 100 characters is refused with the number in the line rather than by the server.
+
+### 10.31 IPC surface (built, not a screen)
+
+`ipc.rs`. The daemon and the client talk over a named pipe (`\\.\pipe\joney`): a request carries a name and its arguments, and the answers are the protocol's own replies. The client asks for `load chats`, `load messages`, `load older messages`, `mark read`, `send a file`, `load that chat`, `check the daemon`, `do that`. Nothing here is drawn: it is the wire under every screen, and a failure in it reaches the status bar as one line.
+
+### 10.32 Blocked numbers (built)
+
+`blocked.rs`. A card listing the numbers this account has blocked, `u unblock · esc close`, `press u again to unblock <number>` for the second press that commits, `nobody is blocked` when the list is empty, and `asking the server…` while it loads. Blocking a chat is `b` in the chat list, which asks for a second press (`press b again to block this chat`).
+
+### 10.33 Disappearing messages (built)
+
+`disappearing.rs`. A card of the four timers — off, `24 hours`, `7 days`, `90 days` — with `↑↓ choose · enter sets it · esc closes` and `press enter again to set <label>` before it commits. A one-to-one chat's timer is not readable from a linked device, so the card says `a linked device is not told a 1:1 chat's timer` rather than showing a value it does not have, and `we have not asked` before the first read.
+
+### 10.34 Forwarding (built)
+
+`forward.rs`. A picker over the chats, titled `forward to`, with `forward “<text>”` naming what is being sent, `enter forwards · esc cancels`, and `there are no chats to forward to yet` when the list is empty. A forward goes through the daemon's own client, not the bridge's forward route, because the bridge's route carries no text.
+
+### 10.35 Jump to a date (built)
+
+`jump.rs`. A one-line prompt, `jump to a date`, taking `year-month-day`; `a date looks like 2026-12-24` for a malformed one, `that date does not exist in this timezone` for a day that is not there, and `enter jump · esc cancel`. The thread then lands on the last message of that day, or says `that day has no end` when the day has nothing to land on.
 
 ### 10.28 Keyboard help
 

@@ -202,7 +202,7 @@ to a bridge that is not there and failed.
 
 **Disappearing messages** (10.14): `t` in the list opens the four answers
 WhatsApp takes (off, 24 hours, 7 days, 90 days), the chosen one goes through the
-sidecar to `SetDisappearingTimer`, and the chooser starts on the timer the chat
+sidecar to the disappearing-timer route, and the chooser starts on the timer the chat
 is on when it knows it.
 
 **A long operation no longer blocks the daemon.** The socket reader used to take
@@ -313,8 +313,10 @@ written so the history of the list is not lost.*
    `SetGroupTopic`, which needs the id of the topic it replaces and so reads the
    group first. The invite link, the rename and the member-list export are built.
 2. **The account profile** (10.11): whatsmeow reads it (`GetUserInfo` on the
-   account's own jid), sets the about text (`SetStatusMessage`) and sets the push
-   name (`appstate.BuildSettingPushName` through an app-state patch). Both go out
+   account's own jid), sets the about text and sets the push name through an app-state patch.
+   The library functions for those two are `SetStatusMessage` and
+   `appstate.BuildSettingPushName`; neither name has a call site in this tree yet,
+   so the route is described here and not yet built. Both go out
    on a second press. The account photo has no route, so that row says a linked
    device cannot change it rather than "not built yet".
 3. **Label editing**: creating, renaming and deleting labels are built, through
