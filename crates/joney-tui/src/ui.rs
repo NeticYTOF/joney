@@ -640,6 +640,30 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     drop(index);
     frame.render_widget(Paragraph::new(visible).wrap(Wrap { trim: false }), body);
 
+    // A chat with nothing in it drew an empty pane, which reads as a client that
+    // has failed to load rather than a conversation with no messages yet. The
+    // two states are different and the app knows which one it is in: a page that
+    // has not arrived is loading, and one that arrived empty is empty.
+    if open.messages.is_empty() {
+        let words = if open.loading {
+            "loading messages…"
+        } else {
+            "no messages here yet"
+        };
+        let row = body.y + body.height.saturating_sub(1) / 2;
+        frame.render_widget(
+            Paragraph::new(Line::from(Span::styled(
+                centre(words, body.width),
+                Style::default().fg(palette::FAINT),
+            ))),
+            Rect {
+                y: row,
+                height: 1,
+                ..body
+            },
+        );
+    }
+
     // The cursor marks the message that actions apply to. It is drawn in the
     // gutter of the message's first line, so the text itself never moves.
     if let Some(cursor) = &app.cursor {
@@ -2685,6 +2709,45 @@ mod anchor_tests {
     /// list row said "muted" and the header above the messages said nothing, so
     /// the one screen where a person wonders why nothing arrives was the screen
     /// that did not say why.
+    /// A chat with nothing in it drew a blank pane, which reads as a client that
+    /// has failed to load. Loading and empty are different states and the app
+    /// knows which one it is in, so the frame says which.
+    #[test]
+    fn a_thread_frame_says_whether_it_is_loading_or_empty() {
+        let mut app = app_with_an_open_chat();
+        app.open.as_mut().expect("open").loading = true;
+        let loading = rows(&app, 64, 16);
+        for row in &loading {
+            println!("{row}");
+        }
+        assert!(
+            loading.iter().any(|row| row.contains("loading messages")),
+            "a page that has not arrived says so: {loading:#?}"
+        );
+
+        let app = app_with_an_open_chat();
+        let empty = rows(&app, 64, 16);
+        for row in &empty {
+            println!("{row}");
+        }
+        assert!(
+            empty.iter().any(|row| row.contains("no messages here yet")),
+            "an empty chat says it is empty: {empty:#?}"
+        );
+        assert!(
+            !empty.iter().any(|row| row.contains("loading messages")),
+            "and does not claim to be loading: {empty:#?}"
+        );
+
+        // A chat with messages says neither.
+        let app = app_with(2);
+        let full = rows(&app, 64, 16);
+        assert!(
+            !full.iter().any(|row| row.contains("no messages here yet")),
+            "a chat with messages is not called empty: {full:#?}"
+        );
+    }
+
     #[test]
     fn a_thread_frame_says_when_the_chat_is_muted() {
         let now = chrono::Utc::now().timestamp_millis();
