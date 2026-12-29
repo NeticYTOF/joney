@@ -2,7 +2,8 @@
 //! program can read: one line to a cell, `name x y fg bg glyph`.
 //!
 //! `cargo run --example screens -- 110x34 "theme:scene" ...` where scene is one of
-//! group, chat, welcome, menu, message, themes, emoji, help, confirm, contacts, linking.
+//! group, chat, welcome, menu, message, themes, emoji, help, confirm, contacts, linking,
+//! find, answers, jumped.
 
 use joney_tui::app::{App, Focus};
 use joney_tui::popup::{Act, Popup};
