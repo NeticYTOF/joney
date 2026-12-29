@@ -36,6 +36,11 @@ pub struct LineIndex {
     firsts: Vec<usize>,
     /// Where each message's own lines begin, under any day separator above it.
     bodies: Vec<usize>,
+    /// Whether the store has more history above the oldest message on screen.
+    /// The line that says so is the first line of the thread, counted here like
+    /// a day separator, so it comes into view exactly when the reader reaches the
+    /// top of what is loaded.
+    more_above: bool,
     total: usize,
     /// The message the unread run starts at, as the caller named it.
     unread_from: Option<String>,
@@ -55,6 +60,7 @@ impl Default for LineIndex {
             stamps: Vec::new(),
             firsts: Vec::new(),
             bodies: Vec::new(),
+            more_above: false,
             total: 0,
             unread_from: None,
             divider: None,
@@ -110,7 +116,9 @@ impl LineIndex {
         self.stamps = stamps;
         self.firsts.clear();
         self.bodies.clear();
-        self.total = 0;
+        // The note above the oldest message is line 0 when there is more history
+        // to ask for, so every other line sits one below it.
+        self.total = usize::from(self.more_above && !messages.is_empty());
         self.divider = None;
         self.unread_from = unread_from.map(str::to_string);
         // A message that starts a new day carries a separator line above it. The
@@ -198,6 +206,12 @@ impl LineIndex {
         self.ids.get(index)
     }
 
+    /// Say whether the store has more history above the oldest message on screen.
+    /// Set before `sync`, which counts the line that says so.
+    pub fn set_more_above(&mut self, more: bool) {
+        self.more_above = more;
+    }
+
     /// The line where this message's own content begins, under its day separator.
     pub fn body_top_of(&self, id: &str) -> Option<usize> {
         let at = self.ids.iter().position(|each| each == id)?;
@@ -232,6 +246,15 @@ impl LineIndex {
             .partition_point(|&line| line <= start)
             .saturating_sub(1);
         let mut out: Vec<Line<'static>> = Vec::with_capacity(end - start);
+        // The first line of the thread says there is more history above, so it is
+        // on screen exactly when the reader is at the top of what is loaded and
+        // gone as soon as they scroll away from it.
+        if self.more_above && start == 0 {
+            out.push(Line::from(ratatui::text::Span::styled(
+                "  older messages above · pgup",
+                ratatui::style::Style::default().fg(crate::ui::palette::DIM),
+            )));
+        }
         for index in first..messages.len() {
             let top = self.firsts[index];
             if top >= end {

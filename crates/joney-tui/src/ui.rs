@@ -584,6 +584,9 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
     // knows it, so it is recorded here and read after the frame.
     app.thread_width.set(body.width);
     let mut index = app.index.borrow_mut();
+    // The store says whether there is more history than it has handed over, and
+    // the index counts the line that says so above the oldest message.
+    index.set_more_above(open.has_more);
     index.sync(
         &open.messages,
         body.width,
@@ -630,9 +633,15 @@ fn draw_thread(frame: &mut Frame<'_>, app: &App, area: Rect) {
         view.anchor = None;
     } else {
         let top = total.saturating_sub(height + from_bottom);
-        view.anchor = index
-            .id_at_line(top)
-            .and_then(|id| index.first_line_of(id).map(|first| (id.clone(), top - first)));
+        // The note above the oldest message is a line with no message on it, so a
+        // view parked there has no message to anchor to: anchoring to the first
+        // one would scroll the note off on the next frame.
+        view.anchor = index.id_at_line(top).and_then(|id| {
+            index
+                .first_line_of(id)
+                .filter(|&first| first <= top)
+                .map(|first| (id.clone(), top - first))
+        });
     }
     view.from_bottom = from_bottom;
     let top_line = total.saturating_sub(height + from_bottom);
@@ -2712,6 +2721,48 @@ mod anchor_tests {
     /// A chat with nothing in it drew a blank pane, which reads as a client that
     /// has failed to load. Loading and empty are different states and the app
     /// knows which one it is in, so the frame says which.
+    /// A thread whose history is longer than what the store has handed over says
+    /// so at the top of what is loaded, and only there: a note that stayed on
+    /// screen at the newest message would be a claim about the wrong place.
+    #[test]
+    fn a_thread_frame_says_when_there_is_more_history_above() {
+        let mut app = app_with(30);
+        app.open.as_mut().expect("open").has_more = true;
+        let bottom = rows(&app, 64, 16);
+        assert!(
+            !bottom.iter().any(|row| row.contains("older messages above")),
+            "at the newest message the note is not on screen: {bottom:#?}"
+        );
+
+        {
+            let mut view = app.view.borrow_mut();
+            view.from_bottom = 10_000;
+            view.anchor = None;
+        }
+        let top = rows(&app, 64, 16);
+        for row in &top {
+            println!("{row}");
+        }
+        assert!(
+            top.iter().any(|row| row.contains("older messages above")),
+            "at the top of the history the note says there is more above: {top:#?}"
+        );
+
+        // A chat whose whole history is loaded has nothing to say.
+        let mut app = app_with(30);
+        app.open.as_mut().expect("open").has_more = false;
+        {
+            let mut view = app.view.borrow_mut();
+            view.from_bottom = 10_000;
+            view.anchor = None;
+        }
+        let top = rows(&app, 64, 16);
+        assert!(
+            !top.iter().any(|row| row.contains("older messages above")),
+            "a chat with no more history does not say there is: {top:#?}"
+        );
+    }
+
     #[test]
     fn a_thread_frame_says_whether_it_is_loading_or_empty() {
         let mut app = app_with_an_open_chat();
