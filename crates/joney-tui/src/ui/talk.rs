@@ -621,6 +621,50 @@ mod tests {
     }
 
     #[test]
+    fn the_menu_offers_the_message_it_answers_only_when_there_is_one() {
+        let mut answering = Message::new("m2", "c@s.whatsapp.net", 2_000);
+        answering.text = Some("answering it".into());
+        answering.reply_to = Some(String::from("m1"));
+        let menu = crate::popup::Popup::message_menu(&answering, false);
+        let labels: Vec<String> = menu.rows.iter().map(|r| r.label.clone()).collect();
+        assert!(
+            labels.iter().any(|l| l.contains("Go to the message it answers")),
+            "the row is there when there is something to go to: {labels:?}"
+        );
+        let mut plain = Message::new("m3", "c@s.whatsapp.net", 3_000);
+        plain.text = Some("nothing quoted".into());
+        let menu = crate::popup::Popup::message_menu(&plain, false);
+        let labels: Vec<String> = menu.rows.iter().map(|r| r.label.clone()).collect();
+        assert!(
+            !labels.iter().any(|l| l.contains("Go to the message it answers")),
+            "and absent when there is not: {labels:?}"
+        );
+    }
+
+    #[test]
+    fn choosing_go_to_the_message_it_answers_jumps_to_it() {
+        let mut app = crate::app::App::default();
+        let mut open = crate::app::OpenChat::default();
+        open.jid = String::from("c@s.whatsapp.net");
+        let mut first = Message::new("m1", "c@s.whatsapp.net", 1_000);
+        first.text = Some("the first".into());
+        let mut second = Message::new("m2", "c@s.whatsapp.net", 2_000);
+        second.text = Some("answering it".into());
+        second.reply_to = Some(String::from("m1"));
+        open.messages = vec![first, second];
+        open.picked = Some(String::from("m2"));
+        app.open = Some(open);
+        app.popup = Some(crate::popup::Popup::message_menu(&app.open.as_ref().unwrap().messages[1], false));
+        app.act(crate::popup::Act::JumpTo(String::from("m1")));
+        assert!(app.popup.is_none(), "the menu closes");
+        assert_eq!(
+            app.open.as_ref().unwrap().picked.as_deref(),
+            Some("m1"),
+            "and the pick is on the message it answers"
+        );
+    }
+
+    #[test]
     fn a_photo_keeps_its_shape_and_fits() {
         assert_eq!(fit(1600, 900, 64), (44, 12));
         assert_eq!(fit(900, 1600, 64), (15, 14));
