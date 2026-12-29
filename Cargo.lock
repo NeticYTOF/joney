@@ -1219,6 +1219,7 @@ dependencies = [
  "clap",
  "joney-daemon",
  "joney-protocol",
+ "joney-sidecar",
  "joney-tui",
  "tokio",
  "tracing",
@@ -1234,6 +1235,7 @@ dependencies = [
  "chrono",
  "futures-util",
  "joney-protocol",
+ "joney-session",
  "reqwest",
  "serde",
  "serde_json",
@@ -1253,6 +1255,8 @@ dependencies = [
  "dirs",
  "joney-bridge",
  "joney-protocol",
+ "joney-session",
+ "joney-sidecar",
  "rusqlite",
  "serde",
  "serde_json",
@@ -1272,6 +1276,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "joney-session"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
+name = "joney-sidecar"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "joney-protocol",
+ "joney-session",
+ "qrcode 0.15.0",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
+]
+
+[[package]]
 name = "joney-tui"
 version = "0.1.0"
 dependencies = [
@@ -1282,6 +1308,7 @@ dependencies = [
  "futures-util",
  "image",
  "joney-protocol",
+ "qrcode 0.14.1",
  "ratatui",
  "serde",
  "serde_json",
@@ -1875,6 +1902,18 @@ name = "pxfm"
 version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ea015e6c901a4b227b5ac92585b059d1720fe90df351638af4557da4823a5aca"
+
+[[package]]
+name = "qrcode"
+version = "0.14.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d68782463e408eb1e668cf6152704bd856c78c5b6417adaee3203d8f4c1fc9ec"
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quick-error"

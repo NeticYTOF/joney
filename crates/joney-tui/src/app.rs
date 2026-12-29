@@ -387,6 +387,7 @@ impl App {
                 None => linking.problem = Some("The code that came back could not be read.".into()),
             },
             Pairing::Code { code, phone } => linking.code = Some((code, phone)),
+            Pairing::QrCode { .. } | Pairing::Paired { .. } => {}
         }
     }
 
@@ -1384,6 +1385,7 @@ fn rank(ack: Ack) -> u8 {
         Ack::Delivered => 2,
         Ack::Read => 3,
         Ack::Played => 4,
+        Ack::Failed => 0,
     }
 }
 

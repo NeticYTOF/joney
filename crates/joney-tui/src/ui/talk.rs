@@ -326,6 +326,7 @@ fn lay(m: &Message, room: usize, named: bool, failed: bool, answered: Option<Str
                 Ack::Sent => (" ✓", DIM),
                 Ack::Delivered => (" ✓✓", DIM),
                 Ack::Read | Ack::Played => (" ✓✓", READ),
+                Ack::Failed => (" !", DIM),
             };
             foot.push(Span::styled(tick, Style::new().fg(ink)));
         }

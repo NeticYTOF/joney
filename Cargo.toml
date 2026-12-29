@@ -1,4 +1,4 @@
-[workspace]
+﻿[workspace]
 resolver = "3"
 members = [
     "crates/joney-protocol",
@@ -49,6 +49,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["c
 toml = "0.9"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+unicode-segmentation = "1"
 unicode-width = "0.2"
 url = "2"
 
