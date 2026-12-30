@@ -1580,6 +1580,17 @@ been compiled until the 04:20 gate on the 31st.
 | Contact info | a direct chat's menu | contact.rs |
 | Posting a status | main menu, "Post a status" | status.rs |
 
+**The cards take their colours from the theme.** They were written against a
+crate::ui::palette that no longer exists; every colour on them now comes from
+the Skin the frame is drawn with, through ui::card for the box and &Skin for
+everything inside it. A change of theme reaches every card, which is the reason
+the old palette was not kept as a compatibility layer.
+
+**What each screen looks like.** cargo run --example frames -p joney-tui draws
+every card below into a plain buffer with a fixture app - no daemon, no session -
+and prints each frame with its size. The frames are how a layout change is judged
+without a live account, and they are what the twelve screenshots in the last
+review were shot from.
 **The declarations that were missing.** Thirteen modules the tree referenced were
 declared nowhere in lib.rs - locked, channel, contact, diagnostics,
 disappearing, group, groupcreate, info, labels, overlay,
