@@ -2033,6 +2033,67 @@ mod tests {
             .collect();
         assert_eq!(to, vec![vec![DM.to_string()]], "one chat, the row under the cursor");
     }
+    fn ctrl(app: &mut App, c: char) {
+        app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+    }
+
+    #[test]
+    fn the_starred_card_asks_for_the_list_and_esc_closes_it() {
+        let mut app = talking();
+        app.act(Act::Starred);
+        assert!(matches!(app.out.first(), Some(Command::StarredList { .. })), "opening it asks the daemon");
+        assert!(app.starred.is_some());
+        press(&mut app, KeyCode::Esc);
+        assert!(app.starred.is_none(), "esc closes it");
+    }
+
+    #[test]
+    fn ctrl_x_opens_the_blocklist_and_u_twice_unblocks_the_number_under_the_cursor() {
+        let mut app = talking();
+        ctrl(&mut app, 'x');
+        assert!(matches!(app.out.first(), Some(Command::BlocklistList)), "opening it asks the daemon");
+        app.on_reply(answer("blocklist_list", serde_json::json!({ "blocked": ["919876543210@s.whatsapp.net"] })));
+        let card = app.blocked.as_ref().expect("the card is open");
+        assert_eq!(card.ids.len(), 1, "the card holds what the server said");
+        app.out.clear();
+        press(&mut app, KeyCode::Char('u'));
+        assert!(app.out.is_empty(), "the first u only asks");
+        press(&mut app, KeyCode::Char('u'));
+        let unblocked: Vec<(String, bool)> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::Block { jid, on } => Some((jid.clone(), *on)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(unblocked, vec![(String::from("919876543210@s.whatsapp.net"), false)]);
+    }
+
+    #[test]
+    fn the_timer_chooser_takes_two_presses_and_closes_on_the_servers_answer() {
+        let mut app = talking();
+        app.act(Act::Disappearing(DM.into()));
+        let picker = app.disappearing.as_ref().expect("the chooser is open");
+        assert!(picker.now.is_none(), "a one-to-one chat's timer is not told");
+        press(&mut app, KeyCode::Down);
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(app.out.is_empty(), "the first enter only asks");
+        assert!(app.disappearing.as_ref().is_some_and(|p| p.asking));
+        press(&mut app, KeyCode::Enter);
+        let timers: Vec<(String, i64)> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::Disappearing { chat_jid, secs } => Some((chat_jid.clone(), *secs)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(timers, vec![(String::from(DM), 86_400)], "24 hours, the row below off");
+        app.on_reply(answer("disappearing", serde_json::json!({ "chat_jid": DM, "secs": 86_400 })));
+        assert!(app.disappearing.is_none(), "the box closes once the account has said so");
+    }
     #[test]
     fn chats_sort_with_pins_first() {
         let mut app = App::default();
