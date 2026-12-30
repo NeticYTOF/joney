@@ -984,6 +984,17 @@ impl App {
                 }
             }
             Act::GroupCard(jid) => self.open_group(jid),
+            Act::LandOn { id, ts } => {
+                // a search hit can be older than the page the chat holds: ask for
+                // the page around it rather than paging back from the top
+                let here = self.open.as_ref().is_some_and(|open| open.messages.iter().any(|m| m.id == id));
+                if here {
+                    self.jump_to(&id);
+                } else if !jid.is_empty() {
+                    self.pending_jump = Some(id);
+                    self.out.push(Command::LoadAround { chat_jid: jid, ts, limit: 40 });
+                }
+            }
             Act::Unlink => {
                 // unlinking is not undoable from here: the confirm says what it costs
                 if let Some(account) = self.accounts.first() {

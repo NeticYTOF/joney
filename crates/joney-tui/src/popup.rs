@@ -28,6 +28,9 @@ pub enum Act {
     GroupCard(String),
     /// Ask before unlinking this device.
     Unlink,
+    /// Go to a message the search found, loading the page around it when it is
+    /// older than what the open chat holds.
+    LandOn { id: String, ts: joney_protocol::Timestamp },
     MessageMenu(String),
     Find,
     Attach,
@@ -232,7 +235,11 @@ impl Popup {
             .map(|m| {
                 let who = if m.from_me { "You" } else { &m.sender_name };
                 let said = gist(m);
-                Row::new(joney_protocol::one_line(&said, 80), format!("{who}, {}", clock(m.ts)), Act::Copy(said))
+                Row::new(
+                    joney_protocol::one_line(&said, 80),
+                    format!("{who}, {}", clock(m.ts)),
+                    Act::LandOn { id: m.id.clone(), ts: m.ts },
+                )
             })
             .collect();
     }
