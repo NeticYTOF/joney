@@ -132,6 +132,8 @@ pub struct App {
     pub labels: Option<crate::labels::LabelPicker>,
     /// The poll composer, while a poll is being put together.
     pub poll: Option<crate::poll_compose::PollCompose>,
+    /// What happened to one message, when that card is open.
+    pub info: Option<crate::info::InfoCard>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -202,6 +204,7 @@ impl Default for App {
             disappearing: None,
             labels: None,
             poll: None,
+            info: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -353,6 +356,14 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "message_info" => {
+                if let Some(card) = &mut self.info {
+                    match serde_json::from_value::<joney_protocol::MessageInfo>(result) {
+                        Ok(info) => card.set_info(info),
+                        Err(e) => card.set_error(format!("the server sent message info this app cannot read: {e}")),
+                    }
                 }
             }
             "labels_list" => {
@@ -900,6 +911,17 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the message info card. It owns the keys while it is open,
+    /// and the only one it acts on is esc: the card is a report, not a form.
+    fn info_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        if key.code == KeyCode::Esc {
+            self.info = None;
+        }
+        true
+    }
     /// Send a key to the poll composer. It owns the keys while it is up: what is
     /// typed is the poll, not the draft, and enter moves to the next step.
     fn poll_key(&mut self, key: KeyEvent) -> bool {
@@ -1350,6 +1372,13 @@ impl App {
                     ));
                 }
             }
+            Act::MessageInfo(id) => {
+                let found = self.message(&id).map(|m| (m.chat_jid.clone(), m.id.clone()));
+                if let Some((chat_jid, message_id)) = found {
+                    self.info = Some(crate::info::InfoCard::loading(chat_jid.clone(), message_id.clone()));
+                    self.out.push(Command::MessageInfo { chat_jid, message_id });
+                }
+            }
             Act::PollCompose => {
                 if let Some(open) = &self.open {
                     // the id ties the poll to this attempt, so a retry is a new
@@ -1570,6 +1599,9 @@ impl App {
             return;
         }
         if self.poll.is_some() && self.poll_key(key) {
+            return;
+        }
+        if self.info.is_some() && self.info_key(key) {
             return;
         }
         match key.code {
@@ -2335,6 +2367,19 @@ mod tests {
             vec![(String::from("lunch?"), vec![String::from("yes"), String::from("no")], 1)]
         );
         assert!(app.poll.is_none(), "the composer closes when the poll goes out");
+    }
+    #[test]
+    fn message_info_asks_for_the_message_and_esc_closes_it() {
+        let mut app = talking();
+        app.on_event(Event::MessageNew { message: message("m1", 1, "hello") });
+        app.act(Act::MessageInfo(String::from("m1")));
+        assert!(
+            matches!(app.out.first(), Some(Command::MessageInfo { .. })),
+            "opening it asks the daemon"
+        );
+        assert!(app.info.is_some());
+        press(&mut app, KeyCode::Esc);
+        assert!(app.info.is_none(), "esc closes it");
     }
     #[test]
     fn chats_sort_with_pins_first() {

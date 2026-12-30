@@ -41,6 +41,8 @@ pub enum Act {
     Labels,
     /// Compose a poll in the open chat.
     PollCompose,
+    /// What happened to one message: its receipts, its star, its edits.
+    MessageInfo(String),
     MessageMenu(String),
     Find,
     Attach,
@@ -434,6 +436,9 @@ impl Popup {
             rows.extend(m.text.clone().map(|t| Row::new("Copy", "", Act::Copy(t))));
             rows.push(Row::new("Forward", "", Act::Forward(id())));
             rows.push(Row::new(if m.starred { "Take the star off" } else { "Star" }, "", Act::Star(id(), !m.starred)));
+            if m.from_me {
+                rows.push(Row::new("Message info", "", Act::MessageInfo(id())));
+            }
             // whatsapp lets a message be changed for fifteen minutes
             let age = chrono::Utc::now().timestamp_millis() - m.ts;
             if m.from_me && m.kind == MessageKind::Text && age < 15 * 60_000 {
