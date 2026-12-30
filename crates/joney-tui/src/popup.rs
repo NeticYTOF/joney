@@ -43,6 +43,10 @@ pub enum Act {
     PollCompose,
     /// What happened to one message: its receipts, its star, its edits.
     MessageInfo(String),
+    /// The account's profile and privacy, and the two things this client can change.
+    Settings,
+    /// What this terminal knows about itself.
+    Diagnostics,
     MessageMenu(String),
     Find,
     Attach,
@@ -193,6 +197,8 @@ impl Popup {
             Row::new("Starred messages", "", Act::Starred),
             Row::new("Blocked numbers", "", Act::Blocked),
             Row::new("Labels", "", Act::Labels),
+            Row::new("Settings", "", Act::Settings),
+            Row::new("Diagnostics", "", Act::Diagnostics),
             Row::new("Help", "F1", Act::Help),
             Row::new("Quit", "Ctrl+Q", Act::Quit),
         ])

@@ -134,6 +134,10 @@ pub struct App {
     pub poll: Option<crate::poll_compose::PollCompose>,
     /// What happened to one message, when that card is open.
     pub info: Option<crate::info::InfoCard>,
+    /// The settings card, when it is open.
+    pub settings: Option<crate::settings::Settings>,
+    /// The diagnostics card, when it is open.
+    pub diagnostics: Option<crate::diagnostics::Diagnostics>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -205,6 +209,8 @@ impl Default for App {
             labels: None,
             poll: None,
             info: None,
+            settings: None,
+            diagnostics: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -356,6 +362,38 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "privacy_get" | "privacy_set" => {
+                if let (Ok(privacy), Some(card)) = (
+                    serde_json::from_value::<joney_protocol::PrivacySettings>(result),
+                    &mut self.settings,
+                ) {
+                    card.set_privacy(privacy);
+                }
+            }
+            "profile_get" => {
+                if let (Ok(profile), Some(card)) = (
+                    serde_json::from_value::<joney_protocol::AccountProfile>(result),
+                    &mut self.settings,
+                ) {
+                    card.set_profile(profile);
+                }
+            }
+            "daemon_status" => {
+                if let (Ok(status), Some(card)) = (
+                    serde_json::from_value::<joney_protocol::DaemonStatus>(result),
+                    &mut self.diagnostics,
+                ) {
+                    card.set_status(status);
+                }
+            }
+            "storage_info" => {
+                if let (Ok(storage), Some(card)) = (
+                    serde_json::from_value::<joney_protocol::StorageInfo>(result),
+                    &mut self.diagnostics,
+                ) {
+                    card.set_storage(storage);
                 }
             }
             "message_info" => {
@@ -911,6 +949,44 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the settings card. It owns the keys while it is open.
+    fn settings_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut change: Option<(&'static str, &'static str)> = None;
+        let mut close = false;
+        if let Some(card) = &mut self.settings {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                KeyCode::Enter => change = card.next_value(),
+                _ => {}
+            }
+        }
+        if let Some((field, value)) = change {
+            self.out.push(Command::PrivacySet {
+                field: field.to_string(),
+                value: value.to_string(),
+            });
+        }
+        if close {
+            self.settings = None;
+        }
+        true
+    }
+
+    /// Send a key to the diagnostics card. It reports; the only key it takes is esc.
+    fn diagnostics_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        if key.code == KeyCode::Esc {
+            self.diagnostics = None;
+        }
+        true
+    }
     /// Send a key to the message info card. It owns the keys while it is open,
     /// and the only one it acts on is esc: the card is a report, not a form.
     fn info_key(&mut self, key: KeyEvent) -> bool {
@@ -1372,6 +1448,16 @@ impl App {
                     ));
                 }
             }
+            Act::Settings => {
+                self.settings = Some(crate::settings::Settings::loading());
+                self.out.push(Command::PrivacyGet);
+                self.out.push(Command::ProfileGet);
+            }
+            Act::Diagnostics => {
+                self.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
+                self.out.push(Command::DaemonStatus);
+                self.out.push(Command::StorageInfo);
+            }
             Act::MessageInfo(id) => {
                 let found = self.message(&id).map(|m| (m.chat_jid.clone(), m.id.clone()));
                 if let Some((chat_jid, message_id)) = found {
@@ -1602,6 +1688,12 @@ impl App {
             return;
         }
         if self.info.is_some() && self.info_key(key) {
+            return;
+        }
+        if self.settings.is_some() && self.settings_key(key) {
+            return;
+        }
+        if self.diagnostics.is_some() && self.diagnostics_key(key) {
             return;
         }
         match key.code {
@@ -2380,6 +2472,25 @@ mod tests {
         assert!(app.info.is_some());
         press(&mut app, KeyCode::Esc);
         assert!(app.info.is_none(), "esc closes it");
+    }
+    #[test]
+    fn settings_ask_for_privacy_and_profile_and_esc_closes() {
+        let mut app = talking();
+        app.act(Act::Settings);
+        assert!(matches!(app.out.first(), Some(Command::PrivacyGet)), "opening it asks for privacy");
+        assert!(matches!(app.out.get(1), Some(Command::ProfileGet)), "and for the profile");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.settings.is_none(), "esc closes it");
+    }
+
+    #[test]
+    fn diagnostics_ask_for_the_daemon_and_its_storage() {
+        let mut app = talking();
+        app.act(Act::Diagnostics);
+        assert!(matches!(app.out.first(), Some(Command::DaemonStatus)));
+        assert!(matches!(app.out.get(1), Some(Command::StorageInfo)));
+        press(&mut app, KeyCode::Esc);
+        assert!(app.diagnostics.is_none(), "esc closes it");
     }
     #[test]
     fn chats_sort_with_pins_first() {
