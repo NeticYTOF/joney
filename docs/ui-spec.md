@@ -1466,6 +1466,21 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.25 Labels
 
+**Decided for the mount.** Four calls, so the build does not reopen them:
+
+- Filter carries the label as Filter::Label(id, name) beside All, Unread
+  and Groups. The id and the name travel together, so nothing looks the name
+  up again to draw it, and Filter stops being Copy - it is owned now.
+- The pill row stays the three fixed pills, and a fourth pill carrying the
+  label's name is drawn only while that filter is in force. The row never
+  becomes a variable-length list of every label.
+- That same name is drawn on one line above the list while the filter is on, as
+  the screen section below asks. One source, drawn twice, so a pill and a header
+  cannot disagree.
+- labels.rs gets the three methods its footer already advertises: 
+ new,
+   rename, d delete, through label_create, label_rename and
+  label_delete. A footer must not advertise a key that does nothing.
 **Purpose.** WhatsApp labels: create, rename, recolour, delete, apply.
 
 **Status: a chooser card, not the screen below.** `labels.rs` draws a centred card titled `labels` with the line `filter the list by label`, one row per label, `↑↓ choose · enter filters · esc closes` and `n new · r rename · d delete`. There is no colour swatch, no chat count, no two-pane layout, and no `c` key; the screen described next is the plan.
