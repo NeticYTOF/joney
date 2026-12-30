@@ -119,6 +119,8 @@ pub struct App {
     pub popup: Option<Popup>,
     /// The group card for the group being looked at, when it is open.
     pub group: Option<crate::group::GroupCard>,
+    /// The starred messages screen, when it is open.
+    pub starred: Option<crate::starred::Starred>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -184,6 +186,7 @@ impl Default for App {
             editing: None,
             popup: None,
             group: None,
+            starred: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -321,6 +324,11 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "starred_list" => {
+                if let (Ok(found), Some(list)) = (serde_json::from_value::<joney_protocol::SearchResults>(result), &mut self.starred) {
+                    list.set_hits(found.hits);
                 }
             }
             "group_requests" => {
@@ -808,6 +816,52 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the starred list. It owns the keys while it is open.
+    fn starred_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut go: Option<(String, String)> = None;
+        let mut unstar: Option<Command> = None;
+        let mut close = false;
+        if let Some(list) = &mut self.starred {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => list.up(),
+                KeyCode::Down => list.down(),
+                // s takes the star off, and the row goes when the store says so
+                KeyCode::Char('s') => {
+                    if let Some(hit) = list.selected_hit() {
+                        unstar = Some(Command::Star {
+                            chat_jid: hit.chat_jid.clone(),
+                            message_id: hit.message.id.clone(),
+                            on: false,
+                        });
+                        list.remove_selected();
+                    }
+                }
+                KeyCode::Enter => {
+                    if let Some(hit) = list.selected_hit() {
+                        go = Some((hit.chat_jid.clone(), hit.message.id.clone()));
+                    }
+                }
+                _ => {}
+            }
+        }
+        if close {
+            self.starred = None;
+        }
+        if let Some(command) = unstar {
+            self.out.push(command);
+        }
+        if let Some((jid, id)) = go {
+            let name = self.starred.as_ref().and_then(|l| l.selected_hit()).map(|h| h.chat_name.clone());
+            self.starred = None;
+            self.open_chat(&jid, name.as_deref());
+            self.pending_jump = Some(id);
+        }
+        true
+    }
     /// Open the group card for a group, and ask for what fills it.
     fn open_group(&mut self, jid: String) {
         self.group = Some(crate::group::GroupCard::loading(jid.clone()));
@@ -1030,6 +1084,10 @@ impl App {
                 }
             }
             Act::GroupCard(jid) => self.open_group(jid),
+            Act::Starred => {
+                self.starred = Some(crate::starred::Starred::loading());
+                self.out.push(Command::StarredList { limit: crate::starred::LIMIT });
+            }
             Act::LandOn { id, ts } => {
                 // a search hit can be older than the page the chat holds: ask for
                 // the page around it rather than paging back from the top
@@ -1215,6 +1273,9 @@ impl App {
         let command = ctrl && !alt;
         // the group card owns every key while it is open
         if self.group.is_some() && self.group_key(key) {
+            return;
+        }
+        if self.starred.is_some() && self.starred_key(key) {
             return;
         }
         match key.code {

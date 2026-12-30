@@ -31,6 +31,8 @@ pub enum Act {
     /// Go to a message the search found, loading the page around it when it is
     /// older than what the open chat holds.
     LandOn { id: String, ts: joney_protocol::Timestamp },
+    /// The list of starred messages.
+    Starred,
     MessageMenu(String),
     Find,
     Attach,
@@ -163,6 +165,7 @@ impl Popup {
             Row::new(if motion { "Turn motion off" } else { "Turn motion on" }, "", Act::ToggleMotion),
             Row::new("Link a phone", "", Act::Link),
             Row::new("Unlink this device", "", Act::Unlink),
+            Row::new("Starred messages", "", Act::Starred),
             Row::new("Help", "F1", Act::Help),
             Row::new("Quit", "Ctrl+Q", Act::Quit),
         ])
