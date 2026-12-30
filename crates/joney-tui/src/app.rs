@@ -142,6 +142,8 @@ pub struct App {
     pub channels: Option<crate::channel::ChannelList>,
     /// One channel's card, when it is open.
     pub channel: Option<crate::channel::ChannelCard>,
+    /// Who this chat is with, when that card is open.
+    pub contact: Option<crate::contact::ContactInfo>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -217,6 +219,7 @@ impl Default for App {
             diagnostics: None,
             channels: None,
             channel: None,
+            contact: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -368,6 +371,14 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "contact_info" => {
+                if let (Ok(card), Some(here)) = (
+                    serde_json::from_value::<joney_protocol::ContactCard>(result),
+                    &mut self.contact,
+                ) {
+                    here.set_contact(card);
                 }
             }
             "channel_directory" => {
@@ -976,6 +987,58 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the contact card. It owns the keys while it is open, and its
+    /// keys act on the person rather than on a message.
+    fn contact_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut close = false;
+        let mut block: Option<(String, String)> = None;
+        let mut clear: Option<(String, String)> = None;
+        let mut copy: Option<String> = None;
+        let mut labels = false;
+        if let Some(card) = &self.contact {
+            let jid = card.jid.clone();
+            let name = card.name.clone();
+            let number = card.number();
+            match key.code {
+                KeyCode::Esc | KeyCode::Char('m') => close = true,
+                KeyCode::Char('b') => block = Some((jid, name)),
+                KeyCode::Char('x') => clear = Some((jid, name)),
+                KeyCode::Char('y') => copy = Some(number),
+                KeyCode::Char('l') => labels = true,
+                _ => {}
+            }
+        }
+        if close {
+            self.contact = None;
+        }
+        if let Some(text) = copy {
+            self.act(Act::Copy(text));
+        }
+        if labels {
+            self.contact = None;
+            self.act(Act::Labels);
+        }
+        if let Some((jid, name)) = block {
+            self.popup = Some(crate::popup::Popup::confirm(
+                &format!("Block {name}?"),
+                "They can no longer message you here or on your phone. You can unblock from the blocklist.",
+                "Block",
+                Command::Block { jid, on: true },
+            ));
+        }
+        if let Some((jid, name)) = clear {
+            self.popup = Some(crate::popup::Popup::confirm(
+                &format!("Clear {}?", name),
+                "Every message in this chat goes from joney. Your phone keeps them.",
+                "Clear",
+                Command::ChatClear { chat_jid: jid },
+            ));
+        }
+        true
+    }
     /// Send a key to the channel list. It owns the keys while it is open.
     fn channels_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
@@ -1524,6 +1587,11 @@ impl App {
                     ));
                 }
             }
+            Act::ContactInfo(jid) => {
+                let name = self.chat(&jid).map(|chat| chat.name.clone()).unwrap_or_else(|| crate::ui::bare_jid(&jid));
+                self.contact = Some(crate::contact::ContactInfo::loading(jid.clone(), name));
+                self.out.push(Command::ContactInfo { jid });
+            }
             Act::Channels => {
                 self.channels = Some(crate::channel::ChannelList::loading());
                 self.out.push(Command::ChannelDirectory { view: None, query: None, cursor: None });
@@ -1772,6 +1840,9 @@ impl App {
             return;
         }
         if self.info.is_some() && self.info_key(key) {
+            return;
+        }
+        if self.contact.is_some() && self.contact_key(key) {
             return;
         }
         if self.channels.is_some() && self.channels_key(key) {
@@ -2606,6 +2677,18 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.open.as_ref().map(|open| open.jid.as_str()), Some("120363000000000000@newsletter"));
         assert!(app.channels.is_none(), "opening a channel closes the list");
+    }
+    #[test]
+    fn the_contact_card_asks_for_the_person_and_esc_closes_it() {
+        let mut app = talking();
+        app.act(Act::ContactInfo(String::from(DM)));
+        assert!(
+            matches!(app.out.first(), Some(Command::ContactInfo { .. })),
+            "opening it asks the daemon"
+        );
+        assert!(app.contact.is_some());
+        press(&mut app, KeyCode::Esc);
+        assert!(app.contact.is_none(), "esc closes it");
     }
     #[test]
     fn chats_sort_with_pins_first() {

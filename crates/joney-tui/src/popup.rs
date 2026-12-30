@@ -51,6 +51,8 @@ pub enum Act {
     Channels,
     /// What one channel says about itself.
     ChannelCard(String),
+    /// Who this chat is with.
+    ContactInfo(String),
     MessageMenu(String),
     Find,
     Attach,
@@ -388,6 +390,9 @@ impl Popup {
         ];
         if chat.kind == crate::app::ChatKind::Group {
             rows.push(Row::new("Group info", "", Act::GroupCard(jid())));
+        }
+        if chat.kind == crate::app::ChatKind::Dm {
+            rows.push(Row::new("Contact info", "", Act::ContactInfo(jid())));
         }
         if chat.kind == crate::app::ChatKind::Channel {
             rows.push(Row::new("Channel info", "", Act::ChannelCard(jid())));
