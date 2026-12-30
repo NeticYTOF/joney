@@ -101,11 +101,15 @@ impl ContactInfo {
         // A call is not offered: the daemon refuses every call command with its
         // own reason, and a key that cannot do its job is not advertised.
         out.push(Line::from(Span::styled(
-            " m message · b block · y copy number",
+            " m message · b block",
             Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
-            " l labels · x clear chat · esc closes",
+            " y copy · x clear · l labels",
+            Style::default().fg(s.dim.into()),
+        )));
+        out.push(Line::from(Span::styled(
+            " esc closes",
             Style::default().fg(s.dim.into()),
         )));
         out

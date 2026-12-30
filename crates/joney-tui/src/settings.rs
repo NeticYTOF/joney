@@ -235,10 +235,14 @@ impl Settings {
         )));
         out.push(Line::from(Span::styled(
             if privacy.writable {
-                " ↑↓ choose · enter change · n name · a about · esc close".to_string()
+                " ↑↓ choose · enter change".to_string()
             } else {
-                " read-only: this account's settings are changed in WhatsApp".to_string()
+                " read-only: change in WhatsApp".to_string()
             },
+            Style::default().fg(s.faint.into()),
+        )));
+        out.push(Line::from(Span::styled(
+            " n name · a about · esc close".to_string(),
             Style::default().fg(s.faint.into()),
         )));
         out
