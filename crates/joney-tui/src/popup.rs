@@ -35,6 +35,8 @@ pub enum Act {
     Starred,
     /// The numbers this account has blocked.
     Blocked,
+    /// How long this chat's messages last.
+    Disappearing(String),
     MessageMenu(String),
     Find,
     Attach,
@@ -300,6 +302,11 @@ impl Popup {
         if chat.kind == crate::app::ChatKind::Group {
             rows.push(Row::new("Group info", "", Act::GroupCard(jid())));
         }
+        rows.push(Row::new(
+            "Disappearing messages",
+            "",
+            Act::Disappearing(jid()),
+        ));
         rows.push(Row::grave("Clear messages", Act::Ask {
             title: format!("Clear {}?", chat.name),
             note: "Every message in this chat goes from joney. Your phone keeps them.".into(),

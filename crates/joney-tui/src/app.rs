@@ -123,6 +123,8 @@ pub struct App {
     pub starred: Option<crate::starred::Starred>,
     /// The blocklist, when it is open.
     pub blocked: Option<crate::blocked::Blocked>,
+    /// The disappearing timer chooser, when it is open.
+    pub disappearing: Option<crate::disappearing::DisappearingPicker>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -190,6 +192,7 @@ impl Default for App {
             group: None,
             starred: None,
             blocked: None,
+            disappearing: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -228,6 +231,14 @@ impl Default for App {
             sent: 0,
         }
     }
+}
+
+/// The answer to a timer change: the chat it was about, and what it holds now.
+#[derive(serde::Deserialize)]
+struct TimerAnswer {
+    chat_jid: String,
+    #[allow(dead_code)]
+    secs: i64,
 }
 
 /// The answer to a blocklist read: the numbers the server says are blocked.
@@ -333,6 +344,19 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "disappearing" => {
+                // The answer names the chat and the timer it was given: the
+                // chooser closes only for the chat it asked about.
+                if let (Ok(answer), Some(picker)) = (
+                    serde_json::from_value::<TimerAnswer>(result),
+                    self.disappearing.as_ref(),
+                ) {
+                    if picker.chat_jid == answer.chat_jid {
+                        self.disappearing = None;
+                        self.say("The timer is set.", Tone::Plain);
+                    }
                 }
             }
             "blocklist_list" => {
@@ -841,6 +865,38 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the timer chooser. It owns the keys while it is open.
+    fn disappearing_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut send: Option<(String, i64)> = None;
+        let mut close = false;
+        if let Some(picker) = &mut self.disappearing {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => picker.prev(),
+                KeyCode::Down => picker.next(),
+                // the timer is part of the account, so it takes two presses
+                KeyCode::Enter => {
+                    if picker.asking {
+                        let (_, secs) = picker.chosen();
+                        send = Some((picker.chat_jid.clone(), secs));
+                    } else {
+                        picker.asking = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some((chat_jid, secs)) = send {
+            self.out.push(Command::Disappearing { chat_jid, secs });
+        }
+        if close {
+            self.disappearing = None;
+        }
+        true
+    }
     /// Send a key to the blocklist. It owns the keys while it is open.
     fn blocked_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
@@ -1140,6 +1196,19 @@ impl App {
                 self.blocked = Some(crate::blocked::Blocked::loading());
                 self.out.push(Command::BlocklistList);
             }
+            Act::Disappearing(jid) => {
+                if let Some(chat) = self.chat(&jid).cloned() {
+                    // A group's row carries the timer the account reports, so a
+                    // zero there is off. A one-to-one chat is not told, and the
+                    // chooser says so rather than calling it off.
+                    let now = (chat.kind == ChatKind::Group).then_some(chat.ephemeral_secs);
+                    self.disappearing = Some(crate::disappearing::DisappearingPicker::new(
+                        chat.jid.clone(),
+                        chat.name.clone(),
+                        now,
+                    ));
+                }
+            }
             Act::Starred => {
                 self.starred = Some(crate::starred::Starred::loading());
                 self.out.push(Command::StarredList { limit: crate::starred::LIMIT });
@@ -1335,6 +1404,9 @@ impl App {
             return;
         }
         if self.blocked.is_some() && self.blocked_key(key) {
+            return;
+        }
+        if self.disappearing.is_some() && self.disappearing_key(key) {
             return;
         }
         match key.code {
