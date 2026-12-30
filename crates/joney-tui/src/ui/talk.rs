@@ -151,6 +151,12 @@ fn settle(app: &crate::app::App, open: &OpenChat, items: &[Item], reach: usize, 
     open.scroll.set(scroll.min(reach));
 }
 
+/// A message reads "not sent" when this run's send failed, or when the store
+/// says the send failed - so a failure survives a restart.
+fn not_sent(app: &App, m: &Message) -> bool {
+    app.failed.contains(&m.id) || m.ack == Ack::Failed
+}
+
 fn items<'a>(pen: &Pen, open: &'a OpenChat, room: usize) -> Vec<Item<'a>> {
     let app = pen.app;
     let mut cache = app.bubbles.borrow_mut();
@@ -183,7 +189,7 @@ fn items<'a>(pen: &Pen, open: &'a OpenChat, room: usize) -> Vec<Item<'a>> {
         }
         let named = open.kind == ChatKind::Group && !m.from_me && speaker != Some(m.sender_jid.as_str());
         speaker = Some(if m.from_me { "" } else { &m.sender_jid });
-        let failed = app.failed.contains(&m.id);
+        let failed = not_sent(app, m);
         let stamp = stamp(m, named, failed);
         let bubble = match cache.known.get(&m.id) {
             Some((known, bubble)) if *known == stamp => bubble.clone(),
@@ -515,6 +521,20 @@ mod tests {
     }
 
     #[test]
+    #[test]
+    fn a_failure_from_the_store_still_reads_not_sent() {
+        let mut app = crate::app::App::default();
+        let mut m = text("did it go");
+        m.from_me = true;
+        m.ack = Ack::Failed;
+        assert!(not_sent(&app, &m), "a stored failure shows with an empty session list");
+        app.failed.insert(m.id.clone());
+        m.ack = Ack::Sent;
+        assert!(not_sent(&app, &m), "and a failure from this run still shows");
+        m.ack = Ack::Read;
+        app.failed.clear();
+        assert!(!not_sent(&app, &m), "a delivered message does not");
+    }
     fn reactions_are_counted_once_each() {
         let mut m = text("x");
         for emoji in ["👍", "👍", "🔥"] {

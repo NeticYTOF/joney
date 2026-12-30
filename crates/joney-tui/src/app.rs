@@ -833,7 +833,7 @@ impl App {
             }
             Act::MessageMenu(id) => {
                 if let Some(m) = self.message(&id) {
-                    self.popup = Some(Popup::message_menu(m, self.failed.contains(&id)));
+                    self.popup = Some(Popup::message_menu(m, self.failed.contains(&id) || m.ack == joney_protocol::Ack::Failed));
                 }
             }
             Act::Find => self.popup = Some(Popup::find()),
