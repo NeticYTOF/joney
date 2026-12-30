@@ -910,6 +910,11 @@ impl App {
                     }
                 }
                 KeyCode::Char('a') => card.start_adding(),
+                // "e save the members": the card has no file dialog, so this asks
+                // the daemon for the list it can write out
+                KeyCode::Char('e') => {
+                    send = Some(Command::GroupExportParticipants { jid: card.jid.clone() });
+                }
                 KeyCode::Char('n') => card.start_naming(),
                 KeyCode::Char('t') => card.start_topic(),
                 KeyCode::Char('r') => {
