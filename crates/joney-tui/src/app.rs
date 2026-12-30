@@ -732,7 +732,7 @@ impl App {
                 Filter::All => true,
                 Filter::Unread => c.unread || self.open.as_ref().is_some_and(|o| o.jid == c.jid),
                 Filter::Groups => c.kind == ChatKind::Group,
-            Filter::Label(id, _) => c.labels.iter().any(|label| label == id),
+                Filter::Label(id, _) => c.labels.iter().any(|label| label == id),
             })
             .collect()
     }
