@@ -1513,6 +1513,11 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.30 Composing a poll (built)
 
+**Mounted where it types.** Ctrl-P in an open chat puts the composer in the box you
+write in, one line at a time, and the box is one line tall while it is up: what is
+typed is the poll, not the draft, and enter moves to the next step. The draft is
+left alone and comes back when the poll is sent or cancelled.
+
 `poll_compose.rs`. Three steps in one card, each with its own line: `poll to <chat> · question: … · enter goes to the answers, esc cancels`, then the answers, then `poll to <chat> · how many may one person pick? 1 or 2, enter keeps <n>`. Answers are added one per line; `with <n> answers, <m> each · enter sends it, esc goes back` says what is about to be sent. An answer over 100 characters is refused with the number in the line rather than by the server.
 
 ### 10.31 IPC surface (built, not a screen)

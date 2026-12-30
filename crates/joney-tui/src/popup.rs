@@ -39,6 +39,8 @@ pub enum Act {
     Disappearing(String),
     /// The account's labels, and the filter they set.
     Labels,
+    /// Compose a poll in the open chat.
+    PollCompose,
     MessageMenu(String),
     Find,
     Attach,

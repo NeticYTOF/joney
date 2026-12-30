@@ -130,6 +130,8 @@ pub struct App {
     pub disappearing: Option<crate::disappearing::DisappearingPicker>,
     /// The labels card, when it is open.
     pub labels: Option<crate::labels::LabelPicker>,
+    /// The poll composer, while a poll is being put together.
+    pub poll: Option<crate::poll_compose::PollCompose>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -199,6 +201,7 @@ impl Default for App {
             blocked: None,
             disappearing: None,
             labels: None,
+            poll: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -897,6 +900,39 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the poll composer. It owns the keys while it is up: what is
+    /// typed is the poll, not the draft, and enter moves to the next step.
+    fn poll_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                if self.poll.as_mut().is_some_and(|poll| poll.back()) {
+                    self.poll = None;
+                }
+            }
+            KeyCode::Backspace => {
+                if let Some(poll) = &mut self.poll {
+                    poll.backspace();
+                }
+            }
+            KeyCode::Enter => {
+                let command = self.poll.as_mut().and_then(|poll| poll.enter());
+                if let Some(command) = command {
+                    self.poll = None;
+                    self.out.push(command);
+                }
+            }
+            KeyCode::Char(c) => {
+                if let Some(poll) = &mut self.poll {
+                    poll.type_char(c);
+                }
+            }
+            _ => {}
+        }
+        true
+    }
     /// Send a key to the labels card. It owns the keys while it is open.
     fn labels_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
@@ -1314,6 +1350,18 @@ impl App {
                     ));
                 }
             }
+            Act::PollCompose => {
+                if let Some(open) = &self.open {
+                    // the id ties the poll to this attempt, so a retry is a new
+                    // poll rather than the same one twice
+                    let client_id = format!("poll-{}", chrono::Utc::now().timestamp_millis());
+                    self.poll = Some(crate::poll_compose::PollCompose::new(
+                        open.jid.clone(),
+                        open.name.clone(),
+                        client_id,
+                    ));
+                }
+            }
             Act::Labels => {
                 self.labels = Some(crate::labels::LabelPicker::new(Vec::new()));
                 self.out.push(Command::LabelsList);
@@ -1521,6 +1569,9 @@ impl App {
         if self.labels.is_some() && self.labels_key(key) {
             return;
         }
+        if self.poll.is_some() && self.poll_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') if command => return self.quit = true,
             KeyCode::F(2) if self.popup.is_none() => return self.act(Act::NextTheme),
@@ -1545,6 +1596,7 @@ impl App {
             KeyCode::Char('f') if command => {
                 return if self.open.is_some() { self.act(Act::Find) } else { self.focus = Focus::List };
             }
+            KeyCode::Char('p') if command && self.can_write() => return self.act(Act::PollCompose),
             KeyCode::Char('e') if command && self.can_write() => return self.act(Act::EmojiMenu(None)),
             KeyCode::Char('o') if command && self.can_write() => return self.act(Act::Attach),
             KeyCode::Up | KeyCode::Down if alt => {
@@ -2252,6 +2304,37 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert_eq!(app.filter, Filter::Label(String::from("1"), String::from("work")));
         assert!(app.labels.is_none(), "choosing a filter closes the card");
+    }
+    #[test]
+    fn ctrl_p_builds_a_poll_one_step_at_a_time_and_sends_it() {
+        let mut app = talking();
+        ctrl(&mut app, 'p');
+        assert!(app.poll.is_some(), "ctrl-p opens the poll composer");
+        typed(&mut app, "lunch?");
+        press(&mut app, KeyCode::Enter);
+        typed(&mut app, "yes");
+        press(&mut app, KeyCode::Enter);
+        typed(&mut app, "no");
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        press(&mut app, KeyCode::Enter);
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        let sent: Vec<(String, Vec<String>, u32)> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::SendPoll { question, options, max_answers, .. } => {
+                    Some((question.clone(), options.clone(), *max_answers))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            sent,
+            vec![(String::from("lunch?"), vec![String::from("yes"), String::from("no")], 1)]
+        );
+        assert!(app.poll.is_none(), "the composer closes when the poll goes out");
     }
     #[test]
     fn chats_sort_with_pins_first() {

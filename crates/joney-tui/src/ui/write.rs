@@ -20,6 +20,10 @@ fn room(area: Rect) -> usize {
 
 pub fn height(app: &App, area: Rect) -> u16 {
     let air = if area.height >= AIRY { 2 } else { 0 };
+    // a poll is one line at a time, whatever the draft would take
+    if app.poll.is_some() {
+        return 1 + air;
+    }
     let bar = u16::from(app.replying.is_some() || app.editing.is_some());
     app.composer.rows(room(area)).0.len().min(TALLEST) as u16 + air + bar
 }
@@ -56,6 +60,20 @@ pub fn draw(pen: &mut Pen, area: Rect) {
     }
     if !app.can_write() {
         pen.put(area.x + 2, y, area.width.into(), "You can read this, but not write in it.", s.dim, PLAIN);
+        return;
+    }
+    // the poll composer takes the box while it is up: its own line, and enter
+    // moves to the next step instead of sending what is typed
+    if let Some(poll) = &app.poll {
+        let room = room(area);
+        let field = Rect::new(area.x + LEFT, y, room as u16 + 4, 1);
+        let inner = pen.panel(field, s.theirs);
+        pen.hit(field, Hit::Write);
+        let line = poll.line();
+        pen.put(inner.x + 1, y, room, &clip(&line, room), s.text, PLAIN);
+        if app.focus == Focus::Write {
+            pen.cursor = Some((inner.x + 1 + width(&line).min(room) as u16, y));
+        }
         return;
     }
     let room = room(area);
