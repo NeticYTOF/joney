@@ -910,6 +910,47 @@ impl App {
                     }
                 }
                 KeyCode::Char('a') => card.start_adding(),
+                // the invite link changes nothing, so it needs no second press
+                KeyCode::Char('i') => {
+                    send = Some(Command::GroupInvite { jid: card.jid.clone() });
+                }
+                // the four rules are the account's, so each one asks twice
+                KeyCode::Char('L') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::Locked) {
+                        send = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: rule.value(!card.rule_is_on(rule)),
+                        });
+                    }
+                }
+                KeyCode::Char('A') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::Announce) {
+                        send = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: rule.value(!card.rule_is_on(rule)),
+                        });
+                    }
+                }
+                KeyCode::Char('J') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::JoinApproval) {
+                        send = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: rule.value(!card.rule_is_on(rule)),
+                        });
+                    }
+                }
+                KeyCode::Char('M') => {
+                    if let Some(rule) = card.ask_rule(crate::group::Rule::MemberAdd) {
+                        send = Some(Command::GroupSet {
+                            jid: card.jid.clone(),
+                            field: rule.field(),
+                            value: rule.value(!card.rule_is_on(rule)),
+                        });
+                    }
+                }
                 // "e save the members": the card has no file dialog, so this asks
                 // the daemon for the list it can write out
                 KeyCode::Char('e') => {

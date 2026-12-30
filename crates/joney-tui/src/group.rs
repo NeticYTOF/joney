@@ -702,7 +702,7 @@ impl GroupCard {
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(
-                " P photo · R who is waiting to join",
+                " R who is waiting to join",
                 Style::default().fg(palette::ACCENT_DIM),
             )));
             out.push(Line::from(Span::styled(

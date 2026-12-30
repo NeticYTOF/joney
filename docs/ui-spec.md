@@ -1630,3 +1630,15 @@ These do not block the UI, but the UI assumes an answer:
 ### 12.4 One page summary, for the impatient
 
 Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
+
+
+## Missing on the daemon
+
+Keys are only advertised when the daemon can answer them. What the interface
+used to offer and cannot:
+
+- **A group's photo.** The group card advertised `P photo` and nothing happened.
+  No command carries a picture for a group. The key is gone from the card's
+  footer until the daemon can take one - something like
+  `GroupSetPhoto { jid: String, path: String }`, or `GroupSet` with
+  `GroupField::Photo` carrying a path the daemon can read off this machine.
