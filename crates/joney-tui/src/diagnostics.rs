@@ -18,6 +18,9 @@ use crate::ui::{overlay_block, palette, truncate};
 /// The card, as the screen holds it.
 #[derive(Debug, Clone, Default)]
 pub struct Diagnostics {
+    /// Whether the cache clear has been asked about and is waiting for the
+    /// second press the card's own line promises.
+    pub asking_clear: bool,
     pub status: Option<DaemonStatus>,
     pub storage: Option<StorageInfo>,
     pub error: Option<String>,
@@ -149,6 +152,10 @@ impl Diagnostics {
             "x clears the downloaded files, after a second press".to_string(),
             palette::FAINT,
         ));
+        out.push(Line::from(Span::styled(
+            " esc closes",
+            Style::default().fg(palette::ACCENT_DIM),
+        )));
         out
     }
 

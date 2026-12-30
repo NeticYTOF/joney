@@ -435,6 +435,12 @@ impl App {
                     card.set_status(status);
                 }
             }
+            "clear_cache" => {
+                // the numbers on the card are the ones the cache clear changed
+                if self.diagnostics.is_some() {
+                    self.out.push(Command::StorageInfo);
+                }
+            }
             "storage_info" => {
                 if let (Ok(storage), Some(card)) = (
                     serde_json::from_value::<joney_protocol::StorageInfo>(result),
@@ -1002,13 +1008,13 @@ impl App {
             return false;
         }
         let mut post: Option<Command> = None;
-        let mut attach = false;
+
         let mut close = false;
         if let Some(composer) = &mut self.status {
             match key.code {
                 KeyCode::Esc => close = true,
                 KeyCode::Backspace => composer.backspace(),
-                KeyCode::Char('a') if composer.text.is_empty() => attach = true,
+
                 KeyCode::Enter => {
                     if composer.can_post() && !composer.too_long() {
                         // one medium or text, never both: the file decides which
@@ -1034,13 +1040,7 @@ impl App {
                 _ => {}
             }
         }
-        if attach {
-            self.popup = Some(crate::popup::Popup::prompt(
-                crate::popup::Prompt::StatusPhoto,
-                "photo or video",
-                "the path to the file",
-            ));
-        }
+
         if let Some(command) = post {
             self.out.push(command);
         }
@@ -1114,7 +1114,7 @@ impl App {
                 KeyCode::Esc => close = true,
                 KeyCode::Up => card.up(),
                 KeyCode::Down => card.down(),
-                KeyCode::Char('c') if card.creating.is_none() => card.start_creating(),
+                KeyCode::Char('n') if card.creating.is_none() => card.start_creating(),
                 KeyCode::Backspace => card.backspace_name(),
                 KeyCode::Enter => {
                     if let Some(name) = card.name_to_create() {
@@ -1140,12 +1140,42 @@ impl App {
         true
     }
 
-    /// Send a key to a channel's card. It is read-only, so esc is the whole of it.
+    /// Send a key to a channel's card. Its own keys follow, unfollow and mute, and
+    /// each of them asks once before it sends, the way the card's footer says.
     fn channel_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
             return false;
         }
-        if key.code == KeyCode::Esc {
+        let mut send: Option<Command> = None;
+        let mut close = false;
+        if let Some(card) = &mut self.channel {
+            let id = card.id.clone();
+            let muted = card.info.as_ref().and_then(|info| info.muted).unwrap_or(false);
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Char('f') => {
+                    if card.ask(crate::channel::Pending::Follow).is_some() {
+                        send = Some(Command::ChannelFollow { id, on: true });
+                    }
+                }
+                KeyCode::Char('u') => {
+                    if card.ask(crate::channel::Pending::Unfollow).is_some() {
+                        send = Some(Command::ChannelFollow { id, on: false });
+                    }
+                }
+                KeyCode::Char('m') => {
+                    let pending = if muted { crate::channel::Pending::Unmute } else { crate::channel::Pending::Mute };
+                    if card.ask(pending).is_some() {
+                        send = Some(Command::ChannelMute { id, on: !muted });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(command) = send {
+            self.out.push(command);
+        }
+        if close {
             self.channel = None;
         }
         true
@@ -1157,14 +1187,24 @@ impl App {
         }
         let mut change: Option<(&'static str, &'static str)> = None;
         let mut close = false;
+        let mut ask: Option<crate::popup::Prompt> = None;
         if let Some(card) = &mut self.settings {
             match key.code {
                 KeyCode::Esc => close = true,
                 KeyCode::Up => card.up(),
                 KeyCode::Down => card.down(),
                 KeyCode::Enter => change = card.next_value(),
+                KeyCode::Char('n') => ask = Some(crate::popup::Prompt::ProfileName),
+                KeyCode::Char('a') => ask = Some(crate::popup::Prompt::ProfileAbout),
                 _ => {}
             }
+        }
+        if let Some(intent) = ask {
+            let (title, placeholder) = match &intent {
+                crate::popup::Prompt::ProfileName => ("your name", "the name your contacts see"),
+                _ => ("your about", "the line under your name"),
+            };
+            self.popup = Some(crate::popup::Popup::prompt(intent, title, placeholder));
         }
         if let Some((field, value)) = change {
             self.out.push(Command::PrivacySet {
@@ -1178,13 +1218,29 @@ impl App {
         true
     }
 
-    /// Send a key to the diagnostics card. It reports; the only key it takes is esc.
+    /// Send a key to the diagnostics card. It reports; x clears the cache, and the
+    /// card's own line says it takes a second press.
     fn diagnostics_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
             return false;
         }
-        if key.code == KeyCode::Esc {
-            self.diagnostics = None;
+        let mut clear = false;
+        if let Some(card) = &mut self.diagnostics {
+            match key.code {
+                KeyCode::Esc => self.diagnostics = None,
+                KeyCode::Char('x') => {
+                    if card.asking_clear {
+                        card.asking_clear = false;
+                        clear = true;
+                    } else {
+                        card.asking_clear = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+        if clear {
+            self.out.push(Command::ClearCache);
         }
         true
     }
@@ -1377,8 +1433,9 @@ impl App {
                 KeyCode::Esc => close = true,
                 KeyCode::Up => list.up(),
                 KeyCode::Down => list.down(),
-                // s takes the star off, and the row goes when the store says so
-                KeyCode::Char('s') => {
+                // u takes the star off, which is the key the card's own footer
+                // advertises; the row goes when the store says so
+                KeyCode::Char('u') => {
                     if let Some(hit) = list.selected_hit() {
                         unstar = Some(Command::Star {
                             chat_jid: hit.chat_jid.clone(),
@@ -1650,6 +1707,15 @@ impl App {
                 }
             }
             Act::Status => self.status = Some(crate::status::StatusComposer::new()),
+            Act::StatusAttach => {
+                if self.status.is_some() {
+                    self.popup = Some(crate::popup::Popup::prompt(
+                        crate::popup::Prompt::StatusPhoto,
+                        "photo or video",
+                        "the path to the file",
+                    ));
+                }
+            }
             Act::ContactInfo(jid) => {
                 let name = self.chat(&jid).map(|chat| chat.name.clone()).unwrap_or_else(|| crate::ui::bare_jid(&jid));
                 self.contact = Some(crate::contact::ContactInfo::loading(jid.clone(), name));
@@ -1948,6 +2014,10 @@ impl App {
                 return if self.open.is_some() { self.act(Act::Find) } else { self.focus = Focus::List };
             }
             KeyCode::Char('p') if command && self.can_write() => return self.act(Act::PollCompose),
+            // the status box advertises ctrl-a for a photo, so ctrl-a is what it gets
+            KeyCode::Char('a') if command && self.status.is_some() => {
+                return self.act(Act::StatusAttach);
+            }
             KeyCode::Char('e') if command && self.can_write() => return self.act(Act::EmojiMenu(None)),
             KeyCode::Char('o') if command && self.can_write() => return self.act(Act::Attach),
             KeyCode::Up | KeyCode::Down if alt => {
@@ -2198,6 +2268,18 @@ impl App {
                     return;
                 }
                 match intent {
+                    Some(crate::popup::Prompt::ProfileName) => {
+                        self.out.push(Command::ProfileSet {
+                            field: joney_protocol::ProfileField::Pushname,
+                            value: typed.clone(),
+                        });
+                    }
+                    Some(crate::popup::Prompt::ProfileAbout) => {
+                        self.out.push(Command::ProfileSet {
+                            field: joney_protocol::ProfileField::About,
+                            value: typed.clone(),
+                        });
+                    }
                     Some(crate::popup::Prompt::StatusPhoto) => {
                         if let Some(composer) = &mut self.status {
                             composer.attach(std::path::PathBuf::from(typed.clone()));

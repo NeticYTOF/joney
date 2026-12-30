@@ -55,6 +55,8 @@ pub enum Act {
     ContactInfo(String),
     /// Post a status.
     Status,
+    /// Attach a photo or a video to the status being written.
+    StatusAttach,
     MessageMenu(String),
     Find,
     Attach,
@@ -94,6 +96,10 @@ pub enum Prompt {
     LabelNew,
     /// A photo or video to post with a status, by path.
     StatusPhoto,
+    /// The name contacts see.
+    ProfileName,
+    /// The line under that name.
+    ProfileAbout,
     /// A new name for the label with this id.
     LabelRename(String),
 }
