@@ -1483,7 +1483,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
   label_delete. A footer must not advertise a key that does nothing.
 **Purpose.** WhatsApp labels: create, rename, recolour, delete, apply.
 
-**Status: a chooser card, not the screen below.** `labels.rs` draws a centred card titled `labels` with the line `filter the list by label`, one row per label, `↑↓ choose · enter filters · esc closes` and `n new · r rename · d delete`. There is no colour swatch, no chat count, no two-pane layout, and no `c` key; the screen described next is the plan.
+**Status: the chooser card is mounted, from the main menu, and 
+,  and d work. Not the screen below.** `labels.rs` draws a centred card titled `labels` with the line `filter the list by label`, one row per label, `↑↓ choose · enter filters · esc closes` and `n new · r rename · d delete`. There is no colour swatch, no chat count, no two-pane layout, and no `c` key; the screen described next is the plan.
 
 **Regions.** Full screen: label list left, 24 columns, colour swatch and chat count per row; the chats carrying the selected label on the right.
 
@@ -1546,6 +1547,36 @@ cursor when nothing is marked. `space` again takes a mark off.
 
 `jump.rs`. A one-line prompt, `jump to a date`, taking `year-month-day`; `a date looks like 2026-12-24` for a malformed one, `that date does not exist in this timezone` for a day that is not there, and `enter jump · esc cancel`. The thread then lands on the last message of that day, or says `that day has no end` when the day has nothing to land on.
 
+### 10.36 Built and mounted, as of 31 December
+
+Every screen here is opened by a key or a menu row, draws only what the daemon
+actually answers, and has a test that drives it through the real key handler.
+All of it was written after the last green gate on 30 December and none of it had
+been compiled until the 04:20 gate on the 31st.
+
+| Screen | Where it opens | File |
+|---|---|---|
+| Starred messages | main menu | starred.rs |
+| Blocked numbers | Ctrl-X, main menu | locked.rs |
+| Disappearing timer | a chat's menu | disappearing.rs |
+| Forward to several chats | message menu, space marks a row | popup.rs |
+| Labels and the label filter | main menu, then 
+//d | labels.rs |
+| Composing a poll | Ctrl-P in a chat | poll_compose.rs |
+| Message info | message menu, on what you sent | info.rs |
+| Settings | main menu | settings.rs |
+| Diagnostics | main menu | diagnostics.rs |
+| Channels, and one channel's card | main menu, then a channel's menu | channel.rs |
+| Contact info | a direct chat's menu | contact.rs |
+| Posting a status | main menu, "Post a status" | status.rs |
+
+**The declarations that were missing.** Thirteen modules the tree referenced were
+declared nowhere in lib.rs - locked, channel, contact, diagnostics,
+disappearing, group, groupcreate, info, labels, overlay,
+poll_compose, settings, starred, status, 	ile. Nothing that used them
+could compile before they were declared on 31 December. orward, jump,
+search, eact, poll, picker, pairing, status's older duplicate,
+index and ctions stay undeclared until they are either mounted or deleted.
 ### 10.28 Keyboard help
 
 `?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, current pane's group first. `Esc` closes.
@@ -1664,10 +1695,14 @@ Four panes: rail, list, thread, info, with a status bar and a banner. One accent
   reason is in the daemon: communities are declared read-only by nature (spec
   3.2) and reading them is not built. There is no client-side guess for a
   community screen until the daemon can send one, so no key advertises it.
-- **Contact info.** Not a daemon gap but not a mount either: the daemon answers
-  contact_info{jid}, and there is no card in the tree to draw the answer. It is
-  a screen to build, not a module to mount.
-Keys are only advertised when the daemon can answer them. What the interface
+- **Calls.** Every call command is refused by the daemon with its own reason, so
+  the contact card does not advertise c and the chat menu offers no call.
+- **Other people's statuses.** status_list is refused on a linked device with
+  the daemon's own reason, so the status screen posts and never draws a list of
+  other people's posts.
+- **A status's audience.** The composer says nothing about who will see a post.
+  The audience is the phone's status privacy, which this client reads on the
+  settings card and does not set; a guess there would be a privacy claim.Keys are only advertised when the daemon can answer them. What the interface
 used to offer and cannot:
 
 - **A group's photo.** The group card advertised `P photo` and nothing happened.
