@@ -323,6 +323,14 @@ impl Popup {
             if m.media.is_some() {
                 rows.push(Row::new("Open", "", Act::Media(id())));
             }
+            // A voice note is the one message whose read receipt is "played", and
+            // the phone never guesses it: only the person who heard it can say so.
+            if m.kind == MessageKind::Voice {
+                rows.push(Row::new("Say it was played", "", Act::Send(Command::MarkPlayed {
+                    chat_jid: m.chat_jid.clone(),
+                    message_id: id(),
+                })));
+            }
             for option in m.poll.iter().flat_map(|p| &p.options) {
                 rows.push(Row::new(format!("Vote for {}", option.name), "", Act::Vote(id(), option.name.clone())));
             }
