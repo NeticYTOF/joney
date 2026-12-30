@@ -1642,3 +1642,15 @@ used to offer and cannot:
   footer until the daemon can take one - something like
   `GroupSetPhoto { jid: String, path: String }`, or `GroupSet` with
   `GroupField::Photo` carrying a path the daemon can read off this machine.
+## Decided, not yet done
+
+- **actions.rs goes.** The message menu that is drawn lives in popup.rs; actions.rs
+  holds a second, unmounted copy of the same list (Action::Played, Retry, Reply,
+  Star, Forward, Copy, Info, React, Download, Vote, Jump, Edit, Delete, Revoke)
+  with its own keys and sentences, and nothing calls it. Delete the module rather
+  than mount it, so there is one menu.
+- **overlay.rs keeps only `wrap`.** The Overlay type and its unlink confirm have no
+  caller; unlinking goes through `Popup::confirm`. Delete the dead half, keep the
+  helper the channel, status and group-create cards use.
+
+Both wait until the branch compiles at the 04:00 gate and is pushed.
