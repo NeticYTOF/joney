@@ -53,6 +53,8 @@ pub enum Act {
     ChannelCard(String),
     /// Who this chat is with.
     ContactInfo(String),
+    /// Post a status.
+    Status,
     MessageMenu(String),
     Find,
     Attach,
@@ -90,6 +92,8 @@ pub enum Act {
 pub enum Prompt {
     /// A new label, with the name typed in.
     LabelNew,
+    /// A photo or video to post with a status, by path.
+    StatusPhoto,
     /// A new name for the label with this id.
     LabelRename(String),
 }
@@ -204,6 +208,7 @@ impl Popup {
             Row::new("Blocked numbers", "", Act::Blocked),
             Row::new("Labels", "", Act::Labels),
             Row::new("Channels", "", Act::Channels),
+            Row::new("Post a status", "", Act::Status),
             Row::new("Settings", "", Act::Settings),
             Row::new("Diagnostics", "", Act::Diagnostics),
             Row::new("Help", "F1", Act::Help),

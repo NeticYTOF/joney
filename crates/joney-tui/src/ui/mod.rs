@@ -252,6 +252,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
     pen.glass(line, pen.s.side, PANE);
     footer(&mut pen, line);
     toast(&mut pen, body);
+    if let Some(composer) = &app.status {
+        pen.cursor = None;
+        pen.live = true;
+        composer.draw(pen.buf, body);
+    }
     if let Some(card) = &app.contact {
         pen.cursor = None;
         pen.live = true;

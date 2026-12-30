@@ -21,6 +21,7 @@ pub mod ui;
 pub mod wallpaper;
 pub mod blocked;
 pub mod contact;
+pub mod status;
 pub mod channel;
 pub mod diagnostics;
 pub mod disappearing;

@@ -144,6 +144,8 @@ pub struct App {
     pub channel: Option<crate::channel::ChannelCard>,
     /// Who this chat is with, when that card is open.
     pub contact: Option<crate::contact::ContactInfo>,
+    /// The status composer, when it is open.
+    pub status: Option<crate::status::StatusComposer>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -220,6 +222,7 @@ impl Default for App {
             channels: None,
             channel: None,
             contact: None,
+            status: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -371,6 +374,12 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "send_status" => {
+                if self.status.is_some() {
+                    self.status = None;
+                    self.say("Status posted.", Tone::Plain);
                 }
             }
             "contact_info" => {
@@ -987,6 +996,59 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the status composer. It owns the keys while it is open.
+    fn status_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut post: Option<Command> = None;
+        let mut attach = false;
+        let mut close = false;
+        if let Some(composer) = &mut self.status {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Backspace => composer.backspace(),
+                KeyCode::Char('a') if composer.text.is_empty() => attach = true,
+                KeyCode::Enter => {
+                    if composer.can_post() && !composer.too_long() {
+                        // one medium or text, never both: the file decides which
+                        let (kind, text, path) = match composer.path.clone() {
+                            Some(path) => (joney_protocol::StatusKind::Image, None, Some(path)),
+                            None => (
+                                joney_protocol::StatusKind::Text,
+                                Some(composer.text.clone()),
+                                None,
+                            ),
+                        };
+                        post = Some(Command::SendStatus {
+                            kind,
+                            text,
+                            path,
+                            background: None,
+                            font: None,
+                            client_id: format!("status-{}", chrono::Utc::now().timestamp_millis()),
+                        });
+                    }
+                }
+                KeyCode::Char(c) => composer.type_char(c),
+                _ => {}
+            }
+        }
+        if attach {
+            self.popup = Some(crate::popup::Popup::prompt(
+                crate::popup::Prompt::StatusPhoto,
+                "photo or video",
+                "the path to the file",
+            ));
+        }
+        if let Some(command) = post {
+            self.out.push(command);
+        }
+        if close {
+            self.status = None;
+        }
+        true
+    }
     /// Send a key to the contact card. It owns the keys while it is open, and its
     /// keys act on the person rather than on a message.
     fn contact_key(&mut self, key: KeyEvent) -> bool {
@@ -1587,6 +1649,7 @@ impl App {
                     ));
                 }
             }
+            Act::Status => self.status = Some(crate::status::StatusComposer::new()),
             Act::ContactInfo(jid) => {
                 let name = self.chat(&jid).map(|chat| chat.name.clone()).unwrap_or_else(|| crate::ui::bare_jid(&jid));
                 self.contact = Some(crate::contact::ContactInfo::loading(jid.clone(), name));
@@ -1843,6 +1906,9 @@ impl App {
             return;
         }
         if self.contact.is_some() && self.contact_key(key) {
+            return;
+        }
+        if self.status.is_some() && self.status_key(key) {
             return;
         }
         if self.channels.is_some() && self.channels_key(key) {
@@ -2132,6 +2198,11 @@ impl App {
                     return;
                 }
                 match intent {
+                    Some(crate::popup::Prompt::StatusPhoto) => {
+                        if let Some(composer) = &mut self.status {
+                            composer.attach(std::path::PathBuf::from(typed.clone()));
+                        }
+                    }
                     Some(crate::popup::Prompt::LabelNew) => {
                         self.out.push(Command::LabelCreate { name: typed.clone(), color: None });
                     }
@@ -2689,6 +2760,29 @@ mod tests {
         assert!(app.contact.is_some());
         press(&mut app, KeyCode::Esc);
         assert!(app.contact.is_none(), "esc closes it");
+    }
+    #[test]
+    fn a_status_goes_out_with_its_text_and_esc_closes_the_composer() {
+        let mut app = talking();
+        app.act(Act::Status);
+        assert!(app.status.is_some(), "the menu row opens the composer");
+        typed(&mut app, "hello");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        let sent: Vec<(String, Option<String>)> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::SendStatus { kind, text, path, .. } => {
+                    assert_eq!(*kind, joney_protocol::StatusKind::Text, "text with no file");
+                    Some((text.clone().unwrap_or_default(), path.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sent, vec![(String::from("hello"), None)]);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.status.is_none(), "esc closes it");
     }
     #[test]
     fn chats_sort_with_pins_first() {
