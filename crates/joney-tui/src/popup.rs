@@ -47,6 +47,10 @@ pub enum Act {
     Settings,
     /// What this terminal knows about itself.
     Diagnostics,
+    /// The channels this account follows.
+    Channels,
+    /// What one channel says about itself.
+    ChannelCard(String),
     MessageMenu(String),
     Find,
     Attach,
@@ -197,6 +201,7 @@ impl Popup {
             Row::new("Starred messages", "", Act::Starred),
             Row::new("Blocked numbers", "", Act::Blocked),
             Row::new("Labels", "", Act::Labels),
+            Row::new("Channels", "", Act::Channels),
             Row::new("Settings", "", Act::Settings),
             Row::new("Diagnostics", "", Act::Diagnostics),
             Row::new("Help", "F1", Act::Help),
@@ -383,6 +388,9 @@ impl Popup {
         ];
         if chat.kind == crate::app::ChatKind::Group {
             rows.push(Row::new("Group info", "", Act::GroupCard(jid())));
+        }
+        if chat.kind == crate::app::ChatKind::Channel {
+            rows.push(Row::new("Channel info", "", Act::ChannelCard(jid())));
         }
         rows.push(Row::new(
             "Disappearing messages",

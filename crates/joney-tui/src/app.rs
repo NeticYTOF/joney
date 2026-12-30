@@ -138,6 +138,10 @@ pub struct App {
     pub settings: Option<crate::settings::Settings>,
     /// The diagnostics card, when it is open.
     pub diagnostics: Option<crate::diagnostics::Diagnostics>,
+    /// The list of channels this account follows, when it is open.
+    pub channels: Option<crate::channel::ChannelList>,
+    /// One channel's card, when it is open.
+    pub channel: Option<crate::channel::ChannelCard>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -211,6 +215,8 @@ impl Default for App {
             info: None,
             settings: None,
             diagnostics: None,
+            channels: None,
+            channel: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -362,6 +368,27 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "channel_directory" => {
+                if let (Ok(list), Some(card)) = (
+                    serde_json::from_value::<joney_protocol::ChannelList>(result),
+                    &mut self.channels,
+                ) {
+                    card.set_channels(list.channels);
+                }
+            }
+            "channel_info" => {
+                if let (Ok(info), Some(card)) = (
+                    serde_json::from_value::<joney_protocol::ChannelInfo>(result),
+                    &mut self.channel,
+                ) {
+                    card.set_info(info);
+                }
+            }
+            "channel_create" => {
+                if self.channels.is_some() {
+                    self.out.push(Command::ChannelDirectory { view: None, query: None, cursor: None });
                 }
             }
             "privacy_get" | "privacy_set" => {
@@ -949,6 +976,55 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the channel list. It owns the keys while it is open.
+    fn channels_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut open: Option<(String, String)> = None;
+        let mut create: Option<String> = None;
+        let mut close = false;
+        if let Some(card) = &mut self.channels {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                KeyCode::Char('c') if card.creating.is_none() => card.start_creating(),
+                KeyCode::Backspace => card.backspace_name(),
+                KeyCode::Enter => {
+                    if let Some(name) = card.name_to_create() {
+                        create = Some(name);
+                    } else if let Some(channel) = card.chosen() {
+                        open = Some((channel.id.clone(), channel.name.clone()));
+                    }
+                }
+                KeyCode::Char(c) => card.type_name(c),
+                _ => {}
+            }
+        }
+        if let Some(name) = create {
+            self.out.push(Command::ChannelCreate { name, description: None });
+        }
+        if let Some((id, name)) = open {
+            self.channels = None;
+            self.open_chat(&id, Some(&name));
+        }
+        if close {
+            self.channels = None;
+        }
+        true
+    }
+
+    /// Send a key to a channel's card. It is read-only, so esc is the whole of it.
+    fn channel_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        if key.code == KeyCode::Esc {
+            self.channel = None;
+        }
+        true
+    }
     /// Send a key to the settings card. It owns the keys while it is open.
     fn settings_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
@@ -1448,6 +1524,14 @@ impl App {
                     ));
                 }
             }
+            Act::Channels => {
+                self.channels = Some(crate::channel::ChannelList::loading());
+                self.out.push(Command::ChannelDirectory { view: None, query: None, cursor: None });
+            }
+            Act::ChannelCard(id) => {
+                self.channel = Some(crate::channel::ChannelCard::loading(id.clone()));
+                self.out.push(Command::ChannelInfo { id });
+            }
             Act::Settings => {
                 self.settings = Some(crate::settings::Settings::loading());
                 self.out.push(Command::PrivacyGet);
@@ -1688,6 +1772,12 @@ impl App {
             return;
         }
         if self.info.is_some() && self.info_key(key) {
+            return;
+        }
+        if self.channels.is_some() && self.channels_key(key) {
+            return;
+        }
+        if self.channel.is_some() && self.channel_key(key) {
             return;
         }
         if self.settings.is_some() && self.settings_key(key) {

@@ -252,6 +252,16 @@ pub fn draw(frame: &mut Frame, app: &App) {
     pen.glass(line, pen.s.side, PANE);
     footer(&mut pen, line);
     toast(&mut pen, body);
+    if let Some(card) = &app.channels {
+        pen.cursor = None;
+        pen.live = true;
+        card.draw(pen.buf, body);
+    }
+    if let Some(card) = &app.channel {
+        pen.cursor = None;
+        pen.live = true;
+        card.draw(pen.buf, body);
+    }
     if let Some(card) = &app.settings {
         pen.cursor = None;
         pen.live = true;

@@ -1660,6 +1660,13 @@ Four panes: rail, list, thread, info, with a status bar and a banner. One accent
 
 ## Missing on the daemon
 
+- **Communities.** community_info is answered with Unsupported and the
+  reason is in the daemon: communities are declared read-only by nature (spec
+  3.2) and reading them is not built. There is no client-side guess for a
+  community screen until the daemon can send one, so no key advertises it.
+- **Contact info.** Not a daemon gap but not a mount either: the daemon answers
+  contact_info{jid}, and there is no card in the tree to draw the answer. It is
+  a screen to build, not a module to mount.
 Keys are only advertised when the daemon can answer them. What the interface
 used to offer and cannot:
 
