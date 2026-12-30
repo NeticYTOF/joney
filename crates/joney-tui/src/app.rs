@@ -984,6 +984,17 @@ impl App {
                 }
             }
             Act::GroupCard(jid) => self.open_group(jid),
+            Act::Unlink => {
+                // unlinking is not undoable from here: the confirm says what it costs
+                if let Some(account) = self.accounts.first() {
+                    self.popup = Some(Popup::confirm(
+                        "Unlink this device?",
+                        "This terminal forgets the session and has to be paired again. The phone keeps every message.",
+                        "Unlink",
+                        Command::AccountLogout { device_id: account.device_id.clone() },
+                    ));
+                }
+            }
             Act::Find => self.popup = Some(Popup::find()),
             Act::Attach => self.popup = Some(Popup::attach()),
             Act::EmojiMenu(to) => self.popup = Some(Popup::emoji(to)),

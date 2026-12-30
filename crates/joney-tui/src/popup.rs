@@ -26,6 +26,8 @@ pub enum Act {
     ChatMenu(String),
     /// Open the group card for this group.
     GroupCard(String),
+    /// Ask before unlinking this device.
+    Unlink,
     MessageMenu(String),
     Find,
     Attach,
@@ -157,6 +159,7 @@ impl Popup {
             Row::new("Themes", "F3", Act::Themes),
             Row::new(if motion { "Turn motion off" } else { "Turn motion on" }, "", Act::ToggleMotion),
             Row::new("Link a phone", "", Act::Link),
+            Row::new("Unlink this device", "", Act::Unlink),
             Row::new("Help", "F1", Act::Help),
             Row::new("Quit", "Ctrl+Q", Act::Quit),
         ])
