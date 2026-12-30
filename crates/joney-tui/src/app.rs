@@ -128,6 +128,8 @@ pub struct App {
     pub blocked: Option<crate::blocked::Blocked>,
     /// The disappearing timer chooser, when it is open.
     pub disappearing: Option<crate::disappearing::DisappearingPicker>,
+    /// The labels card, when it is open.
+    pub labels: Option<crate::labels::LabelPicker>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -196,6 +198,7 @@ impl Default for App {
             starred: None,
             blocked: None,
             disappearing: None,
+            labels: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -347,6 +350,31 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "labels_list" => {
+                if let Ok(labels) = serde_json::from_value::<Vec<joney_protocol::Label>>(result) {
+                    let was = match &self.filter {
+                        Filter::Label(id, _) => Some(id.clone()),
+                        _ => None,
+                    };
+                    let mut card = crate::labels::LabelPicker::new(labels);
+                    card.select_filter(was.as_deref());
+                    // a filter whose label is gone goes back to every chat
+                    if let Some(id) = &was
+                        && !card.labels.iter().any(|label| &label.id == id)
+                    {
+                        self.filter = Filter::All;
+                        card.select_filter(None);
+                    }
+                    self.labels = Some(card);
+                }
+            }
+            // the server is what assigns a label's id and what removes it, so the
+            // list is asked for again rather than edited here
+            "label_create" | "label_rename" | "label_delete" => {
+                if self.labels.is_some() {
+                    self.out.push(Command::LabelsList);
                 }
             }
             "disappearing" => {
@@ -869,6 +897,79 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the labels card. It owns the keys while it is open.
+    fn labels_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut close = false;
+        let mut fresh = false;
+        let mut rename: Option<(String, String)> = None;
+        let mut delete: Option<(String, String)> = None;
+        let mut use_filter: Option<Option<(String, String)>> = None;
+        if let Some(card) = &mut self.labels {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                KeyCode::Char('n') => fresh = true,
+                KeyCode::Char('r') => {
+                    if let Some(label) = card.current() {
+                        rename = Some((label.id.clone(), label.name.clone()));
+                    }
+                }
+                KeyCode::Char('d') => {
+                    if let Some(label) = card.current() {
+                        delete = Some((label.id.clone(), label.name.clone()));
+                    }
+                }
+                KeyCode::Enter => {
+                    use_filter = Some(match card.chosen() {
+                        Some(id) if id.is_empty() => None,
+                        Some(id) => {
+                            let name = card.current().map(|label| label.name.clone()).unwrap_or_default();
+                            Some((id, name))
+                        }
+                        None => None,
+                    });
+                }
+                _ => {}
+            }
+        }
+        if close {
+            self.labels = None;
+        }
+        if fresh {
+            self.popup = Some(crate::popup::Popup::prompt(
+                crate::popup::Prompt::LabelNew,
+                "new label",
+                "the name",
+            ));
+        }
+        if let Some((id, name)) = rename {
+            self.popup = Some(crate::popup::Popup::prompt(
+                crate::popup::Prompt::LabelRename(id),
+                format!("rename {name}"),
+                "the new name",
+            ));
+        }
+        if let Some((id, name)) = delete {
+            self.popup = Some(crate::popup::Popup::confirm(
+                &format!("Delete {name}?"),
+                "The label goes from WhatsApp. The chats in it stay.",
+                "Delete",
+                Command::LabelDelete { id },
+            ));
+        }
+        if let Some(choice) = use_filter {
+            self.filter = match choice {
+                Some((id, name)) => Filter::Label(id, name),
+                None => Filter::All,
+            };
+            self.labels = None;
+        }
+        true
+    }
     /// Send a key to the timer chooser. It owns the keys while it is open.
     fn disappearing_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
@@ -1213,6 +1314,10 @@ impl App {
                     ));
                 }
             }
+            Act::Labels => {
+                self.labels = Some(crate::labels::LabelPicker::new(Vec::new()));
+                self.out.push(Command::LabelsList);
+            }
             Act::Starred => {
                 self.starred = Some(crate::starred::Starred::loading());
                 self.out.push(Command::StarredList { limit: crate::starred::LIMIT });
@@ -1411,6 +1516,9 @@ impl App {
             return;
         }
         if self.disappearing.is_some() && self.disappearing_key(key) {
+            return;
+        }
+        if self.labels.is_some() && self.labels_key(key) {
             return;
         }
         match key.code {
@@ -1678,6 +1786,22 @@ impl App {
                 self.popup = None;
                 if !typed.is_empty() {
                     self.attach(&typed);
+                }
+            }
+            Kind::Prompt => {
+                let intent = popup.intent.clone();
+                self.popup = None;
+                if typed.is_empty() {
+                    return;
+                }
+                match intent {
+                    Some(crate::popup::Prompt::LabelNew) => {
+                        self.out.push(Command::LabelCreate { name: typed.clone(), color: None });
+                    }
+                    Some(crate::popup::Prompt::LabelRename(id)) => {
+                        self.out.push(Command::LabelRename { id, name: typed.clone(), color: None });
+                    }
+                    None => {}
                 }
             }
             Kind::Phone => {
@@ -2097,6 +2221,37 @@ mod tests {
         assert_eq!(timers, vec![(String::from(DM), 86_400)], "24 hours, the row below off");
         app.on_reply(answer("disappearing", serde_json::json!({ "chat_jid": DM, "secs": 86_400 })));
         assert!(app.disappearing.is_none(), "the box closes once the account has said so");
+    }
+    #[test]
+    fn the_labels_card_makes_a_label_and_filters_the_list_by_one() {
+        let mut app = talking();
+        app.act(Act::Labels);
+        assert!(matches!(app.out.first(), Some(Command::LabelsList)), "opening it asks the daemon");
+        app.on_reply(answer(
+            "labels_list",
+            serde_json::json!([{ "id": "1", "name": "work", "color": null }]),
+        ));
+        assert_eq!(app.labels.as_ref().expect("the card is open").labels.len(), 1);
+        // n asks for a name and enter sends it
+        press(&mut app, KeyCode::Char('n'));
+        assert!(app.popup.is_some(), "n opens the prompt");
+        typed(&mut app, "family");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        let made: Vec<String> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::LabelCreate { name, .. } => Some(name.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(made, vec![String::from("family")]);
+        // enter on a label row filters the list by it and closes the card
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.filter, Filter::Label(String::from("1"), String::from("work")));
+        assert!(app.labels.is_none(), "choosing a filter closes the card");
     }
     #[test]
     fn chats_sort_with_pins_first() {

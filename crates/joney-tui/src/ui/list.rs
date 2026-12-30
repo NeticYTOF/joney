@@ -48,6 +48,13 @@ pub fn draw(pen: &mut Pen, area: Rect) {
         x = spot.right();
     }
     y += 1;
+    // A label filter says which label is in force, in the same words as its pill,
+    // so the line and the pill cannot disagree.
+    if let Filter::Label(_, name) = &app.filter {
+        let room = usize::from(area.width).saturating_sub(4);
+        pen.put(area.x + 2, y, room, &clip(&format!("label: {name}"), room), s.dim, PLAIN);
+        y += 1;
+    }
     rows(pen, Rect { y, height: area.bottom().saturating_sub(y), ..area }, if airy { 3 } else { 2 });
 }
 

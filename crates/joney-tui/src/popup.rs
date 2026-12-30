@@ -37,6 +37,8 @@ pub enum Act {
     Blocked,
     /// How long this chat's messages last.
     Disappearing(String),
+    /// The account's labels, and the filter they set.
+    Labels,
     MessageMenu(String),
     Find,
     Attach,
@@ -69,6 +71,15 @@ pub enum Act {
     Quit,
 }
 
+/// A question whose answer is typed in, and what to do with the answer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Prompt {
+    /// A new label, with the name typed in.
+    LabelNew,
+    /// A new name for the label with this id.
+    LabelRename(String),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Kind {
     Menu,
@@ -82,6 +93,8 @@ pub enum Kind {
     Attach,
     Phone,
     Confirm,
+    /// A question whose answer is typed in. What to do with it is `Popup::intent`.
+    Prompt,
 }
 
 #[derive(Debug, Clone)]
@@ -119,11 +132,13 @@ pub struct Popup {
     pub near: Option<(u16, u16)>,
     /// The chats marked to forward to, when this is a forward picker.
     pub marked: Vec<String>,
+    /// What to do with what is typed in, when this is a prompt.
+    pub intent: Option<Prompt>,
 }
 
 impl Popup {
     fn new(kind: Kind, title: impl Into<String>, rows: Vec<Row>) -> Popup {
-        Popup { kind, title: title.into(), note: String::new(), field: None, placeholder: "", rows, at: 0, asked: String::new(), near: None, marked: Vec::new() }
+        Popup { kind, title: title.into(), note: String::new(), field: None, placeholder: "", rows, at: 0, asked: String::new(), near: None, marked: Vec::new(), intent: None }
     }
 
     fn typed(mut self, placeholder: &'static str) -> Popup {
@@ -173,6 +188,7 @@ impl Popup {
             Row::new("Unlink this device", "", Act::Unlink),
             Row::new("Starred messages", "", Act::Starred),
             Row::new("Blocked numbers", "", Act::Blocked),
+            Row::new("Labels", "", Act::Labels),
             Row::new("Help", "F1", Act::Help),
             Row::new("Quit", "Ctrl+Q", Act::Quit),
         ])
@@ -275,6 +291,13 @@ impl Popup {
         Popup::new(Kind::Forward, "Forward to", rows).typed("Search your chats")
     }
 
+    /// A question with one line to type the answer on. The `intent` is what the
+    /// answer is for, so the popup does not have to guess from its title.
+    pub fn prompt(intent: Prompt, title: impl Into<String>, placeholder: &'static str) -> Popup {
+        let mut popup = Popup::new(Kind::Prompt, title, Vec::new()).typed(placeholder);
+        popup.intent = Some(intent);
+        popup
+    }
     /// Mark or unmark the row under the cursor. Only a forward picker marks: the
     /// mark is the chat that row would send to, and the row says so in its detail
     /// slot so the state is readable before enter.

@@ -21,6 +21,7 @@ pub fn hints(popup: &Popup) -> &'static [(&'static str, &'static str)] {
         Kind::Find => &[("Enter", "search, then copy"), ("Esc", "close")],
         Kind::Attach => &[("Enter", "send"), ("Esc", "close")],
         Kind::Phone => &[("Enter", "get a code"), ("Esc", "close")],
+        Kind::Prompt => &[("type", "the answer"), ("Enter", "save"), ("Esc", "cancel")],
         Kind::Confirm => &[("←→", "choose"), ("Enter", "do it"), ("Esc", "cancel")],
         _ => &[("↑↓", "choose"), ("Enter", "do it"), ("Esc", "close")],
     }
