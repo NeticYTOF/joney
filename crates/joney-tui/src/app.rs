@@ -872,9 +872,43 @@ impl App {
                 return true;
             }
             match key.code {
-                KeyCode::Esc => close = true,
-                KeyCode::Up => card.up(),
-                KeyCode::Down => card.down(),
+                KeyCode::Esc => {
+                    // the join-request list closes before the card does
+                    if card.requests.is_some() {
+                        card.close_requests();
+                    } else {
+                        close = true;
+                    }
+                }
+                KeyCode::Up => {
+                    if card.requests.is_some() {
+                        card.request_up();
+                    } else {
+                        card.up();
+                    }
+                }
+                KeyCode::Down => {
+                    if card.requests.is_some() {
+                        card.request_down();
+                    } else {
+                        card.down();
+                    }
+                }
+                // R asks who is waiting to join, and y and x answer them: letting
+                // someone in changes the group, so the card asks twice.
+                KeyCode::Char('R') => {
+                    send = Some(Command::GroupRequests { jid: card.jid.clone() });
+                }
+                KeyCode::Char('y') => {
+                    if let Some((_, who)) = card.ask_request(true) {
+                        send = Some(Command::GroupRequest { jid: card.jid.clone(), participant: who, approve: true });
+                    }
+                }
+                KeyCode::Char('x') => {
+                    if let Some((_, who)) = card.ask_request(false) {
+                        send = Some(Command::GroupRequest { jid: card.jid.clone(), participant: who, approve: false });
+                    }
+                }
                 KeyCode::Char('a') => card.start_adding(),
                 KeyCode::Char('n') => card.start_naming(),
                 KeyCode::Char('t') => card.start_topic(),
