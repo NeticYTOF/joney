@@ -33,6 +33,8 @@ pub enum Act {
     LandOn { id: String, ts: joney_protocol::Timestamp },
     /// The list of starred messages.
     Starred,
+    /// The numbers this account has blocked.
+    Blocked,
     MessageMenu(String),
     Find,
     Attach,
@@ -166,6 +168,7 @@ impl Popup {
             Row::new("Link a phone", "", Act::Link),
             Row::new("Unlink this device", "", Act::Unlink),
             Row::new("Starred messages", "", Act::Starred),
+            Row::new("Blocked numbers", "", Act::Blocked),
             Row::new("Help", "F1", Act::Help),
             Row::new("Quit", "Ctrl+Q", Act::Quit),
         ])

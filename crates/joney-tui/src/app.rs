@@ -121,6 +121,8 @@ pub struct App {
     pub group: Option<crate::group::GroupCard>,
     /// The starred messages screen, when it is open.
     pub starred: Option<crate::starred::Starred>,
+    /// The blocklist, when it is open.
+    pub blocked: Option<crate::blocked::Blocked>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -187,6 +189,7 @@ impl Default for App {
             popup: None,
             group: None,
             starred: None,
+            blocked: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -225,6 +228,12 @@ impl Default for App {
             sent: 0,
         }
     }
+}
+
+/// The answer to a blocklist read: the numbers the server says are blocked.
+#[derive(serde::Deserialize)]
+struct BlocklistAnswer {
+    blocked: Vec<String>,
 }
 
 impl App {
@@ -324,6 +333,22 @@ impl App {
             "chat_get" => {
                 if let Ok(chat) = serde_json::from_value(result) {
                     self.upsert_chat(chat);
+                }
+            }
+            "blocklist_list" => {
+                if let Some(card) = &mut self.blocked {
+                    match serde_json::from_value::<BlocklistAnswer>(result) {
+                        Ok(answer) => card.set_ids(answer.blocked),
+                        Err(e) => card.set_error(format!("the server sent a blocklist this app cannot read: {e}")),
+                    }
+                }
+            }
+            // The server answers with whether the number is blocked now, not with
+            // what the key asked for, so the list is asked again rather than
+            // edited here.
+            "block" => {
+                if self.blocked.is_some() {
+                    self.out.push(Command::BlocklistList);
                 }
             }
             "starred_list" => {
@@ -816,6 +841,33 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Send a key to the blocklist. It owns the keys while it is open.
+    fn blocked_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut ask = false;
+        let mut close = false;
+        if let Some(card) = &mut self.blocked {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                // the first u asks, the second one unblocks
+                KeyCode::Char('u') => ask = true,
+                _ => {}
+            }
+        }
+        if ask {
+            if let Some(jid) = self.blocked.as_mut().and_then(|card| card.ask_unblock()) {
+                self.out.push(Command::Block { jid, on: false });
+            }
+        }
+        if close {
+            self.blocked = None;
+        }
+        true
+    }
     /// Send a key to the starred list. It owns the keys while it is open.
     fn starred_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
@@ -1084,6 +1136,10 @@ impl App {
                 }
             }
             Act::GroupCard(jid) => self.open_group(jid),
+            Act::Blocked => {
+                self.blocked = Some(crate::blocked::Blocked::loading());
+                self.out.push(Command::BlocklistList);
+            }
             Act::Starred => {
                 self.starred = Some(crate::starred::Starred::loading());
                 self.out.push(Command::StarredList { limit: crate::starred::LIMIT });
@@ -1278,6 +1334,9 @@ impl App {
         if self.starred.is_some() && self.starred_key(key) {
             return;
         }
+        if self.blocked.is_some() && self.blocked_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') if command => return self.quit = true,
             KeyCode::F(2) if self.popup.is_none() => return self.act(Act::NextTheme),
@@ -1296,6 +1355,7 @@ impl App {
             };
         }
         match key.code {
+            KeyCode::Char('x') if command => return self.act(Act::Blocked),
             KeyCode::Char('k') if command => return self.focus = Focus::List,
             KeyCode::Char('n') if command => return self.act(Act::NewChat),
             KeyCode::Char('f') if command => {
