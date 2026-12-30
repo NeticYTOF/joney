@@ -13,7 +13,8 @@ use ratatui::widgets::{Paragraph, Widget};
 
 use crate::overlay::wrap;
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// Which field the keys go into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -90,15 +91,15 @@ impl GroupCreate {
         !self.name.trim().is_empty() && !self.participants().is_empty()
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             " a group needs a name and at least one person",
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
 
         let mark = |chosen: bool| {
@@ -120,9 +121,9 @@ impl GroupCreate {
                 truncate(&name, width.saturating_sub(1))
             ),
             if self.field == Field::Name {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             } else {
-                Style::default().fg(palette::FAINT)
+                Style::default().fg(s.faint.into())
             },
         )));
 
@@ -170,9 +171,9 @@ impl GroupCreate {
             out.push(Line::from(Span::styled(
                 format!("{}{}", mark(self.field == Field::People), words),
                 if self.field == Field::People {
-                    Style::default().fg(palette::TEXT)
+                    Style::default().fg(s.text.into())
                 } else {
-                    Style::default().fg(palette::FAINT)
+                    Style::default().fg(s.faint.into())
                 },
             )));
         }
@@ -184,25 +185,25 @@ impl GroupCreate {
                     " {count} {}",
                     if count == 1 { "person" } else { "people" }
                 ),
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
         }
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {}", truncate(error, width)),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         }
         out.push(Line::from(Span::styled(
             " tab next field · enter create · esc cancel",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 56.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let lines = self.lines(width.saturating_sub(2) as usize, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -210,15 +211,13 @@ impl GroupCreate {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("new group");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "new group", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -244,13 +243,14 @@ mod tests {
     /// and "esc cancel" off the bottom of a 64x16 frame.
     #[test]
     fn a_long_list_of_numbers_keeps_the_keys_and_says_the_rest_is_there() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCreate::new();
         card.field = Field::People;
         for c in "919988776655,".repeat(8).chars() {
             card.type_char(c);
         }
         let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
-        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16), s);
         let drawn = text(&buf, 64, 16);
         for row in drawn.lines() {
             println!("|{row}|");
@@ -293,10 +293,11 @@ mod tests {
 
     #[test]
     fn the_card_shows_both_fields_and_which_one_has_the_keys() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCreate::new();
         card.type_char('h');
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("new group"), "{drawn}");
         assert!(drawn.contains("name h"), "{drawn}");
@@ -306,10 +307,11 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence_on_the_card() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCreate::new();
         card.set_error("a group name is at most 25 characters".into());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(text(&buf, 70, 24).contains("at most 25 characters"));
     }
 }

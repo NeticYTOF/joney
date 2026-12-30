@@ -9,7 +9,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette};
+use crate::themes::Skin;
+use crate::ui::card;
 
 /// The four answers WhatsApp takes, in its own order: what it is called, and
 /// the seconds the daemon is sent.
@@ -72,22 +73,22 @@ impl DisappearingPicker {
         CHOICES[self.selected.min(CHOICES.len() - 1)]
     }
 
-    fn lines(&self) -> Vec<Line<'static>> {
+    fn lines(&self, s: &Skin) -> Vec<Line<'static>> {
         let mut out = vec![Line::from(Span::styled(
             format!(" {}", self.chat_name),
             Style::default()
-                .fg(palette::TEXT)
+                .fg(s.text.into())
                 .add_modifier(Modifier::BOLD),
         ))];
         for (index, (label, secs)) in CHOICES.iter().enumerate() {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
-                    .fg(palette::GROUND)
-                    .bg(palette::ACCENT)
+                    .fg(s.paper.into())
+                    .bg(s.accent.into())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             };
             let mut spans = vec![Span::styled(format!(" {label:<10}"), style)];
             if self.now == Some(*secs) {
@@ -100,7 +101,7 @@ impl DisappearingPicker {
                     if chosen {
                         style
                     } else {
-                        Style::default().fg(palette::DIM)
+                        Style::default().fg(s.dim.into())
                     },
                 ));
             }
@@ -109,7 +110,7 @@ impl DisappearingPicker {
         if self.asking {
             out.push(Line::from(Span::styled(
                 format!(" press enter again to set {}", self.chosen().0),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         }
         if self.now.is_none() {
@@ -118,19 +119,19 @@ impl DisappearingPicker {
             // told. Saying that is better than a blank that looks like off.
             out.push(Line::from(Span::styled(
                 " a linked device is not told a 1:1 chat's timer",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         }
         out.push(Line::from(Span::styled(
             " ↑↓ choose · enter sets it · esc closes",
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 40.min(area.width);
-        let lines = self.lines();
+        let lines = self.lines(s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -138,15 +139,13 @@ impl DisappearingPicker {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("disappearing messages");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "disappearing messages", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }

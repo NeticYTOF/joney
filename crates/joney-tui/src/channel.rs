@@ -15,7 +15,8 @@ use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
 use crate::overlay::wrap;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// The card, as the screen holds it.
 #[derive(Debug, Clone, Default)]
@@ -114,28 +115,28 @@ impl ChannelCard {
         }
     }
 
-    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.summary(), width)),
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
 
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {error}"),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
         let Some(info) = &self.info else {
             out.push(Line::from(Span::styled(
                 " asking the server…",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             return out;
         };
@@ -144,7 +145,7 @@ impl ChannelCard {
         if description.is_empty() {
             out.push(Line::from(Span::styled(
                 " this channel does not describe itself",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         } else {
             // The card is only as tall as the frame allows, so the description
@@ -184,7 +185,7 @@ impl ChannelCard {
                 };
                 out.push(Line::from(Span::styled(
                     format!(" {words}"),
-                    Style::default().fg(palette::TEXT),
+                    Style::default().fg(s.text.into()),
                 )));
             }
         }
@@ -193,7 +194,7 @@ impl ChannelCard {
         // question when one is waiting for its second press.
         out.push(Line::from(Span::styled(
             " enter  load the last posts",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         // The mute key says what it will do to this channel, because a key that
         // sometimes mutes and sometimes unmutes has to name which.
@@ -204,20 +205,20 @@ impl ChannelCard {
         };
         out.push(Line::from(Span::styled(
             format!(" f follow · u unfollow · {mute}"),
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         if let Some(pending) = self.pending {
             let (key, what) = pending.words();
             out.push(Line::from(Span::styled(
                 format!(" press {key} again to {what}"),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         }
 
         match info.invite.as_deref().filter(|code| !code.trim().is_empty()) {
             Some(code) => out.push(Line::from(Span::styled(
                 format!(" invite {}", truncate(code, width.saturating_sub(9))),
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             ))),
             // The server gives an invite code only when the channel has a link.
             // Saying nothing is better than showing an empty one.
@@ -226,10 +227,10 @@ impl ChannelCard {
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 56.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -237,8 +238,8 @@ impl ChannelCard {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
@@ -249,9 +250,7 @@ impl ChannelCard {
             .map(|info| info.name.clone())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| crate::ui::bare_jid(&self.id));
-        let block = overlay_block(&title);
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, &title, s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -329,47 +328,47 @@ impl ChannelList {
             .filter(|name| !name.is_empty())
     }
 
-    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {}", crate::overlay::wrap(error, width).join(" ")),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
         if !self.answered {
             out.push(Line::from(Span::styled(
                 " asking the server…",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             return out;
         }
         if let Some(name) = &self.creating {
             out.push(Line::from(Span::styled(
                 format!(" new channel: {name}"),
-                Style::default().fg(palette::TEXT),
+                Style::default().fg(s.text.into()),
             )));
             out.push(Line::from(Span::styled(
                 " enter create · esc cancel",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             return out;
         }
         if self.channels.is_empty() {
             out.push(Line::from(Span::styled(
                 " this account follows no channels",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             out.push(Line::from(Span::styled(
                 " n  start one",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             return out;
         }
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
         // The overlay is only as tall as the frame allows, so a list longer than
         // that has rows it cannot show. Without a window the cursor walked off
@@ -392,11 +391,11 @@ impl ChannelList {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
-                    .fg(palette::GROUND)
-                    .bg(palette::ACCENT)
+                    .fg(s.paper.into())
+                    .bg(s.accent.into())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             };
             let name = if channel.name.trim().is_empty() {
                 crate::ui::bare_jid(&channel.id)
@@ -413,7 +412,7 @@ impl ChannelList {
                     if chosen {
                         style
                     } else {
-                        Style::default().fg(palette::ACCENT_DIM)
+                        Style::default().fg(s.dim.into())
                     },
                 ),
                 Span::styled(
@@ -421,7 +420,7 @@ impl ChannelList {
                     if chosen {
                         style
                     } else {
-                        Style::default().fg(palette::FAINT)
+                        Style::default().fg(s.faint.into())
                     },
                 ),
             ]));
@@ -433,21 +432,21 @@ impl ChannelList {
                     " {}",
                     crate::ui::counted(not_shown, "more channel", "more channels")
                 ),
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         }
         // The list owns the keyboard while it is up, so it says what the keys do.
         out.push(Line::from(Span::styled(
             " \u{2191}\u{2193} choose \u{00b7} enter opens \u{00b7} n new \u{00b7} esc closes",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 56.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -455,15 +454,13 @@ impl ChannelList {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("channels");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "channels", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -497,10 +494,11 @@ mod tests {
 
     #[test]
     fn a_card_that_has_not_answered_says_it_is_asking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let card = ChannelCard::loading("1203630@newsletter".into());
         assert_eq!(card.summary(), "asking the server…");
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(
             !drawn.contains("@newsletter"),
@@ -511,11 +509,12 @@ mod tests {
 
     #[test]
     fn an_answered_card_names_the_channel_and_its_followers() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ChannelCard::loading("1203630@newsletter".into());
         card.set_info(info());
         assert_eq!(card.summary(), "4200 followers, verified by WhatsApp");
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("Aarav's channel"), "the title: {drawn}");
         assert!(drawn.contains("4200 followers"), "{drawn}");
@@ -530,19 +529,21 @@ mod tests {
 
     #[test]
     fn a_muted_channel_says_so_and_the_mute_key_says_unmute() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ChannelCard::loading("1203630@newsletter".into());
         let mut muted = info();
         muted.muted = Some(true);
         card.set_info(muted);
         assert!(card.summary().contains("muted"));
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("m unmute"), "{drawn}");
     }
 
     #[test]
     fn an_unknown_mute_state_claims_nothing() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ChannelCard::loading("1203630@newsletter".into());
         card.set_info(info());
         assert!(
@@ -551,7 +552,7 @@ mod tests {
             card.summary()
         );
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(text(&buf, 70, 24).contains("m mute"));
     }
 
@@ -567,12 +568,13 @@ mod tests {
 
     #[test]
     fn a_follow_asks_once_and_only_the_second_press_says_yes() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ChannelCard::loading("1203630@newsletter".into());
         card.set_info(info());
         assert_eq!(card.ask(Pending::Follow), None, "the first press only asks");
         assert_eq!(card.pending, Some(Pending::Follow));
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(
             drawn.contains("press f again to follow this channel"),
@@ -603,12 +605,13 @@ mod tests {
     /// that shows less of the description.
     #[test]
     fn a_long_description_at_the_smallest_frame_keeps_the_keys_and_the_invite() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ChannelCard::loading("1203630@newsletter".into());
         let mut described = info();
         described.description = "line of what this channel is about. ".repeat(14);
         card.set_info(described);
         let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
-        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16), s);
         let drawn = text(&buf, 64, 16);
         for row in drawn.lines() {
             println!("|{row}|");
@@ -626,11 +629,12 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence_not_an_empty_channel() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ChannelCard::loading("1203630@newsletter".into());
         card.set_error("that jid is not a channel".into());
         assert_eq!(card.summary(), "couldn't read this channel");
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("that jid is not a channel"), "{drawn}");
         assert!(!drawn.contains("followers"), "no count is invented: {drawn}");
@@ -638,6 +642,7 @@ mod tests {
 
     #[test]
     fn a_channel_that_describes_nothing_says_so() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ChannelCard::loading("1203630@newsletter".into());
         let mut bare = info();
         bare.description = "   ".into();
@@ -646,7 +651,7 @@ mod tests {
         bare.subscribers = 1;
         card.set_info(bare);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("does not describe itself"), "{drawn}");
         assert!(!drawn.contains("invite"), "no invite is drawn: {drawn}");
@@ -683,9 +688,10 @@ mod list_tests {
 
     #[test]
     fn a_list_that_has_not_answered_is_asking_not_empty() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let list = ChannelList::loading();
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("asking the server"), "{drawn}");
         assert!(!drawn.contains("follows no channels"), "{drawn}");
@@ -693,22 +699,24 @@ mod list_tests {
 
     #[test]
     fn an_account_that_follows_none_is_told_so() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = ChannelList::loading();
         list.set_channels(Vec::new());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         assert!(text(&buf, 70, 20).contains("follows no channels"));
     }
 
     #[test]
     fn the_list_names_each_channel_and_what_the_cursor_is_on() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = ChannelList::loading();
         list.set_channels(vec![
             channel("1@newsletter", "one", 4200, true),
             channel("2@newsletter", "", 1, false),
         ]);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("one"), "{drawn}");
         assert!(drawn.contains("4200 followers"), "{drawn}");
@@ -729,6 +737,7 @@ mod list_tests {
 
     #[test]
     fn a_new_channel_is_named_before_it_is_created() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = ChannelList::loading();
         list.set_channels(Vec::new());
         assert_eq!(list.name_to_create(), None);
@@ -739,7 +748,7 @@ mod list_tests {
         }
         assert_eq!(list.name_to_create().as_deref(), Some("notes"));
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("new channel: notes"), "{drawn}");
         assert!(drawn.contains("enter create"), "{drawn}");
@@ -749,10 +758,11 @@ mod list_tests {
 
     #[test]
     fn a_failure_is_a_sentence_not_an_empty_list() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = ChannelList::loading();
         list.set_error("this store is not paired".into());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        list.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        list.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("this store is not paired"), "{drawn}");
         assert!(!drawn.contains("follows no channels"), "{drawn}");
@@ -764,6 +774,7 @@ mod list_tests {
     /// showing instead of looking complete.
     #[test]
     fn a_long_list_keeps_the_cursor_in_view_and_counts_what_it_cannot_show() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = ChannelList::loading();
         let many: Vec<ChannelInfo> = (0..20)
             .map(|n| {
@@ -781,7 +792,7 @@ mod list_tests {
         }
         assert_eq!(list.chosen().map(|c| c.id.as_str()), Some("19@newsletter"));
         let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
-        list.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        list.draw(&mut buf, Rect::new(0, 0, 64, 16), s);
         let drawn = text(&buf, 64, 16);
         for row in drawn.lines() {
             println!("|{row}|");

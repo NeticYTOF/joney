@@ -14,7 +14,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// How many labels are on screen at once.
 pub const VISIBLE: usize = 12;
@@ -95,21 +96,21 @@ impl LabelPicker {
     /// The box's lines for a frame with `rows` of them to fill. The box owns the
     /// keyboard while it is up, so it says what the keys do, and the list is what
     /// is left of the box after the title, the rule and those two lines.
-    fn lines_within(&self, width: usize, frame_rows: usize) -> Vec<Line<'static>> {
+    fn lines_within(&self, width: usize, frame_rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate("filter the list by label", width)),
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
 
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {error}"),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
@@ -131,11 +132,11 @@ impl LabelPicker {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
-                    .fg(palette::GROUND)
-                    .bg(palette::ACCENT)
+                    .fg(s.paper.into())
+                    .bg(s.accent.into())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             };
             let dot = match colour {
                 Some(hex) if !hex.is_empty() => "● ",
@@ -145,9 +146,9 @@ impl LabelPicker {
                 Span::styled(
                     format!(" {dot}"),
                     Style::default().fg(if chosen {
-                        palette::GROUND
+                        s.paper.into()
                     } else {
-                        label_colour(colour.unwrap_or(""))
+                        label_colour(colour.unwrap_or(""), s)
                     }),
                 ),
                 Span::styled(truncate(name, width.saturating_sub(4)), style),
@@ -158,19 +159,19 @@ impl LabelPicker {
         // keys on it left a person guessing how to filter by one or leave.
         out.push(Line::from(Span::styled(
             " \u{2191}\u{2193} choose \u{00b7} enter filters \u{00b7} esc closes",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             " n new \u{00b7} r rename \u{00b7} d delete",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 48.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines_within(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines_within(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -178,15 +179,13 @@ impl LabelPicker {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("labels");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "labels", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -194,18 +193,18 @@ impl LabelPicker {
 /// A label's colour from WhatsApp's own `#rrggbb`, or the dim grey the palette
 /// uses when the label has none. An unreadable colour is treated as none rather
 /// than guessed at.
-fn label_colour(hex: &str) -> ratatui::style::Color {
+fn label_colour(hex: &str, s: &Skin) -> ratatui::style::Color {
     let hex = hex.trim_start_matches('#');
     // Slicing by bytes is only safe on ASCII. A colour with any other character
     // in it is one this client cannot read, and slicing a character in half
     // would panic the whole screen over a label's colour.
     if hex.len() != 6 || !hex.is_ascii() {
-        return palette::DIM;
+        return s.dim.into();
     }
     let parse = |slice: &str| u8::from_str_radix(slice, 16).ok();
     match (parse(&hex[0..2]), parse(&hex[2..4]), parse(&hex[4..6])) {
         (Some(r), Some(g), Some(b)) => ratatui::style::Color::Rgb(r, g, b),
-        _ => palette::DIM,
+        _ => s.dim.into(),
     }
 }
 
@@ -223,20 +222,19 @@ mod tests {
 
     #[test]
     fn a_colour_that_is_not_ascii_hex_is_drawn_dim_rather_than_panicking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         // Six bytes, but not six characters: this is what a malformed colour
         // from the other side could look like, and slicing it would panic.
-        assert_eq!(label_colour("ééé"), palette::DIM);
-        assert_eq!(label_colour("#ééé"), palette::DIM);
-        // A real colour still reads.
+        assert_eq!(label_colour("ééé", s), s.dim.into());        assert_eq!(label_colour("#ééé", s), s.dim.into());        // A real colour still reads.
         assert_eq!(
-            label_colour("#ff8800"),
+            label_colour("#ff8800", s),
             ratatui::style::Color::Rgb(255, 136, 0)
         );
     }
 
-    fn drawn(picker: &LabelPicker, width: u16, height: u16) -> String {
+    fn drawn(picker: &LabelPicker, width: u16, height: u16, s: &Skin) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-        picker.draw(&mut buf, Rect::new(0, 0, width, height));
+        picker.draw(&mut buf, Rect::new(0, 0, width, height), s);
         let mut out = String::new();
         for y in 0..height {
             for x in 0..width {
@@ -283,11 +281,12 @@ mod tests {
 
     #[test]
     fn the_box_lists_every_chat_and_the_labels() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let picker = LabelPicker::new(vec![
             label("1", "work", Some("#ff0000")),
             label("2", "family", None),
         ]);
-        let all = drawn(&picker, 60, 20);
+        let all = drawn(&picker, 60, 20, s);
         assert!(all.contains("labels"), "{all}");
         assert!(all.contains("all chats"), "{all}");
         assert!(all.contains("work"), "{all}");
@@ -296,27 +295,27 @@ mod tests {
 
     #[test]
     fn an_account_with_no_labels_says_so_instead_of_showing_only_all_chats() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let picker = LabelPicker::new(Vec::new());
-        let all = drawn(&picker, 60, 20);
+        let all = drawn(&picker, 60, 20, s);
         assert!(all.contains("no labels on this account yet"), "{all}");
     }
 
     #[test]
     fn a_label_colour_is_read_or_ignored_not_guessed() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         assert_eq!(
-            label_colour("#1f8f3a"),
+            label_colour("#1f8f3a", s),
             ratatui::style::Color::Rgb(0x1f, 0x8f, 0x3a)
         );
-        assert_eq!(label_colour(""), palette::DIM);
-        assert_eq!(label_colour("#zzz"), palette::DIM);
-        assert_eq!(label_colour("nonsense"), palette::DIM);
-    }
+        assert_eq!(label_colour("", s), s.dim.into());        assert_eq!(label_colour("#zzz", s), s.dim.into());        assert_eq!(label_colour("nonsense", s), s.dim.into());    }
 
     /// The chooser owns the keyboard while it is up, so it says what the keys do,
     /// and a full page of labels still shows them: the list used to draw twelve
     /// rows whatever the frame had room for.
     #[test]
     fn the_chooser_says_its_keys_and_keeps_them_on_a_full_page() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let labels: Vec<_> = (0..20)
             .map(|n| label(&format!("{n}"), &format!("label {n}"), None))
             .collect();
@@ -326,7 +325,7 @@ mod tests {
         for _ in 0..20 {
             picker.down();
         }
-        let all = drawn(&picker, 64, 16);
+        let all = drawn(&picker, 64, 16, s);
         for row in all.lines() {
             println!("|{row}|");
         }
@@ -337,8 +336,8 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence_in_the_box() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut picker = LabelPicker::new(Vec::new());
         picker.error = Some("the store could not be read".into());
-        assert!(drawn(&picker, 60, 20).contains("could not be read"));
-    }
+        assert!(drawn(&picker, 60, 20, s).contains("could not be read"));    }
 }

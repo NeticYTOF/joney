@@ -15,7 +15,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// The width 10.14 gives the info pane.
 pub const WIDTH: u16 = 34;
@@ -68,51 +69,51 @@ impl ContactInfo {
             .unwrap_or_else(|| crate::ui::bare_jid(&self.jid))
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {}", truncate(error, width)),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.name, width)),
             Style::default()
-                .fg(palette::TEXT)
+                .fg(s.text.into())
                 .add_modifier(Modifier::BOLD),
         )));
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.number(), width)),
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         if !self.answered {
             out.push(Line::from(Span::styled(
                 " asking the server…",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         }
         out.push(Line::from(Span::styled(
             format!(" {}", "─".repeat(width.saturating_sub(2))),
-            Style::default().fg(palette::FAINT),
+            Style::default().fg(s.faint.into()),
         )));
         // A call is not offered: the daemon refuses every call command with its
         // own reason, and a key that cannot do its job is not advertised.
         out.push(Line::from(Span::styled(
             " m message · b block · y copy number",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             " l labels · x clear chat · esc closes",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = WIDTH.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let lines = self.lines(width.saturating_sub(2) as usize, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -120,15 +121,13 @@ impl ContactInfo {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("contact");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "contact", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -150,10 +149,11 @@ mod tests {
 
     #[test]
     fn the_card_shows_the_name_at_once_and_says_it_is_asking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let card = ContactInfo::loading(String::from("919876543210@s.whatsapp.net"), String::from("Rachael"));
         let (w, h) = (40u16, 12u16);
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
-        card.draw(&mut buf, Rect::new(0, 0, w, h));
+        card.draw(&mut buf, Rect::new(0, 0, w, h), s);
         let all = text(&buf, w, h);
         assert!(all.contains("Rachael"), "{all}");
         assert!(all.contains("asking the server"), "{all}");
@@ -162,11 +162,12 @@ mod tests {
 
     #[test]
     fn the_answer_replaces_the_number_and_stops_the_asking_line() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = ContactInfo::loading(String::from("919876543210@s.whatsapp.net"), String::from("919876543210"));
         card.set_contact(Wire { name: String::from("Rachael"), phone: Some(String::from("+91 98765 43210")) });
         let (w, h) = (40u16, 12u16);
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
-        card.draw(&mut buf, Rect::new(0, 0, w, h));
+        card.draw(&mut buf, Rect::new(0, 0, w, h), s);
         let all = text(&buf, w, h);
         assert!(all.contains("Rachael"), "{all}");
         assert!(all.contains("+91 98765 43210"), "{all}");

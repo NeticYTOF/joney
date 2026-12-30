@@ -11,7 +11,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// How many numbers are on screen at once.
 pub const VISIBLE: usize = 12;
@@ -77,26 +78,26 @@ impl Blocked {
         None
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {}", truncate(error, width)),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
         if !self.answered {
             out.push(Line::from(Span::styled(
                 " asking the server…",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             return out;
         }
         if self.ids.is_empty() {
             out.push(Line::from(Span::styled(
                 " nobody is blocked",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             return out;
         }
@@ -104,7 +105,7 @@ impl Blocked {
         if let Some(asking) = &self.asking {
             out.push(Line::from(Span::styled(
                 format!(" press u again to unblock {}", crate::ui::bare_jid(asking)),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         }
 
@@ -113,11 +114,11 @@ impl Blocked {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
-                    .fg(palette::GROUND)
-                    .bg(palette::ACCENT)
+                    .fg(s.paper.into())
+                    .bg(s.accent.into())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             };
             // A blocked number is somebody's number, not the server it lives
             // on: "9199...@s.whatsapp.net" is a wire address, and the same rule
@@ -129,14 +130,14 @@ impl Blocked {
         }
         out.push(Line::from(Span::styled(
             " u unblock · esc close",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 46.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let lines = self.lines(width.saturating_sub(2) as usize, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -144,15 +145,13 @@ impl Blocked {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("blocked numbers");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "blocked numbers", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -176,6 +175,7 @@ mod tests {
     /// the cursor has to stay on screen and the key line has to stay under it.
     #[test]
     fn a_full_blocked_list_keeps_the_cursor_and_the_keys_at_the_smallest_frame() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Blocked::loading();
         card.set_ids(
             (0..30)
@@ -186,7 +186,7 @@ mod tests {
             card.down();
         }
         let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
-        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16), s);
         let drawn = text(&buf, 64, 16);
         for row in drawn.lines() {
             println!("|{row}|");
@@ -198,26 +198,27 @@ mod tests {
         assert!(drawn.contains("esc close"), "and the key line: {drawn}");
     }
 
-    fn drawn(card: &Blocked) -> String {
+    fn drawn(card: &Blocked, s: &Skin) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 60, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 60, 20), s);
         text(&buf, 60, 20)
     }
 
     #[test]
     fn a_card_that_has_not_answered_is_asking_not_empty() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let card = Blocked::loading();
-        let picture = drawn(&card);
+        let picture = drawn(&card, s);
         assert!(picture.contains("asking the server"), "{picture}");
         assert!(!picture.contains("nobody is blocked"), "{picture}");
     }
 
     #[test]
     fn an_account_with_nobody_blocked_is_told_so() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Blocked::loading();
         card.set_ids(Vec::new());
-        assert!(drawn(&card).contains("nobody is blocked"));
-    }
+        assert!(drawn(&card, s).contains("nobody is blocked"));    }
 
     #[test]
     fn the_listed_numbers_can_be_walked_and_the_cursor_stops_at_the_ends() {
@@ -235,12 +236,12 @@ mod tests {
 
     #[test]
     fn unblocking_asks_first_and_the_second_press_names_the_number() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Blocked::loading();
         card.set_ids(vec!["9199@s.whatsapp.net".into()]);
         assert_eq!(card.ask_unblock(), None, "the first press only asks");
         // The number is on the line above; this line only has to ask.
-        assert!(drawn(&card).contains("press u again to unblock"));
-        assert_eq!(card.ask_unblock().as_deref(), Some("9199@s.whatsapp.net"));
+        assert!(drawn(&card, s).contains("press u again to unblock"));        assert_eq!(card.ask_unblock().as_deref(), Some("9199@s.whatsapp.net"));
         assert_eq!(card.asking, None, "the question is answered");
     }
 
@@ -258,9 +259,10 @@ mod tests {
 
     #[test]
     fn the_blocked_numbers_are_drawn_as_numbers_not_wire_addresses() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Blocked::loading();
         card.set_ids(vec!["91995550123@s.whatsapp.net".into()]);
-        let picture = drawn(&card);
+        let picture = drawn(&card, s);
         assert!(picture.contains("+91995550123"), "{picture}");
         assert!(
             !picture.contains("@s.whatsapp.net"),
@@ -269,16 +271,17 @@ mod tests {
 
         // The question names the same number the row does.
         assert_eq!(card.ask_unblock(), None, "the first press only asks");
-        let asking = drawn(&card);
+        let asking = drawn(&card, s);
         assert!(asking.contains("unblock +91995550123"), "{asking}");
         assert!(!asking.contains("@s.whatsapp.net"), "{asking}");
     }
 
     #[test]
     fn a_failure_is_a_sentence_not_an_empty_list() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Blocked::loading();
         card.set_error("this store is not paired".into());
-        let picture = drawn(&card);
+        let picture = drawn(&card, s);
         assert!(picture.contains("this store is not paired"), "{picture}");
         assert!(!picture.contains("nobody is blocked"), "{picture}");
     }

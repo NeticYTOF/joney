@@ -2542,6 +2542,15 @@ fn local(ts: Timestamp) -> Option<chrono::DateTime<chrono::Local>> {
 }
 
 /// When a chat was last heard from, as short as it can be said.
+/// The most characters a photo's caption takes, which is more than a text
+/// status does: WhatsApp counts them separately.
+pub const MAX_CAPTION_CHARS: usize = 1024;
+
+/// What time a message was sent, in the app's own clock words.
+pub fn message_time(ts: Timestamp) -> String {
+    clock(ts)
+}
+
 pub fn chat_time(ts: Timestamp, now: Timestamp) -> String {
     let (Some(then), Some(now)) = (local(ts).filter(|_| ts != 0), local(now)) else { return String::new() };
     match (now.date_naive() - then.date_naive()).num_days() {

@@ -15,7 +15,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// How many rows are on screen at once.
 pub const VISIBLE: usize = 12;
@@ -129,15 +130,15 @@ impl Starred {
     /// The card's lines, for a frame with `rows` of them to fill. The list says
     /// its own keys, so the window has to leave room for them: a page of hits
     /// drawn to the bottom of the card would push the key line off it.
-    fn lines_within(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    fn lines_within(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.summary(), width)),
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
 
         if self.hits.is_empty() {
@@ -148,11 +149,11 @@ impl Starred {
                 // starred anything can find out how.
                 out.push(Line::from(Span::styled(
                     " nothing is starred on this device yet",
-                    Style::default().fg(palette::FAINT),
+                    Style::default().fg(s.faint.into()),
                 )));
                 out.push(Line::from(Span::styled(
                     " s in a thread stars the message under the cursor",
-                    Style::default().fg(palette::FAINT),
+                    Style::default().fg(s.faint.into()),
                 )));
             }
             return out;
@@ -166,11 +167,11 @@ impl Starred {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
-                    .fg(palette::GROUND)
-                    .bg(palette::ACCENT)
+                    .fg(s.paper.into())
+                    .bg(s.accent.into())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             };
             // A starred message may be a photo with no caption, and "[no text]"
             // says the wrong thing about it: it has no words, not no message.
@@ -194,15 +195,15 @@ impl Starred {
         // rather than leaving the composer's line to claim them.
         out.push(Line::from(Span::styled(
             " \u{2191}\u{2193} choose \u{00b7} enter opens \u{00b7} u unstar \u{00b7} esc closes",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 64.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines_within(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines_within(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -210,15 +211,13 @@ impl Starred {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("starred");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "starred", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -230,12 +229,13 @@ mod tests {
 
     #[test]
     fn an_empty_list_says_how_a_message_gets_starred() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         // The card used to say nothing about the key, because starring from the
         // thread was not built then. It is built, so the line names it: a person
         // who has never starred anything needs to know how.
         let mut list = Starred::loading();
         list.set_hits(Vec::new());
-        let drawn = text_of(&list, 70, 20);
+        let drawn = text_of(&list, 70, 20, s);
         assert!(drawn.contains("nothing is starred"), "{drawn}");
         assert!(
             drawn.contains("s in a thread stars the message under the cursor"),
@@ -245,6 +245,7 @@ mod tests {
 
     #[test]
     fn a_starred_photo_says_what_it_is_instead_of_no_text() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut photo = Message::new("m1", "a@s.whatsapp.net", 1);
         photo.kind = joney_protocol::MessageKind::Image;
         let mut list = Starred::loading();
@@ -253,7 +254,7 @@ mod tests {
             chat_name: "Aarav".into(),
             message: photo,
         }]);
-        let drawn = text_of(&list, 70, 20);
+        let drawn = text_of(&list, 70, 20, s);
         assert!(drawn.contains("[photo]"), "a starred photo says so: {drawn}");
         assert!(!drawn.contains("[no text]"), "{drawn}");
 
@@ -261,7 +262,7 @@ mod tests {
         // must not push the other starred messages off the list.
         let mut list = Starred::loading();
         list.set_hits(vec![hit("m2", "b@s.whatsapp.net", "one\ntwo\nthree")]);
-        let drawn = text_of(&list, 70, 20);
+        let drawn = text_of(&list, 70, 20, s);
         let rows: Vec<&str> = drawn
             .lines()
             .filter(|row| row.contains("one") || row.contains("two") || row.contains("three"))
@@ -275,6 +276,7 @@ mod tests {
     /// used to cut the row short and leave a gap after it.
     #[test]
     fn a_long_chat_name_does_not_take_room_from_the_words() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut message = Message::new("m1", "a@s.whatsapp.net", 1);
         message.text = Some(String::from("the words all fit here"));
         let mut list = Starred::loading();
@@ -283,7 +285,7 @@ mod tests {
             chat_name: "A group with a very long name indeed".into(),
             message,
         }]);
-        let drawn = text_of(&list, 70, 20);
+        let drawn = text_of(&list, 70, 20, s);
         assert!(
             drawn.contains("all fit here"),
             "the name is cut, the words are not: {drawn}"
@@ -300,9 +302,9 @@ mod tests {
         }
     }
 
-    fn text_of(list: &Starred, width: u16, height: u16) -> String {
+    fn text_of(list: &Starred, width: u16, height: u16, s: &Skin) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-        list.draw(&mut buf, Rect::new(0, 0, width, height));
+        list.draw(&mut buf, Rect::new(0, 0, width, height), s);
         let mut out = String::new();
         for y in 0..height {
             for x in 0..width {
@@ -315,10 +317,10 @@ mod tests {
 
     #[test]
     fn a_list_that_has_not_answered_says_it_is_asking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let list = Starred::loading();
         assert_eq!(list.summary(), "asking the store…");
-        assert!(text_of(&list, 70, 20).contains("asking the store"));
-    }
+        assert!(text_of(&list, 70, 20, s).contains("asking the store"));    }
 
     /// An unstar holds its row until the store answers, and then drops exactly
     /// the row that was asked about.
@@ -371,20 +373,22 @@ mod tests {
 
     #[test]
     fn an_empty_list_says_how_to_put_something_in_it() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = Starred::loading();
         list.set_hits(Vec::new());
         assert_eq!(list.summary(), "nothing is starred on this device");
-        let drawn = text_of(&list, 70, 20);
+        let drawn = text_of(&list, 70, 20, s);
         assert!(drawn.contains("nothing is starred"), "{drawn}");
         assert!(drawn.contains("nothing is starred"), "{drawn}");
     }
 
     #[test]
     fn a_starred_message_shows_its_chat_and_its_text() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = Starred::loading();
         list.set_hits(vec![hit("m1", "a@s.whatsapp.net", "the invoice is late")]);
         assert_eq!(list.summary(), "1 starred message");
-        let drawn = text_of(&list, 70, 20);
+        let drawn = text_of(&list, 70, 20, s);
         assert!(drawn.contains("Aarav"), "the chat: {drawn}");
         assert!(drawn.contains("the invoice is late"), "the message: {drawn}");
     }
@@ -410,9 +414,9 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence_in_the_list() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut list = Starred::loading();
         list.set_error("the store could not be read".into());
         assert_eq!(list.summary(), "the store could not be read");
-        assert!(text_of(&list, 70, 20).contains("could not be read"));
-    }
+        assert!(text_of(&list, 70, 20, s).contains("could not be read"));    }
 }

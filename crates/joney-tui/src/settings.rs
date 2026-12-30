@@ -16,7 +16,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette};
+use crate::themes::Skin;
+use crate::ui::card;
 
 /// The rules the card can change, in the order they are drawn: the field name
 /// the daemon takes, and the label on screen. "about" is not here: it is the
@@ -130,7 +131,7 @@ impl Settings {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         // The account first: whose settings these are, and what this device is
         // linked as. A row whose answer has not arrived says so rather than
@@ -164,11 +165,11 @@ impl Settings {
                     out.push(Line::from(vec![
                         Span::styled(
                             format!(" {label:<14}"),
-                            Style::default().fg(palette::DIM),
+                            Style::default().fg(s.dim.into()),
                         ),
                         Span::styled(
                             crate::ui::truncate(&value, width.saturating_sub(15)),
-                            Style::default().fg(palette::TEXT),
+                            Style::default().fg(s.text.into()),
                         ),
                     ]));
                 }
@@ -176,7 +177,7 @@ impl Settings {
             None if self.error.is_none() => {
                 out.push(Line::from(Span::styled(
                     " asking the server who this account is\u{2026}",
-                    Style::default().fg(palette::FAINT),
+                    Style::default().fg(s.faint.into()),
                 )));
             }
             None => {}
@@ -184,20 +185,20 @@ impl Settings {
         if self.profile.is_some() {
             out.push(Line::from(Span::styled(
                 "\u{2500}".repeat(width),
-                Style::default().fg(palette::LINE),
+                Style::default().fg(s.line.into()),
             )));
         }
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {error}"),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
         let Some(privacy) = &self.privacy else {
             out.push(Line::from(Span::styled(
                 " asking the server…",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             return out;
         };
@@ -207,15 +208,15 @@ impl Settings {
             let (label_style, value_style) = if chosen {
                 (
                     Style::default()
-                        .fg(palette::GROUND)
-                        .bg(palette::ACCENT)
+                        .fg(s.paper.into())
+                        .bg(s.accent.into())
                         .add_modifier(Modifier::BOLD),
-                    Style::default().fg(palette::GROUND).bg(palette::ACCENT),
+                    Style::default().fg(s.paper.into()).bg(s.accent.into()),
                 )
             } else {
                 (
-                    Style::default().fg(palette::DIM),
-                    Style::default().fg(palette::TEXT),
+                    Style::default().fg(s.dim.into()),
+                    Style::default().fg(s.text.into()),
                 )
             };
             let value = Self::word(self.current(field)).to_string();
@@ -230,7 +231,7 @@ impl Settings {
 
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
         out.push(Line::from(Span::styled(
             if privacy.writable {
@@ -238,14 +239,14 @@ impl Settings {
             } else {
                 " read-only: this account's settings are changed in WhatsApp".to_string()
             },
-            Style::default().fg(palette::FAINT),
+            Style::default().fg(s.faint.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 52.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let lines = self.lines(width.saturating_sub(2) as usize, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -253,15 +254,13 @@ impl Settings {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("settings");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "settings", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -280,7 +279,7 @@ mod tests {
         }
     }
 
-    fn text_of(lines: &[ratatui::text::Line<'static>]) -> String {
+    fn text_of(lines: &[ratatui::text::Line<'static>], s: &Skin) -> String {
         lines
             .iter()
             .flat_map(|line| line.spans.iter().map(|span| span.content.clone()))
@@ -293,6 +292,7 @@ mod tests {
     /// the whole thing.
     #[test]
     fn a_long_value_is_cut_with_a_mark_rather_than_stopping_mid_word() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Settings::loading();
         card.set_profile(joney_protocol::AccountProfile {
             jid: String::from("919800000001@s.whatsapp.net"),
@@ -300,14 +300,15 @@ mod tests {
             about: "a".repeat(139),
             devices: 2,
         });
-        let drawn = text_of(&card.lines(50));
+        let drawn = text_of(&card.lines(50, s), s);
         assert!(drawn.contains('…'), "the cut is marked: {drawn}");
     }
 
     #[test]
     fn the_card_names_the_account_and_says_when_it_is_still_asking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Settings::loading();
-        let before = text_of(&card.lines(50));
+        let before = text_of(&card.lines(50, s), s);
         assert!(
             before.contains("who this account is"),
             "before the answer the card says it is asking: {before}"
@@ -319,7 +320,7 @@ mod tests {
             about: String::from("on the terminal"),
             devices: 2,
         });
-        let after = text_of(&card.lines(50));
+        let after = text_of(&card.lines(50, s), s);
         assert!(after.contains("919800000001"), "the number: {after}");
         assert!(after.contains("Aarav"), "the name: {after}");
         assert!(after.contains("on the terminal"), "the about text: {after}");
@@ -363,9 +364,10 @@ mod tests {
     /// offered nothing and told the person to use WhatsApp.
     #[test]
     fn a_writable_card_says_which_key_changes_a_rule() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Settings::loading();
         card.set_privacy(writable());
-        let drawn = text_of(&card.lines(50));
+        let drawn = text_of(&card.lines(50, s), s);
         assert!(drawn.contains("enter change"), "{drawn}");
         assert!(!drawn.contains("read-only"), "{drawn}");
     }
@@ -381,22 +383,23 @@ mod tests {
 
     #[test]
     fn the_card_marks_the_rule_the_arrows_are_on() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Settings::loading();
         card.set_privacy(writable());
         card.down();
         let mut buf = ratatui::buffer::Buffer::empty(ratatui::layout::Rect::new(0, 0, 60, 20));
-        card.draw(&mut buf, ratatui::layout::Rect::new(0, 0, 60, 20));
+        card.draw(&mut buf, ratatui::layout::Rect::new(0, 0, 60, 20), s);
         let accent = (0..20u16)
             .flat_map(|y| (0..60u16).map(move |x| (x, y)))
-            .any(|(x, y)| buf[(x, y)].bg == palette::ACCENT);
+            .any(|(x, y)| buf[(x, y)].bg == s.accent.into());
         assert!(accent, "the chosen rule is filled with the accent colour");
     }
 
     use super::*;
 
-    fn drawn(card: &Settings, width: u16, height: u16) -> String {
+    fn drawn(card: &Settings, width: u16, height: u16, s: &Skin) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-        card.draw(&mut buf, Rect::new(0, 0, width, height));
+        card.draw(&mut buf, Rect::new(0, 0, width, height), s);
         let mut out = String::new();
         for y in 0..height {
             for x in 0..width {
@@ -440,9 +443,10 @@ mod tests {
 
     #[test]
     fn the_card_lists_every_setting_in_words() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Settings::loading();
         card.set_privacy(privacy(false));
-        let all = drawn(&card, 60, 20);
+        let all = drawn(&card, 60, 20, s);
         assert!(all.contains("settings"), "{all}");
         assert!(all.contains("last seen"), "{all}");
         assert!(all.contains("my contacts"), "{all}");
@@ -453,14 +457,14 @@ mod tests {
 
     #[test]
     fn a_card_that_has_not_answered_says_it_is_asking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let card = Settings::loading();
-        assert!(drawn(&card, 60, 20).contains("asking the server"));
-    }
+        assert!(drawn(&card, 60, 20, s).contains("asking the server"));    }
 
     #[test]
     fn a_failure_is_a_sentence() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Settings::loading();
         card.set_error("this store is not paired".into());
-        assert!(drawn(&card, 60, 20).contains("not paired"));
-    }
+        assert!(drawn(&card, 60, 20, s).contains("not paired"));    }
 }

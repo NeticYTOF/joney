@@ -14,6 +14,7 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
 
 use super::{BOLD, BUBBLE, PLAIN, Pen, middle};
+use crate::app::App;
 use crate::app::{Focus, Hit, OpenChat, clock, day, gist};
 use crate::motion::QUICK;
 use crate::text::{clip, dress, spans, width, wrap};

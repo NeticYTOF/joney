@@ -399,13 +399,13 @@ impl Popup {
             Row::new(if chat.unread { "Mark as read" } else { "Mark as unread" }, "", Act::Unread(jid(), !chat.unread)),
             Row::new(if chat.archived { "Take out of the archive" } else { "Archive" }, "", Act::Archive(jid(), !chat.archived)),
         ];
-        if chat.kind == crate::app::ChatKind::Group {
+        if chat.kind == joney_protocol::ChatKind::Group {
             rows.push(Row::new("Group info", "", Act::GroupCard(jid())));
         }
-        if chat.kind == crate::app::ChatKind::Dm {
+        if chat.kind == joney_protocol::ChatKind::Dm {
             rows.push(Row::new("Contact info", "", Act::ContactInfo(jid())));
         }
-        if chat.kind == crate::app::ChatKind::Channel {
+        if chat.kind == joney_protocol::ChatKind::Channel {
             rows.push(Row::new("Channel info", "", Act::ChannelCard(jid())));
         }
         rows.push(Row::new(

@@ -15,7 +15,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// How many members are on screen at once.
 pub const VISIBLE: usize = 14;
@@ -470,11 +471,11 @@ impl GroupCard {
         }
     }
 
-    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             format!(" {}", truncate(&self.summary(), width)),
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         // The group's own rules, said plainly: a person deciding whether to post
         // needs to know before they type, and a locked group cannot be renamed.
@@ -497,7 +498,7 @@ impl GroupCard {
             for rule in rules {
                 out.push(Line::from(Span::styled(
                     format!(" {}", truncate(rule, width)),
-                    Style::default().fg(palette::FAINT),
+                    Style::default().fg(s.faint.into()),
                 )));
             }
             // How long the group's messages last. The daemon reads this from the
@@ -508,7 +509,7 @@ impl GroupCard {
             };
             out.push(Line::from(Span::styled(
                 format!(" {}", truncate(&expiry, width)),
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         }
         if let Some(topic) = self
@@ -519,13 +520,13 @@ impl GroupCard {
         {
             out.push(Line::from(Span::styled(
                 format!(" {}", truncate(topic, width)),
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         }
         if let Some(link) = &self.invite {
             out.push(Line::from(Span::styled(
                 format!(" invite {}", truncate(link, width.saturating_sub(8))),
-                Style::default().fg(palette::TEXT),
+                Style::default().fg(s.text.into()),
             )));
         }
         // Who is waiting to be let in. The count is the fact; the first few
@@ -539,7 +540,7 @@ impl GroupCard {
             };
             out.push(Line::from(Span::styled(
                 truncate(&said, width),
-                Style::default().fg(palette::TEXT),
+                Style::default().fg(s.text.into()),
             )));
             let start = self.request_cursor.saturating_sub(3);
             for (index, person) in people.iter().enumerate().skip(start).take(4) {
@@ -550,11 +551,11 @@ impl GroupCard {
                 };
                 let style = if index == self.request_cursor {
                     Style::default()
-                        .fg(palette::GROUND)
-                        .bg(palette::ACCENT)
+                        .fg(s.paper.into())
+                        .bg(s.accent.into())
                         .add_modifier(Modifier::BOLD)
                 } else {
-                    Style::default().fg(palette::FAINT)
+                    Style::default().fg(s.faint.into())
                 };
                 out.push(Line::from(Span::styled(
                     format!("   {}", truncate(&name, width.saturating_sub(4))),
@@ -565,13 +566,13 @@ impl GroupCard {
             if people.len() > shown {
                 out.push(Line::from(Span::styled(
                     format!("   and {} more", people.len() - shown),
-                    Style::default().fg(palette::FAINT),
+                    Style::default().fg(s.faint.into()),
                 )));
             }
         }
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
 
         // The actions the card offers, and the question while one waits. Only one
@@ -579,51 +580,51 @@ impl GroupCard {
         if self.leaving {
             out.push(Line::from(Span::styled(
                 " press l again to leave this group",
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         } else if let Some(topic) = &self.topic_edit {
             let room = width.saturating_sub(9);
             out.push(Line::from(Span::styled(
                 format!(" topic {}", truncate(topic, room)),
-                Style::default().fg(palette::TEXT),
+                Style::default().fg(s.text.into()),
             )));
             out.push(Line::from(Span::styled(
                 " enter saves · an empty box removes it · esc cancels",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
         } else if let Some(name) = &self.naming {
             let room = width.saturating_sub(8);
             out.push(Line::from(Span::styled(
                 format!(" name {}", truncate(name, room)),
-                Style::default().fg(palette::TEXT),
+                Style::default().fg(s.text.into()),
             )));
             out.push(Line::from(Span::styled(
                 " enter renames the group · esc cancels",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
         } else if let Some(numbers) = &self.adding {
             let room = width.saturating_sub(8);
             out.push(Line::from(Span::styled(
                 format!(" add {}", truncate(numbers, room)),
-                Style::default().fg(palette::TEXT),
+                Style::default().fg(s.text.into()),
             )));
             if self.add_with_invite {
                 out.push(Line::from(Span::styled(
                     " enter sends them the invite link · esc cancels",
-                    Style::default().fg(palette::ACCENT_DIM),
+                    Style::default().fg(s.dim.into()),
                 )));
                 out.push(Line::from(Span::styled(
                     " v adds them directly instead",
-                    Style::default().fg(palette::ACCENT_DIM),
+                    Style::default().fg(s.dim.into()),
                 )));
             } else {
                 out.push(Line::from(Span::styled(
                     " enter adds them · esc cancels",
-                    Style::default().fg(palette::ACCENT_DIM),
+                    Style::default().fg(s.dim.into()),
                 )));
                 out.push(Line::from(Span::styled(
                     " v sends them the invite link instead",
-                    Style::default().fg(palette::ACCENT_DIM),
+                    Style::default().fg(s.dim.into()),
                 )));
             }
         } else if let Some(rule) = self.pending_rule {
@@ -633,7 +634,7 @@ impl GroupCard {
                     rule.key(),
                     rule.sentence(self.rule_is_on(rule))
                 ),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         } else if let Some((change, who)) = &self.asking {
             out.push(Line::from(Span::styled(
@@ -642,7 +643,7 @@ impl GroupCard {
                     change.key(),
                     change.sentence(&self.name_of(who))
                 ),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         } else if let Some((approve, who)) = &self.asking_request {
             let name = self
@@ -667,74 +668,74 @@ impl GroupCard {
                         format!("turn {name} away")
                     }
                 ),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         } else if self.requests.is_some() {
             // The list's own keys. Nothing else is offered while it is open,
             // because a key that is not on the card is a key nobody finds.
             out.push(Line::from(Span::styled(
                 " y let in · x turn away",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
                 " esc closes the list",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
         } else {
             out.push(Line::from(Span::styled(
                 " r remove · p promote or demote",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
                 " a add · e save the members",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
                 " i invite link · n rename · t topic",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
                 " L lock the info · A who may post",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
                 " J joining needs approval · M who may add",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
                 " R who is waiting to join",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
                 " l leave the group",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
             // The card takes the keyboard and lists seven keys, and none of them
             // said how to get out without doing any of it.
             out.push(Line::from(Span::styled(
                 " esc closes",
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
         }
 
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {error}"),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
         let Some(info) = &self.info else {
             out.push(Line::from(Span::styled(
                 " asking the server…",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             return out;
         };
         if info.participants.is_empty() {
             out.push(Line::from(Span::styled(
                 " the group reports no members",
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
             return out;
         }
@@ -756,11 +757,11 @@ impl GroupCard {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
-                    .fg(palette::GROUND)
-                    .bg(palette::ACCENT)
+                    .fg(s.paper.into())
+                    .bg(s.accent.into())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             };
             let name = member_name(person);
             let mark = if person.is_admin || person.is_super_admin {
@@ -780,7 +781,7 @@ impl GroupCard {
                     if chosen {
                         style
                     } else {
-                        Style::default().fg(palette::ACCENT_DIM)
+                        Style::default().fg(s.dim.into())
                     },
                 ),
             ]));
@@ -788,10 +789,10 @@ impl GroupCard {
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 56.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -799,8 +800,8 @@ impl GroupCard {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
@@ -811,9 +812,7 @@ impl GroupCard {
             .map(|info| info.name.clone())
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| crate::ui::bare_jid(&self.jid));
-        let block = overlay_block(&title);
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, &title, s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -896,12 +895,13 @@ mod tests {
 
     #[test]
     fn the_card_says_how_long_the_group_s_messages_last() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         let mut facts = info();
         facts.disappearing_secs = 604_800;
         card.set_info(facts);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("messages last 7 days"), "{drawn}");
 
@@ -909,17 +909,18 @@ mod tests {
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("messages do not expire"), "{drawn}");
     }
 
     #[test]
     fn a_card_that_has_not_answered_says_it_is_asking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let card = GroupCard::loading("1@g.us".into());
         assert_eq!(card.summary(), "asking the server…");
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(
             !drawn.contains("@g.us"),
@@ -930,11 +931,12 @@ mod tests {
 
     #[test]
     fn a_card_with_members_names_them_and_marks_the_admins() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         assert_eq!(card.summary(), "2 members, 1 admin");
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("the group"), "the title: {drawn}");
         assert!(drawn.contains("Aarav"), "a member: {drawn}");
@@ -948,11 +950,12 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence_not_an_empty_group() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_error("this store is not paired".into());
         assert_eq!(card.summary(), "couldn't read this group");
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         assert!(text(&buf, 70, 20).contains("this store is not paired"));
     }
 
@@ -971,10 +974,11 @@ mod tests {
 
     #[test]
     fn leaving_is_asked_for_and_the_second_press_says_yes() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(
             text(&buf, 70, 24).contains("l leave"),
             "the card offers leaving: {}",
@@ -984,7 +988,7 @@ mod tests {
         assert!(!card.ask_leave(), "the first press only asks");
         assert!(card.leaving);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(
             text(&buf, 70, 24).contains("press l again to leave this group"),
             "the card asks before it acts"
@@ -995,6 +999,7 @@ mod tests {
 
     #[test]
     fn a_rule_change_is_asked_for_and_the_second_press_says_yes() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         assert_eq!(
@@ -1003,7 +1008,7 @@ mod tests {
             "the first press only asks"
         );
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(
             text(&buf, 70, 24).contains("press L again to lock the group's info"),
             "the question says which way it goes: {}",
@@ -1018,13 +1023,14 @@ mod tests {
 
     #[test]
     fn a_rule_the_group_already_has_offers_the_other_way() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         let mut locked = info();
         locked.is_locked = true;
         card.set_info(locked);
         assert_eq!(card.ask_rule(Rule::Locked), None);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(
             text(&buf, 70, 24).contains("press L again to let everyone change"),
             "a locked group offers to unlock: {}",
@@ -1034,13 +1040,14 @@ mod tests {
 
     #[test]
     fn a_group_that_only_admins_may_post_says_so() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         let mut locked = info();
         locked.is_locked = true;
         locked.is_announce = true;
         card.set_info(locked);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(
             drawn.contains("only admins can change its info"),
@@ -1054,10 +1061,11 @@ mod tests {
 
     #[test]
     fn a_group_with_no_rules_says_nothing_about_them() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(
             !drawn.contains("only admins"),
@@ -1067,6 +1075,7 @@ mod tests {
 
     #[test]
     fn a_topic_starts_from_what_the_group_says_and_can_be_cleared() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.start_topic();
@@ -1084,7 +1093,7 @@ mod tests {
             "an emptied box is a real answer: it removes the description"
         );
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(
             text(&buf, 70, 24).contains("an empty box removes it"),
             "the prompt says what an empty box does: {}",
@@ -1094,6 +1103,7 @@ mod tests {
 
     #[test]
     fn a_rename_starts_from_the_name_the_group_has() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.start_naming();
@@ -1103,7 +1113,7 @@ mod tests {
         card.backspace_name();
         assert_eq!(card.name_to_set().as_deref(), Some("the group"));
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(
             text(&buf, 70, 24).contains("enter renames the group"),
             "the prompt says what enter does: {}",
@@ -1124,17 +1134,18 @@ mod tests {
 
     #[test]
     fn an_invite_link_is_drawn_once_the_server_answers() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         let mut before = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut before, Rect::new(0, 0, 70, 24));
+        card.draw(&mut before, Rect::new(0, 0, 70, 24), s);
         assert!(
             !text(&before, 70, 24).contains("chat.whatsapp.com"),
             "no link is invented before the server answers"
         );
         card.set_invite("https://chat.whatsapp.com/ABC123".into());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(
             drawn.contains("invite https://chat.whatsapp.com/ABC123"),
@@ -1144,11 +1155,12 @@ mod tests {
 
     #[test]
     fn a_member_change_is_asked_for_and_the_second_press_says_yes() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         assert_eq!(card.ask(Change::Remove), None, "the first press only asks");
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         assert!(
             text(&buf, 70, 24).contains("press r again to remove Aarav"),
             "the card names the member it would remove: {}",
@@ -1212,6 +1224,7 @@ mod tests {
 
     #[test]
     fn a_group_with_no_members_says_so_rather_than_drawing_nothing() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         let mut empty = info();
         empty.participants.clear();
@@ -1219,12 +1232,13 @@ mod tests {
         empty.admin_count = 0;
         card.set_info(empty);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         assert!(text(&buf, 70, 20).contains("no members"));
     }
 
     #[test]
     fn who_is_waiting_to_join_is_named_once_the_server_answers() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.set_requests(vec![
@@ -1232,7 +1246,7 @@ mod tests {
             person("919000000002@s.whatsapp.net", "", false),
         ]);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(
             drawn.contains("2 people are waiting to join"),
@@ -1247,28 +1261,31 @@ mod tests {
 
     #[test]
     fn a_group_with_nobody_waiting_says_so_rather_than_nothing() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.set_requests(Vec::new());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("nobody is waiting to join"), "{drawn}");
     }
 
     #[test]
     fn one_person_waiting_is_not_said_as_people() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.set_requests(vec![person("919000000001@s.whatsapp.net", "Ravi", false)]);
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("1 person is waiting to join"), "{drawn}");
     }
 
     #[test]
     fn letting_someone_in_is_asked_for_and_the_second_press_says_yes() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.set_requests(vec![
@@ -1281,7 +1298,7 @@ mod tests {
             Some((true, "919000000001@s.whatsapp.net".into()))
         );
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 26));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 26));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 26), s);
         let drawn = text(&buf, 70, 26);
         assert!(
             drawn.contains("press y again to let Ravi in"),
@@ -1346,6 +1363,7 @@ mod tests {
 
     #[test]
     fn an_invite_is_a_choice_the_prompt_states() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.start_adding();
@@ -1353,7 +1371,7 @@ mod tests {
             card.type_digit(c);
         }
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("enter adds them"), "{drawn}");
         assert!(
@@ -1362,7 +1380,7 @@ mod tests {
         );
         card.toggle_invite();
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(
             drawn.contains("enter sends them the invite link"),
@@ -1389,6 +1407,7 @@ mod tests {
     /// and hides how to leave it is a card a person gets stuck in.
     #[test]
     fn the_card_at_the_smallest_frame_still_shows_a_key_line() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         let mut facts = info();
         facts.topic = Some("a topic that runs on for a while, the way a real one does".into());
@@ -1409,7 +1428,7 @@ mod tests {
             card.down();
         }
         let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
-        card.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        card.draw(&mut buf, Rect::new(0, 0, 64, 16), s);
         let drawn = text(&buf, 64, 16);
         for row in drawn.lines() {
             println!("|{row}|");
@@ -1423,6 +1442,7 @@ mod tests {
 
     #[test]
     fn a_long_waiting_list_says_how_many_are_not_shown() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = GroupCard::loading("1@g.us".into());
         card.set_info(info());
         card.set_requests(
@@ -1431,7 +1451,7 @@ mod tests {
                 .collect(),
         );
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 26));
-        card.draw(&mut buf, Rect::new(0, 0, 70, 26));
+        card.draw(&mut buf, Rect::new(0, 0, 70, 26), s);
         let drawn = text(&buf, 70, 26);
         assert!(drawn.contains("6 people are waiting to join"), "{drawn}");
         assert!(drawn.contains("and 2 more"), "{drawn}");

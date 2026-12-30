@@ -13,7 +13,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// The card, as the screen holds it.
 #[derive(Debug, Clone, Default)]
@@ -62,12 +63,12 @@ impl Diagnostics {
         }
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {error}"),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
             return out;
         }
@@ -76,7 +77,7 @@ impl Diagnostics {
             Line::from(vec![
                 Span::styled(
                     format!(" {label:<12}"),
-                    Style::default().fg(palette::DIM),
+                    Style::default().fg(s.dim.into()),
                 ),
                 Span::styled(
                     truncate(&value, width.saturating_sub(14)),
@@ -86,7 +87,7 @@ impl Diagnostics {
         };
 
         match &self.status {
-            None => out.push(row("daemon", "asking…".to_string(), palette::FAINT)),
+            None => out.push(row("daemon", "asking…".to_string(), s.faint.into())),
             Some(status) => {
                 out.push(row(
                     "daemon",
@@ -95,7 +96,7 @@ impl Diagnostics {
                     } else {
                         format!("{} on {}", status.version, status.socket)
                     },
-                    palette::TEXT,
+                    s.text.into(),
                 ));
                 out.push(row(
                     "session",
@@ -105,36 +106,36 @@ impl Diagnostics {
                         (false, false) => "offline".to_string(),
                     },
                     if status.ws_connected {
-                        palette::OK
+                        s.good.into()
                     } else {
-                        palette::WARN
+                        s.warn.into()
                     },
                 ));
                 out.push(row(
                     "messages",
                     format!("{} stored", status.messages_stored),
-                    palette::TEXT,
+                    s.text.into(),
                 ));
                 out.push(row(
                     "chats",
                     format!("{} stored", status.chats_stored),
-                    palette::TEXT,
+                    s.text.into(),
                 ));
                 out.push(row(
                     "events",
                     format!("{} since start", status.events_since_start),
-                    palette::TEXT,
+                    s.text.into(),
                 ));
             }
         }
 
         match &self.storage {
-            None => out.push(row("storage", "asking…".to_string(), palette::FAINT)),
+            None => out.push(row("storage", "asking…".to_string(), s.faint.into())),
             Some(storage) => {
                 out.push(row(
                     "database",
                     Self::size(storage.db_bytes),
-                    palette::TEXT,
+                    s.text.into(),
                 ));
                 out.push(row(
                     "media",
@@ -143,25 +144,25 @@ impl Diagnostics {
                         Self::size(storage.media_bytes),
                         storage.media_files
                     ),
-                    palette::TEXT,
+                    s.text.into(),
                 ));
             }
         }
         out.push(row(
             "clear",
             "x clears the downloaded files, after a second press".to_string(),
-            palette::FAINT,
+            s.faint.into(),
         ));
         out.push(Line::from(Span::styled(
             " esc closes",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 60.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let lines = self.lines(width.saturating_sub(2) as usize, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -169,15 +170,13 @@ impl Diagnostics {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("diagnostics");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "diagnostics", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -188,22 +187,23 @@ mod tests {
 
     #[test]
     fn the_card_says_the_key_that_clears_the_cache() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Diagnostics::loading();
         card.set_storage(StorageInfo {
             media_bytes: 1024,
             media_files: 3,
             ..Default::default()
         });
-        let text = drawn(&card, 70, 24);
+        let text = drawn(&card, 70, 24, s);
         assert!(
             text.contains("x clears the downloaded files"),
             "the card names the key that clears the cache: {text}"
         );
     }
 
-    fn drawn(card: &Diagnostics, width: u16, height: u16) -> String {
+    fn drawn(card: &Diagnostics, width: u16, height: u16, s: &Skin) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-        card.draw(&mut buf, Rect::new(0, 0, width, height));
+        card.draw(&mut buf, Rect::new(0, 0, width, height), s);
         let mut out = String::new();
         for y in 0..height {
             for x in 0..width {
@@ -216,14 +216,16 @@ mod tests {
 
     #[test]
     fn a_card_that_has_not_answered_says_it_is_asking_and_never_zero() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let card = Diagnostics::loading();
-        let all = drawn(&card, 70, 20);
+        let all = drawn(&card, 70, 20, s);
         assert!(all.contains("asking"), "{all}");
         assert!(!all.contains(" 0 "), "an unanswered count is not a zero: {all}");
     }
 
     #[test]
     fn the_card_reports_what_the_daemon_said() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Diagnostics::loading();
         card.set_status(DaemonStatus {
             version: "0.1.0".into(),
@@ -240,7 +242,7 @@ mod tests {
             media_files: 3,
             ..Default::default()
         });
-        let all = drawn(&card, 70, 20);
+        let all = drawn(&card, 70, 20, s);
         assert!(all.contains("0.1.0"), "{all}");
         assert!(all.contains("connected"), "{all}");
         assert!(all.contains("12480"), "{all}");
@@ -251,13 +253,14 @@ mod tests {
 
     #[test]
     fn an_offline_session_is_not_drawn_as_connected() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Diagnostics::loading();
         card.set_status(DaemonStatus {
             ws_connected: false,
             bridge_reachable: false,
             ..Default::default()
         });
-        let all = drawn(&card, 70, 20);
+        let all = drawn(&card, 70, 20, s);
         assert!(all.contains("offline"), "{all}");
         assert!(!all.contains("connected"), "{all}");
     }
@@ -272,8 +275,8 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Diagnostics::loading();
         card.set_error("the daemon did not answer".into());
-        assert!(drawn(&card, 70, 20).contains("did not answer"));
-    }
+        assert!(drawn(&card, 70, 20, s).contains("did not answer"));    }
 }

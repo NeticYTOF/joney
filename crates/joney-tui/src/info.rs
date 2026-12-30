@@ -14,7 +14,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// How many edits are on screen at once.
 pub const VISIBLE_EDITS: usize = 6;
@@ -73,7 +74,7 @@ Ack::Failed => "not sent",
         }
     }
 
-    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         let Some(info) = &self.info else {
             out.push(Line::from(Span::styled(
@@ -82,9 +83,9 @@ Ack::Failed => "not sent",
                     None => " asking the store…".to_string(),
                 },
                 Style::default().fg(if self.error.is_some() {
-                    palette::DANGER
+                    s.bad.into()
                 } else {
-                    palette::FAINT
+                    s.faint.into()
                 }),
             )));
             return out;
@@ -111,11 +112,11 @@ Ack::Failed => "not sent",
             Span::styled(
                 truncate(&who, room),
                 Style::default()
-                    .fg(palette::TEXT)
+                    .fg(s.text.into())
                     .add_modifier(Modifier::BOLD),
             ),
             Span::raw("  "),
-            Span::styled(when, Style::default().fg(palette::DIM)),
+            Span::styled(when, Style::default().fg(s.dim.into())),
         ]));
 
         out.push(Line::from(vec![
@@ -124,10 +125,10 @@ Ack::Failed => "not sent",
                 Self::receipt(info),
                 Style::default()
                     .fg(match info.ack {
-                        Ack::Read | Ack::Played => palette::OK,
-Ack::Failed => palette::WARN,
-                        Ack::Pending => palette::WARN,
-                        _ => palette::TEXT,
+                        Ack::Read | Ack::Played => s.good.into(),
+Ack::Failed => s.warn.into(),
+                        Ack::Pending => s.warn.into(),
+                        _ => s.text.into(),
                     })
                     .add_modifier(Modifier::BOLD),
             ),
@@ -136,7 +137,7 @@ Ack::Failed => palette::WARN,
             Span::raw(" "),
             Span::styled(
                 if info.starred { "starred" } else { "not starred" },
-                Style::default().fg(palette::DIM),
+                Style::default().fg(s.dim.into()),
             ),
             Span::raw("  "),
             Span::styled(
@@ -144,20 +145,20 @@ Ack::Failed => palette::WARN,
                     Some(_) => "edited",
                     None => "not edited",
                 },
-                Style::default().fg(palette::DIM),
+                Style::default().fg(s.dim.into()),
             ),
         ]));
 
         let text = info.message.text.clone().unwrap_or_else(|| "[no text]".into());
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
         out.push(Line::from(vec![
             Span::raw(" "),
             Span::styled(
                 truncate(&text, width.saturating_sub(1)),
-                Style::default().fg(palette::TEXT),
+                Style::default().fg(s.text.into()),
             ),
         ]));
 
@@ -166,14 +167,14 @@ Ack::Failed => palette::WARN,
         }
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
         out.push(Line::from(Span::styled(
             format!(
                 " {}",
                 crate::ui::counted(info.edits.len(), "earlier version", "earlier versions")
             ),
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         // The card owns the keyboard while it is up, so it says how to leave it,
         // and the versions it lists are what the frame has left after that line:
@@ -186,7 +187,7 @@ Ack::Failed => palette::WARN,
                 Span::raw(" "),
                 Span::styled(
                     truncate(&edit.old_text, width.saturating_sub(1)),
-                    Style::default().fg(palette::FAINT),
+                    Style::default().fg(s.faint.into()),
                 ),
             ]));
         }
@@ -201,20 +202,20 @@ Ack::Failed => palette::WARN,
                     " and {}",
                     crate::ui::counted(hidden, "older version", "older versions")
                 ),
-                Style::default().fg(palette::DIM),
+                Style::default().fg(s.dim.into()),
             )));
         }
         out.push(Line::from(Span::styled(
             " esc closes",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 60.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -222,15 +223,13 @@ Ack::Failed => palette::WARN,
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("message info");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "message info", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -259,9 +258,9 @@ mod tests {
         }
     }
 
-    fn text_of(card: &InfoCard, width: u16, height: u16) -> String {
+    fn text_of(card: &InfoCard, width: u16, height: u16, s: &Skin) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-        card.draw(&mut buf, Rect::new(0, 0, width, height));
+        card.draw(&mut buf, Rect::new(0, 0, width, height), s);
         let mut out = String::new();
         for y in 0..height {
             for x in 0..width {
@@ -300,6 +299,7 @@ mod tests {
     /// bottom of a 64x16 frame.
     #[test]
     fn a_card_full_of_versions_still_says_how_to_close_it() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let edits: Vec<EditEntry> = (0..10)
             .map(|n| EditEntry {
                 old_text: format!("version {n}"),
@@ -308,7 +308,7 @@ mod tests {
             .collect();
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(info(Ack::Delivered, false, edits));
-        let drawn = text_of(&card, 64, 16);
+        let drawn = text_of(&card, 64, 16, s);
         for row in drawn.lines() {
             println!("|{row}|");
         }
@@ -321,15 +321,16 @@ mod tests {
 
     #[test]
     fn a_card_that_has_not_answered_says_it_is_asking() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
-        assert!(text_of(&card, 70, 20).contains("asking the store"));
-    }
+        assert!(text_of(&card, 70, 20, s).contains("asking the store"));    }
 
     #[test]
     fn the_card_says_the_receipt_the_star_and_the_text() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(info(Ack::Read, true, Vec::new()));
-        let drawn = text_of(&card, 70, 20);
+        let drawn = text_of(&card, 70, 20, s);
         assert!(drawn.contains("read"), "{drawn}");
         assert!(drawn.contains("starred"), "{drawn}");
         assert!(drawn.contains("not edited"), "{drawn}");
@@ -339,6 +340,7 @@ mod tests {
 
     #[test]
     fn an_edited_message_shows_how_many_versions_and_what_they_said() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(info(
             Ack::Delivered,
@@ -354,7 +356,7 @@ mod tests {
                 },
             ],
         ));
-        let drawn = text_of(&card, 70, 20);
+        let drawn = text_of(&card, 70, 20, s);
         assert!(drawn.contains("2 earlier version"), "{drawn}");
         assert!(drawn.contains("the invoice is early"), "{drawn}");
         assert!(drawn.contains("edited"), "{drawn}");
@@ -366,6 +368,7 @@ mod tests {
     /// letting the count stand over a list that does not add up.
     #[test]
     fn more_versions_than_fit_are_counted_out_loud() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let edits: Vec<EditEntry> = (0..8)
             .map(|n| EditEntry {
                 old_text: format!("version {n}"),
@@ -374,7 +377,7 @@ mod tests {
             .collect();
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(info(Ack::Delivered, false, edits));
-        let drawn = text_of(&card, 70, 24);
+        let drawn = text_of(&card, 70, 24, s);
         assert!(drawn.contains("8 earlier version"), "{drawn}");
         assert!(
             drawn.contains("and 2 older versions"),
@@ -384,22 +387,23 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_error("no such message".into());
-        assert!(text_of(&card, 70, 20).contains("no such message"));
-    }
+        assert!(text_of(&card, 70, 20, s).contains("no such message"));    }
 
     /// The card is titled "message info", so it says whose message it is and
     /// when it was sent. Without that the reader has to guess which message they
     /// opened from the words alone.
     #[test]
     fn the_card_says_who_sent_it_and_when() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut arriving = info(Ack::Sent, false, Vec::new());
         arriving.message.from_me = false;
         arriving.message.sender_name = String::from("Meera");
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(arriving);
-        let drawn = text_of(&card, 70, 20);
+        let drawn = text_of(&card, 70, 20, s);
         assert!(drawn.contains("Meera"), "{drawn}");
         assert!(
             drawn.contains(&crate::app::message_time(10)),
@@ -411,12 +415,13 @@ mod tests {
     /// "you", which is what the person reading it is.
     #[test]
     fn an_own_message_is_named_you() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         let mut own = info(Ack::Read, false, Vec::new());
         own.message.from_me = true;
         own.message.sender_name = String::from("Aarav Singh");
         card.set_info(own);
-        let drawn = text_of(&card, 70, 20);
+        let drawn = text_of(&card, 70, 20, s);
         assert!(drawn.contains("you"), "{drawn}");
         assert!(
             !drawn.contains("Aarav Singh"),
@@ -428,13 +433,14 @@ mod tests {
     /// address is not something a person reads on screen.
     #[test]
     fn a_sender_with_no_name_is_named_by_their_number() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut arriving = info(Ack::Sent, false, Vec::new());
         arriving.message.from_me = false;
         arriving.message.sender_name = String::new();
         arriving.message.sender_jid = String::from("919988776655@s.whatsapp.net");
         let mut card = InfoCard::loading("c@s.whatsapp.net".into(), "m1".into());
         card.set_info(arriving);
-        let drawn = text_of(&card, 70, 20);
+        let drawn = text_of(&card, 70, 20, s);
         assert!(drawn.contains("+919988776655"), "{drawn}");
         assert!(!drawn.contains("@s.whatsapp.net"), "{drawn}");
     }

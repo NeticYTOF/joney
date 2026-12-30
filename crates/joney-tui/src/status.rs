@@ -14,7 +14,8 @@ use ratatui::widgets::{Paragraph, Widget};
 
 use crate::overlay::wrap;
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::{card, truncate};
 
 /// The most characters one text status can carry: WhatsApp's own limit,
 /// counted in characters rather than bytes, so a status of two-byte characters
@@ -88,21 +89,21 @@ impl StatusComposer {
         self.error = Some(error);
     }
 
-    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             " your status goes to the audience set on your phone",
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
 
         if let Some(name) = self.attached_name() {
             out.push(Line::from(Span::styled(
                 format!(" attached {}", truncate(&name, width.saturating_sub(10))),
-                Style::default().fg(palette::ACCENT_DIM),
+                Style::default().fg(s.dim.into()),
             )));
         }
         if self.text.is_empty() {
@@ -112,7 +113,7 @@ impl StatusComposer {
                 } else {
                     " type your status"
                 },
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         } else {
             // The text wraps rather than scrolling sideways: a status is short,
@@ -142,7 +143,7 @@ impl StatusComposer {
                 };
                 out.push(Line::from(Span::styled(
                     format!(" {words}"),
-                    Style::default().fg(palette::TEXT),
+                    Style::default().fg(s.text.into()),
                 )));
             }
         }
@@ -150,26 +151,26 @@ impl StatusComposer {
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {}", truncate(error, width)),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         }
         out.push(Line::from(Span::styled(
             " enter post · esc cancel",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.dim.into()),
         )));
         // Said on its own line, because the box is 56 cells wide and a longer
         // line would be cut off at the exact word that matters.
         out.push(Line::from(Span::styled(
             " ctrl-a attach a photo or a video",
-            Style::default().fg(palette::FAINT),
+            Style::default().fg(s.faint.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 56.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
 
@@ -177,15 +178,13 @@ impl StatusComposer {
             for x in rect.x..rect.x.saturating_add(rect.width) {
                 if let Some(cell) = buf.cell_mut((x, y)) {
                     cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
+                    cell.set_fg(s.text.into());
+                    cell.set_bg(s.panel.into());
                 }
             }
         }
 
-        let block = overlay_block("post a status");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = card(buf, rect, "post a status", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -207,10 +206,11 @@ mod tests {
 
     #[test]
     fn an_empty_composer_asks_for_text_and_posts_nothing() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let composer = StatusComposer::new();
         assert!(!composer.can_post());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        composer.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         let drawn = text(&buf, 70, 20);
         assert!(drawn.contains("post a status"), "{drawn}");
         assert!(drawn.contains("type your status"), "{drawn}");
@@ -220,13 +220,14 @@ mod tests {
 
     #[test]
     fn the_composer_shows_the_words_that_will_be_posted() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut composer = StatusComposer::new();
         for c in "shipping the tile fix".chars() {
             composer.type_char(c);
         }
         assert!(composer.can_post());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        composer.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         assert!(text(&buf, 70, 20).contains("shipping the tile fix"));
         composer.backspace();
         assert_eq!(composer.text, "shipping the tile fi");
@@ -234,13 +235,14 @@ mod tests {
 
     #[test]
     fn an_attached_photo_is_named_and_can_be_posted_without_a_caption() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut composer = StatusComposer::new();
         assert!(!composer.can_post(), "nothing to post yet");
         composer.attach(std::path::PathBuf::from("C:\\photos\\sunset.jpg"));
         assert!(composer.can_post(), "a photo with no caption is a status");
         assert_eq!(composer.attached_name().as_deref(), Some("sunset.jpg"));
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 24));
-        composer.draw(&mut buf, Rect::new(0, 0, 70, 24));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 24), s);
         let drawn = text(&buf, 70, 24);
         assert!(drawn.contains("attached sunset.jpg"), "{drawn}");
         assert!(drawn.contains("post it as it is"), "{drawn}");
@@ -256,11 +258,12 @@ mod tests {
 
     #[test]
     fn a_failure_is_a_sentence_on_the_card() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut composer = StatusComposer::new();
         composer.type_char('h');
         composer.set_error("a status needs some text".into());
         let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
-        composer.draw(&mut buf, Rect::new(0, 0, 70, 20));
+        composer.draw(&mut buf, Rect::new(0, 0, 70, 20), s);
         assert!(text(&buf, 70, 20).contains("a status needs some text"));
         composer.type_char('i');
         assert_eq!(composer.error, None, "typing clears the last failure");
@@ -271,12 +274,13 @@ mod tests {
     /// card, which are the ones that post it or cancel it.
     #[test]
     fn a_status_at_the_limit_keeps_the_keys_and_the_end_of_the_words() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut composer = StatusComposer::new();
         for c in "word ".repeat(140).chars() {
             composer.type_char(c);
         }
         let mut buf = Buffer::empty(Rect::new(0, 0, 64, 16));
-        composer.draw(&mut buf, Rect::new(0, 0, 64, 16));
+        composer.draw(&mut buf, Rect::new(0, 0, 64, 16), s);
         let drawn = text(&buf, 64, 16);
         for row in drawn.lines() {
             println!("|{row}|");
@@ -288,7 +292,7 @@ mod tests {
         // A tall frame holds the whole status, so nothing is cut and the first
         // words are on screen.
         let mut tall_buf = Buffer::empty(Rect::new(0, 0, 64, 40));
-        composer.draw(&mut tall_buf, Rect::new(0, 0, 64, 40));
+        composer.draw(&mut tall_buf, Rect::new(0, 0, 64, 40), s);
         let tall = text(&tall_buf, 64, 40);
         assert!(
             !tall.contains("…"),

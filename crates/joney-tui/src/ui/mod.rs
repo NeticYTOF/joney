@@ -7,11 +7,12 @@ mod over;
 pub mod talk;
 mod write;
 
-use joney_protocol::{BridgeConnState, Chat, Timestamp};
+use joney_protocol::{BridgeConnState, Chat, Message, Timestamp};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Color, Modifier, Style};
+use ratatui::widgets::{Block, Borders, Widget};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::app::{App, Focus, Hit, Tone};
@@ -255,62 +256,62 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let Some(composer) = &app.status {
         pen.cursor = None;
         pen.live = true;
-        composer.draw(pen.buf, body);
+        composer.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.contact {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.channels {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.channel {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.settings {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.diagnostics {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.info {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.labels {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(picker) = &app.disappearing {
         pen.cursor = None;
         pen.live = true;
-        picker.draw(pen.buf, body);
+        picker.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.blocked {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if let Some(list) = &app.starred {
         pen.cursor = None;
         pen.live = true;
-        list.draw(pen.buf, body);
+        list.draw(pen.buf, body, &pen.s);
     }
     if let Some(card) = &app.group {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body);
+        card.draw(pen.buf, body, &pen.s);
     }
     if app.popup.is_some() {
         pen.cursor = None;
@@ -540,6 +541,52 @@ fn toast(pen: &mut Pen, body: Rect) {
     let shown = app.motion.spring(&format!("toast:{words}"), 0.0, 1.0, crate::motion::QUICK);
     let y = (body.y + 4).saturating_sub(((1.0 - shown) * 3.0).round() as u16);
     pen.pill(body.right().saturating_sub(wide + 2), y, &format!(" {words} "), ink, ground, PLAIN);
+}
+
+/// The box a card draws itself in: the frame's own chrome in the theme's own
+/// colours, with the card's name on its top edge. The cards predate the Pen, so
+/// this is the one place that turns a rect and a title into what they expect -
+/// which is also why they follow a theme change at all.
+pub(crate) fn card(buf: &mut Buffer, area: Rect, title: &str, s: &Skin) -> Rect {
+    let area = area.intersection(buf.area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.set_symbol(" ");
+                cell.set_fg(s.text.into());
+                cell.set_bg(s.panel.into());
+            }
+        }
+    }
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .border_style(Style::default().fg(s.line.into()));
+    let inner = block.inner(area);
+    block.render(area, buf);
+    buf.set_string(area.x + 2, area.y, title, Style::default().fg(s.accent.into()));
+    inner
+}
+/// Cut a line to `room` columns, with the cut marked. The cards were written
+/// against a `truncate` of their own; this is the same job done by the text
+/// module's own clipping, so there is one way to cut a line rather than two.
+pub(crate) fn truncate(text: &str, room: usize) -> String {
+    clip(text, room)
+}
+
+/// The number out of a jid: what a person is called when there is no name.
+pub(crate) fn bare_jid(jid: &str) -> String {
+    jid.split('@').next().unwrap_or(jid).to_string()
+}
+
+/// "1 earlier version", "2 earlier versions" - the count and the word that goes
+/// with it, so no screen has to spell the plural itself.
+pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
+    format!("{n} {}", if n == 1 { one } else { many })
+}
+
+/// One line saying what a message is, in the app's own words for it.
+pub(crate) fn body_text(m: &Message) -> String {
+    crate::app::gist(m)
 }
 
 pub(crate) fn muted(chat: &Chat, now: Timestamp) -> bool {
