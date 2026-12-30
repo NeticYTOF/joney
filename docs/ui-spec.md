@@ -1514,6 +1514,11 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.34 Forwarding (built)
 
+**Several chats at once is not built, and the design is not here.** The daemon
+takes a list - `forward{chat_jid, message_id, to_jid[]}` - and the picker sends
+one. Marking rows needs a look the spec does not define: what a marked row shows,
+which key marks it, and what enter does when nothing is marked. Until that is
+decided the picker stays single-target rather than inventing a mark.
 `forward.rs`. A picker over the chats, titled `forward to`, with `forward “<text>”` naming what is being sent, `enter forwards · esc cancels`, and `there are no chats to forward to yet` when the list is empty. A forward goes through the daemon's own client, not the bridge's forward route, because the bridge's route carries no text.
 
 ### 10.35 Jump to a date (built)
@@ -1644,6 +1649,9 @@ used to offer and cannot:
   `GroupField::Photo` carrying a path the daemon can read off this machine.
 ## Decided, not yet done
 
+- **One of the two forward pickers goes.** `forward.rs` is the one 10.34
+  describes; the key opens `Popup::forward` in popup.rs, which does the same
+  job over the same chat list. A duplicate, not a missing screen.
 - **actions.rs goes.** The message menu that is drawn lives in popup.rs; actions.rs
   holds a second, unmounted copy of the same list (Action::Played, Retry, Reply,
   Star, Forward, Copy, Info, React, Download, Vote, Jump, Edit, Delete, Revoke)
