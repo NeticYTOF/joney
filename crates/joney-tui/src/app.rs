@@ -2583,6 +2583,31 @@ mod tests {
         assert!(app.diagnostics.is_none(), "esc closes it");
     }
     #[test]
+    fn the_channel_list_asks_for_the_directory_and_enter_opens_one() {
+        let mut app = talking();
+        app.act(Act::Channels);
+        assert!(
+            matches!(app.out.first(), Some(Command::ChannelDirectory { .. })),
+            "opening it asks the daemon"
+        );
+        app.on_reply(answer(
+            "channel_directory",
+            serde_json::json!({ "channels": [{
+                "id": "120363000000000000@newsletter",
+                "name": "the wire",
+                "description": "",
+                "subscribers": 12,
+                "verified": false,
+                "invite": null
+            }] }),
+        ));
+        assert_eq!(app.channels.as_ref().expect("the list is open").channels.len(), 1);
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert_eq!(app.open.as_ref().map(|open| open.jid.as_str()), Some("120363000000000000@newsletter"));
+        assert!(app.channels.is_none(), "opening a channel closes the list");
+    }
+    #[test]
     fn chats_sort_with_pins_first() {
         let mut app = App::default();
         app.on_reply(answer("chats_list", ChatList { chats: vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 20)] }));
