@@ -24,6 +24,8 @@ pub enum Act {
     NewChat,
     MainMenu,
     ChatMenu(String),
+    /// Open the group card for this group.
+    GroupCard(String),
     MessageMenu(String),
     Find,
     Attach,
@@ -279,6 +281,9 @@ impl Popup {
             Row::new(if chat.unread { "Mark as read" } else { "Mark as unread" }, "", Act::Unread(jid(), !chat.unread)),
             Row::new(if chat.archived { "Take out of the archive" } else { "Archive" }, "", Act::Archive(jid(), !chat.archived)),
         ];
+        if chat.kind == crate::app::ChatKind::Group {
+            rows.push(Row::new("Group info", "", Act::GroupCard(jid())));
+        }
         rows.push(Row::grave("Clear messages", Act::Ask {
             title: format!("Clear {}?", chat.name),
             note: "Every message in this chat goes from joney. Your phone keeps them.".into(),

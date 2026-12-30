@@ -252,6 +252,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
     pen.glass(line, pen.s.side, PANE);
     footer(&mut pen, line);
     toast(&mut pen, body);
+    if let Some(card) = &app.group {
+        pen.cursor = None;
+        pen.live = true;
+        card.draw(pen.buf, body);
+    }
     if app.popup.is_some() {
         pen.cursor = None;
         pen.live = true;

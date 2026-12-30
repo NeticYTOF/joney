@@ -117,6 +117,8 @@ pub struct App {
     pub replying: Option<String>,
     pub editing: Option<String>,
     pub popup: Option<Popup>,
+    /// The group card for the group being looked at, when it is open.
+    pub group: Option<crate::group::GroupCard>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -181,6 +183,7 @@ impl Default for App {
             replying: None,
             editing: None,
             popup: None,
+            group: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -320,10 +323,20 @@ impl App {
                     self.upsert_chat(chat);
                 }
             }
+            "group_requests" => {
+                if let (Ok(people), Some(card)) = (serde_json::from_value::<Vec<joney_protocol::GroupParticipant>>(result), &mut self.group) {
+                    card.set_requests(people);
+                }
+            }
             "group_info" => {
                 if let Ok(group) = serde_json::from_value::<joney_protocol::GroupInfo>(result) {
                     let count = group.participant_count.max(group.participants.len() as u32);
-                    self.members.insert(group.jid, count);
+                    if let Some(card) = &mut self.group
+                        && card.jid == group.jid
+                    {
+                        card.set_info(group.clone());
+                    }
+                    self.members.insert(group.jid.clone(), count);
                 }
             }
             "contact_list" => {
@@ -795,6 +808,106 @@ impl App {
     }
 
     /// Everything a menu row or a button can do.
+    /// Open the group card for a group, and ask for what fills it.
+    fn open_group(&mut self, jid: String) {
+        self.group = Some(crate::group::GroupCard::loading(jid.clone()));
+        self.out.push(Command::GroupInfo { jid: jid.clone() });
+        self.out.push(Command::GroupRequests { jid });
+    }
+
+    /// Send a key to the group card. The card owns the keys while it is open,
+    /// so this always takes the key and the card decides what it means.
+    fn group_key(&mut self, key: KeyEvent) -> bool {
+        // keys the whole interface owns still work: quit, help, themes
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut send: Option<Command> = None;
+        let mut close = false;
+        if let Some(card) = &mut self.group {
+            let typing = card.adding.is_some() || card.naming.is_some() || card.topic_edit.is_some();
+            if typing {
+                match key.code {
+                    KeyCode::Esc => {
+                        card.adding = None;
+                        card.naming = None;
+                        card.topic_edit = None;
+                    }
+                    KeyCode::Backspace => {
+                        if card.adding.is_some() {
+                            card.backspace_digit();
+                        } else if card.naming.is_some() {
+                            card.backspace_name();
+                        } else {
+                            card.backspace_topic();
+                        }
+                    }
+                    KeyCode::Enter => {
+                        let jid = card.jid.clone();
+                        if card.adding.is_some() {
+                            if let Some(participants) = card.numbers_to_add() {
+                                let send_invite = card.add_with_invite;
+                                send = Some(Command::GroupAdd { jid, participants, send_invite });
+                            }
+                            card.adding = None;
+                        } else if card.naming.is_some() {
+                            if let Some(value) = card.name_to_set() {
+                                send = Some(Command::GroupSet { jid, field: joney_protocol::GroupField::Name, value });
+                            }
+                        } else if let Some(value) = card.topic_to_set() {
+                            send = Some(Command::GroupSet { jid, field: joney_protocol::GroupField::Topic, value });
+                        }
+                    }
+                    KeyCode::Char(c) => {
+                        if card.adding.is_some() {
+                            card.type_digit(c);
+                        } else if card.naming.is_some() {
+                            card.type_name_char(c);
+                        } else {
+                            card.type_topic_char(c);
+                        }
+                    }
+                    _ => {}
+                }
+                return true;
+            }
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(),
+                KeyCode::Char('a') => card.start_adding(),
+                KeyCode::Char('n') => card.start_naming(),
+                KeyCode::Char('t') => card.start_topic(),
+                KeyCode::Char('r') => {
+                    if let Some((_, who)) = card.ask(crate::group::Change::Remove) {
+                        send = Some(Command::GroupRemove { jid: card.jid.clone(), participants: vec![who] });
+                    }
+                }
+                KeyCode::Char('p') => {
+                    if let Some((change, who)) = card.ask(crate::group::Change::Promote) {
+                        let jid = card.jid.clone();
+                        send = Some(match change {
+                            crate::group::Change::Demote => Command::GroupDemote { jid, participants: vec![who] },
+                            _ => Command::GroupPromote { jid, participants: vec![who] },
+                        });
+                    }
+                }
+                KeyCode::Char('l') => {
+                    if card.ask_leave() {
+                        send = Some(Command::GroupLeave { jid: card.jid.clone() });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if close {
+            self.group = None;
+        }
+        if let Some(command) = send {
+            self.out.push(command);
+        }
+        true
+    }
     pub fn act(&mut self, act: Act) {
         let jid = self.open.as_ref().map(|o| o.jid.clone()).unwrap_or_default();
         let popup = self.popup.take();
@@ -836,6 +949,7 @@ impl App {
                     self.popup = Some(Popup::message_menu(m, self.failed.contains(&id) || m.ack == joney_protocol::Ack::Failed));
                 }
             }
+            Act::GroupCard(jid) => self.open_group(jid),
             Act::Find => self.popup = Some(Popup::find()),
             Act::Attach => self.popup = Some(Popup::attach()),
             Act::EmojiMenu(to) => self.popup = Some(Popup::emoji(to)),
@@ -997,6 +1111,10 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         // altgr arrives as ctrl and alt together, and what it types is text
         let command = ctrl && !alt;
+        // the group card owns every key while it is open
+        if self.group.is_some() && self.group_key(key) {
+            return;
+        }
         match key.code {
             KeyCode::Char('q') if command => return self.quit = true,
             KeyCode::F(2) if self.popup.is_none() => return self.act(Act::NextTheme),
