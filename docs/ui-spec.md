@@ -1514,11 +1514,12 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.34 Forwarding (built)
 
-**Several chats at once is not built, and the design is not here.** The daemon
-takes a list - `forward{chat_jid, message_id, to_jid[]}` - and the picker sends
-one. Marking rows needs a look the spec does not define: what a marked row shows,
-which key marks it, and what enter does when nothing is marked. Until that is
-decided the picker stays single-target rather than inventing a mark.
+**Several chats at once.** The daemon takes a list -
+`forward{chat_jid, message_id, to_jid[]}` - and the picker uses it: `space`
+marks the row under the cursor, the row's detail slot says `marked`, the box's
+border carries the count (`forward to Â· 2 marked`) so the number is read before
+`enter` commits, and `enter` sends to the marked set - or to the row under the
+cursor when nothing is marked. `space` again takes a mark off.
 `forward.rs`. A picker over the chats, titled `forward to`, with `forward “<text>”` naming what is being sent, `enter forwards · esc cancels`, and `there are no chats to forward to yet` when the list is empty. A forward goes through the daemon's own client, not the bridge's forward route, because the bridge's route carries no text.
 
 ### 10.35 Jump to a date (built)

@@ -117,11 +117,13 @@ pub struct Popup {
     pub asked: String,
     /// Where it was opened from, when that was a click.
     pub near: Option<(u16, u16)>,
+    /// The chats marked to forward to, when this is a forward picker.
+    pub marked: Vec<String>,
 }
 
 impl Popup {
     fn new(kind: Kind, title: impl Into<String>, rows: Vec<Row>) -> Popup {
-        Popup { kind, title: title.into(), note: String::new(), field: None, placeholder: "", rows, at: 0, asked: String::new(), near: None }
+        Popup { kind, title: title.into(), note: String::new(), field: None, placeholder: "", rows, at: 0, asked: String::new(), near: None, marked: Vec::new() }
     }
 
     fn typed(mut self, placeholder: &'static str) -> Popup {
@@ -273,6 +275,53 @@ impl Popup {
         Popup::new(Kind::Forward, "Forward to", rows).typed("Search your chats")
     }
 
+    /// Mark or unmark the row under the cursor. Only a forward picker marks: the
+    /// mark is the chat that row would send to, and the row says so in its detail
+    /// slot so the state is readable before enter.
+    pub fn mark(&mut self) {
+        if self.kind != Kind::Forward {
+            return;
+        }
+        let to = match self.rows.get(self.at).map(|row| &row.act) {
+            Some(Act::ForwardTo { to, .. }) => to.clone(),
+            _ => return,
+        };
+        let marked = match self.marked.iter().position(|jid| jid == &to) {
+            Some(index) => {
+                self.marked.remove(index);
+                false
+            }
+            None => {
+                self.marked.push(to);
+                true
+            }
+        };
+        if let Some(row) = self.rows.get_mut(self.at) {
+            row.detail = if marked { String::from("marked") } else { String::new() };
+        }
+    }
+
+    /// The title with the number of marked chats on it. The count sits on the
+    /// border so it is read before enter commits, not after.
+    pub fn heading(&self) -> String {
+        match self.marked.len() {
+            0 => self.title.clone(),
+            n => format!("{} Â· {} marked", self.title, n),
+        }
+    }
+
+    /// The message to send and every chat marked for it, when enter should go to
+    /// the marked set rather than to the row under the cursor.
+    pub fn take_forward(&mut self) -> Option<(String, Vec<String>)> {
+        if self.kind != Kind::Forward || self.marked.is_empty() {
+            return None;
+        }
+        let id = self.rows.iter().find_map(|row| match &row.act {
+            Act::ForwardTo { id, .. } => Some(id.clone()),
+            _ => None,
+        })?;
+        Some((id, std::mem::take(&mut self.marked)))
+    }
     /// Nothing is chosen for you: the safe answer is the one enter gives.
     pub fn confirm(title: &str, note: &str, yes: &str, then: Command) -> Popup {
         Popup::new(Kind::Confirm, title, vec![Row::new("Cancel", "", Act::Close), Row::grave(yes, Act::Send(then))]).noted(note)

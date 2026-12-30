@@ -1611,6 +1611,19 @@ impl App {
     }
 
     fn popup_key(&mut self, key: KeyEvent, command: bool) {
+        // enter goes to every chat marked for a forward, when there are any, and
+        // to the row under the cursor when there are none
+        if key.code == KeyCode::Enter {
+            let marked = self.popup.as_mut().and_then(Popup::take_forward);
+            if let Some((id, to)) = marked {
+                self.popup = None;
+                if let Some(jid) = self.open.as_ref().map(|open| open.jid.clone()) {
+                    self.say(&format!("Forwarded to {} chats.", to.len()), Tone::Plain);
+                    self.out.push(Command::Forward { chat_jid: jid, message_id: id, to_jid: to });
+                }
+                return;
+            }
+        }
         let Some(popup) = &mut self.popup else { return };
         let across = if popup.is_grid() { crate::popup::ACROSS as isize } else { 1 };
         match key.code {
@@ -1620,6 +1633,7 @@ impl App {
             KeyCode::Down => popup.step(across),
             KeyCode::Left if popup.is_grid() || popup.kind == Kind::Confirm => popup.step(-1),
             KeyCode::Right | KeyCode::Tab if popup.is_grid() || popup.kind == Kind::Confirm => popup.step(1),
+            KeyCode::Char(' ') if popup.kind == Kind::Forward => popup.mark(),
             KeyCode::PageUp => popup.step(-8 * across),
             KeyCode::PageDown => popup.step(8 * across),
             KeyCode::F(2) => popup.step(1),
@@ -1971,6 +1985,54 @@ mod tests {
         Reply { cmd: Some(cmd.into()), ..Reply::ok("1", value) }
     }
 
+    #[test]
+    fn space_marks_chats_and_enter_sends_to_all_of_them() {
+        let mut app = talking();
+        app.on_event(Event::MessageNew { message: message("m1", 1, "hello") });
+        app.act(Act::Forward("m1".into()));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char(' '));
+        let popup = app.popup.as_ref().expect("the picker is open");
+        assert_eq!(popup.marked.len(), 2, "two chats marked");
+        assert_eq!(popup.rows[0].detail, "marked");
+        assert!(popup.heading().ends_with("2 marked"), "the count is on the border");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        let to: Vec<Vec<String>> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::Forward { to_jid, .. } => Some(to_jid.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(to, vec![vec![DM.to_string(), String::from("team@g.us")]]);
+        assert!(app.popup.is_none(), "the picker closes once it has sent");
+    }
+
+    #[test]
+    fn space_twice_unmarks_and_enter_goes_to_the_cursor_row() {
+        let mut app = talking();
+        app.on_event(Event::MessageNew { message: message("m1", 1, "hello") });
+        app.act(Act::Forward("m1".into()));
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Char(' '));
+        let popup = app.popup.as_ref().expect("the picker is open");
+        assert!(popup.marked.is_empty(), "the second press takes the mark off");
+        assert_eq!(popup.rows[0].detail, "");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        let to: Vec<Vec<String>> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::Forward { to_jid, .. } => Some(to_jid.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(to, vec![vec![DM.to_string()]], "one chat, the row under the cursor");
+    }
     #[test]
     fn chats_sort_with_pins_first() {
         let mut app = App::default();

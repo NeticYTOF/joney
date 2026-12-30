@@ -93,7 +93,7 @@ pub fn popup(pen: &mut Pen, body: Rect) {
     pen.hit(area, Hit::Popup);
     let x = inner.x + 2;
     let mut y = inner.y + 1;
-    pen.put(x, y, room, &clip(&popup.title, room), s.accent, BOLD);
+    pen.put(x, y, room, &clip(&popup.heading(), room), s.accent, BOLD);
     y += 2;
     for line in &note {
         let mut at = x;
