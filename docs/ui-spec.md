@@ -1064,6 +1064,8 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 ### 10.14 Contact info
 
+**Built.** contact.rs, from a direct chat's menu: a 34-column card with the name shown at once while contact_info is asked, the number from the answer, and m//y/l/x/esc. There is no c: calls are refused by the daemon, so the card does not advertise them.
+
 **Purpose.** Who am I talking to.
 
 **Regions.** The info pane, 34 columns.
@@ -1241,6 +1243,8 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 ### 10.18 Channels
 
+**Built.** channel.rs, from the main menu: the directory from channel_directory, c starts a channel and enter creates it, enter on a row opens the channel's chat, and a channel chat's menu carries Channel info filled from channel_info.
+
 **Purpose.** Following and reading channels.
 
 **Regions.** Rail section 2. The list is channels: name, follower count, last post time, and ` muted` in words when the mute still holds. The thread is the channel: posts as messages, reaction counts under a post, and the counter row (`42 views · 1 forward`) with forwards whenever there is a number and views only when WhatsApp reports them, which it does only to a channel's admins.
@@ -1304,6 +1308,8 @@ The rows are the actions this message can take: a photo has `download the file`,
 **Gaps.** None for creating and editing. Deleting a channel is not exposed and is not offered.
 
 ### 10.20 Status
+
+**Built, posting only.** status.rs, from the main menu: a text status or a photo by path ( on an empty line asks for one), enter posts through send_status, and the composer says nothing about who will see it because that is the phone's status privacy. Other people's statuses are refused on a linked device (see the gaps at the end).
 
 **Purpose.** Post a status, and manage what you posted.
 
@@ -1371,6 +1377,8 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 
 ---
 ### 10.22 Settings
+
+**Built.** settings.rs, from the main menu: privacy_get and profile_get fill it, up and down choose a row, and enter writes that row's next value through privacy_set.
 
 **Status: read-only, and it says so.** The card is titled `settings`. While it is still asking it says `asking the server who this account is…` and `asking the server…`; once it has an answer it draws this account's settings as they are and one line: `read-only: this account's settings are changed in WhatsApp`. There is no field to edit, because the bridge exposes `GET /user/my/privacy` and little else.
 
@@ -1501,6 +1509,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 **Archived.** A filter in the chat list (`+` chip, or `a` to archive the selected chat). Archived chats are hidden from All, shown under Archived, and unarchiving returns them. This is real app state, shared with the phone.
 
 ### 10.27 Diagnostics
+
+**Built.** diagnostics.rs, from the main menu: daemon_status and storage_info fill it, and a field the daemon has not answered reads as unknown rather than as a zero.
 
 **Status: built, and not the screen this section describes.** `diagnostics.rs` draws a card titled `diagnostics` with three rows - `daemon`, `storage`, `clear` - each `asking…` until it answers, `not answered yet` when it stays unanswered, and `version unknown` rather than a made-up version; `clear` says `x clears the downloaded files, after a second press`. There is no metrics graph and no per-chat inspector; those are the plan half.
 
