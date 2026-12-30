@@ -1949,6 +1949,22 @@ impl App {
         let alt = key.modifiers.contains(KeyModifiers::ALT);
         // altgr arrives as ctrl and alt together, and what it types is text
         let command = ctrl && !alt;
+        // a popup is the topmost thing on screen, so it takes the keys before any
+        // card does - a prompt opened from a card would otherwise type into the
+        // card underneath it. The four global keys still win, as they do below.
+        if self.popup.is_some() {
+            match key.code {
+                KeyCode::Char('q') if command => {
+                    self.quit = true;
+                    return;
+                }
+                KeyCode::F(1) => return self.act(Act::Help),
+                KeyCode::F(3) => return self.act(Act::Themes),
+                KeyCode::F(2) => return self.act(Act::NextTheme),
+                _ => {}
+            }
+            return self.popup_key(key, command);
+        }
         // the group card owns every key while it is open
         if self.group.is_some() && self.group_key(key) {
             return;
@@ -2634,7 +2650,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(to, vec![vec![DM.to_string(), String::from("team@g.us")]]);
+        assert_eq!(to, vec![vec![String::from("team@g.us"), DM.to_string()]]);
         assert!(app.popup.is_none(), "the picker closes once it has sent");
     }
 
@@ -2658,7 +2674,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(to, vec![vec![DM.to_string()]], "one chat, the row under the cursor");
+        assert_eq!(to, vec![vec![String::from("team@g.us")]], "one chat, the row under the cursor");
     }
     fn ctrl(app: &mut App, c: char) {
         app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
@@ -2789,7 +2805,7 @@ mod tests {
         app.on_event(Event::MessageNew { message: message("m1", 1, "hello") });
         app.act(Act::MessageInfo(String::from("m1")));
         assert!(
-            matches!(app.out.first(), Some(Command::MessageInfo { .. })),
+            app.out.iter().any(|command| matches!(command, Command::MessageInfo { .. })),
             "opening it asks the daemon"
         );
         assert!(app.info.is_some());

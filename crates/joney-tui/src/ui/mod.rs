@@ -7,7 +7,7 @@ mod over;
 pub mod talk;
 mod write;
 
-use joney_protocol::{BridgeConnState, Chat, Message, Timestamp};
+use joney_protocol::{BridgeConnState, Chat, Message, MessageKind, Timestamp};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -575,7 +575,12 @@ pub(crate) fn truncate(text: &str, room: usize) -> String {
 
 /// The number out of a jid: what a person is called when there is no name.
 pub(crate) fn bare_jid(jid: &str) -> String {
-    jid.split('@').next().unwrap_or(jid).to_string()
+    let number = jid.split('@').next().unwrap_or(jid);
+    if number.chars().all(|c| c.is_ascii_digit()) && !number.is_empty() {
+        format!("+{number}")
+    } else {
+        number.to_string()
+    }
 }
 
 /// "1 earlier version", "2 earlier versions" - the count and the word that goes
@@ -586,7 +591,22 @@ pub(crate) fn counted(n: usize, one: &str, many: &str) -> String {
 
 /// One line saying what a message is, in the app's own words for it.
 pub(crate) fn body_text(m: &Message) -> String {
-    crate::app::gist(m)
+    let said = m
+        .text
+        .as_deref()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !said.is_empty() {
+        return said;
+    }
+    match m.kind {
+        MessageKind::Image | MessageKind::Video | MessageKind::Gif => String::from("[photo]"),
+        MessageKind::Voice | MessageKind::Audio => String::from("[voice note]"),
+        MessageKind::Sticker => String::from("[sticker]"),
+        _ => String::from("[no text]"),
+    }
 }
 
 pub(crate) fn muted(chat: &Chat, now: Timestamp) -> bool {
