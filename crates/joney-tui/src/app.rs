@@ -41,11 +41,14 @@ pub enum Focus {
     Write,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Filter {
     All,
     Unread,
     Groups,
+    /// One of the account's labels, by id, with the name it is drawn under. The
+    /// two travel together so nothing has to look the name up again to draw it.
+    Label(String, String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -725,10 +728,11 @@ impl App {
             .iter()
             .filter(|c| !c.archived || !wanted.is_empty())
             .filter(|c| wanted.is_empty() || c.name.to_lowercase().contains(&wanted))
-            .filter(|c| match self.filter {
+            .filter(|c| match &self.filter {
                 Filter::All => true,
                 Filter::Unread => c.unread || self.open.as_ref().is_some_and(|o| o.jid == c.jid),
                 Filter::Groups => c.kind == ChatKind::Group,
+            Filter::Label(id, _) => c.labels.iter().any(|label| label == id),
             })
             .collect()
     }

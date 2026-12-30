@@ -26,11 +26,17 @@ pub fn draw(pen: &mut Pen, area: Rect) {
 
     let unread = app.chats.iter().filter(|c| c.unread && !c.archived).count();
     let mut x = area.x + 1;
-    for (filter, words) in [
+    let mut pills = vec![
         (Filter::All, " All ".to_owned()),
         (Filter::Unread, if unread > 0 { format!(" Unread {unread} ") } else { " Unread ".into() }),
         (Filter::Groups, " Groups ".into()),
-    ] {
+    ];
+    // A label filter is a fourth pill, and only while it is in force: the row
+    // stays three fixed pills plus the one that is doing something.
+    if let Filter::Label(id, name) = &app.filter {
+        pills.push((Filter::Label(id.clone(), name.clone()), format!(" {name} ")));
+    }
+    for (filter, words) in pills {
         let spot = Rect::new(x, y, width(&words) as u16 + 2, 1);
         let (ink, ground) = match (app.filter == filter, pen.over(spot)) {
             (true, _) => (s.on_accent, s.accent),
