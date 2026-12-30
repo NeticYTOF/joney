@@ -153,7 +153,7 @@ impl PollPicker {
             )));
         }
         out.push(Line::from(Span::styled(
-            " this device is not told the vote counts",
+            " counts not shown here",
             Style::default().fg(palette::FAINT),
         )));
         out.push(Line::from(Span::styled(
@@ -241,7 +241,7 @@ mod tests {
             "a count this device was never told is not drawn: {card}"
         );
         assert!(
-            card.contains("not told the vote counts"),
+            card.contains("counts not shown here"),
             "and the card says why there is no count: {card}"
         );
     }
