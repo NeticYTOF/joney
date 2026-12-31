@@ -596,4 +596,93 @@ mod stream_tests {
         assert_eq!(rows[2].text.as_deref(), Some("first"));
         task.abort();
     }
+
+    /// The directory finds channels by name. It will not guess a country to
+    /// browse by, and it says so instead of answering with an empty list - that
+    /// sentence is what the docs point at, so it is pinned here.
+    #[tokio::test]
+    async fn a_channel_directory_with_no_name_to_look_for_says_what_it_needs() {
+        let dir = scratch("channel-name");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ChannelDirectory {
+                view: None,
+                query: Some(String::from("   ")),
+                cursor: None,
+            },
+        )
+        .await;
+        let error = reply.error.expect("a directory with nothing to look for is refused");
+        assert_eq!(error.code, joney_protocol::ErrorCode::BadRequest);
+        assert!(
+            error.message.contains("found by name"),
+            "the refusal says what it needs rather than showing an empty list: {}",
+            error.message
+        );
+    }
+
+    /// Clearing the avatar cache removes the files joney wrote and counts them,
+    /// and it leaves anything else in that folder alone: the media folder can be
+    /// pointed anywhere, so it is never simply emptied.
+    #[tokio::test]
+    async fn clearing_the_avatar_cache_takes_only_what_joney_wrote() {
+        let dir = scratch("clear-avatars");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let avatars = dir.join("media").join("avatars");
+        std::fs::create_dir_all(&avatars).expect("avatar folder");
+        let ours = avatars.join("someone.img");
+        let theirs = avatars.join("notes.txt");
+        std::fs::write(&ours, [0u8; 12]).expect("write");
+        std::fs::write(&theirs, b"not joney's").expect("write");
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ClearCache {
+                what: joney_protocol::CacheKind::Avatars,
+            },
+        )
+        .await;
+        assert!(reply.error.is_none(), "clearing the avatar cache is answered");
+        assert!(!ours.exists(), "the picture joney wrote is gone");
+        assert!(theirs.exists(), "a file joney did not write is left where it was");
+    }
+
+    /// A search over every chat answers rather than refusing. The merge that
+    /// brought this tree together had a refusal arm for it on one side and the
+    /// real arm on the other, and this pins which one won.
+    #[tokio::test]
+    async fn a_search_over_every_chat_is_answered_rather_than_refused() {
+        let dir = scratch("search-all");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::SearchAll {
+                query: String::from("invoice"),
+                chats: 3,
+            },
+        )
+        .await;
+        assert!(
+            reply.error.is_none(),
+            "the search runs against the local index, which is empty here rather than missing"
+        );
+    }
 }
