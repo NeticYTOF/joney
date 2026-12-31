@@ -1,0 +1,287 @@
+//! Six invariants of the daemon's socket and link, one per finding in
+//! `target/agent/socket-review.md`.
+//!
+//! **These are written against today's tree and they are expected to fail.**
+//! Each one asserts the behaviour the fix is supposed to produce, so each is the
+//! specification for its fix rather than a description of what the code does now.
+//! None of them was compiled or run when it was written: the first build is the
+//! 04:20 gate, and the first run is after that.
+//!
+//! Where a test needs behaviour the fix has to choose (T4 needs the daemon to
+//! *tell the interface* about a connection's read error, not only log it), the
+//! header says so. That one is a design amendment, not an assumption.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use futures_util::StreamExt;
+use joney_daemon::{Daemon, config::Config, link, socket};
+use joney_protocol::*;
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::TcpListener;
+use tokio::sync::broadcast;
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("joney-inv-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn config_for(dir: &std::path::Path) -> Config {
+    let mut config = Config::default();
+    config.daemon.db = dir.join("db").to_string_lossy().into();
+    config.daemon.media_dir = dir.join("media").to_string_lossy().into();
+    config
+}
+
+// ---------------------------------------------------------------- T1's bridge
+
+/// A bridge that is up, has a device slot, and will not keep a session: it
+/// answers the HTTP routes the daemon asks for on the way in, and closes the
+/// websocket the instant it opens, without ever sending an event.
+struct DeadBridge {
+    url: String,
+    handshakes: Arc<AtomicUsize>,
+}
+
+impl DeadBridge {
+    async fn start() -> Arc<DeadBridge> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let bridge = Arc::new(DeadBridge {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            handshakes: Arc::new(AtomicUsize::new(0)),
+        });
+        let server = bridge.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(server.clone().serve(stream));
+            }
+        });
+        bridge
+    }
+
+    async fn serve(self: Arc<Self>, mut stream: tokio::net::TcpStream) {
+        let mut head = [0u8; 8];
+        while stream.peek(&mut head).await.is_ok_and(|n| n > 0 && n < 7) {}
+        if head.starts_with(b"GET /ws") {
+            self.handshakes.fetch_add(1, Ordering::SeqCst);
+            // The handshake succeeds and then the line goes dead: exactly what a
+            // session that will never work again looks like from here.
+            let socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            drop(socket);
+            return;
+        }
+        let mut buf = Vec::new();
+        let end = loop {
+            if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+            if tokio::io::AsyncReadExt::read_buf(&mut stream, &mut buf).await.unwrap_or(0) == 0 {
+                return;
+            }
+        };
+        let line = String::from_utf8_lossy(&buf[..end]).to_string();
+        let target = line.split_whitespace().nth(1).unwrap_or("/").to_string();
+        let results = match target.split('?').next().unwrap_or("") {
+            "/app/info" => json!({"version": "v10.9.0"}),
+            // A slot that exists and is not linked: the phone is gone.
+            "/devices" => json!({"data": [{"id": "one", "display_name": "Me", "phone_number": "10",
+                                           "jid": "", "state": "disconnected"}]}),
+            "/chats" => json!({"data": []}),
+            "/labels" => json!({"data": []}),
+            _ => json!({}),
+        };
+        let body = json!({"code": "SUCCESS", "message": "done", "results": results}).to_string();
+        let head = format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all((head + &body).as_bytes()).await;
+    }
+}
+
+/// A dead session ends in a sign-in, and it does not spin while it waits.
+///
+/// Two assertions, because either alone is satisfiable by the wrong fix: the
+/// interface must be told `LoggedOut`, and the loop must stop asking once a
+/// second - the count of handshakes is what a loop that never gives up fails.
+#[tokio::test]
+async fn a_dead_session_ends_in_a_sign_in_and_not_in_a_loop() {
+    let dir = scratch("dead-session");
+    let bridge = DeadBridge::start().await;
+    let mut config = config_for(&dir);
+    config.bridge.url = bridge.url.clone();
+    let daemon = Daemon::new(config).unwrap();
+    let mut events = daemon.events.subscribe();
+    tokio::spawn(link::run(daemon));
+
+    let mut told = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(event)) = tokio::time::timeout(Duration::from_millis(500), events.recv()).await
+            && matches!(event, Event::BridgeState { state: BridgeConnState::LoggedOut, .. })
+        {
+            told = true;
+            break;
+        }
+    }
+    let tries = bridge.handshakes.load(Ordering::SeqCst);
+    assert!(told, "the interface was never told the session is dead; it only ever saw reconnecting");
+    assert!(
+        tries <= 4,
+        "the link asked {tries} times in eight seconds - a dead session is being retried like a flapping network"
+    );
+}
+
+// ------------------------------------------------------------------- T2 pipe
+
+/// Two clients at once must not take the daemon with them.
+///
+/// Today the pipe loop propagates an accept error, and on Windows a busy pipe is
+/// an ordinary moment rather than a fault. The assertion is on the daemon still
+/// serving, not on any particular error.
+#[cfg(windows)]
+#[tokio::test]
+async fn two_clients_at_once_do_not_kill_the_daemon() {
+    let dir = scratch("two-clients");
+    let pipe = format!(r"\\.\pipe\joney-inv-{}", std::process::id());
+    let daemon = Daemon::new(config_for(&dir)).unwrap();
+    let serving = tokio::spawn(socket::serve(daemon.clone(), pipe.clone()));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mut first = BufReader::new(socket::Conn::connect(&pipe).await.expect("first client"));
+    let mut second = BufReader::new(socket::Conn::connect(&pipe).await.expect("second client"));
+    for (n, client) in [(1, &mut first), (2, &mut second)] {
+        let line = serde_json::to_string(&Request { id: n.to_string(), command: Command::DaemonStatus }).unwrap();
+        client.get_mut().write_all(format!("{line}\n").as_bytes()).await.expect("a client can write");
+        let mut answer = String::new();
+        tokio::time::timeout(Duration::from_secs(5), client.read_line(&mut answer))
+            .await
+            .expect("the daemon answered")
+            .expect("a line came back");
+        assert!(!answer.trim().is_empty(), "client {n} got an answer");
+    }
+    assert!(!serving.is_finished(), "the daemon stopped serving after two clients");
+}
+
+// ------------------------------------------------------- T3 a client that stops
+
+/// A client that stops reading stalls its own lanes, never anyone else's, and is
+/// not allowed to grow the daemon without bound.
+///
+/// The test fills the store so every reply is large, stops reading, and then asks
+/// for far more than the writer can hold. The invariant: the daemon gives up on
+/// that client within ten seconds rather than queueing for it forever.
+#[tokio::test]
+async fn a_client_that_stops_reading_does_not_stall_its_own_lanes() {
+    let dir = scratch("stops-reading");
+    let daemon = Daemon::new(config_for(&dir)).unwrap();
+    for n in 0..2_000 {
+        let jid = format!("{n}@s.whatsapp.net");
+        let chat = Chat {
+            jid: jid.clone(),
+            kind: ChatKind::of_jid(&jid),
+            name: format!("chat {n}"),
+            ..Default::default()
+        };
+        daemon.store.upsert_chat(&chat).unwrap();
+    }
+    let path = dir.join("sock").to_string_lossy().into_owned();
+    tokio::spawn(socket::serve(daemon.clone(), path.clone()));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mut client = socket::Conn::connect(&path).await.expect("a client");
+    // Ask for the whole chat list again and again and never read one answer.
+    for n in 0..40 {
+        let line = serde_json::to_string(&Request {
+            id: n.to_string(),
+            command: Command::ChatsList { archived: false },
+        })
+        .unwrap();
+        let _ = client.write_all(format!("{line}\n").as_bytes()).await;
+    }
+
+    // The daemon must decide the client is gone: the next read sees end of file.
+    let mut buf = [0u8; 64];
+    let closed = tokio::time::timeout(Duration::from_secs(10), tokio::io::AsyncReadExt::read(&mut client, &mut buf)).await;
+    assert!(
+        matches!(closed, Ok(Ok(0)) | Ok(Err(_))),
+        "the daemon kept queueing for a client that stopped reading, so its lanes grow without bound"
+    );
+}
+
+// ------------------------------------------------------------- T4 read error
+
+/// A read error on a connection is not silent.
+///
+/// **This one asks the fix for a decision the review did not make:** the daemon
+/// has to tell the interface, not only the log, or the client is left guessing
+/// why it went deaf. A `Notice` at warn or error is the smallest form of that.
+#[tokio::test]
+async fn a_read_error_is_not_silent() {
+    let dir = scratch("read-error");
+    let daemon = Daemon::new(config_for(&dir)).unwrap();
+    let mut events = daemon.events.subscribe();
+    let path = dir.join("sock").to_string_lossy().into_owned();
+    tokio::spawn(socket::serve(daemon.clone(), path.clone()));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let mut client = socket::Conn::connect(&path).await.expect("a client");
+    client.write_all(b"{\"id\":\"1\",\"cmd\":\"daemon_status\"").await.expect("a half line");
+    client.shutdown().await.expect("and then the client goes away");
+
+    let mut said = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while tokio::time::Instant::now() < deadline {
+        if let Ok(Ok(Event::Notice { .. })) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+            said = true;
+            break;
+        }
+    }
+    assert!(said, "a connection died mid-request and nothing was said about it");
+}
+
+// --------------------------------------------------------- T5 socket stealing
+
+/// A socket file that belongs to someone else is never deleted out from under it.
+///
+/// Today `serve` removes whatever is at the path and binds its own, so a second
+/// daemon with a different config leaves the first alive and unreachable.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_socket_file_belonging_to_another_daemon_is_not_deleted() {
+    let dir = scratch("steal");
+    let path = dir.join("sock").to_string_lossy().into_owned();
+    let _held = tokio::net::UnixListener::bind(&path).expect("a socket that is in use");
+
+    let daemon = Daemon::new(config_for(&dir)).unwrap();
+    let served = tokio::time::timeout(Duration::from_millis(500), socket::serve(daemon, path.clone())).await;
+    assert!(
+        matches!(served, Ok(Err(_))),
+        "serve took a socket that was already in use instead of refusing it"
+    );
+    assert!(std::path::Path::new(&path).exists(), "and it did not delete it");
+}
+
+// ------------------------------------------------------------ T6 permissions
+
+/// The socket is private to the user, and stays that way.
+///
+/// This one passes today on the happy path; it exists so that a fix for T5 does
+/// not lose the `0o600` on the way.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_socket_is_private_to_the_user() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = scratch("permissions");
+    let path = dir.join("sock").to_string_lossy().into_owned();
+    let daemon = Daemon::new(config_for(&dir)).unwrap();
+    tokio::spawn(socket::serve(daemon, path.clone()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let mode = std::fs::metadata(&path).expect("the socket exists").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "the socket is readable by someone other than its user: {mode:o}");
+}
