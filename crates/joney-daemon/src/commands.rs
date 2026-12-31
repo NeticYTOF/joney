@@ -1394,7 +1394,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         | Command::CallHangup { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "calls are beta in the bridge and off by default in joney (roadmap tier 3)",
+            CALLS_NOT_BUILT,
         ),
 
         // -- account ----------------------------------------------------

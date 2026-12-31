@@ -106,9 +106,15 @@ Two of those can never be built on a linked device and say so in their sentence:
 `status_list` and `status_privacy` (other people's statuses are delivered to the
 phone, not to a linked device).
 
-**Calls** carry one shared sentence, `CALLS_NOT_BUILT` in
-`crates/joney-daemon/src/commands.rs`, because a real call needs WhatsApp's call
-signalling plus an SRTP/DTLS media path that no library in this stack implements.
+**Calls** are refused by design. `call_start`, `call_answer`, `call_reject`,
+`call_hangup` and `call_state` all answer `unsupported` with one shared sentence,
+`CALLS_NOT_BUILT` in `crates/joney-daemon/src/commands.rs`:
+
+> calls are declared and not built. A real call needs WhatsApp's call signalling and an SRTP/DTLS media path, neither of which any library in this stack implements; whatsmeow parses incoming call events and can reject, and that is all. Weeks to months for 1:1 audio, with real risk to the account.
+
+That sentence is the contract, not a placeholder. A second sentence for the same
+refusal is a merge regression: it tells the person who typed one command
+something different from the person who typed the next.
 
 ## Events the daemon pushes
 
