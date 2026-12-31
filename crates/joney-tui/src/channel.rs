@@ -116,9 +116,12 @@ impl ChannelCard {
     }
 
     fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
+        // the picture sits at the top left, so the words start after it
+        let lead = usize::from(crate::avatar::CELLS_ACROSS) + 1;
+        let beside = width.saturating_sub(lead);
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
-            format!(" {}", truncate(&self.summary(), width)),
+            format!(" {}", truncate(&self.summary(), beside)),
             Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
@@ -165,7 +168,9 @@ impl ChannelCard {
                         .is_some_and(|code| !code.trim().is_empty()),
                 );
             let budget = rows.saturating_sub(fixed).max(1);
-            let mut wrapped = wrap(description, width.saturating_sub(1));
+            // the description starts in the picture's rows, so it is wrapped to
+            // what is left beside it rather than under it
+            let mut wrapped = wrap(description, beside.saturating_sub(1));
             let cut = wrapped.len() > budget;
             wrapped.truncate(budget);
             let last = wrapped.len().saturating_sub(1);
@@ -174,7 +179,7 @@ impl ChannelCard {
                     // `truncate` marks a line it had to cut itself, so the mark
                     // is added only when the line got here whole: two marks in a
                     // row read as a stutter rather than as "there is more".
-                    let cut_line = truncate(line, width.saturating_sub(2));
+                    let cut_line = truncate(line, beside.saturating_sub(2));
                     if cut_line.ends_with('…') {
                         cut_line
                     } else {
@@ -444,6 +449,18 @@ impl ChannelList {
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
+        self.draw_with(buf, area, s, None);
+    }
+
+    /// The same card with the channel's picture in its corner: the picture when
+    /// the daemon has one, the initials when it does not, and never a hole.
+    pub fn draw_with(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        s: &Skin,
+        avatar: Option<&crate::avatar::Avatar>,
+    ) {
         let width = 56.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
         let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
@@ -461,7 +478,21 @@ impl ChannelList {
         }
 
         let inner = card(buf, rect, "channels", s);
+        let title = self
+            .info
+            .as_ref()
+            .map(|info| info.name.clone())
+            .unwrap_or_else(|| crate::ui::bare_jid(&self.id));
+        let lines = crate::avatar::beside(lines, usize::from(crate::avatar::CELLS_ACROSS) + 1);
         Paragraph::new(lines).render(inner, buf);
+        // the picture goes on last, so nothing the card says can paint over it
+        let tile = Rect {
+            x: inner.x,
+            y: inner.y,
+            width: crate::avatar::CELLS_ACROSS,
+            height: crate::avatar::CELLS_DOWN,
+        };
+        crate::avatar::draw_tile(buf, tile, &title, avatar, s);
     }
 }
 

@@ -840,7 +840,7 @@ impl GroupCard {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| crate::ui::bare_jid(&self.jid));
         let inner = card(buf, rect, &title, s);
-        let lines = beside(lines, usize::from(crate::avatar::CELLS_ACROSS) + 1);
+        let lines = crate::avatar::beside(lines, usize::from(crate::avatar::CELLS_ACROSS) + 1);
         Paragraph::new(lines).render(inner, buf);
         // the picture goes on last, so nothing the card says can paint over it
         let tile = Rect {
@@ -851,24 +851,6 @@ impl GroupCard {
         };
         crate::avatar::draw_tile(buf, tile, &title, avatar, s);
     }
-}
-
-/// The first rows of the card share their width with the picture in the corner,
-/// so they start after it.
-fn beside(lines: Vec<Line<'static>>, lead: usize) -> Vec<Line<'static>> {
-    let tall = usize::from(crate::avatar::CELLS_DOWN);
-    lines
-        .into_iter()
-        .enumerate()
-        .map(|(i, line)| {
-            if i >= tall {
-                return line;
-            }
-            let mut spans = vec![Span::raw(" ".repeat(lead))];
-            spans.extend(line.spans);
-            Line::from(spans)
-        })
-        .collect()
 }
 
 /// A disappearing timer in the words the chooser uses. WhatsApp takes four

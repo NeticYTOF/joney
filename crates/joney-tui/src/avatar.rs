@@ -324,3 +324,25 @@ mod tests {
         assert!(drawn.contains('R') && drawn.contains('S'), "{drawn}");
     }
 }
+
+/// The first rows of a card share their width with the picture in its corner, so
+/// they start after it. The picture is drawn over the card, which is why this
+/// only moves the words: nothing can paint over the face.
+pub fn beside(
+    lines: Vec<ratatui::text::Line<'static>>,
+    lead: usize,
+) -> Vec<ratatui::text::Line<'static>> {
+    let tall = usize::from(CELLS_DOWN);
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| {
+            if i >= tall {
+                return line;
+            }
+            let mut spans = vec![ratatui::text::Span::raw(" ".repeat(lead))];
+            spans.extend(line.spans);
+            ratatui::text::Line::from(spans)
+        })
+        .collect()
+}

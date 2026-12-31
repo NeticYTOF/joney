@@ -302,7 +302,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let Some(card) = &app.channel {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body, &pen.s);
+        card.draw_with(pen.buf, body, &pen.s, app.avatars.get(&card.id));
     }
     if let Some(card) = &app.settings {
         pen.cursor = None;

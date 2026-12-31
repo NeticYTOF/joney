@@ -2345,6 +2345,7 @@ impl App {
             }
             Act::ChannelCard(id) => {
                 self.channel = Some(crate::channel::ChannelCard::loading(id.clone()));
+                self.want_avatar(&id);
                 self.out.push(Command::ChannelInfo { id });
             }
             Act::Settings => {
