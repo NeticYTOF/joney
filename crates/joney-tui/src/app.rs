@@ -453,6 +453,19 @@ impl App {
                     card.set_privacy(privacy);
                 }
             }
+            "group_export_participants" => {
+                // spec 10.16: a csv, the path shown, no confirm
+                if let Ok(members) =
+                    serde_json::from_value::<Vec<joney_protocol::GroupParticipant>>(result)
+                {
+                    match self.write_members(&members) {
+                        Ok(path) => {
+                            self.say(format!("Saved {} members to {path}", members.len()), Tone::Plain);
+                        }
+                        Err(e) => self.say(format!("Couldn't save the members: {e}"), Tone::Bad),
+                    }
+                }
+            }
             "group_invite" => {
                 // the card draws the link it was given, and only when it has one
                 if let (Some(link), Some(card)) = (
@@ -728,6 +741,34 @@ impl App {
         self.out.push(Command::AccountLoginQr { device_id: account.device_id.clone() });
         self.popup = None;
         self.linking = Some(Linking { qr: None, until: None, code: None, problem: None });
+    }
+
+    /// The members as a csv, in the directory joney was started from. The path is
+    /// said out loud because a file nobody can find is not an export.
+    fn write_members(
+        &self,
+        members: &[joney_protocol::GroupParticipant],
+    ) -> std::io::Result<String> {
+        let jid = self.group.as_ref().map(|card| card.jid.clone()).unwrap_or_default();
+        let file = format!("{}-members.csv", crate::ui::bare_jid(&jid));
+        let mut text = String::from("name,number,admin\n");
+        for member in members {
+            let number = joney_protocol::phone_of(&member.jid);
+            let admin = if member.is_super_admin {
+                "owner"
+            } else if member.is_admin {
+                "admin"
+            } else {
+                ""
+            };
+            let name = member.name.replace('"', "\"\"");
+            text.push_str(&format!("\"{name}\",{number},{admin}\n"));
+        }
+        std::fs::write(&file, text)?;
+        Ok(std::path::Path::new(&file)
+            .canonicalize()
+            .map(|path| path.display().to_string())
+            .unwrap_or(file))
     }
 
     /// WhatsApp Web tells the other side that a message is being written, and
@@ -3521,6 +3562,27 @@ mod tests {
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
         );
+    }
+
+    #[test]
+    fn exporting_the_members_writes_a_csv_and_says_where() {
+        let mut app = talking();
+        app.act(Act::GroupCard(DM.to_string()));
+        app.on_reply(answer(
+            "group_export_participants",
+            serde_json::json!([
+                { "jid": "919876543210@s.whatsapp.net", "name": "Riya", "is_admin": true, "is_super_admin": false },
+                { "jid": "919000000000@s.whatsapp.net", "name": "Sam", "is_admin": false, "is_super_admin": false },
+            ]),
+        ));
+        let (words, _, _) = app.toast.as_ref().expect("the path is said");
+        assert!(words.contains("members") && words.contains(".csv"), "{words}");
+        // the file it names is really there, with the members in it
+        let path = words.split(" to ").nth(1).expect("the path is in the sentence").to_string();
+        let csv = std::fs::read_to_string(&path).expect("the csv was written");
+        assert!(csv.contains("Riya") && csv.contains("919876543210"), "{csv}");
+        assert!(csv.starts_with("name,number,admin"), "{csv}");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
