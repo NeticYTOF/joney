@@ -836,7 +836,7 @@ Row plan, two lines, fixed:
 
 ### 10.6 Search
 
-**Status: the search card is built; the in-conversation find line is not.** `Ctrl-F` in a thread opens the search card. There is no find line under the header, no `3 of 12` counter, no `n`/`N` between matches and no highlight inside the thread: the thread stays whole and the cursor is what moves. The rest of this section describes both modes as designed; where they differ from what is built, the card is what exists.
+**Status: one search card, two scopes.** `Ctrl-F` opens it, from a thread and from the list. With a chat open it searches that chat; with none open it searches every chat on the device, which is the global mode described below. Both are the same card: a query line, rows, and a note. The every-chat mode draws flat rows newest first, each naming the chat it is in, and `Enter` opens that chat at the message, loading the page around it, because a hit is usually older than the page a chat opens on. The note says how many messages were looked at, since the search covers only what has been synced. Not built: the find line under the header, the `3 of 12` counter, `n`/`N` between matches, a highlight inside the thread, results grouped by chat, and a `Ctrl-Shift-F` binding.
 
 **Two modes, one visual language.** Both read the backend's local index, so both are instant and both work offline.
 
@@ -1591,6 +1591,11 @@ been compiled until the 04:20 gate on the 31st.
 | Channels, and one channel's card | main menu, then a channel's menu | channel.rs |
 | Contact info | a direct chat's menu | contact.rs |
 | Posting a status | main menu, "Post a status" | status.rs |
+| Labels on a chat | a chat's menu, "Labels" | popup.rs |
+| Search every chat | Ctrl-F with no chat open | popup.rs |
+| New group | main menu, "New group" | groupcreate.rs |
+| A channel's posts | Enter on a channel card | channel.rs |
+| Typing and recording, sent | the composer, as it is typed in | app.rs |
 
 **The cards take their colours from the theme.** They were written against a
 crate::ui::palette that no longer exists; every colour on them now comes from
