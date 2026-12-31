@@ -357,7 +357,7 @@ impl Popup {
     pub fn heading(&self) -> String {
         match self.marked.len() {
             0 => self.title.clone(),
-            n => format!("{} Â· {} marked", self.title, n),
+            n => format!("{} · {} marked", self.title, n),
         }
     }
 
