@@ -453,6 +453,23 @@ impl App {
                     card.set_privacy(privacy);
                 }
             }
+            "group_invite" => {
+                // the card draws the link it was given, and only when it has one
+                if let (Some(link), Some(card)) = (
+                    result.get("link").and_then(serde_json::Value::as_str),
+                    &mut self.group,
+                ) {
+                    card.set_invite(link.to_string());
+                }
+            }
+            "group_revoke_invite" => {
+                // the old link is dead now, so the card asks for the new one and
+                // draws that instead of showing a link that no longer works
+                self.say("The old link no longer works. Asking for a new one.", Tone::Plain);
+                if let Some(jid) = self.group.as_ref().map(|card| card.jid.clone()) {
+                    self.out.push(Command::GroupInvite { jid });
+                }
+            }
             "group_join" => {
                 self.say("Joined the group.", Tone::Plain);
                 self.out.push(Command::ChatsList { archived: false });
@@ -1799,6 +1816,11 @@ impl App {
                 // the invite link changes nothing, so it needs no second press
                 KeyCode::Char('i') => {
                     send = Some(Command::GroupInvite { jid: card.jid.clone() });
+                }
+                // a new link stops the old one working for anybody it was sent
+                // to, which is the whole point of asking for one
+                KeyCode::Char('I') => {
+                    send = Some(Command::GroupRevokeInvite { jid: card.jid.clone() });
                 }
                 // the four rules are the account's, so each one asks twice
                 KeyCode::Char('L') => {
@@ -3498,6 +3520,38 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
+        );
+    }
+
+    #[test]
+    fn the_invite_link_that_comes_back_is_kept_and_a_new_one_can_be_asked_for() {
+        let mut app = talking();
+        app.act(Act::GroupCard(DM.to_string()));
+        app.out.clear();
+        press(&mut app, KeyCode::Char('i'));
+        assert!(
+            matches!(app.out.last(), Some(Command::GroupInvite { .. })),
+            "i asks for the link"
+        );
+        app.on_reply(answer(
+            "group_invite",
+            serde_json::json!({ "link": "https://chat.whatsapp.com/ABC123" }),
+        ));
+        assert_eq!(
+            app.group.as_ref().and_then(|card| card.invite.clone()),
+            Some(String::from("https://chat.whatsapp.com/ABC123")),
+            "and the answer is what the card draws"
+        );
+        app.out.clear();
+        press(&mut app, KeyCode::Char('I'));
+        assert!(
+            matches!(app.out.last(), Some(Command::GroupRevokeInvite { .. })),
+            "I asks for a new link"
+        );
+        app.on_reply(answer("group_revoke_invite", serde_json::json!(null)));
+        assert!(
+            app.out.iter().any(|command| matches!(command, Command::GroupInvite { .. })),
+            "and the new one is asked for straight away"
         );
     }
 

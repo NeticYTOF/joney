@@ -691,7 +691,11 @@ impl GroupCard {
                 Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
-                " i invite link · n rename · t topic",
+                " i invite link · I a new one",
+                Style::default().fg(s.dim.into()),
+            )));
+            out.push(Line::from(Span::styled(
+                " n rename · t topic",
                 Style::default().fg(s.dim.into()),
             )));
             out.push(Line::from(Span::styled(
