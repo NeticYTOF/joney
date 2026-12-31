@@ -453,6 +453,25 @@ impl App {
                     card.set_privacy(privacy);
                 }
             }
+            "channel_follow" => {
+                // the card draws what the server says about a channel, so the
+                // answer is said out loud and the card is asked again
+                let on = result.get("following").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                self.say(
+                    if on { "Following that channel." } else { "No longer following it." },
+                    Tone::Plain,
+                );
+                if let Some(id) = self.channel.as_ref().map(|card| card.id.clone()) {
+                    self.out.push(Command::ChannelInfo { id });
+                }
+            }
+            "channel_mute" => {
+                let on = result.get("muted").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                self.say(if on { "Muted." } else { "Unmuted." }, Tone::Plain);
+                if let Some(id) = self.channel.as_ref().map(|card| card.id.clone()) {
+                    self.out.push(Command::ChannelInfo { id });
+                }
+            }
             "group_export_participants" => {
                 // spec 10.16: a csv, the path shown, no confirm
                 if let Ok(members) =
@@ -3561,6 +3580,29 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
+        );
+    }
+
+    #[test]
+    fn following_a_channel_is_said_and_the_card_is_asked_again() {
+        let mut app = talking();
+        app.act(Act::ChannelCard(String::from("120363000000000000@newsletter")));
+        app.out.clear();
+        // the card asks once before it follows, as its own footer says
+        press(&mut app, KeyCode::Char('f'));
+        press(&mut app, KeyCode::Char('f'));
+        assert!(
+            matches!(app.out.last(), Some(Command::ChannelFollow { on: true, .. })),
+            "the second press follows"
+        );
+        app.on_reply(answer("channel_follow", serde_json::json!({ "following": true })));
+        assert!(
+            app.out.iter().any(|command| matches!(command, Command::ChannelInfo { .. })),
+            "and the card is asked again, because it draws only what the server says"
+        );
+        assert!(
+            app.toast.as_ref().is_some_and(|(words, _, _)| words.contains("Following")),
+            "and it is said"
         );
     }
 
