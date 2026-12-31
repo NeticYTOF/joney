@@ -4,8 +4,8 @@
 //! No daemon and no session: a made-up app, fixed names, fixed times.
 
 use joney_protocol::{
-    AccountProfile, ChannelInfo, Chat, ChatKind, ContactCard, Label, Message, MessageKind,
-    PrivacySettings, SearchHit, Timestamp,
+    AccountProfile, Ack, ChannelInfo, Chat, ChatKind, ContactCard, DaemonStatus, Label, Message,
+    MessageInfo, MessageKind, PrivacySettings, SearchHit, StorageInfo, Timestamp,
 };
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
@@ -110,11 +110,21 @@ pub fn shots() -> Vec<Shot> {
     ]));
     out.push(shot("labels", 100, 24, app));
 
-    let mut app = fixture();
-    app.info = Some(crate::info::InfoCard::loading(
+    let mut card = crate::info::InfoCard::loading(
         "919876543210@s.whatsapp.net".into(),
         "m1".into(),
-    ));
+    );
+    let mut sent = message("m1", "919876543210@s.whatsapp.net", 100, "the koi are in the pond");
+    sent.sender_name = "Rachael".into();
+    card.set_info(MessageInfo {
+        message: sent,
+        ack: Ack::Read,
+        starred: false,
+        edited_at: None,
+        edits: Vec::new(),
+    });
+    let mut app = fixture();
+    app.info = Some(card);
     out.push(shot("message info", 100, 26, app));
 
     let mut settings = crate::settings::Settings::loading();
@@ -137,8 +147,27 @@ pub fn shots() -> Vec<Shot> {
     app.settings = Some(settings);
     out.push(shot("settings", 100, 28, app));
 
+    let mut diag = crate::diagnostics::Diagnostics::loading();
+    diag.set_status(DaemonStatus {
+        version: "0.4.2".into(),
+        bridge_url: "http://127.0.0.1:3000".into(),
+        bridge_reachable: true,
+        bridge_version: "v8".into(),
+        socket: "joneyd.sock".into(),
+        messages_stored: 1204,
+        chats_stored: 18,
+        ws_connected: true,
+        ..Default::default()
+    });
+    diag.set_storage(StorageInfo {
+        db_bytes: 8_388_608,
+        media_bytes: 125_829_120,
+        media_files: 412,
+        messages: 1204,
+        chats: 18,
+    });
     let mut app = fixture();
-    app.diagnostics = Some(crate::diagnostics::Diagnostics::loading());
+    app.diagnostics = Some(diag);
     out.push(shot("diagnostics", 100, 26, app));
 
     let channel = ChannelInfo {

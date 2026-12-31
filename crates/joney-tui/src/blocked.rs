@@ -104,7 +104,7 @@ impl Blocked {
 
         if let Some(asking) = &self.asking {
             out.push(Line::from(Span::styled(
-                format!(" press u again to unblock {}", crate::ui::bare_jid(asking)),
+                format!(" press u again to unblock {}", crate::ui::phone(asking)),
                 Style::default().fg(s.bad.into()),
             )));
         }
@@ -124,7 +124,7 @@ impl Blocked {
             // on: "9199...@s.whatsapp.net" is a wire address, and the same rule
             // the group card's member list follows applies to a list of people.
             out.push(Line::from(Span::styled(
-                format!(" {}", truncate(&crate::ui::bare_jid(jid), width)),
+                format!(" {}", truncate(&crate::ui::phone(jid), width)),
                 style,
             )));
         }
@@ -192,7 +192,7 @@ mod tests {
             println!("|{row}|");
         }
         assert!(
-            drawn.contains("+919000000029"),
+            drawn.contains("+91 90000 00029"),
             "the cursor is on screen: {drawn}"
         );
         assert!(drawn.contains("esc close"), "and the key line: {drawn}");
@@ -261,9 +261,9 @@ mod tests {
     fn the_blocked_numbers_are_drawn_as_numbers_not_wire_addresses() {
         let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
         let mut card = Blocked::loading();
-        card.set_ids(vec!["91995550123@s.whatsapp.net".into()]);
+        card.set_ids(vec!["919955550123@s.whatsapp.net".into()]);
         let picture = drawn(&card, s);
-        assert!(picture.contains("+91995550123"), "{picture}");
+        assert!(picture.contains("+91 99555 50123"), "{picture}");
         assert!(
             !picture.contains("@s.whatsapp.net"),
             "a wire address is not something to read in a list of people: {picture}"
@@ -272,7 +272,7 @@ mod tests {
         // The question names the same number the row does.
         assert_eq!(card.ask_unblock(), None, "the first press only asks");
         let asking = drawn(&card, s);
-        assert!(asking.contains("unblock +91995550123"), "{asking}");
+        assert!(asking.contains("unblock +91 99555 50123"), "{asking}");
         assert!(!asking.contains("@s.whatsapp.net"), "{asking}");
     }
 
