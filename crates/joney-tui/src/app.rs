@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use joney_protocol::{
-    Account, Ack, BridgeConnState, Chat, ChatKind, ChatPresenceState, Command, Contact, Event, MediaKind, MediaState,
+    Account, Ack, BridgeConnState, Chat, ChatKind, ChatPresenceState, Command, Contact, Event, MediaKind, MediaState, TypingState,
     MediaWant, Message, MessageKind, NoticeLevel, Pairing, PresenceState, Reply, Timestamp,
 };
 use ratatui::layout::Rect;
@@ -132,6 +132,8 @@ pub struct App {
     pub labels: Option<crate::labels::LabelPicker>,
     /// The chat whose labels were asked for, until the list comes back.
     pub chat_labels: Option<String>,
+    /// Whether the other side has been told that a message is being written.
+    pub typing_sent: bool,
     /// The poll composer, while a poll is being put together.
     pub poll: Option<crate::poll_compose::PollCompose>,
     /// What happened to one message, when that card is open.
@@ -224,6 +226,7 @@ impl Default for App {
             disappearing: None,
             labels: None,
             chat_labels: None,
+            typing_sent: false,
             poll: None,
             info: None,
             settings: None,
@@ -661,6 +664,29 @@ impl App {
         self.out.push(Command::AccountLoginQr { device_id: account.device_id.clone() });
         self.popup = None;
         self.linking = Some(Linking { qr: None, until: None, code: None, problem: None });
+    }
+
+    /// WhatsApp Web tells the other side that a message is being written, and
+    /// its phone shows "typing…" until it is told otherwise. The daemon carries
+    /// that as one command each way, so it is said once when the box stops being
+    /// empty and once when it is empty again. A phone that goes away mid-word
+    /// lets its own twenty seconds run out, which is what the web does too.
+    fn typing_state(&mut self) {
+        let writing = self.can_write() && !self.composer.text.trim().is_empty();
+        if writing == self.typing_sent {
+            return;
+        }
+        self.typing_sent = writing;
+        let Some(jid) = self.open.as_ref().map(|open| open.jid.clone()) else { return };
+        // a channel is read-only and a status is not a chat: neither has anybody
+        // on the other end to tell
+        if !self.chat(&jid).is_some_and(|chat| matches!(chat.kind, ChatKind::Dm | ChatKind::Group)) {
+            return;
+        }
+        self.out.push(Command::Typing {
+            chat_jid: jid,
+            state: if writing { TypingState::Start } else { TypingState::Stop },
+        });
     }
 
     /// Things that happen because time went by.
@@ -2149,6 +2175,13 @@ impl App {
     // -- keys --------------------------------------------------------------------
 
     pub fn key(&mut self, key: KeyEvent) {
+        self.key_inner(key);
+        // the box is emptied by sending, by esc and by backspacing, so the
+        // presence is worked out after every key rather than in each of them
+        self.typing_state();
+    }
+
+    fn key_inner(&mut self, key: KeyEvent) {
         if key.kind == KeyEventKind::Release {
             return;
         }
@@ -3342,6 +3375,31 @@ mod tests {
         let mut app = talking();
         app.on_event(Event::Backlog { chat_jid: DM.into(), count: 30 });
         assert!(matches!(&app.out[..], [Command::LoadMessages { before: None, .. }]));
+    }
+
+    #[test]
+    fn writing_in_a_chat_tells_the_other_side_and_sending_says_it_stopped() {
+        let mut app = talking();
+        app.open_chat(DM, None);
+        app.out.clear();
+        press(&mut app, KeyCode::Char('h'));
+        assert!(
+            matches!(
+                app.out.last(),
+                Some(Command::Typing { chat_jid, state: TypingState::Start }) if chat_jid.as_str() == DM
+            ),
+            "the first letter says a message is being written"
+        );
+        app.out.clear();
+        press(&mut app, KeyCode::Char('i'));
+        assert!(app.out.is_empty(), "and it is not said again for every letter");
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            app.out
+                .iter()
+                .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
+            "sending empties the box, which says it stopped"
+        );
     }
 
     #[test]
