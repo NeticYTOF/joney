@@ -1,151 +1,238 @@
-//! Things that move, moved by springs.
+//! Motion: how a value gets from where it was to where it is.
 //!
-//! The drawing code asks for a value by name and says where it should end up.
-//! The spring behind that name is pulled there a little every frame, so changing
-//! where it is going half way needs no special case: it just turns round, with
-//! the speed it had. With motion off every answer is the finished one.
+//! The draw pass is a function of the app, and it stays one. What moves asks this
+//! module for a number between two states by name, and gets the finished number when
+//! motion is off, which it is until the event loop turns it on: a dumped frame, a test
+//! and a person who asked for stillness all see the end of every animation.
+//!
+//! Three rules keep it out of the way. Nothing here delays a key: the row under the
+//! cursor lights on the frame the key lands, and what is animated is the place it left.
+//! Every track starts from the value on screen, so a change of mind half way turns
+//! round instead of jumping. And a track nobody asked about last frame is forgotten, so
+//! a popup that opens again opens again.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
-struct Spring {
-    at: f32,
-    speed: f32,
-    goal: f32,
-    /// Higher arrives sooner.
-    pull: f32,
-    asked: bool,
+/// how long the loop may sleep while something is moving
+const MOVING: Duration = Duration::from_millis(16);
+/// how long it may sleep when nothing is
+const RESTING: Duration = Duration::from_millis(80);
+
+/// one value on its way somewhere
+#[derive(Debug, Clone, Copy)]
+struct Track {
+    from: f32,
+    to: f32,
+    /// when it set off, in milliseconds of this clock
+    start: f64,
+    /// how long it takes
+    ms: f32,
+    /// the last frame anything asked for it
+    frame: u64,
 }
 
+impl Track {
+    fn at(&self, now: f64) -> f32 {
+        if self.ms <= 0.0 {
+            return self.to;
+        }
+        let t = ((now - self.start) as f32 / self.ms).clamp(0.0, 1.0);
+        self.from + (self.to - self.from) * ease(t)
+    }
+
+    fn done(&self, now: f64) -> bool {
+        (now - self.start) as f32 >= self.ms
+    }
+}
+
+/// a strong ease out: most of the distance is covered in the first third, so a thing
+/// answers at once and then settles
+fn ease(t: f32) -> f32 {
+    1.0 - (1.0 - t).powi(4)
+}
+
+/// the clock and every value that is moving
+#[derive(Debug)]
 pub struct Motion {
-    pub on: Cell<bool>,
-    springs: RefCell<HashMap<String, Spring>>,
+    on: Cell<bool>,
+    origin: Instant,
+    /// set by a harness that steps time by hand instead of living in it
+    by_hand: Cell<bool>,
+    now: Cell<f64>,
+    step: Cell<f64>,
+    frame: Cell<u64>,
+    busy: Cell<bool>,
+    tracks: RefCell<HashMap<String, Track>>,
 }
 
 impl Default for Motion {
     fn default() -> Self {
-        Motion { on: Cell::new(false), springs: RefCell::default() }
+        Self {
+            on: Cell::new(false),
+            origin: Instant::now(),
+            by_hand: Cell::new(false),
+            now: Cell::new(0.0),
+            step: Cell::new(0.0),
+            frame: Cell::new(0),
+            busy: Cell::new(false),
+            tracks: RefCell::new(HashMap::new()),
+        }
     }
 }
-
-pub const QUICK: f32 = 26.0;
-pub const SOFT: f32 = 13.0;
 
 impl Motion {
-    /// The value called `name`, on its way to `goal`. The first time it is asked
-    /// for, it starts from `start`.
-    pub fn spring(&self, name: &str, start: f32, goal: f32, pull: f32) -> f32 {
+    /// turn motion on or off. off means every value is already where it is going
+    pub fn set(&self, on: bool) {
+        self.on.set(on);
+        if !on {
+            self.tracks.borrow_mut().clear();
+        }
+    }
+
+    /// whether anything is allowed to move
+    pub fn on(&self) -> bool {
+        self.on.get()
+    }
+
+    /// step the clock by hand, which is how a harness looks at the middle of a movement
+    pub fn advance(&self, ms: f64) {
+        self.by_hand.set(true);
+        self.on.set(true);
+        self.step.set(ms);
+        self.now.set(self.now.get() + ms);
+    }
+
+    /// how long the clock has run, in seconds, for scenery that never arrives anywhere.
+    /// when still it is one chosen moment, so every dump of a screen is the same
+    pub fn seconds(&self) -> f32 {
+        if self.on.get() { (self.now.get() / 1000.0 % 3600.0) as f32 } else { 4.0 }
+    }
+
+    /// the start of a frame
+    pub(crate) fn begin(&self) {
+        self.frame.set(self.frame.get() + 1);
+        self.busy.set(false);
+        if !self.by_hand.get() {
+            let now = self.origin.elapsed().as_secs_f64() * 1000.0;
+            self.step.set(now - self.now.get());
+            self.now.set(now);
+        }
+    }
+
+    /// the end of a frame: what nobody asked about is forgotten
+    pub(crate) fn finish(&self) {
+        let frame = self.frame.get();
+        self.tracks.borrow_mut().retain(|_, track| track.frame == frame);
+    }
+
+    /// how long the loop can wait for a key before the next frame is worth drawing
+    pub fn wait(&self) -> Duration {
+        if self.on.get() && self.busy.get() { MOVING } else { RESTING }
+    }
+
+    /// a value heading for `target`. the first time it is asked about it is already there
+    pub fn to(&self, key: &str, target: f32, ms: f32) -> f32 {
+        self.follow(key, target, target, ms)
+    }
+
+    /// nought to one from the first frame this is asked about
+    pub fn enter(&self, key: &str, ms: f32) -> f32 {
+        self.follow(key, 0.0, 1.0, ms)
+    }
+
+    /// a value heading for `target` that sets off from `first` when nobody has asked before
+    pub fn from(&self, key: &str, first: f32, target: f32, ms: f32) -> f32 {
+        self.follow(key, first, target, ms)
+    }
+
+    /// how much of a row is still to come when a list opens: the rows come one after the
+    /// other, and the last of them is no later than the ninth
+    pub fn unfold(&self, key: &str, row: usize) -> f32 {
+        let open = self.enter(key, 260.0);
+        1.0 - (open * 1.6 - row.min(8) as f32 * 0.075).clamp(0.0, 1.0)
+    }
+
+    fn follow(&self, key: &str, first: f32, target: f32, ms: f32) -> f32 {
         if !self.on.get() {
-            return goal;
+            return target;
         }
-        let mut springs = self.springs.borrow_mut();
-        if let Some(s) = springs.get_mut(name) {
-            (s.goal, s.pull, s.asked) = (goal, pull, true);
-            return s.at;
+        let now = self.now.get();
+        let mut tracks = self.tracks.borrow_mut();
+        let track = tracks.entry(key.to_owned()).or_insert(Track {
+            from: first,
+            to: target,
+            start: if first == target { f64::MIN } else { now },
+            ms,
+            frame: 0,
+        });
+        if track.to != target {
+            *track = Track { from: track.at(now), to: target, start: now, ms, frame: 0 };
         }
-        springs.insert(name.to_owned(), Spring { at: start, speed: 0.0, goal, pull, asked: true });
-        start
+        track.frame = self.frame.get();
+        if !track.done(now) {
+            self.busy.set(true);
+        }
+        track.at(now)
     }
 
-    /// The same, for something that is already where it belongs when first seen.
-    pub fn follow(&self, name: &str, goal: f32, pull: f32) -> f32 {
-        self.spring(name, goal, goal, pull)
-    }
-
-    /// Give a value a knock: it jumps to one and falls back to nothing.
-    pub fn knock(&self, name: &str, pull: f32) {
+    /// start something that happens once, like a message landing
+    pub fn fire(&self, key: &str, ms: f32) {
         if self.on.get() {
-            let spring = Spring { at: 1.0, speed: 0.0, goal: 0.0, pull, asked: true };
-            self.springs.borrow_mut().insert(name.to_owned(), spring);
+            self.tracks.borrow_mut().insert(
+                key.to_owned(),
+                Track {
+                    from: 0.0,
+                    to: 1.0,
+                    start: self.now.get(),
+                    ms,
+                    frame: self.frame.get(),
+                },
+            );
         }
     }
 
-    /// How much of a knock is left.
-    pub fn knocked(&self, name: &str) -> f32 {
-        if self.springs.borrow().contains_key(name) { self.follow(name, 0.0, SOFT) } else { 0.0 }
-    }
-
-    /// Move everything on by `dt` seconds, and forget what was not asked for since
-    /// the last time.
-    pub fn step(&self, dt: f32) {
-        let mut springs = self.springs.borrow_mut();
-        springs.retain(|_, s| std::mem::take(&mut s.asked));
-        // short steps, so a slow frame cannot throw a spring past its goal
-        let steps = (dt / 0.008).ceil().clamp(1.0, 12.0);
-        let h = (dt / steps).min(0.008);
-        for s in springs.values_mut() {
-            for _ in 0..steps as usize {
-                // critically damped: it arrives, and does not wobble
-                let push = (s.goal - s.at) * s.pull * s.pull - 2.0 * s.pull * s.speed;
-                s.speed += push * h;
-                s.at += s.speed * h;
-            }
-            if (s.goal - s.at).abs() < 0.004 && s.speed.abs() < 0.05 {
-                (s.at, s.speed) = (s.goal, 0.0);
-            }
+    /// how far along a fired thing is; one when it never happened or is over
+    pub fn fired(&self, key: &str) -> f32 {
+        let now = self.now.get();
+        let mut tracks = self.tracks.borrow_mut();
+        let Some(track) = tracks.get_mut(key) else {
+            return 1.0;
+        };
+        track.frame = self.frame.get();
+        if !track.done(now) {
+            self.busy.set(true);
         }
+        track.at(now)
     }
 
-    pub fn moving(&self) -> bool {
-        self.on.get() && self.springs.borrow().values().any(|s| s.at != s.goal)
-    }
-}
-
-/// The wallpaper's clock. It runs whenever somebody is looking.
-pub struct Clock {
-    /// The moment the scene is at. It goes round once an hour.
-    pub time: f32,
-    /// How long it has been running, which never jumps.
-    pub run: f32,
-    /// How long ago a message landed, and how long the theme has been on.
-    landed: f32,
-    worn: f32,
-}
-
-/// An hour, after which a scene starts again.
-const ROUND: f32 = 3600.0;
-/// Seconds a scene takes to come up out of its paper, and to go out and come back on the hour.
-const ENTER: f32 = 1.1;
-const TURN: f32 = 1.5;
-/// Seconds a message that lands stirs whatever is in the scene.
-const STIR: f32 = 2.6;
-
-impl Default for Clock {
-    fn default() -> Self {
-        // not from nought, where several scenes have everything lined up
-        Clock { time: 50.0, run: 0.0, landed: STIR, worn: ENTER }
-    }
-}
-
-/// Quick at first and slow to arrive.
-fn ease(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(4)
-}
-
-impl Clock {
-    /// A scene comes up out of its paper.
-    pub fn enter(&mut self) {
-        self.worn = 0.0;
+    /// close the gap to a target by a share of what is left, for a thing that is pushed
+    /// again before it has arrived, like a list being walked with a held key
+    pub fn chase(&self, from: f32, target: f32, settle_ms: f32) -> f32 {
+        let gap = target - from;
+        if !self.on.get() || gap.abs() < 0.5 {
+            return target;
+        }
+        self.busy.set(true);
+        let share = 1.0 - (-(self.step.get() as f32) / settle_ms).exp();
+        from + gap * share
     }
 
-    /// A message landed: everything goes a few times as fast for a moment, and settles.
-    pub fn stir(&mut self) {
-        self.landed = 0.0;
+    /// where in a loop of `ms` this moment falls, nought to one, or `None` when still
+    ///
+    /// a loop does not keep the frame rate up: it is a background thing, and the resting
+    /// tick is enough for a dot that breathes
+    pub fn cycle(&self, ms: f64) -> Option<f32> {
+        self.on.get().then(|| ((self.now.get() % ms) / ms) as f32)
     }
 
-    pub fn step(&mut self, dt: f32) {
-        let stir = 1.0 - ease(self.landed / STIR);
-        let dt = dt.min(0.1);
-        self.time = (self.time + dt * (1.0 + stir * 2.5)) % ROUND;
-        self.run += dt;
-        self.landed += dt;
-        self.worn += dt;
-    }
-
-    /// How much of the scene there is to see.
-    pub fn shown(&self) -> f32 {
-        let turn = (self.time / TURN).min((ROUND - self.time) / TURN).clamp(0.0, 1.0);
-        ease(self.worn / ENTER) * turn
+    /// a slow breath between nought and one, resting at one
+    pub fn breath(&self, ms: f64, lag: f32) -> f32 {
+        match self.cycle(ms) {
+            Some(at) => ((at - lag) * std::f32::consts::TAU).sin() * 0.5 + 0.5,
+            None => 1.0,
+        }
     }
 }
 
@@ -153,67 +240,65 @@ impl Clock {
 mod tests {
     use super::*;
 
-    #[test]
-    fn with_motion_off_everything_has_arrived() {
-        let m = Motion::default();
-        assert_eq!(m.spring("a", 0.0, 1.0, QUICK), 1.0);
-        assert!(!m.moving());
+    fn frame(motion: &Motion, ms: f64, draw: impl FnOnce(&Motion)) {
+        motion.advance(ms);
+        motion.begin();
+        draw(motion);
+        motion.finish();
     }
 
     #[test]
-    fn a_spring_arrives_and_never_goes_past() {
-        let m = Motion::default();
-        m.on.set(true);
-        let mut last = m.spring("a", 0.0, 1.0, QUICK);
-        for _ in 0..90 {
-            m.step(1.0 / 60.0);
-            let now = m.spring("a", 0.0, 1.0, QUICK);
-            assert!(now >= last - 1e-4 && now <= 1.001, "{last} {now}");
-            last = now;
+    fn a_still_clock_gives_the_finished_value() {
+        let motion = Motion::default();
+        motion.begin();
+        assert_eq!(motion.enter("box", 200.0), 1.0);
+        assert_eq!(motion.to("row", 0.3, 200.0), 0.3);
+        assert_eq!(motion.chase(0.0, 40.0, 50.0), 40.0);
+        assert_eq!(motion.wait(), RESTING);
+    }
+
+    #[test]
+    fn a_change_of_mind_turns_round_from_where_it_is() {
+        let motion = Motion::default();
+        frame(&motion, 0.0, |m| assert_eq!(m.to("row", 0.0, 100.0), 0.0));
+        frame(&motion, 10.0, |m| assert_eq!(m.to("row", 1.0, 100.0), 0.0));
+        let mut half = 0.0;
+        frame(&motion, 20.0, |m| half = m.to("row", 1.0, 100.0));
+        assert!(half > 0.2 && half < 1.0, "{half}");
+        // sent back before it arrived, it leaves from where it was
+        frame(&motion, 0.0, |m| assert_eq!(m.to("row", 0.0, 100.0), half));
+        frame(&motion, 200.0, |m| assert_eq!(m.to("row", 0.0, 100.0), 0.0));
+    }
+
+    #[test]
+    fn a_thing_that_went_away_enters_again() {
+        let motion = Motion::default();
+        frame(&motion, 0.0, |m| assert_eq!(m.enter("box", 100.0), 0.0));
+        frame(&motion, 500.0, |m| assert_eq!(m.enter("box", 100.0), 1.0));
+        frame(&motion, 16.0, |_| {});
+        frame(&motion, 16.0, |m| assert_eq!(m.enter("box", 100.0), 0.0));
+    }
+
+    #[test]
+    fn the_loop_only_hurries_while_something_moves() {
+        let motion = Motion::default();
+        frame(&motion, 0.0, |m| {
+            m.enter("box", 100.0);
+        });
+        assert_eq!(motion.wait(), MOVING);
+        frame(&motion, 200.0, |m| {
+            m.enter("box", 100.0);
+        });
+        assert_eq!(motion.wait(), RESTING);
+    }
+
+    #[test]
+    fn a_chase_arrives() {
+        let motion = Motion::default();
+        let mut at = 0.0;
+        for _ in 0..40 {
+            frame(&motion, 16.0, |m| at = m.chase(at, 30.0, 45.0));
         }
-        assert_eq!(last, 1.0);
-        assert!(!m.moving());
-    }
-
-    #[test]
-    fn a_long_pause_does_not_throw_a_spring() {
-        let m = Motion::default();
-        m.on.set(true);
-        m.spring("a", 0.0, 1.0, QUICK);
-        m.step(5.0);
-        let at = m.spring("a", 0.0, 1.0, QUICK);
-        assert!((0.0..=1.001).contains(&at), "{at}");
-    }
-
-    #[test]
-    fn a_message_stirs_the_wallpaper_and_it_settles_again() {
-        let ten = |c: &mut Clock| {
-            let from = c.time;
-            (0..10).for_each(|_| c.step(1.0 / 60.0));
-            c.time - from
-        };
-        let mut c = Clock::default();
-        let calm = ten(&mut c);
-        c.stir();
-        assert!(ten(&mut c) > calm * 2.0);
-        (0..200).for_each(|_| c.step(1.0 / 60.0));
-        assert!((ten(&mut c) - calm).abs() < 0.001);
-    }
-
-    #[test]
-    fn the_hour_turns_out_of_sight() {
-        let mut c = Clock { time: ROUND - 0.05, ..Clock::default() };
-        assert!(c.shown() < 0.05);
-        c.step(0.1);
-        assert!(c.time < 0.1 && c.shown() < 0.05);
-    }
-
-    #[test]
-    fn a_theme_comes_up_out_of_its_paper() {
-        let mut c = Clock::default();
-        c.enter();
-        assert_eq!(c.shown(), 0.0);
-        (0..80).for_each(|_| c.step(1.0 / 60.0));
-        assert_eq!(c.shown(), 1.0);
+        assert_eq!(at, 30.0);
     }
 }

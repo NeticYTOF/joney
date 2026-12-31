@@ -6,7 +6,9 @@
 
 use joney_tui::app::{App, Focus};
 use joney_tui::popup::{Act, Popup};
-use joney_tui::{demo, themes, ui, wallpaper};
+use joney_tui::looks::Look;
+use joney_tui::theme::Token;
+use joney_tui::{demo, ui};
 use ratatui::Terminal;
 use ratatui::backend::TestBackend;
 use ratatui::style::{Color, Modifier};
@@ -15,7 +17,6 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let (w, h) = args[0].split_once('x').expect("a size like 110x34");
     let (w, h): (u16, u16) = (w.parse().expect("a width"), h.parse().expect("a height"));
-    wallpaper::assume_octants(true);
     let mut out = String::new();
     for shot in &args[1..] {
         let (theme, scene) = shot.split_once(':').expect("theme:scene");
@@ -30,15 +31,15 @@ fn main() {
             // the half of a wide character that no terminal is told about
             _ => String::new(),
         };
+        // what is left to the terminal's own colours is what joney asks it to make them
+        let (paper, text) = (hex(app.theme.paper()), hex(app.theme.color(Token::Text)));
         let buf = terminal.backend().buffer();
         for y in 0..h {
-            let mut under = String::new();
             for x in 0..w {
                 let cell = &buf[(x, y)];
                 let bold = if cell.modifier.contains(Modifier::BOLD) { "*" } else { "" };
-                let (ink, ground) = (hex(cell.fg), hex(cell.bg));
-                under = if ground.is_empty() { under } else { ground };
-                let ink = if ink.is_empty() { under.clone() } else { ink };
+                let or = |color: Color, other: &String| if color == Color::Reset { other.clone() } else { hex(color) };
+                let (ink, under) = (or(cell.fg, &text), or(cell.bg, &paper));
                 out += &format!("{theme}-{scene} {x} {y} {ink}{bold} {under} {}\n", cell.symbol());
             }
         }
@@ -49,9 +50,9 @@ fn main() {
 fn stage(theme: &str, scene: &str, terminal: &mut Terminal<TestBackend>) -> App {
     let mut app = App::default();
     let mut phone = demo::Phone::new(chrono::Utc::now().timestamp_millis());
-    app.motion.on.set(false);
-    app.wear(themes::find(theme).expect("a theme"));
-    app.clock.time = 50.0;
+    app.theme.wear(Look::named(theme).expect("a theme"));
+    app.theme.coarse = std::env::var("COARSE").is_ok();
+    app.sheet.replace(app.theme.coarse.then(joney_tui::sheet::Sheet::default));
     app.out = App::startup_commands();
     demo::settle(&mut app, &mut phone, 0);
     if scene == "linking" {

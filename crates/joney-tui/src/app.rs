@@ -19,12 +19,13 @@ use joney_protocol::{
 };
 use ratatui::layout::Rect;
 
-use crate::motion::{Clock, Motion, SOFT};
+use crate::motion::Motion;
 use crate::scenery::World;
 use crate::pictures::Pictures;
 use crate::popup::{Act, Kind, Popup, Row};
 use crate::text::Field;
-use crate::themes::{self, Skin, THEMES};
+use crate::looks::Look;
+use crate::theme::Theme;
 
 /// How many messages an open chat keeps while it is being read at the bottom.
 /// Scrolling back asks for more, a page at a time.
@@ -95,6 +96,23 @@ pub struct OpenChat {
     asked_phone: bool,
 }
 
+/// Who is in a group.
+#[derive(Debug, Default)]
+pub struct Group {
+    pub count: u32,
+    pub people: Vec<Person>,
+}
+
+#[derive(Debug)]
+pub struct Person {
+    pub jid: String,
+    pub name: String,
+    pub admin: bool,
+}
+
+/// How long a notice takes to go once its time is up, and then some.
+pub const NOTICE: Duration = Duration::from_secs(8);
+
 /// Linking this device to a phone.
 #[derive(Debug, Clone)]
 pub struct Linking {
@@ -124,7 +142,7 @@ pub struct App {
     pub toast: Option<(String, Tone, Instant)>,
     pub typing: HashMap<String, (ChatPresenceState, Instant)>,
     pub online: HashMap<String, (bool, Option<Timestamp>)>,
-    pub members: HashMap<String, u32>,
+    pub members: HashMap<String, Group>,
     pub failed: HashSet<String>,
     /// Sends on their way, by the id the daemon echoes back.
     pub pending: HashMap<String, String>,
@@ -139,17 +157,30 @@ pub struct App {
     pub unsaved: bool,
     pub quit: bool,
     pub focused: bool,
-    pub theme: usize,
+    pub theme: Theme,
     pub motion: Motion,
-    /// The wallpaper's time, and what lives in it.
-    pub clock: Clock,
+    /// Where in its hour the wallpaper starts, where it is now, what the clock said
+    /// when it was last drawn, and what lives in it.
+    pub scene_from: f32,
+    pub scene_at: Cell<f32>,
+    pub scene_clock: Cell<f32>,
     pub world: RefCell<World>,
+    /// Where the last frame put things, and where it laid glass.
+    pub regions: Cell<crate::ui::Regions>,
+    /// Kept for a terminal that can only draw so many different things, where the photos
+    /// are, and whether the last frame needs a new sheet.
+    pub sheet: RefCell<Option<crate::sheet::Sheet>>,
+    pub photos: RefCell<Vec<Rect>>,
+    pub full: Cell<bool>,
+    pub panes: RefCell<Vec<crate::ui::Pane>>,
+    /// How far each list is scrolled, and the one the wheel has moved since the cursor did.
+    pub list_offsets: RefCell<HashMap<String, usize>>,
+    pub wheel: RefCell<Option<(&'static str, usize, Option<Option<usize>>)>>,
+    /// The popup that was last open, for as long as it takes to go.
+    pub(crate) leaving: RefCell<Option<crate::ui::Leaving>>,
     pub pictures: RefCell<Pictures>,
     pub hits: RefCell<Vec<(Rect, Hit)>>,
     pub pointer: Option<(u16, u16)>,
-    pub list_top: Cell<usize>,
-    /// The chat the list was last scrolled to show.
-    pub list_at: RefCell<Option<String>>,
     /// How far the open chat can be scrolled, as of the last frame.
     pub reach: Cell<usize>,
     /// How many rows of it are showing.
@@ -157,9 +188,6 @@ pub struct App {
     /// The picked message has moved and should be brought into view.
     pub seek: Cell<bool>,
     pub bubbles: RefCell<crate::ui::talk::Cache>,
-    /// Where the bubbles were drawn last, for what lives in the wallpaper to keep clear of.
-    pub words: RefCell<Vec<Rect>>,
-    melt: (Skin, u32),
     session: String,
     sent: u64,
 }
@@ -196,21 +224,27 @@ impl Default for App {
             unsaved: false,
             quit: false,
             focused: true,
-            theme: 0,
+            theme: Theme::default(),
             motion: Motion::default(),
-            clock: Clock::default(),
+            scene_from: 0.0,
+            scene_at: Cell::new(0.0),
+            scene_clock: Cell::new(f32::NAN),
             world: RefCell::default(),
+            regions: Cell::default(),
+            sheet: RefCell::default(),
+            photos: RefCell::default(),
+            full: Cell::new(false),
+            panes: RefCell::default(),
+            list_offsets: RefCell::default(),
+            wheel: RefCell::default(),
+            leaving: RefCell::default(),
             pictures: RefCell::default(),
             hits: RefCell::default(),
             pointer: None,
-            list_top: Cell::new(0),
-            list_at: RefCell::default(),
             reach: Cell::new(0),
             page: Cell::new(10),
             seek: Cell::new(false),
             bubbles: RefCell::default(),
-            words: RefCell::default(),
-            melt: (Skin::of(&THEMES[0]), 0),
             // two runs must never give two messages the same id
             session: format!("{:x}", started.as_millis()),
             sent: 0,
@@ -222,29 +256,6 @@ impl App {
     /// Ask for the things a fresh screen needs.
     pub fn startup_commands() -> Vec<Command> {
         vec![Command::Subscribe, Command::AccountList, Command::ChatsList { archived: false }, Command::DaemonStatus]
-    }
-
-    // -- colours -----------------------------------------------------------
-
-    /// The colours of this moment, which are between two themes for a third of a
-    /// second after one is changed.
-    pub fn skin(&self) -> Skin {
-        let goal = Skin::of(&THEMES[self.theme]);
-        if self.melt.1 == 0 { goal } else { self.melt.0.between(goal, self.melted()) }
-    }
-
-    /// How much of the current theme has arrived.
-    pub fn melted(&self) -> f32 {
-        if self.melt.1 == 0 { 1.0 } else { self.motion.spring(&format!("melt{}", self.melt.1), 0.0, 1.0, 11.0) }
-    }
-
-    pub fn wear(&mut self, theme: usize) {
-        let theme = theme % THEMES.len();
-        if theme != self.theme {
-            self.melt = (self.skin(), self.melt.1 + 1);
-            self.theme = theme;
-            self.clock.enter();
-        }
     }
 
     // -- replies -------------------------------------------------------------
@@ -320,7 +331,14 @@ impl App {
             "group_info" => {
                 if let Ok(group) = serde_json::from_value::<joney_protocol::GroupInfo>(result) {
                     let count = group.participant_count.max(group.participants.len() as u32);
-                    self.members.insert(group.jid, count);
+                    let person = |p: joney_protocol::GroupParticipant| Person {
+                        name: if p.name.is_empty() { format!("+{}", ChatKind::phone_of(&p.jid)) } else { p.name },
+                        admin: p.is_admin || p.is_super_admin,
+                        jid: p.jid,
+                    };
+                    let mut people: Vec<Person> = group.participants.into_iter().map(person).collect();
+                    people.sort_by_key(|p| p.name.to_lowercase());
+                    self.members.insert(group.jid, Group { count, people });
                 }
             }
             "contact_list" => {
@@ -358,6 +376,8 @@ impl App {
             open.has_more = page.has_more;
         }
         open.loading = false;
+        // the phone sent something, so it is worth asking again further up
+        open.asked_phone &= !(older && !page.messages.is_empty());
         for message in page.messages {
             match open.messages.iter_mut().find(|m| m.id == message.id) {
                 Some(known) => *known = message,
@@ -443,7 +463,7 @@ impl App {
             Event::ReactionChanged { message_id, reactions, .. } => {
                 if let Some(m) = self.message_mut(&message_id) {
                     m.reactions = reactions;
-                    self.motion.knock(&format!("react:{message_id}"), SOFT);
+                    self.motion.fire(&format!("react:{message_id}"), 500.0);
                 }
             }
             Event::Receipt { message_ids, kind, .. } => {
@@ -499,6 +519,11 @@ impl App {
                     media.state = MediaState::Downloading;
                 }
             }
+            Event::PollChanged { message_id, poll, .. } => {
+                if let Some(m) = self.message_mut(&message_id) {
+                    m.poll = Some(poll);
+                }
+            }
             Event::MediaReady { message_id, media, .. } => {
                 if let Some(m) = self.message_mut(&message_id) {
                     m.media = Some(media);
@@ -552,7 +577,7 @@ impl App {
         {
             open.messages.remove(at);
         } else if !open.messages.iter().any(|m| m.id == message.id) {
-            self.motion.knock("land", 16.0);
+            self.motion.fire("land", 260.0);
         }
         match open.messages.iter_mut().find(|m| m.id == message.id) {
             Some(known) => *known = message.clone(),
@@ -621,6 +646,12 @@ impl App {
 
     pub fn my_jid(&self) -> &str {
         self.accounts.first().map_or("", |a| a.jid.as_str())
+    }
+
+    /// Everybody in the group that is open.
+    pub fn people(&self) -> &[Person] {
+        let group = self.open.as_ref().and_then(|open| self.members.get(&open.jid));
+        group.map_or(&[], |group| &group.people)
     }
 
     /// The chats the search box and the chips leave.
@@ -729,8 +760,8 @@ impl App {
         open.scroll.set(0);
         open.picked = None;
         self.pending.insert(client_id.clone(), text.clone());
-        self.motion.knock("sent", 6.0);
-        self.motion.knock("land", 16.0);
+        self.motion.fire("sent", 900.0);
+        self.motion.fire("land", 260.0);
         self.out.push(Command::SendText { chat_jid: open.jid.clone(), text, reply_to, mentions: Vec::new(), client_id });
     }
 
@@ -781,26 +812,29 @@ impl App {
                 self.open_chat(&jid, Some(&name));
             }
             Act::Help => self.popup = Some(Popup::help()),
-            Act::Themes => self.popup = Some(Popup::themes(self.theme)),
+            Act::Themes => self.popup = Some(Popup::themes(self.theme.look())),
             Act::Theme(at) => {
-                self.wear(at);
+                self.theme.wear(Look::ALL[at % Look::ALL.len()]);
                 self.unsaved = true;
             }
             Act::NextTheme => {
-                self.wear(self.theme + 1);
+                let look = self.theme.look();
+                let at = Look::ALL.iter().position(|one| *one == look).unwrap_or(0);
+                self.theme.wear(Look::ALL[(at + 1) % Look::ALL.len()]);
                 self.unsaved = true;
-                self.say(&format!("{}: {}", THEMES[self.theme].name, THEMES[self.theme].about), Tone::Plain);
+                let look = self.theme.look();
+                self.say(&format!("{}: {}", look.name(), look.recipe().about), Tone::Plain);
             }
             Act::ToggleMotion => {
-                self.motion.on.set(!self.motion.on.get());
+                self.motion.set(!self.motion.on());
                 self.unsaved = true;
-                self.say(if self.motion.on.get() { "Motion is on." } else { "Motion is off." }, Tone::Plain);
+                self.say(if self.motion.on() { "Motion is on." } else { "Motion is off." }, Tone::Plain);
             }
             Act::NewChat => {
                 self.popup = Some(Popup::contacts());
                 self.out.push(Command::ContactList);
             }
-            Act::MainMenu => self.popup = Some(Popup::main_menu(self.motion.on.get())),
+            Act::MainMenu => self.popup = Some(Popup::main_menu(self.motion.on())),
             Act::ChatMenu(jid) => {
                 if let Some(chat) = self.chat(&jid) {
                     self.popup = Some(Popup::chat_menu(chat));
@@ -982,6 +1016,7 @@ impl App {
             return match key.code {
                 KeyCode::Esc => self.act(Act::StopLinking),
                 KeyCode::Enter => self.act(Act::LinkByPhone),
+                KeyCode::Char('c') if command => self.quit = true,
                 _ => {}
             };
         }
@@ -1170,14 +1205,14 @@ impl App {
             && let Kind::Themes { .. } = popup.kind
             && let Some(Row { act: Act::Theme(at), .. }) = popup.chosen()
         {
-            let at = *at;
-            self.wear(at);
+            let look = Look::ALL[*at];
+            self.theme.wear(look);
         }
     }
 
     fn cancel_popup(&mut self) {
         if let Some(Popup { kind: Kind::Themes { was }, .. }) = self.popup.take() {
-            self.wear(was);
+            self.theme.wear(was);
         }
     }
 
@@ -1247,9 +1282,8 @@ impl App {
                     popup.step(if up { -1 } else { 1 });
                     self.preview_theme();
                 } else if matches!(hit, Some(Hit::Chat(_) | Hit::Search | Hit::Filter(_))) {
-                    let most = self.visible().len().saturating_sub(1);
-                    let top = self.list_top.get();
-                    self.list_top.set(if up { top.saturating_sub(1) } else { (top + 1).min(most) });
+                    let at = self.list_offsets.borrow().get("chats").copied().unwrap_or(0);
+                    self.wheel.replace(Some(("chats", if up { at.saturating_sub(1) } else { at + 1 }, None)));
                 } else {
                     self.scroll(if up { 3 } else { -3 });
                 }
@@ -1329,17 +1363,17 @@ impl App {
     // -- settings ------------------------------------------------------------------
 
     pub fn settings(&self) -> String {
-        serde_json::json!({ "theme": THEMES[self.theme].name, "motion": self.motion.on.get() }).to_string()
+        serde_json::json!({ "theme": self.theme.look().name(), "motion": self.motion.on() }).to_string()
     }
 
     /// Take what was saved. Anything missing or strange is left as it was.
     pub fn apply_settings(&mut self, saved: &str) {
         let Ok(saved) = serde_json::from_str::<serde_json::Value>(saved) else { return };
-        if let Some(theme) = saved["theme"].as_str().and_then(themes::find) {
-            self.theme = theme;
+        if let Some(theme) = saved["theme"].as_str().and_then(Look::named) {
+            self.theme.wear(theme);
         }
         if let Some(on) = saved["motion"].as_bool() {
-            self.motion.on.set(on);
+            self.motion.set(on);
         }
     }
 }
@@ -1385,6 +1419,11 @@ fn rank(ack: Ack) -> u8 {
         Ack::Read => 3,
         Ack::Played => 4,
     }
+}
+
+/// Whether a chat makes no noise right now.
+pub fn muted(chat: &Chat, now: Timestamp) -> bool {
+    chat.muted_until.is_some_and(|until| until > now)
 }
 
 /// A message in a few words, for the chat list and for quoting.
@@ -1565,6 +1604,13 @@ mod tests {
     }
 
     #[test]
+    fn linking_a_phone_can_be_left() {
+        let mut app = App { linking: Some(Linking { qr: None, until: None, code: None, problem: None }), ..App::default() };
+        app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(app.quit);
+    }
+
+    #[test]
     fn typing_in_a_chat_writes_and_enter_sends() {
         let mut app = talking();
         typed(&mut app, "hello q");
@@ -1683,19 +1729,20 @@ mod tests {
         let mut app = App::default();
         press(&mut app, KeyCode::F(3));
         press(&mut app, KeyCode::Down);
-        assert_eq!(app.theme, 1);
+        let first = Look::default();
+        assert_ne!(app.theme.look(), first);
         press(&mut app, KeyCode::Esc);
-        assert_eq!((app.theme, app.unsaved), (0, false));
+        assert_eq!((app.theme.look(), app.unsaved), (first, false));
         press(&mut app, KeyCode::F(3));
         typed(&mut app, "marig");
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Enter);
-        assert_eq!((THEMES[app.theme].name, app.unsaved), ("marigold", true));
+        assert_eq!((app.theme.look(), app.unsaved), (Look::Marigold, true));
         let mut next = App::default();
         next.apply_settings(&app.settings());
-        assert_eq!(next.theme, app.theme);
+        assert_eq!(next.theme.look(), Look::Marigold);
         next.apply_settings("{\"theme\": 7}");
-        assert_eq!(next.theme, app.theme);
+        assert_eq!(next.theme.look(), Look::Marigold);
     }
 
     #[test]

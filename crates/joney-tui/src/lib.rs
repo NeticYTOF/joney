@@ -6,34 +6,36 @@
 //! nothing heavy linked into it.
 
 pub mod app;
-pub mod color;
+pub mod backdrop;
 pub mod demo;
+pub mod icons;
 pub mod ipc;
+pub mod looks;
 pub mod motion;
 mod pace;
+pub mod paint;
 pub mod pictures;
 pub mod popup;
 pub mod scenery;
+pub mod sheet;
 pub mod text;
-pub mod themes;
+pub mod theme;
 pub mod ui;
-pub mod wallpaper;
 
 use std::io::{BufWriter, Stdout, Write, stdout};
 use std::path::{Path, PathBuf};
-use std::task::Poll;
 use std::time::{Duration, Instant};
 
 use base64::Engine;
 use crossterm::event::{
+    self,
     DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange,
-    EnableMouseCapture, Event as TermEvent, EventStream,
+    EnableMouseCapture, Event as TermEvent,
 };
 use crossterm::terminal::{
     BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, LeaveAlternateScreen, disable_raw_mode,
     enable_raw_mode,
 };
-use futures_util::{Stream, StreamExt};
 use ratatui::backend::CrosstermBackend;
 
 use crate::app::{App, Tone};
@@ -51,7 +53,7 @@ type Terminal = ratatui::Terminal<CrosstermBackend<BufWriter<Stdout>>>;
 /// greet someone.
 pub async fn run_with(conn: Conn, settings: Option<PathBuf>) -> anyhow::Result<()> {
     let mut app = App::default();
-    app.motion.on.set(true);
+    app.motion.set(true);
     if let Some(saved) = settings.as_ref().and_then(|p| std::fs::read_to_string(p).ok()) {
         app.apply_settings(&saved);
     }
@@ -59,9 +61,12 @@ pub async fn run_with(conn: Conn, settings: Option<PathBuf>) -> anyhow::Result<(
     let _screen = Screen::open()?;
     // every start is a new arrangement of whatever the theme has in it
     let lot = std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0u8);
-    app.clock.time = 5.0 + (lot % 3000) as f32;
+    app.scene_from = (lot % 3000) as f32;
     app.world.replace(scenery::World::begin((lot >> 32) as usize % 1000));
-    app.clock.enter();
+    // small blocks are what a real terminal has, and one in a web page has not
+    app.theme.coarse = !backdrop::fine_here();
+    app.sheet.replace(app.theme.coarse.then(sheet::Sheet::default));
+    app.theme.fill = backdrop::deaf_here();
     // a whole frame goes to the terminal at once, and not a line at a time
     let mut terminal = ratatui::Terminal::new(CrosstermBackend::new(BufWriter::with_capacity(1 << 17, stdout())))?;
     terminal.clear()?;
@@ -70,23 +75,31 @@ pub async fn run_with(conn: Conn, settings: Option<PathBuf>) -> anyhow::Result<(
     result
 }
 
+/// The loop. It is janem's: everything that has come in is dealt with, a frame is drawn
+/// if one is due, and then it waits for a key or for the next frame.
 async fn live(terminal: &mut Terminal, app: &mut App, conn: Conn, settings: Option<&Path>) -> anyhow::Result<()> {
     let mut client = conn.into_client();
-    let mut keys = EventStream::new();
     let mut linked = true;
-    let mut then = Instant::now();
+    let mut worn = String::new();
     let mut pace = Pace::new();
+    let mut dissolve = theme::Dissolve::default();
+    // with nothing moving a frame is only drawn when there is something new to show
+    let (mut look, mut seen) = (true, Instant::now());
     loop {
-        let now = Instant::now();
-        let dt = (now - then).as_secs_f32().min(0.25);
-        then = now;
-        app.motion.step(dt);
-        if looking(app) {
-            app.clock.step(dt);
+        while linked {
+            match client.waiting() {
+                Ok(Some(incoming)) => take(app, incoming),
+                Ok(None) => break,
+                Err(_) => {
+                    linked = false;
+                    app.link = joney_protocol::BridgeConnState::Offline;
+                    app.say("joney's helper has stopped. Close joney and open it again.", Tone::Bad);
+                }
+            }
+            look = true;
         }
         app.pictures.borrow_mut().collect();
         app.tick();
-
         for command in std::mem::take(&mut app.out) {
             client.send(command).await;
         }
@@ -101,67 +114,49 @@ async fn live(terminal: &mut Terminal, app: &mut App, conn: Conn, settings: Opti
             return Ok(());
         }
 
-        pace.start();
-        crossterm::queue!(terminal.backend_mut(), BeginSynchronizedUpdate)?;
-        terminal.draw(|frame| ui::draw(frame, app))?;
-        crossterm::execute!(terminal.backend_mut(), EndSynchronizedUpdate)?;
-        pace.finish();
-
-        let moving = looking(app) || app.motion.moving();
-        let rest = rest(app);
-        loop {
-            tokio::select! {
-                // what happened is dealt with before the next frame is drawn
-                biased;
-                event = keys.next() => match event {
-                    Some(event) => {
-                        handle(app, event?);
-                        // a mouse can move many times in a frame
-                        while let Some(event) = waiting(&mut keys).await {
-                            handle(app, event?);
-                        }
+        let moving = dissolve.moving() || looking(app) || app.motion.wait() < Pace::SLOW;
+        // more than one key can be waiting, and then they are all dealt with before the next
+        // frame rather than each being given a frame of its own to wait for
+        let hurried = pace.early() && event::poll(Duration::ZERO)?;
+        if !hurried && (look || moving || rest(app).is_some_and(|rest| seen.elapsed() >= rest)) {
+            (look, seen) = (false, Instant::now());
+            pace.start();
+            // a frame is shown whole or not at all, in a terminal that knows how
+            crossterm::queue!(stdout(), BeginSynchronizedUpdate)?;
+            // one look turns into the next, words, paper and all
+            dissolve.during(app, |app| -> anyhow::Result<()> {
+                let paper = backdrop::wear(&app.theme);
+                if paper != worn {
+                    backdrop::send(&paper);
+                    worn = paper;
+                }
+                terminal.draw(|frame| {
+                    ui::draw(frame, app);
+                    // the frame itself is still to be written, so this goes before it
+                    if app.full.take()
+                        && let Some(sheet) = app.sheet.borrow().as_ref()
+                    {
+                        backdrop::send(&sheet.fresh(app.theme.paper()));
                     }
-                    None => return Ok(()),
-                },
-                incoming = client.recv(), if linked => match incoming {
-                    Some(incoming) => {
-                        take(app, incoming);
-                        // a sync arrives as hundreds of lines; they are one frame, not hundreds
-                        while let Some(more) = client.waiting() {
-                            take(app, more);
-                        }
-                    }
-                    None => {
-                        linked = false;
-                        app.link = joney_protocol::BridgeConnState::Offline;
-                        app.say("joney's helper has stopped. Close joney and open it again.", Tone::Bad);
-                    }
-                },
-                () = pace.due(), if moving => break,
-                () = sleep(rest), if !moving => break,
-            }
-            // while things move there is a frame coming anyway, and it is soon
-            if !moving || app.quit || !pace.early() {
-                break;
-            }
+                })?;
+                Ok(())
+            })?;
+            crossterm::execute!(stdout(), EndSynchronizedUpdate)?;
+            pace.finish();
         }
+
+        let moving = dissolve.moving() || looking(app) || app.motion.wait() < Pace::SLOW;
+        if !hurried && !(if moving { pace.key_or_frame()? } else { event::poll(app.motion.wait())? }) {
+            continue;
+        }
+        look = true;
+        handle(app, event::read()?);
     }
 }
 
-/// Whether the wallpaper moves: always, while somebody is looking.
+/// Whether the scene moves: always, while somebody is looking.
 fn looking(app: &App) -> bool {
-    app.focused && app.motion.on.get()
-}
-
-/// The next key or click, if it has come already.
-///
-/// It has to be asked for with this task's own waker. The stream keeps the last one it
-/// was given, so with an empty one, as `now_or_never` has, the next key wakes nobody.
-async fn waiting<S: Stream + Unpin>(keys: &mut S) -> Option<S::Item> {
-    std::future::poll_fn(|task| {
-        Poll::Ready(if let Poll::Ready(event) = keys.poll_next_unpin(task) { event } else { None })
-    })
-    .await
+    app.focused && app.motion.on()
 }
 
 fn take(app: &mut App, incoming: Incoming) {
@@ -169,7 +164,7 @@ fn take(app: &mut App, incoming: Incoming) {
         Incoming::Reply(reply) => app.on_reply(reply),
         Incoming::Push(push) => {
             if matches!(push.event, joney_protocol::Event::MessageNew { .. }) {
-                app.clock.stir();
+                app.motion.fire("stir", 2600.0);
             }
             app.on_event(push.event);
         }
@@ -197,13 +192,6 @@ fn rest(app: &App) -> Option<Duration> {
         return Some(Duration::from_secs(1));
     }
     None
-}
-
-async fn sleep(pause: Option<Duration>) {
-    match pause {
-        Some(pause) => tokio::time::sleep(pause).await,
-        None => std::future::pending().await,
-    }
 }
 
 /// The things the app asks of the world outside it.
@@ -292,6 +280,7 @@ impl Drop for Screen {
 }
 
 fn give_back() {
+    backdrop::send(backdrop::GIVE_BACK);
     let _ = crossterm::execute!(
         stdout(),
         EndSynchronizedUpdate,
@@ -327,37 +316,6 @@ fn use_utf8_console() {}
 mod tests {
     use super::*;
 
-    /// Like crossterm's stream: it wakes whoever asked first since the last event.
-    #[derive(Default)]
-    struct Keys(std::sync::Arc<std::sync::Mutex<(Option<std::task::Waker>, Option<u8>)>>);
-
-    impl Stream for Keys {
-        type Item = u8;
-        fn poll_next(self: std::pin::Pin<&mut Self>, task: &mut std::task::Context) -> Poll<Option<u8>> {
-            let mut state = self.0.lock().unwrap();
-            if let Some(key) = state.1.take() {
-                return Poll::Ready(Some(key));
-            }
-            state.0.get_or_insert_with(|| task.waker().clone());
-            Poll::Pending
-        }
-    }
-
-    #[tokio::test]
-    async fn a_key_is_heard_after_looking_whether_more_are_waiting() {
-        let mut keys = Keys::default();
-        assert_eq!(waiting(&mut keys).await, None);
-        let hand = keys.0.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(30));
-            let mut state = hand.lock().unwrap();
-            state.1 = Some(7);
-            state.0.take().unwrap().wake();
-        });
-        let heard = tokio::time::timeout(Duration::from_secs(2), keys.next()).await;
-        assert_eq!(heard, Ok(Some(7)));
-    }
-
     #[test]
     fn a_file_that_could_run_is_never_opened() {
         for name in ["a.exe", "a.pdf.bat", "a.lnk", "a", "a.html", "a.docm", "a.ps1"] {
@@ -369,10 +327,10 @@ mod tests {
     #[test]
     fn a_joney_nobody_is_looking_at_sleeps_until_something_happens() {
         let mut app = App::default();
-        app.motion.on.set(true);
+        app.motion.set(true);
         assert!(looking(&app));
         app.focus_changed(false);
-        assert!(!looking(&app) && !app.motion.moving());
+        assert!(!looking(&app) && app.motion.wait() > Pace::SLOW);
         assert_eq!(rest(&app), None);
     }
 }

@@ -15,3 +15,6 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+
+# a local copy of the whatsapp bridge, with its session: never commit this
+/.bridge/

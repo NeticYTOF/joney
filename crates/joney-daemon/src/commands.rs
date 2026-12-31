@@ -12,12 +12,13 @@
 use std::sync::Arc;
 
 use joney_protocol::{
-    AccountState, ChatList, Command, Contact, DaemonStatus, ErrorCode, Event, GroupInfo,
+    AccountState, ChatKind, ChatList, Command, Contact, DaemonStatus, ErrorCode, Event, GroupInfo,
     GroupParticipant, MediaState, MediaWant, Message, MessagePage, Pairing, Reply, Timestamp,
 };
 
 use joney_bridge::models::GroupAction;
 
+use crate::history;
 use crate::link;
 use crate::state::{Daemon, now_ms};
 
@@ -68,35 +69,42 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             limit,
         } => {
             let limit = limit.clamp(1, 500);
-            let (messages, has_more) = match daemon.store.messages(&chat_jid, before.as_deref(), limit)
+            let (mut messages, mut has_more) = match daemon.store.messages(&chat_jid, before.as_deref(), limit)
             {
                 Ok(v) => v,
                 Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
             };
-            let from_store = !messages.is_empty();
-
-            // A single message is how the list asks for one row's preview, and
-            // it must never touch the network on its own: that would be a fetch
-            // for a row the user may never look at.
+            // One message is how the list asks for a preview, and it must never
+            // touch the network: the row may be one nobody looks at.
             if limit == 1 && !messages.is_empty() {
-                return Reply::ok(
-                    id,
-                    MessagePage {
-                        messages,
-                        has_more,
-                        from_store: true,
-                    },
-                );
+                return Reply::ok(id, MessagePage { messages, has_more, from_store: true });
             }
 
-            // Empty window: fill it from the bridge in the background and tell
-            // the UI when it lands. The reply stays instant.
-            if messages.is_empty() && before.is_none() {
+            // Scrolled past what is here. The bridge may have more, and the
+            // person is looking at the place where it goes.
+            if before.is_some() && !has_more && !daemon.exhausted(&chat_jid) {
+                let missing = limit - messages.len() as u32;
+                let fetched = history::older(&daemon, &chat_jid, missing).await;
+                if let Err(err) = &fetched {
+                    tracing::warn!(error = %err, chat = %chat_jid, "could not fetch older messages");
+                }
+                if fetched.is_ok_and(|n| n > 0)
+                    && let Ok(page) = daemon.store.messages(&chat_jid, before.as_deref(), limit)
+                {
+                    (messages, has_more) = page;
+                }
+            }
+
+            // First look at a chat since the line came up, with less than a page
+            // to show: get the rest in the background and say when it lands. The
+            // reply stays instant.
+            if before.is_none() && (messages.len() as u32) < limit && daemon.first_open(&chat_jid) {
                 let d = daemon.clone();
                 let jid = chat_jid.clone();
                 tokio::spawn(async move {
-                    if let Err(err) = fetch_window(&d, &jid, limit).await {
+                    if let Err(err) = history::open(&d, &jid, limit).await {
                         tracing::warn!(error = %err, chat = %jid, "could not fetch messages");
+                        d.not_opened(&jid);
                         d.emit(Event::Notice {
                             level: joney_protocol::NoticeLevel::Error,
                             text: format!("couldn't load messages · {err}"),
@@ -105,21 +113,33 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 });
             }
 
-            Reply::ok(
-                id,
-                MessagePage {
-                    messages,
-                    has_more,
-                    from_store,
-                },
-            )
+            let has_more = has_more || (!messages.is_empty() && !daemon.exhausted(&chat_jid));
+            Reply::ok(id, MessagePage { messages, has_more, from_store: true })
         }
 
         Command::LoadOlder { chat_jid, count } => {
-            let client = daemon.bridge_client();
-            match client.request_history(&chat_jid, count.clamp(1, 500)).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            tokio::spawn(history::ask_phone(daemon.clone(), chat_jid, count.clamp(1, 500)));
+            Reply::ok_empty(id)
+        }
+
+        Command::LoadAround { chat_jid, ts, limit } => {
+            // a few pages back at most: a jump to three years ago is the phone's
+            // business, and shows the oldest there is
+            for _ in 0..10 {
+                let here = daemon.store.span(&chat_jid).ok().flatten();
+                if here.is_some_and(|(oldest, _)| oldest <= ts)
+                    || daemon.exhausted(&chat_jid)
+                    || !history::older(&daemon, &chat_jid, 100).await.is_ok_and(|n| n > 0)
+                {
+                    break;
+                }
+            }
+            match daemon.store.around(&chat_jid, ts, limit) {
+                Ok((messages, more)) => {
+                    let has_more = more || (!messages.is_empty() && !daemon.exhausted(&chat_jid));
+                    Reply::ok(id, MessagePage { messages, has_more, from_store: true })
+                }
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
             }
         }
 
@@ -184,17 +204,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 .file_name()
                 .map(|f| f.to_string_lossy().to_string())
                 .unwrap_or_else(|| "file".into());
-            let (endpoint, field) = match kind {
-                joney_protocol::MediaKind::Image => ("/send/image", "image"),
-                joney_protocol::MediaKind::Video | joney_protocol::MediaKind::Gif => {
-                    ("/send/video", "video")
-                }
-                joney_protocol::MediaKind::Audio | joney_protocol::MediaKind::Voice => {
-                    ("/send/audio", "audio")
-                }
-                joney_protocol::MediaKind::Sticker => ("/send/sticker", "sticker"),
-                joney_protocol::MediaKind::Document => ("/send/file", "file"),
-            };
+            let kind = if voice_note { joney_protocol::MediaKind::Voice } else { kind };
             daemon.emit(Event::SendQueued {
                 client_id: client_id.clone(),
                 chat_jid: chat_jid.clone(),
@@ -203,15 +213,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let target = joney_bridge::as_send_target(&chat_jid);
             let result = client
                 .send_media(
-                    endpoint,
-                    field,
                     &target,
-                    bytes,
-                    &filename,
-                    caption.as_deref(),
-                    reply_to.as_deref(),
-                    view_once,
-                    voice_note,
+                    joney_bridge::Upload {
+                        kind,
+                        bytes,
+                        filename: &filename,
+                        caption: caption.as_deref(),
+                        reply_to: reply_to.as_deref(),
+                        view_once,
+                    },
                 )
                 .await;
             let cap = caption.clone();
@@ -254,11 +264,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Ok(()) => {
                     // Reflect it locally at once; the bridge's own event will
                     // arrive later and overwrite the same row.
-                    let me = daemon
-                        .accounts()
-                        .first()
-                        .map(|a| a.jid.clone())
-                        .unwrap_or_default();
+                    let me = daemon.me().map(|a| a.jid).unwrap_or_default();
                     let _ = daemon
                         .store
                         .set_reaction(&message_id, &me, "you", &emoji, now_ms());
@@ -271,7 +277,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -283,11 +289,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let target = joney_bridge::as_send_target(&chat_jid);
             match client.message_react(&message_id, &target, "").await {
                 Ok(()) => {
-                    let me = daemon
-                        .accounts()
-                        .first()
-                        .map(|a| a.jid.clone())
-                        .unwrap_or_default();
+                    let me = daemon.me().map(|a| a.jid).unwrap_or_default();
                     let _ = daemon
                         .store
                         .set_reaction(&message_id, &me, "you", "", now_ms());
@@ -300,7 +302,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -311,7 +313,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            match client.message_edit(&message_id, &target, &text).await {
+            // WhatsApp ignores a plain edit of a caption
+            let captioned = match daemon.store.message(&message_id).ok().flatten().map(|m| m.kind) {
+                Some(joney_protocol::MessageKind::Image) => Some("image"),
+                Some(joney_protocol::MessageKind::Document) => Some("document"),
+                _ => None,
+            };
+            match client.message_edit(&message_id, &target, &text, captioned).await {
                 Ok(()) => {
                     let at = now_ms();
                     let _ = daemon.store.edit_text(&message_id, &text, at);
@@ -323,7 +331,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -342,7 +350,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -367,22 +375,31 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::Star {
-            message_id, on, ..
-        } => {
-            // Starred is joney's own set: the bridge accepts a star but never
-            // lists one, so a bridge round trip would only add latency.
+        Command::Star { chat_jid, message_id, on } => {
+            // Starred is joney's own set, because the bridge never lists one. It
+            // does pass a star on, so the phone hears about it, and whether it
+            // did is not worth waiting for.
             match daemon.store.set_star(&message_id, on) {
-                Ok(()) => Reply::ok_empty(id),
+                Ok(()) => {
+                    let client = daemon.bridge_client();
+                    tokio::spawn(async move {
+                        let target = joney_bridge::as_send_target(&chat_jid);
+                        let sent = if on {
+                            client.message_star(&message_id, &target).await
+                        } else {
+                            client.message_unstar(&message_id, &target).await
+                        };
+                        if let Err(err) = sent {
+                            tracing::debug!(error = %err, "the star stays on this computer");
+                        }
+                    });
+                    Reply::ok_empty(id)
+                }
                 Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
             }
         }
 
-        Command::Forward {
-            chat_jid,
-            message_id,
-            to_jid,
-        } => {
+        Command::Forward { message_id, to_jid, .. } => {
             let message = match daemon.store.message(&message_id) {
                 Ok(Some(m)) => m,
                 Ok(None) => return Reply::err(id, ErrorCode::NotFound, "no such message"),
@@ -390,52 +407,21 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             };
             let client = daemon.bridge_client();
             let mut failures = Vec::new();
-            for target in to_jid {
-                let to = joney_bridge::as_send_target(&target);
-                let result = match &message.media {
-                    Some(media) if media.state == MediaState::Ready => {
-                        match media.local_path.as_ref() {
-                            Some(path) => match tokio::fs::read(path).await {
-                                Ok(bytes) => {
-                                    let filename = media
-                                        .filename
-                                        .clone()
-                                        .unwrap_or_else(|| "file".to_string());
-                                    let (endpoint, field) = media_endpoint(media.kind);
-                                    client
-                                        .send_media(
-                                            endpoint,
-                                            field,
-                                            &to,
-                                            bytes,
-                                            &filename,
-                                            message.text.as_deref(),
-                                            None,
-                                            false,
-                                            false,
-                                        )
-                                        .await
-                                        .map(|_| ())
-                                }
-                                Err(e) => Err(joney_bridge::BridgeError::Unreachable(
-                                    e.to_string(),
-                                )),
-                            },
-                            None => Err(joney_bridge::BridgeError::Unreachable(
-                                "media is not on disk yet".into(),
-                            )),
-                        }
+            for to in to_jid {
+                match client.message_forward(&message_id, &joney_bridge::as_send_target(&to)).await {
+                    Ok(sent) => {
+                        let mut copy = Message::new(sent.message_id, to, now_ms());
+                        copy.kind = message.kind;
+                        copy.text = message.text.clone();
+                        copy.media = message.media.clone();
+                        copy.location = message.location.clone();
+                        copy.contacts = message.contacts.clone();
+                        copy.forwarded = message.forwarded.max(0) + 1;
+                        keep_sent(&daemon, copy);
                     }
-                    _ => client
-                        .send_text(&to, message.text.as_deref().unwrap_or(""), None, vec![], None)
-                        .await
-                        .map(|_| ()),
-                };
-                if let Err(e) = result {
-                    failures.push(format!("{target}: {e}"));
+                    Err(e) => failures.push(format!("{to}: {e}")),
                 }
             }
-            let _ = chat_jid;
             if failures.is_empty() {
                 Reply::ok_empty(id)
             } else {
@@ -444,13 +430,39 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         // -- receipts ---------------------------------------------------
-        Command::MarkRead {
-            chat_jid,
-            up_to_message_id: _,
-        } => {
+        Command::MarkRead { chat_jid, up_to_message_id } => {
+            let before = daemon.store.chat(&chat_jid).ok().flatten();
+            // Two different things: the chat's own flag, which my phone sees, and
+            // a receipt for each message, which is the other side's blue ticks.
+            let since = before.as_ref().and_then(|c| c.last_read_at).unwrap_or(0);
+            let unread = before.as_ref().and_then(|c| c.unread_count).unwrap_or(0);
+            let count = unread.max(up_to_message_id.is_some() as u32).min(200);
+            let mut ids: Vec<String> = match count {
+                0 => Vec::new(),
+                n => daemon.store.incoming_since(&chat_jid, since, n).unwrap_or_default(),
+            }
+            .into_iter()
+            .map(|m| m.id)
+            .collect();
+            if let Some(last) = up_to_message_id
+                && !ids.contains(&last)
+            {
+                ids.push(last);
+            }
+            let receipts = matches!(ChatKind::of_jid(&chat_jid), ChatKind::Dm | ChatKind::Group);
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            let at = now_ms();
+            tokio::spawn(async move {
+                for id in ids.iter().rev().filter(|_| receipts) {
+                    if let Err(err) = client.message_read(id, &target).await {
+                        tracing::warn!(error = %err, "could not send a read receipt");
+                        break;
+                    }
+                }
+                let _ = client.chat_read(&target, true).await;
+            });
+            // up to the newest message here: the clocks of the two ends differ
+            let newest = daemon.store.span(&chat_jid).ok().flatten().map_or(0, |(_, newest)| newest);
             let _ = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,
@@ -458,9 +470,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 None,
                 Some(false),
                 Some(Some(0)),
-                Some(at),
+                Some(newest.max(since)),
             );
-            let _ = client.chat_read(&target, true).await;
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
                 archived: None,
@@ -502,10 +513,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            match client.message_played(&message_id, &target).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, client.message_played(&message_id, &target).await)
         }
 
         Command::Typing { chat_jid, state } => {
@@ -525,7 +533,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::Pin { chat_jid, on } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            let _ = client.chat_pin(&target, on).await;
+            if let Err(e) = client.chat_pin(&target, on).await {
+                return refuse(id, e);
+            }
             let _ = daemon
                 .store
                 .set_chat_flags(&chat_jid, None, Some(on), None, None, None, None);
@@ -544,8 +554,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             let muted = until.is_some();
-            let duration = until.map(|t| ((t - now_ms()).max(0)) / 1000);
-            let _ = client.chat_mute(&target, muted, duration).await;
+            let duration = until.map(|t| mute_length((t - now_ms()) / 1000));
+            if let Err(e) = client.chat_mute(&target, muted, duration).await {
+                return refuse(id, e);
+            }
             let _ = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,
@@ -590,26 +602,42 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::Disappearing { chat_jid, secs } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            match client.chat_disappearing(&target, secs).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, client.chat_disappearing(&target, secs).await)
         }
 
-        Command::LabelAdd { chat_jid, label_id } | Command::LabelRemove { chat_jid, label_id } => {
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            match client.chat_label(&target, &label_id).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+        Command::LabelAdd { chat_jid, label_id } => label(&daemon, id, &chat_jid, &label_id, true).await,
+        Command::LabelRemove { chat_jid, label_id } => label(&daemon, id, &chat_jid, &label_id, false).await,
+
+        Command::LabelCreate { name, color } => match colour(color) {
+            Ok(color) => match daemon.bridge_client().label_create(name.trim(), color).await {
+                Ok(l) => {
+                    link::refresh_labels(&daemon).await;
+                    let color = l.color.map(|c| c.to_string());
+                    Reply::ok(id, joney_protocol::Label { id: l.id, name: l.name, color })
+                }
+                Err(e) => refuse(id, e),
+            },
+            Err(why) => Reply::err(id, ErrorCode::BadRequest, why),
+        },
+        Command::LabelRename { id: label, name, color } => match colour(color) {
+            Ok(color) => {
+                let result = daemon.bridge_client().label_update(&label, name.trim(), color).await;
+                link::refresh_labels(&daemon).await;
+                done(id, result)
             }
+            Err(why) => Reply::err(id, ErrorCode::BadRequest, why),
+        },
+        Command::LabelDelete { id: label } => {
+            let result = daemon.bridge_client().label_delete(&label).await;
+            link::refresh_labels(&daemon).await;
+            done(id, result)
         }
 
         Command::LabelsList => match daemon.store.labels() {
@@ -645,111 +673,135 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     let contacts: Vec<Contact> = list
                         .into_iter()
                         .map(|c| Contact {
+                            phone: joney_bridge::phone_of(&c.jid).to_string(),
                             jid: c.jid,
                             name: c.name,
-                            phone: c.phone,
                         })
                         .collect();
                     Reply::ok(id, contacts)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::ContactInfo { jid } => {
             let client = daemon.bridge_client();
-            let phone = joney_bridge::phone_of(&jid);
-            let phone = if phone.is_empty() { &jid } else { phone };
+            let phone = number(&jid);
             match client.user_info(phone).await {
                 Ok(info) => Reply::ok(
                     id,
                     serde_json::json!({
                         "jid": jid,
                         "name": info.name,
-                        "phone": info.phone,
+                        "phone": joney_bridge::phone_of(&jid),
                         "about": info.status,
-                        "is_business": info.is_business,
+                        "is_business": !info.verified_name.is_empty(),
                     }),
                 ),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::Avatar { jid } => {
             let client = daemon.bridge_client();
-            let phone = joney_bridge::phone_of(&jid);
-            let phone = if phone.is_empty() { &jid } else { phone };
-            match client.user_avatar(phone).await {
+            let phone = number(&jid);
+            let bytes = match client.user_avatar(phone).await {
+                Ok(url) if url.is_empty() => {
+                    return Reply::err(id, ErrorCode::NotFound, "there is no picture to see");
+                }
+                Ok(url) => client.fetch_bytes(&url).await,
+                Err(e) => Err(e),
+            };
+            match bytes {
                 Ok(bytes) => {
-                    let dir = daemon_media_dir(&daemon).join("avatars");
-                    let _ = tokio::fs::create_dir_all(&dir).await;
-                    let path = dir.join(format!("{}.img", sanitise(&jid)));
-                    match tokio::fs::write(&path, &bytes).await {
-                        Ok(()) => Reply::ok(
-                            id,
-                            serde_json::json!({ "path": path.to_string_lossy() }),
-                        ),
+                    let path = avatar_dir(&daemon).join(format!("{}.img", sanitise(&jid)));
+                    match save(&path, &bytes).await {
+                        Ok(()) => Reply::ok(id, serde_json::json!({ "path": path.to_string_lossy() })),
                         Err(e) => Reply::err(id, ErrorCode::Io, e.to_string()),
                     }
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::GroupInfo { jid } => {
             let client = daemon.bridge_client();
-            match client.group_info(&jid).await {
-                Ok(g) => Reply::ok(id, group_info(g)),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            // two questions to the bridge, and one screen
+            let (info, members) = tokio::join!(client.group_info(&jid), client.group_participants(&jid));
+            match (info, members) {
+                (Ok(g), members) => Reply::ok(id, group_info(g, members.unwrap_or_default())),
+                (Err(e), _) => refuse(id, e),
             }
         }
 
-        Command::GroupParticipants { jid } => {
-            let client = daemon.bridge_client();
-            match client.group_participants(&jid).await {
-                Ok(list) => {
-                    let parts: Vec<GroupParticipant> = list
-                        .into_iter()
-                        .map(|p| GroupParticipant {
-                            jid: p.jid,
-                            name: p.name,
-                            is_admin: p.is_admin,
-                            is_super_admin: p.is_super_admin,
-                        })
-                        .collect();
-                    Reply::ok(id, parts)
+        Command::GroupParticipants { jid } => match daemon.bridge_client().group_participants(&jid).await {
+            Ok(list) => Reply::ok(id, list.into_iter().map(participant).collect::<Vec<_>>()),
+            Err(e) => refuse(id, e),
+        },
+
+        Command::GroupCreate { name, participants } => {
+            if name.trim().is_empty() {
+                return Reply::err(id, ErrorCode::BadRequest, "a group needs a name");
+            }
+            match daemon.bridge_client().group_create(name.trim(), &participants).await {
+                Ok(jid) => {
+                    let chat = joney_protocol::Chat {
+                        jid: jid.clone(),
+                        kind: ChatKind::Group,
+                        name: name.trim().to_string(),
+                        last_message_at: now_ms(),
+                        ..Default::default()
+                    };
+                    let _ = daemon.store.upsert_chat(&chat);
+                    daemon.emit(Event::ChatUpsert { chat });
+                    Reply::ok(id, serde_json::json!({ "jid": jid }))
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
+
+        Command::GroupExportParticipants { jid } => {
+            match daemon.bridge_client().group_participants(&jid).await {
+                Ok(list) => {
+                    let path = daemon_media_dir(&daemon).join("exports").join(format!("{}.csv", sanitise(&jid)));
+                    match save(&path, roster(&list).as_bytes()).await {
+                        Ok(()) => Reply::ok(
+                            id,
+                            serde_json::json!({ "path": path.to_string_lossy(), "count": list.len() }),
+                        ),
+                        Err(e) => Reply::err(id, ErrorCode::Io, e.to_string()),
+                    }
+                }
+                Err(e) => refuse(id, e),
+            }
+        }
+
+        Command::GroupPhoto { jid, path } => group_photo(&daemon, id, &jid, &path).await,
 
         Command::GroupInvite { jid } => {
             let client = daemon.bridge_client();
-            match client.group_invite(&jid).await {
+            match client.group_invite_link(&jid, false).await {
                 Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::GroupLeave { jid } => {
             let client = daemon.bridge_client();
-            match client.group_leave(&jid).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, client.group_leave(&jid).await)
         }
 
-        Command::GroupAdd { jid, participants, send_invite: _ } => {
-            group_change(&daemon, id, &jid, &participants, GroupAction::Add).await
+        Command::GroupAdd { jid, participants, send_invite } => {
+            group_change(&daemon, id, &jid, &participants, GroupAction::Add, send_invite).await
         }
         Command::GroupRemove { jid, participants } => {
-            group_change(&daemon, id, &jid, &participants, GroupAction::Remove).await
+            group_change(&daemon, id, &jid, &participants, GroupAction::Remove, false).await
         }
         Command::GroupPromote { jid, participants } => {
-            group_change(&daemon, id, &jid, &participants, GroupAction::Promote).await
+            group_change(&daemon, id, &jid, &participants, GroupAction::Promote, false).await
         }
         Command::GroupDemote { jid, participants } => {
-            group_change(&daemon, id, &jid, &participants, GroupAction::Demote).await
+            group_change(&daemon, id, &jid, &participants, GroupAction::Demote, false).await
         }
 
         Command::GroupSet { jid, field, value } => {
@@ -773,50 +825,35 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     let secs = value.trim().parse::<i64>().unwrap_or(0);
                     client.chat_disappearing(&jid, secs).await
                 }
-                joney_protocol::GroupField::Photo => {
-                    return Reply::err(
-                        id,
-                        ErrorCode::BadRequest,
-                        "a group photo is a file; the bridge has no read-back for it yet",
-                    );
-                }
+                joney_protocol::GroupField::Photo => return group_photo(&daemon, id, &jid, &value).await,
             };
-            match result {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, result)
         }
 
         Command::GroupRevokeInvite { jid } => {
             let client = daemon.bridge_client();
             match client.group_invite_link(&jid, true).await {
                 Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::GroupJoin { link } => {
             let client = daemon.bridge_client();
-            match client.group_join(link).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, client.group_join(link).await)
         }
 
         Command::GroupRequests { jid } => {
             let client = daemon.bridge_client();
             match client.group_requests(&jid).await {
                 Ok(list) => Reply::ok(id, list),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::GroupRequest { jid, participant, approve } => {
             let client = daemon.bridge_client();
-            match client.group_request(&jid, &participant, approve).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, client.group_request(&jid, &participant, approve).await)
         }
 
         Command::SendPoll { chat_jid, question, options, max_answers, client_id } => {
@@ -859,114 +896,255 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::PollVote { chat_jid, message_id, options } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            match client.poll_vote(&message_id, &target, options).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            let result = client.poll_vote(&message_id, &target, options.clone()).await;
+            if result.is_ok()
+                && let Ok(Some(message)) = daemon.store.vote(&message_id, "", true, &options)
+            {
+                link::poll_changed(&daemon, message);
             }
+            done(id, result)
         }
 
         Command::PresenceSubscribe { jid } => {
             let client = daemon.bridge_client();
-            let phone = joney_bridge::phone_of(&jid);
-            let phone = if phone.is_empty() { &jid } else { phone };
+            let phone = number(&jid);
             let _ = client.presence_subscribe(phone).await;
             Reply::ok_empty(id)
         }
 
         // -- channels ---------------------------------------------------
-        Command::ChannelInfo { .. }
-        | Command::ChannelCreate { .. }
-        | Command::ChannelUpdate { .. }
-        | Command::ChannelFollow { .. }
-        | Command::ChannelMute { .. }
-        | Command::ChannelMessages { .. }
-        | Command::ChannelDirectory { .. } => Reply::err(
+        Command::ChannelInfo { id: channel } => match daemon.bridge_client().channel_info(&channel).await {
+            Ok(n) => Reply::ok(id, channel_info(n)),
+            Err(e) => refuse(id, e),
+        },
+        Command::ChannelCreate { name, description } => {
+            match daemon.bridge_client().channel_create(&name, description.as_deref()).await {
+                Ok(n) => Reply::ok(id, channel_info(n)),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::ChannelUpdate { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "channels are declared and not built: the sidecar will serve them, and until it does this answers unsupported rather than pretending",
+            "the bridge can start a channel and cannot change one; its name and description are edited on the phone",
         ),
+        Command::ChannelFollow { id: channel, on } => {
+            done(id, daemon.bridge_client().channel_follow(&channel, on).await)
+        }
+        Command::ChannelMute { id: channel, on } => {
+            done(id, daemon.bridge_client().channel_mute(&channel, on).await)
+        }
+        Command::ChannelMessages { id: channel, before, count } => {
+            let before = match before.map(|b| b.parse::<u64>()) {
+                Some(Err(_)) => {
+                    return Reply::err(id, ErrorCode::BadRequest, "`before` is the number `next_before` gave");
+                }
+                other => other.and_then(Result::ok),
+            };
+            match daemon.bridge_client().channel_messages(&channel, count.unwrap_or(30).clamp(1, 100), before).await {
+                Ok(page) => Reply::ok(id, channel_posts(page)),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::ChannelDirectory { query, cursor, .. } => {
+            let query = query.unwrap_or_default();
+            if query.trim().is_empty() {
+                return Reply::err(
+                    id,
+                    ErrorCode::BadRequest,
+                    "channels are found by name; browsing them needs a country, which joney does not guess",
+                );
+            }
+            match daemon.bridge_client().channel_search(query.trim(), cursor.as_deref()).await {
+                Ok(found) => Reply::ok(
+                    id,
+                    joney_protocol::ChannelList {
+                        channels: found.data.into_iter().map(channel_info).collect(),
+                        next_cursor: Some(found.next_cursor).filter(|c| found.has_more && !c.is_empty()),
+                    },
+                ),
+                Err(e) => refuse(id, e),
+            }
+        }
 
-        Command::SendStatus { .. } | Command::DeleteStatus { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "posting a status is declared and not built; the sidecar will send to status@broadcast",
-        ),
+        // -- status -----------------------------------------------------
+        Command::SendStatus { kind, text, path, background, font, client_id } => {
+            let client = daemon.bridge_client();
+            let result = match (kind, text, path) {
+                (joney_protocol::StatusKind::Text, Some(text), None) if !text.trim().is_empty() => {
+                    client.send_status_text(&text, background.as_deref(), font.as_deref()).await
+                }
+                (joney_protocol::StatusKind::Image | joney_protocol::StatusKind::Video, caption, Some(path)) => {
+                    let (bytes, filename) = match read_file(&path).await {
+                        Ok(file) => file,
+                        Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+                    };
+                    let kind = match kind {
+                        joney_protocol::StatusKind::Video => joney_protocol::MediaKind::Video,
+                        _ => joney_protocol::MediaKind::Image,
+                    };
+                    let file = joney_bridge::Upload {
+                        kind,
+                        bytes,
+                        filename: &filename,
+                        caption: caption.as_deref(),
+                        reply_to: None,
+                        view_once: false,
+                    };
+                    client.send_media(joney_bridge::STATUS, file).await
+                }
+                _ => {
+                    return Reply::err(id, ErrorCode::BadRequest, "a status is either some text, or one picture or video");
+                }
+            };
+            daemon.emit(Event::SendResult {
+                client_id,
+                ok: result.is_ok(),
+                message_id: result.as_ref().ok().map(|s| s.message_id.clone()),
+                error: result.as_ref().err().map(|e| e.to_string()),
+            });
+            match result {
+                Ok(sent) => Reply::ok(id, serde_json::json!({ "post_id": sent.message_id })),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DeleteStatus { post_id } => {
+            done(id, daemon.bridge_client().message_revoke(&post_id, joney_bridge::STATUS).await)
+        }
         Command::StatusList | Command::StatusPrivacy => Reply::err(
             id,
             ErrorCode::Unsupported,
             "a linked device is not given other people's statuses, so this can never be built (spec 3.2)",
         ),
-        Command::LabelCreate { .. } | Command::LabelRename { .. } | Command::LabelDelete { .. } => {
-            Reply::err(
-                id,
-                ErrorCode::Unsupported,
-                "label editing is declared and not built; listing and applying work today",
-            )
-        }
-        Command::GroupCreate { .. }
-        | Command::GroupExportParticipants { .. }
-        | Command::GroupPhoto { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "group creation, participant export and group photos are declared and not built",
-        ),
-        Command::BusinessProfile { jid } => {
-            let client = daemon.bridge_client();
-            let phone = joney_bridge::phone_of(&jid);
-            let phone = if phone.is_empty() { &jid } else { phone };
-            match client.user_info(phone).await {
+
+        Command::BusinessProfile { jid } => match daemon.bridge_client().business_profile(number(&jid)).await {
+            Ok(v) => Reply::ok(id, v),
+            Err(e) => refuse(id, e),
+        },
+
+        Command::ProfileGet => {
+            let Some(me) = daemon.me().filter(|a| !a.jid.is_empty()) else {
+                return Reply::err(id, ErrorCode::NotPaired, "no phone is linked yet");
+            };
+            match daemon.bridge_client().user_info(number(&me.jid)).await {
                 Ok(info) => Reply::ok(
                     id,
-                    serde_json::json!({
-                        "jid": jid,
-                        "name": info.name,
-                        "is_business": info.is_business,
-                        "about": info.status,
-                    }),
+                    joney_protocol::Profile {
+                        phone: joney_bridge::phone_of(&me.jid).to_string(),
+                        name: if me.display_name.is_empty() { info.name } else { me.display_name },
+                        about: info.status,
+                        is_business: me.is_business,
+                        jid: me.jid,
+                    },
                 ),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
-
-        Command::ProfileGet => Reply::err(
+        Command::PrivacyGet => match daemon.bridge_client().privacy().await {
+            Ok(p) => Reply::ok(
+                id,
+                joney_protocol::PrivacySettings {
+                    last_seen: p.last_seen,
+                    profile_photo: p.profile,
+                    // the bridge leaves this one out
+                    about: String::new(),
+                    status: p.status,
+                    read_receipts: p.read_receipts,
+                    group_add: p.group_add,
+                    writable: false,
+                },
+            ),
+            Err(e) => refuse(id, e),
+        },
+        Command::PrivacySet { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "reading the account profile is declared and not built",
+            "the bridge can read the privacy settings and cannot change them; that is done on the phone",
         ),
-        Command::PrivacyGet | Command::PrivacySet { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "privacy is declared and not built: the bridge can only read it, the sidecar will write it",
-        ),
-        Command::BlocklistList => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "the blocklist is declared and not built",
-        ),
+        Command::BlocklistList => match daemon.bridge_client().blocklist().await {
+            Ok(list) => {
+                let person = |b: joney_bridge::models::Blocked| {
+                    let jid = if b.pn.is_empty() { b.lid } else { b.pn };
+                    let known = daemon.store.chat(&jid).ok().flatten().map(|c| c.name);
+                    Contact {
+                        name: known.unwrap_or_else(|| link::display_fallback(&jid)),
+                        phone: joney_bridge::phone_of(&jid).to_string(),
+                        jid,
+                    }
+                };
+                Reply::ok(id, list.into_iter().filter(|b| b.active).map(person).collect::<Vec<_>>())
+            }
+            Err(e) => refuse(id, e),
+        },
         Command::CommunityInfo { .. }
         | Command::CommunityLink { .. }
         | Command::CommunityUnlink { .. } => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "communities are declared and read-only by nature (spec 3.2); reading them is not built",
+            "the bridge says whether a group belongs to a community, and cannot list one or change it",
         ),
         Command::CallState => Reply::err(id, ErrorCode::Unsupported, CALLS_NOT_BUILT),
-        Command::SearchAll { .. } | Command::LoadAround { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "search over the local index and jump-to-date are declared and not built",
-        ),
-        Command::StorageInfo | Command::ClearCache { .. } => Reply::err(
-            id,
-            ErrorCode::Unsupported,
-            "storage reporting and cache clearing are declared and not built",
-        ),
+
+        Command::SearchAll { query, chats } => match daemon.store.search(None, &query, 500) {
+            Ok(found) => {
+                let mut hits: Vec<joney_protocol::SearchHit> = Vec::new();
+                let mut names = std::collections::HashMap::new();
+                for message in found {
+                    if !names.contains_key(&message.chat_jid) {
+                        if names.len() >= chats.max(1) as usize {
+                            continue;
+                        }
+                        let chat = daemon.store.chat(&message.chat_jid).ok().flatten();
+                        let name = chat.map_or_else(|| link::display_fallback(&message.chat_jid), |c| c.name);
+                        names.insert(message.chat_jid.clone(), name);
+                    }
+                    hits.push(joney_protocol::SearchHit {
+                        chat_name: names[&message.chat_jid].clone(),
+                        chat_jid: message.chat_jid.clone(),
+                        message,
+                    });
+                }
+                Reply::ok(id, hits)
+            }
+            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+        },
+
+        Command::ClearCache { what } => {
+            use joney_protocol::CacheKind;
+            // Only files joney wrote itself. The media folder can be pointed
+            // anywhere, so it is never simply emptied.
+            let mut files = Vec::new();
+            if matches!(what, CacheKind::Media | CacheKind::All) {
+                match daemon.store.forget_files(&daemon_media_dir(&daemon)) {
+                    Ok(gone) => files.extend(gone),
+                    Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+                }
+            }
+            if matches!(what, CacheKind::Avatars | CacheKind::All)
+                && let Ok(entries) = std::fs::read_dir(avatar_dir(&daemon))
+            {
+                let ours = |p: &std::path::PathBuf| p.extension().is_some_and(|e| e == "img");
+                files.extend(entries.flatten().map(|e| e.path()).filter(ours));
+            }
+            let mut cleared = joney_protocol::Cleared::default();
+            for path in files {
+                let bytes = std::fs::metadata(&path).map_or(0, |m| m.len());
+                if std::fs::remove_file(&path).is_ok() {
+                    cleared.files += 1;
+                    cleared.bytes += bytes;
+                }
+            }
+            Reply::ok(id, cleared)
+        }
 
         // -- built now -----------------------------------------------------
         Command::ChatDelete { chat_jid } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            let _ = client.chat_delete(&target).await;
+            // if the phone still has it, taking it away here only hides it
+            if let Err(e) = client.chat_delete(&target).await {
+                return refuse(id, e);
+            }
             match daemon.store.remove_chat(&chat_jid) {
                 Ok(()) => {
                     daemon.emit(Event::ChatRemoved { jid: chat_jid });
@@ -1006,24 +1184,20 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::Block { jid, on } => {
             let client = daemon.bridge_client();
-            let phone = joney_bridge::phone_of(&jid);
-            let phone = if phone.is_empty() { &jid } else { phone };
+            let phone = number(&jid);
             let result = if on {
                 client.block(phone).await
             } else {
                 client.unblock(phone).await
             };
-            match result {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, result)
         }
 
         Command::ContactCheck { phone } => {
             let client = daemon.bridge_client();
             match client.user_check(&phone).await {
                 Ok(v) => Reply::ok(id, v),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -1070,17 +1244,26 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         },
 
         Command::SearchInChat { chat_jid, query, limit } => {
+            let limit = limit.clamp(1, 100);
+            // The bridge has more of the chat than joney does, and joney has it
+            // when the bridge is away.
             let client = daemon.bridge_client();
-            match client
-                .messages(&chat_jid, limit.clamp(1, 200), 0, Some(&query))
-                .await
-            {
-                Ok(page) => {
-                    let messages: Vec<joney_protocol::Message> =
-                        page.data.iter().map(wire_to_message).collect();
-                    Reply::ok(id, messages)
+            let theirs = match client.messages(&chat_jid, limit, 0, Some(&query), None).await {
+                Ok(page) => page.data.iter().map(wire_to_message).collect(),
+                Err(err) => {
+                    tracing::warn!(error = %err, "searching only what is here");
+                    Vec::new()
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+            };
+            match daemon.store.search(Some(&chat_jid), &query, limit) {
+                Ok(mut found) => {
+                    let known: std::collections::HashSet<String> = found.iter().map(|m| m.id.clone()).collect();
+                    found.extend(theirs.into_iter().filter(|m| !known.contains(&m.id)));
+                    found.sort_by_key(|m| std::cmp::Reverse(m.ts));
+                    found.truncate(limit as usize);
+                    Reply::ok(id, found)
+                }
+                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
             }
         }
 
@@ -1145,7 +1328,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         format!("the bridge returned a QR url that would not load: {e}"),
                     ),
                 },
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -1159,7 +1342,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         phone,
                     },
                 ),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -1179,16 +1362,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse(id, e),
             }
         }
 
         Command::AccountReconnect { device_id } => {
             let client = daemon.bridge_client();
-            match client.device_reconnect(&device_id).await {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, client.device_reconnect(&device_id).await)
         }
 
         Command::ProfileSet { field, value } => {
@@ -1216,10 +1396,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                 }
             };
-            match result {
-                Ok(()) => Reply::ok_empty(id),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
-            }
+            done(id, result)
         }
 
         // -- daemon -----------------------------------------------------
@@ -1266,11 +1443,8 @@ fn finish_send<F>(
             // The bridge does not echo what we send through it, so this row is
             // the only record until someone refetches.
             let message = build(&sent, now_ms());
-            let _ = daemon.store.upsert_message(&message);
             let _ = daemon.store.delete_message(client_id);
-            daemon.emit(Event::MessageNew {
-                message: message.clone(),
-            });
+            let message = keep_sent(daemon, message);
             daemon.emit(Event::SendResult {
                 client_id: client_id.to_string(),
                 ok: true,
@@ -1291,24 +1465,158 @@ fn finish_send<F>(
     }
 }
 
-/// Fetch one window from the bridge, store it, and tell the UI it landed.
-async fn fetch_window(daemon: &Arc<Daemon>, chat_jid: &str, limit: u32) -> anyhow::Result<()> {
-    let client = daemon.bridge_client();
-    let page = client.messages(chat_jid, limit, 0, None).await?;
-    let mut count = 0u32;
-    for wire in &page.data {
-        let message = wire_to_message(wire);
-        if daemon.store.upsert_message(&message).is_ok() {
-            count += 1;
-        }
+/// Put a message that just went out where it belongs, as the chat's newest.
+fn keep_sent(daemon: &Arc<Daemon>, mut message: Message) -> Message {
+    message.from_me = true;
+    message.ack = joney_protocol::Ack::Sent;
+    if let Some(me) = daemon.me() {
+        message.sender_jid = me.jid;
+        message.sender_name = me.display_name;
     }
-    if count > 0 {
-        daemon.emit(Event::Backlog {
-            chat_jid: chat_jid.to_string(),
-            count,
+    if let Some(quoted) = message.reply_to.as_deref()
+        && let Ok(Some(quoted)) = daemon.store.message(quoted)
+    {
+        message.reply_preview = quoted.text.map(|t| joney_protocol::one_line(&t, 80));
+    }
+    if daemon.store.chat(&message.chat_jid).is_ok_and(|c| c.is_none()) {
+        // the first thing ever said to somebody
+        let _ = daemon.store.upsert_chat(&joney_protocol::Chat {
+            jid: message.chat_jid.clone(),
+            kind: ChatKind::of_jid(&message.chat_jid),
+            name: link::display_fallback(&message.chat_jid),
+            ..Default::default()
         });
     }
-    Ok(())
+    let _ = daemon.store.upsert_message(&message);
+    let text = link::preview_for(&message, daemon.preview_chars());
+    let _ = daemon
+        .store
+        .set_chat_preview(&message.chat_jid, &text, link::preview_kind_of(&message), message.ts);
+    if let Ok(Some(chat)) = daemon.store.chat(&message.chat_jid) {
+        daemon.emit(Event::ChatUpsert { chat });
+    }
+    daemon.emit(Event::MessageNew { message: message.clone() });
+    message
+}
+
+/// A bridge failure, as something the UI can act on and a person can read.
+fn refuse(id: String, err: joney_bridge::BridgeError) -> Reply {
+    use joney_bridge::BridgeError as E;
+    let code = match &err {
+        E::Unreachable(_) => ErrorCode::BridgeUnavailable,
+        E::DeviceNotReady { .. } | E::NoDevice => ErrorCode::NotPaired,
+        E::RateLimited { .. } => ErrorCode::RateLimited,
+        _ => ErrorCode::BridgeError,
+    };
+    Reply::err(id, code, err.to_string())
+}
+
+fn done(id: String, result: Result<(), joney_bridge::BridgeError>) -> Reply {
+    match result {
+        Ok(()) => Reply::ok_empty(id),
+        Err(e) => refuse(id, e),
+    }
+}
+
+/// What the bridge's `phone` wants: the digits when there are any, and the whole
+/// address of a group or a hidden number.
+fn number(jid: &str) -> &str {
+    match joney_bridge::phone_of(jid) {
+        "" => jid,
+        phone => phone,
+    }
+}
+
+/// WhatsApp mutes for eight hours, a week, or for good, which is 0. A little
+/// over is still that length: the clock moved while the question was asked.
+fn mute_length(seconds: i64) -> i64 {
+    const SLACK: i64 = 60;
+    match seconds {
+        s if s <= 28_800 + SLACK => 28_800,
+        s if s <= 604_800 + SLACK => 604_800,
+        _ => 0,
+    }
+}
+
+/// A label's colour is one of WhatsApp's numbered ones.
+fn colour(raw: Option<String>) -> Result<Option<i64>, String> {
+    match raw {
+        Some(c) => c.trim().parse().map(Some).map_err(|_| format!("a label's colour is a number, not {c:?}")),
+        None => Ok(None),
+    }
+}
+
+async fn label(daemon: &Arc<Daemon>, id: String, chat_jid: &str, label_id: &str, on: bool) -> Reply {
+    let target = joney_bridge::as_send_target(chat_jid);
+    done(id, daemon.bridge_client().chat_label(&target, label_id, on).await)
+}
+
+async fn save(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        tokio::fs::create_dir_all(dir).await?;
+    }
+    tokio::fs::write(path, bytes).await
+}
+
+/// A file somebody named, and what to call it on the other side.
+async fn read_file(path: &str) -> Result<(Vec<u8>, String), String> {
+    let bytes = tokio::fs::read(path).await.map_err(|e| format!("couldn't read {path}: {e}"))?;
+    let name = std::path::Path::new(path).file_name().map(|f| f.to_string_lossy().to_string());
+    Ok((bytes, name.unwrap_or_else(|| "file".into())))
+}
+
+async fn group_photo(daemon: &Arc<Daemon>, id: String, jid: &str, path: &str) -> Reply {
+    match read_file(path).await {
+        Ok((bytes, name)) => done(id, daemon.bridge_client().set_group_photo(jid, bytes, &name).await),
+        Err(why) => Reply::err(id, ErrorCode::BadRequest, why),
+    }
+}
+
+/// The members of a group as a table. A name that starts like a formula is one,
+/// to a spreadsheet, so it gets a quote in front.
+fn roster(list: &[joney_bridge::models::GroupMember]) -> String {
+    let cell = |raw: &str| {
+        let safe = if raw.starts_with(['=', '+', '-', '@', '\t']) { format!("'{raw}") } else { raw.to_string() };
+        format!("\"{}\"", safe.replace('"', "\"\""))
+    };
+    let mut out = String::from("name,phone,role,jid\n");
+    for p in list {
+        let role = match (p.is_super_admin, p.is_admin) {
+            (true, _) => "owner",
+            (_, true) => "admin",
+            _ => "member",
+        };
+        out += &format!("{},{},{role},{}\n", cell(&p.display_name), cell(&p.phone_number), cell(&p.jid));
+    }
+    out
+}
+
+fn channel_info(n: joney_bridge::models::Newsletter) -> joney_protocol::ChannelInfo {
+    let t = n.thread_metadata;
+    joney_protocol::ChannelInfo {
+        id: n.id,
+        name: t.name.text,
+        description: t.description.text,
+        subscribers: t.subscribers_count.parse().unwrap_or(0),
+        verified: t.verification.eq_ignore_ascii_case("verified"),
+        invite: Some(t.invite).filter(|i| !i.is_empty()),
+    }
+}
+
+fn channel_posts(page: joney_bridge::models::ChannelPage) -> joney_protocol::ChannelPosts {
+    let post = |p: joney_bridge::models::ChannelPost| joney_protocol::ChannelPost {
+        message_id: p.message_id,
+        ts: joney_bridge::events::parse_ts(&p.timestamp).unwrap_or(0),
+        kind: p.kind,
+        text: p.text,
+        views: p.views_count,
+        forwards: p.forwards_count,
+        reactions: p.reaction_counts.unwrap_or_default().into_iter().collect(),
+    };
+    joney_protocol::ChannelPosts {
+        posts: page.data.into_iter().map(post).collect(),
+        next_before: page.next_before.filter(|n| *n > 0).map(|n| n.to_string()),
+    }
 }
 
 /// A REST message row, as the daemon's row.
@@ -1363,11 +1671,6 @@ pub fn wire_to_message(wire: &joney_bridge::models::WireMessage) -> Message {
             ..Default::default()
         });
     }
-    m.ack = if wire.is_from_me {
-        joney_protocol::Ack::Sent
-    } else {
-        joney_protocol::Ack::Sent
-    };
     m
 }
 
@@ -1393,9 +1696,9 @@ async fn download_media(
     // The message id leads the name: two people sending "photo.jpg" must not
     // overwrite each other, and a file's identity is the message it came with.
     let filename = if info.filename.is_empty() {
-        format!("{message_id}.bin")
+        format!("{}.bin", sanitise(message_id))
     } else {
-        format!("{message_id}-{}", sanitise(&info.filename))
+        format!("{}-{}", sanitise(message_id), sanitise(&info.filename))
     };
     let path = dir.join(filename);
     tokio::fs::write(&path, &bytes).await?;
@@ -1433,14 +1736,26 @@ async fn group_change(
     jid: &str,
     participants: &[String],
     action: joney_bridge::models::GroupAction,
+    send_invite: bool,
 ) -> Reply {
     if participants.is_empty() {
         return Reply::err(id, ErrorCode::BadRequest, "no participants named");
     }
     let client = daemon.bridge_client();
-    match client.group_update_participants(jid, participants, action).await {
-        Ok(()) => Reply::ok_empty(id),
-        Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+    match client.group_update_participants(jid, participants, action, send_invite).await {
+        // it all "works" even when WhatsApp turned somebody away
+        Ok(results) => {
+            let refused = results.iter().filter(|r| !r.status.is_empty() && r.status != "success");
+            let refused: Vec<String> = refused
+                .map(|r| format!("{}: {}", link::display_fallback(&r.participant), r.message))
+                .collect();
+            if refused.is_empty() {
+                Reply::ok_empty(id)
+            } else {
+                Reply::err(id, ErrorCode::BridgeError, refused.join("; "))
+            }
+        }
+        Err(e) => refuse(id, e),
     }
 }
 
@@ -1465,18 +1780,8 @@ fn dir_size(dir: &std::path::Path) -> (u64, u64) {
     (bytes, files)
 }
 
-fn media_endpoint(kind: joney_protocol::MediaKind) -> (&'static str, &'static str) {
-    match kind {
-        joney_protocol::MediaKind::Image => ("/send/image", "image"),
-        joney_protocol::MediaKind::Video | joney_protocol::MediaKind::Gif => {
-            ("/send/video", "video")
-        }
-        joney_protocol::MediaKind::Audio | joney_protocol::MediaKind::Voice => {
-            ("/send/audio", "audio")
-        }
-        joney_protocol::MediaKind::Sticker => ("/send/sticker", "sticker"),
-        joney_protocol::MediaKind::Document => ("/send/file", "file"),
-    }
+fn avatar_dir(daemon: &Arc<Daemon>) -> std::path::PathBuf {
+    daemon_media_dir(daemon).join("avatars")
 }
 
 fn daemon_media_dir(daemon: &Arc<Daemon>) -> std::path::PathBuf {
@@ -1497,9 +1802,18 @@ fn sanitise(raw: &str) -> String {
         .collect()
 }
 
-fn group_info(g: joney_bridge::models::GroupInfo) -> GroupInfo {
+fn participant(p: joney_bridge::models::GroupMember) -> GroupParticipant {
+    GroupParticipant {
+        jid: p.jid,
+        name: p.display_name,
+        is_admin: p.is_admin,
+        is_super_admin: p.is_super_admin,
+    }
+}
+
+fn group_info(g: joney_bridge::models::GroupInfo, members: Vec<joney_bridge::models::GroupMember>) -> GroupInfo {
     GroupInfo {
-        jid: g.group_id,
+        jid: g.jid,
         name: g.name,
         topic: (!g.topic.is_empty()).then_some(g.topic),
         participant_count: g.participant_count,
@@ -1512,22 +1826,33 @@ fn group_info(g: joney_bridge::models::GroupInfo) -> GroupInfo {
         member_add_mode: (!g.member_add_mode.is_empty()).then_some(g.member_add_mode),
         is_parent: g.is_parent,
         linked_parent_jid: (!g.linked_parent_jid.is_empty()).then_some(g.linked_parent_jid),
-        participants: g
-            .participants
-            .into_iter()
-            .map(|p| GroupParticipant {
-                jid: p.jid,
-                name: p.name,
-                is_admin: p.is_admin,
-                is_super_admin: p.is_super_admin,
-            })
-            .collect(),
+        participants: members.into_iter().map(participant).collect(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mutes_are_one_of_three_lengths() {
+        assert_eq!(mute_length(28_799), 28_800);
+        assert_eq!(mute_length(28_801), 28_800);
+        assert_eq!(mute_length(7 * 86_400 - 1), 604_800);
+        assert_eq!(mute_length(10 * 365 * 86_400), 0);
+    }
+
+    #[test]
+    fn a_roster_is_a_table_and_not_a_program() {
+        let member = joney_bridge::models::GroupMember {
+            jid: "1@s.whatsapp.net".into(),
+            display_name: "=1+1 \"x\"".into(),
+            is_admin: true,
+            ..Default::default()
+        };
+        let table = roster(&[member]);
+        assert_eq!(table.lines().nth(1), Some(r#""'=1+1 ""x""","",admin,"1@s.whatsapp.net""#));
+    }
 
     #[test]
     fn file_names_cannot_escape_their_directory() {

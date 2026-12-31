@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use joney_protocol::{
     Account, AccountState, Ack, BridgeConnState, Chat, ChatKind, ChatList, ChatPresenceState, Command, Contact, Event,
-    GroupInfo, Media, MediaKind, MediaState, Message, MessageKind, MessagePage, Poll, PollOption, PresenceState, Push,
+    GroupInfo, GroupParticipant, Media, MediaKind, MediaState, Message, MessageKind, MessagePage, Poll, PollOption, PresenceState, Push,
     Reaction, Reply, Request, Timestamp,
 };
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -152,8 +152,17 @@ impl Phone {
                 push(200, Event::Presence { jid: jid.clone(), state: PresenceState::Available, last_seen: None });
             }
             Command::GroupInfo { jid } => {
-                let count = if jid == CREW { 8 } else { 6 };
-                result = give(&GroupInfo { jid: jid.clone(), participant_count: count, ..Default::default() });
+                let person = |(at, name): (usize, &str)| GroupParticipant {
+                    jid: if at == 0 { ME.into() } else { self::jid(at as u32) },
+                    name: name.into(),
+                    is_admin: at == 1,
+                    is_super_admin: false,
+                };
+                let crew = ["You", "Mira", "Tomas", "Ines", "Kabir", "Joon", "Sefa", "Lena"];
+                let names = if jid == CREW { &crew[..] } else { &crew[..6] };
+                let participants: Vec<_> = names.iter().copied().enumerate().map(person).collect();
+                let participant_count = participants.len() as u32;
+                result = give(&GroupInfo { jid: jid.clone(), participant_count, participants, ..Default::default() });
             }
             Command::ContactList => {
                 let named = self.chats.iter().filter(|c| c.kind == ChatKind::Dm);

@@ -45,6 +45,16 @@ pub struct Daemon {
     /// a duplicated message in a chat is worse than a dropped one, because it
     /// looks like the person said it twice.
     dedup: Mutex<Dedup>,
+    /// What is known about each chat's history since the line last came up.
+    history: Mutex<History>,
+}
+
+#[derive(Default)]
+struct History {
+    /// Chats whose newest page has been checked against the bridge.
+    opened: HashSet<String>,
+    /// Chats the bridge has nothing older for.
+    exhausted: HashSet<String>,
 }
 
 impl Daemon {
@@ -63,6 +73,7 @@ impl Daemon {
             started: Instant::now(),
             events_since_start: AtomicU64::new(0),
             dedup: Mutex::new(Dedup::default()),
+            history: Mutex::new(History::default()),
         }))
     }
 
@@ -160,6 +171,48 @@ impl Daemon {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .first_sight(key)
+    }
+
+    fn history(&self) -> std::sync::MutexGuard<'_, History> {
+        self.history.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// True the first time a chat is opened since the line came up.
+    pub fn first_open(&self, jid: &str) -> bool {
+        self.history().opened.insert(jid.to_string())
+    }
+
+    pub fn not_opened(&self, jid: &str) {
+        self.history().opened.remove(jid);
+    }
+
+    pub fn exhausted(&self, jid: &str) -> bool {
+        self.history().exhausted.contains(jid)
+    }
+
+    pub fn mark_exhausted(&self, jid: &str, on: bool) {
+        let mut history = self.history();
+        if on {
+            history.exhausted.insert(jid.to_string());
+        } else {
+            history.exhausted.remove(jid);
+        }
+    }
+
+    /// The line was down, so nothing learnt about the bridge's store still holds.
+    pub fn forget_history(&self) {
+        *self.history() = History::default();
+    }
+
+    /// The account the daemon speaks for.
+    pub fn me(&self) -> Option<Account> {
+        let device = self.bridge_client().config().device_id.clone();
+        let accounts = self.accounts();
+        accounts
+            .iter()
+            .find(|a| Some(&a.device_id) == device.as_ref())
+            .or(accounts.first())
+            .cloned()
     }
 
     pub fn preview_chars(&self) -> usize {

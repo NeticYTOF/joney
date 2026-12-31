@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
-use crate::color::Rgb;
+use ratatui::style::Color;
 
 /// How many photos are kept. At the largest size shown this is about 2 MB.
 const KEPT: usize = 40;
@@ -15,12 +15,12 @@ pub struct Picture {
     pub columns: u16,
     pub rows: u16,
     /// From the top left, two to a cell down.
-    pixels: Vec<Rgb>,
+    pixels: Vec<Color>,
 }
 
 impl Picture {
     /// The upper and lower half of a cell.
-    pub fn cell(&self, column: u16, row: u16) -> (Rgb, Rgb) {
+    pub fn cell(&self, column: u16, row: u16) -> (Color, Color) {
         let at = |y: usize| self.pixels[y * usize::from(self.columns) + usize::from(column)];
         (at(usize::from(row) * 2), at(usize::from(row) * 2 + 1))
     }
@@ -40,7 +40,7 @@ impl Picture {
             return None;
         }
         let pixels = small.pixels().take(usize::from(columns) * usize::from(rows) * 2);
-        Some(Picture { columns, rows, pixels: pixels.map(|p| Rgb(p[0].into(), p[1].into(), p[2].into())).collect() })
+        Some(Picture { columns, rows, pixels: pixels.map(|p| Color::Rgb(p[0], p[1], p[2])).collect() })
     }
 }
 
@@ -200,6 +200,6 @@ mod tests {
         let picture = Picture::read(path.to_str().unwrap(), (40, 12)).unwrap();
         let _ = std::fs::remove_file(&path);
         assert_eq!((picture.columns, picture.rows), (40, 10));
-        assert_eq!(picture.cell(3, 3).0, Rgb(200.0, 10.0, 10.0));
+        assert_eq!(picture.cell(3, 3).0, Color::Rgb(200, 10, 10));
     }
 }

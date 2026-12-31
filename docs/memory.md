@@ -34,14 +34,16 @@ requesting pages until `has_more` is false.
 
 ## 3. History is not prefetched
 
-- `commands::handle` for `LoadMessages` answers from sqlite first and only
-  fetches from the bridge when the window is empty, and then in a spawned task
-  that reports through `Backlog`.
-- `link::refresh_chats` fetches the chat list only, never messages.
-- Nothing in the daemon touches a chat the UI has not asked about.
+- `commands::handle` for `LoadMessages` answers from sqlite, and goes to the
+  bridge for one page when a chat is opened for the first time or scrolled past
+  what is stored.
+- `history::catch_up` runs after a (re)connect and only for chats that moved on:
+  back to the last message joney has, at most ten pages of 100, four chats at a
+  time. Chats it knows nothing about get one message, and only the 60 most recent.
+- The phone is asked for older messages only when somebody asks for them.
 
-**Would break it:** a background job that walks every chat and fills previews or
-history. The spec's number is 30 requests for a screenful of rows, not 300.
+**Would break it:** following a gap without the page limit, or a background job
+that fills in the history of chats nobody has opened.
 
 ## 4. Media is fetched on request, at the size asked for
 

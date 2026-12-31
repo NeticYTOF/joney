@@ -39,7 +39,7 @@ and heavy.
   Theirs are on the left, yours are on the right with time and ticks inside.
 - **Message box:** always there, with buttons for a file, an emoji and send.
 - **Bottom line:** three or four keys that work right now, in words.
-- Under 80 columns it is one pane at a time.
+- Under 70 columns it is one pane at a time.
 
 ## Using it
 
@@ -58,20 +58,27 @@ matcha, dusk, koi, tide, rain, aurora, lagoon, kintsugi and mango (a dolphin, a
 mango, and netic in the sunset). Eight are joney's: ember, doodle, indigo,
 firefly, chai, jali, kites, marigold. **koi is the default.**
 
-The shared ones use janem's own scenery code, in `scenery/`. joney's first plan was
-to write its own versions; they never looked as good, so the real ones were brought
-over. joney's eight are painted by `wallpaper/`.
-
-A theme is written as a paper, an ink, an accent, a colour for your own bubbles
-and four colours to paint with. Every other colour is worked out from those and
-moved until it can be read. The choice is kept in `ui.json` beside joney's config.
+The layout and the buttons are WhatsApp Web's. Everything that paints is janem's own
+code: `scenery/`, `paint.rs`, `theme.rs`, `looks.rs`, `backdrop.rs`, `motion.rs`, the
+popups that slide out of the box, the frames drawn in each theme's own line, and the
+name in tiles. joney's eight scenes are in `scenery/own.rs`. The choice is kept in
+`ui.json` beside joney's config.
 
 ## Glass
 
-The scene is painted over the whole window, and everything else lies on it as
-tinted glass: 70% of its own colour for a bubble, 84% for the chat list and the
-bars. Behind a letter the scene is one flat colour, and the ink is moved if it
-would be under 4.5 to 1 on it. Popups, fields, avatars and the linking code are solid.
+The window is the terminal's own background, asked to be the theme's paper. The scene is
+painted after the words and dims itself around them, as in janem. Then the glass is laid:
+bubbles are 62% their own colour, bars and buttons a little more, and ink is moved if it
+would be hard to read on what that comes to. Pictures, popups and the linking code are solid.
+
+## Terminals in a web page
+
+The terminal in the Claude app and in VS Code keeps a picture of every character in every
+pair of colours, and corrupts itself when there are too many: letters go missing and blocks
+are left about. `sheet.rs` draws in at most 74 shades there and has the terminal start again
+well before its limit. Replayed in xterm.js, 32 seconds went from 64 pages thrown out and up
+to 632 wrong cells to none thrown out. Blocks are also twice as tall there, because those
+terminals lack the small ones. Windows Terminal gets the full picture.
 
 ## Motion, and resting
 

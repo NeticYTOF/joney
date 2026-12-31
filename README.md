@@ -5,8 +5,9 @@ a whatsapp client that lives in your terminal.
 rust, ratatui for the screen, and a small local daemon that does the talking.
 
 it talks to [go-whatsapp-web-multidevice](https://github.com/aldinokemal/go-whatsapp-web-multidevice)
-(whatsmeow under it), which holds the actual whatsapp session. joney never
-touches whatsapp's servers itself.
+(whatsmeow under it), which holds the actual whatsapp session. the one thing
+joney fetches from whatsapp's servers itself is profile pictures, from the links
+the bridge hands out.
 
 ## running it
 
@@ -33,8 +34,8 @@ typing, read receipts, reactions, edits, deletes, media download, pin, mute,
 archive, and pairing by qr or by code.
 
 what does not work yet is in `docs/roadmap.md`, in the order it will be built.
-nothing there pretends to work: a command that is declared but not built answers
-with `unsupported` and a sentence saying so.
+nothing there pretends to work: a command that cannot be done answers with
+`unsupported` and a sentence saying so. none of it has met a real account yet.
 
 ## the shape
 

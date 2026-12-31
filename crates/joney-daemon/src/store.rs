@@ -129,6 +129,7 @@ impl Store {
                 muted_until      INTEGER,
                 draft            TEXT,
                 last_read_at     INTEGER,
+                cleared_at       INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (account, jid)
             );
 
@@ -180,6 +181,15 @@ impl Store {
                 at         INTEGER NOT NULL
             );
 
+            -- the bridge reports votes one at a time and never the tally
+            CREATE TABLE IF NOT EXISTS votes (
+                account TEXT NOT NULL DEFAULT '',
+                poll_id TEXT NOT NULL,
+                voter   TEXT NOT NULL,
+                picks   TEXT NOT NULL,
+                PRIMARY KEY (account, poll_id, voter)
+            );
+
             CREATE TABLE IF NOT EXISTS labels (
                 id    TEXT PRIMARY KEY,
                 name  TEXT NOT NULL,
@@ -187,9 +197,22 @@ impl Store {
             );
             "#,
         )?;
+        let has_cleared: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'cleared_at'",
+            [],
+            |r| r.get(0),
+        )?;
+        if has_cleared == 0 {
+            conn.execute_batch("ALTER TABLE chats ADD COLUMN cleared_at INTEGER NOT NULL DEFAULT 0")?;
+        }
         Ok(())
     }
 
+    /// Run something against the database.
+    ///
+    /// The lock is not one a thread can take twice: calling another method of
+    /// the store from inside `f` stops the daemon for good. Take the connection
+    /// `f` is given and pass it on instead.
     fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
         let guard = self.conn.lock().expect("store mutex poisoned");
         f(&guard)
@@ -357,19 +380,7 @@ impl Store {
     /// One chat by jid. This is called for every incoming message, so it is a
     /// single indexed row and not a scan of the list.
     pub fn chat(&self, jid: &str) -> Result<Option<Chat>> {
-        self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT jid, kind, name, last_message_at, preview, preview_kind, archived,
-                        ephemeral_secs, labels, unread, unread_count, pinned, muted_until,
-                        draft, last_read_at
-                 FROM chats WHERE account = ?1 AND jid = ?2",
-            )?;
-            let mut rows = st.query(params![self.account(), jid])?;
-            match rows.next()? {
-                Some(r) => Ok(Some(row_to_chat(r)?)),
-                None => Ok(None),
-            }
-        })
+        self.with(|c| one_chat(c, &self.account(), jid))
     }
 
     /// Update the flags the daemon owns, leaving everything else alone.
@@ -431,7 +442,7 @@ impl Store {
     pub fn remove_chat(&self, jid: &str) -> Result<()> {
         self.with(|c| {
             let account = self.account();
-            c.execute("DELETE FROM messages WHERE account = ?1 AND chat_jid = ?2", params![account, jid])?;
+            forget_messages(c, &account, jid)?;
             c.execute("DELETE FROM chats WHERE account = ?1 AND jid = ?2", params![account, jid])?;
             Ok(())
         })
@@ -439,69 +450,38 @@ impl Store {
 
     // -- messages -------------------------------------------------------
 
-    pub fn upsert_message(&self, m: &Message) -> Result<()> {
-        let kind = serde_json::to_value(m.kind)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_else(|| "text".into());
-        let ack = serde_json::to_value(m.ack)
-            .ok()
-            .and_then(|v| v.as_str().map(str::to_string))
-            .unwrap_or_else(|| "sent".into());
-        let media = opt_json(&m.media)?;
-        let poll = opt_json(&m.poll)?;
-        let location = opt_json(&m.location)?;
-        let contacts = opt_json(&m.contacts)?;
+    /// Store a message, or add what is new about one that is already here. Says
+    /// whether it was new.
+    ///
+    /// The same message comes from several places that each know something the
+    /// others do not: the list has no ticks and calls a voice note audio, the
+    /// socket has both and says it once. So this only ever learns; see [`learn`].
+    pub fn upsert_message(&self, m: &Message) -> Result<bool> {
         self.with(|c| {
-            c.execute(
-                "INSERT INTO messages (id, chat_jid, sender_jid, sender_name, ts, from_me, kind,
-                                       text, reply_to, reply_preview, media, edited_at, starred,
-                                       forwarded, view_once, expires_at, ack, poll, location,
-                                       contacts, deleted, client_id, account)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,0,NULL,?21)
-                 ON CONFLICT(account, id) DO UPDATE SET
-                    text = COALESCE(excluded.text, messages.text),
-                    kind = excluded.kind,
-                    media = COALESCE(excluded.media, messages.media),
-                    edited_at = COALESCE(excluded.edited_at, messages.edited_at),
-                    ack = excluded.ack,
-                    reply_to = COALESCE(excluded.reply_to, messages.reply_to),
-                    reply_preview = COALESCE(excluded.reply_preview, messages.reply_preview),
-                    poll = COALESCE(excluded.poll, messages.poll),
-                    location = COALESCE(excluded.location, messages.location),
-                    contacts = COALESCE(excluded.contacts, messages.contacts),
-                    expires_at = COALESCE(excluded.expires_at, messages.expires_at)",
-                params![
-                    m.id,
-                    m.chat_jid,
-                    m.sender_jid,
-                    m.sender_name,
-                    m.ts,
-                    m.from_me as i32,
-                    kind,
-                    m.text,
-                    m.reply_to,
-                    m.reply_preview,
-                    media,
-                    m.edited_at,
-                    m.starred as i32,
-                    m.forwarded,
-                    m.view_once as i32,
-                    m.expires_at,
-                    ack,
-                    poll,
-                    location,
-                    contacts,
-                    self.account(),
-                ],
-            )?;
-            // keep the chat row's ordering honest
+            let account = self.account();
+            let cleared: i64 = c
+                .query_row(
+                    "SELECT cleared_at FROM chats WHERE account = ?1 AND jid = ?2",
+                    params![account, m.chat_jid],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .unwrap_or(0);
+            // the bridge still has what was cleared here, and hands it over
+            if cleared > 0 && m.ts <= cleared {
+                return Ok(false);
+            }
+            let known = one_message(c, &account, &m.id)?;
+            write_message(c, &account, &known.as_ref().map_or_else(|| m.clone(), |old| learn(old, m)))?;
+            for r in &m.reactions {
+                put_reaction(c, &account, &m.id, r)?;
+            }
             c.execute(
                 "UPDATE chats SET last_message_at = MAX(last_message_at, ?3)
                  WHERE account = ?1 AND jid = ?2",
-                params![self.account(), m.chat_jid, m.ts],
+                params![account, m.chat_jid, m.ts],
             )?;
-            Ok(())
+            Ok(known.is_none())
         })
     }
 
@@ -539,23 +519,99 @@ impl Store {
             }
             let has_more = out.len() as u32 > limit;
             out.truncate(limit as usize);
+            for m in &mut out {
+                m.reactions = reactions_on(c, &self.account(), &m.id)?;
+            }
             Ok((out, has_more))
         })
     }
 
     pub fn message(&self, id: &str) -> Result<Option<Message>> {
+        self.with(|c| one_message(c, &self.account(), id))
+    }
+
+    /// The oldest and the newest message here, by time.
+    pub fn span(&self, chat_jid: &str) -> Result<Option<(Timestamp, Timestamp)>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text, reply_to,
-                        reply_preview, media, edited_at, starred, forwarded, view_once,
-                        expires_at, ack, poll, location, contacts
-                 FROM messages WHERE account = ?2 AND id = ?1",
+            Ok(c.query_row(
+                "SELECT MIN(ts), MAX(ts) FROM messages WHERE account = ?1 AND chat_jid = ?2",
+                params![self.account(), chat_jid],
+                |r| Ok(r.get::<_, Option<i64>>(0)?.zip(r.get(1)?)),
+            )?)
+        })
+    }
+
+    /// The messages either side of a moment, newest first, and whether there is
+    /// anything older than the last of them.
+    pub fn around(&self, chat_jid: &str, ts: Timestamp, limit: u32) -> Result<(Vec<Message>, bool)> {
+        let half = (limit.clamp(2, 500) / 2) as usize;
+        self.with(|c| {
+            let account = self.account();
+            let mut out = pick(
+                c,
+                "account = ?1 AND chat_jid = ?2 AND ts >= ?3 ORDER BY ts ASC, id ASC LIMIT ?4",
+                params![account, chat_jid, ts, half as i64],
             )?;
-            let mut rows = st.query(params![id, self.account()])?;
-            match rows.next()? {
-                Some(r) => Ok(Some(row_to_message(r)?)),
-                None => Ok(None),
+            out.reverse();
+            let mut older = pick(
+                c,
+                "account = ?1 AND chat_jid = ?2 AND ts < ?3 ORDER BY ts DESC, id DESC LIMIT ?4",
+                params![account, chat_jid, ts, half as i64 + 1],
+            )?;
+            let more = older.len() > half;
+            older.truncate(half);
+            out.append(&mut older);
+            for m in &mut out {
+                m.reactions = reactions_on(c, &account, &m.id)?;
             }
+            Ok((out, more))
+        })
+    }
+
+    /// Messages whose text or file name contains `query`, newest first, in one
+    /// chat or in all of them.
+    pub fn search(&self, chat_jid: Option<&str>, query: &str, limit: u32) -> Result<Vec<Message>> {
+        let wanted = query.trim().to_lowercase();
+        if wanted.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.with(|c| {
+            // sqlite only folds the case of plain letters, so it is not asked to
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM messages
+                 WHERE account = ?1 AND (?2 IS NULL OR chat_jid = ?2)
+                   AND (text IS NOT NULL OR media IS NOT NULL)
+                 ORDER BY ts DESC, id DESC"
+            ))?;
+            let mut rows = st.query(params![self.account(), chat_jid])?;
+            let mut out = Vec::new();
+            while let Some(r) = rows.next()? {
+                let has = |said: &str| said.to_lowercase().contains(&wanted);
+                let text = r.get_ref(7)?.as_str_or_null().unwrap_or_default().is_some_and(has);
+                let named = || -> rusqlite::Result<bool> {
+                    let media: Option<Media> = from_json(r.get(10)?);
+                    Ok(media.and_then(|m| m.filename).is_some_and(|f| has(&f)))
+                };
+                if text || named()? {
+                    out.push(row_to_message(r)?);
+                    if out.len() >= limit as usize {
+                        break;
+                    }
+                }
+            }
+            Ok(out)
+        })
+    }
+
+    /// The newest `limit` messages from other people since `after`, newest first.
+    pub fn incoming_since(&self, chat_jid: &str, after: Timestamp, limit: u32) -> Result<Vec<Message>> {
+        self.with(|c| {
+            pick(
+                c,
+                "account = ?1 AND chat_jid = ?2 AND from_me = 0 AND ts > ?3
+                 ORDER BY ts DESC, id DESC LIMIT ?4",
+                params![self.account(), chat_jid, after, limit],
+            )
         })
     }
 
@@ -571,7 +627,9 @@ impl Store {
                 tx.execute(
                     "UPDATE messages SET ack = ?2
                      WHERE account = ?3 AND id = ?1
-                       AND NOT (ack = 'read' AND ?2 IN ('delivered','sent'))",
+                       AND NOT (ack IN ('read','played') AND ?2 IN ('delivered','sent'))
+                       AND NOT (ack = 'played' AND ?2 = 'read')
+                       AND NOT (ack = 'delivered' AND ?2 = 'sent')",
                     params![id, ack, self.account()],
                 )?;
             }
@@ -609,7 +667,9 @@ impl Store {
                     params![id, self.account()],
                     |r| r.get(0),
                 )
-                .optional()?;
+                .optional()?
+                .flatten();
+            // a photo can be given a caption it did not have
             if let Some(old) = old {
                 c.execute(
                     "INSERT INTO edits (account, message_id, old_text, at) VALUES (?1, ?2, ?3, ?4)",
@@ -678,19 +738,18 @@ impl Store {
         ts: Timestamp,
     ) -> Result<()> {
         self.with(|c| {
-            if emoji.is_empty() {
+            if !emoji.is_empty() {
+                let r = Reaction {
+                    emoji: emoji.into(),
+                    sender_jid: sender_jid.into(),
+                    sender_name: sender_name.into(),
+                    ts,
+                };
+                put_reaction(c, &self.account(), message_id, &r)?;
+            } else {
                 c.execute(
                     "DELETE FROM reactions WHERE account = ?3 AND message_id = ?1 AND sender_jid = ?2",
                     params![message_id, sender_jid, self.account()],
-                )?;
-            } else {
-                c.execute(
-                    "INSERT INTO reactions (message_id, sender_jid, emoji, sender_name, ts, account)
-                     VALUES (?1,?2,?3,?4,?5,?6)
-                     ON CONFLICT(account, message_id, sender_jid) DO UPDATE SET
-                        emoji = excluded.emoji, sender_name = excluded.sender_name,
-                        ts = excluded.ts",
-                    params![message_id, sender_jid, emoji, sender_name, ts, self.account()],
                 )?;
             }
             Ok(())
@@ -698,25 +757,30 @@ impl Store {
     }
 
     pub fn reactions(&self, message_id: &str) -> Result<Vec<Reaction>> {
+        self.with(|c| reactions_on(c, &self.account(), message_id))
+    }
+
+    // -- polls ----------------------------------------------------------
+
+    /// Record what one person picked and count the poll again. An empty list is
+    /// a vote taken back. `None` when the poll itself is not here.
+    pub fn vote(&self, poll_id: &str, voter: &str, me: bool, picks: &[String]) -> Result<Option<Message>> {
+        // my own vote comes back under whichever of my addresses the bridge likes
+        let voter = if me { "me" } else { voter };
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT emoji, sender_jid, sender_name, ts FROM reactions
-                 WHERE account = ?2 AND message_id = ?1 ORDER BY ts",
+            let account = self.account();
+            c.execute(
+                "INSERT INTO votes (account, poll_id, voter, picks) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT(account, poll_id, voter) DO UPDATE SET picks = excluded.picks",
+                params![account, poll_id, voter, serde_json::to_string(picks)?],
             )?;
-            let rows = st.query_map(params![message_id, self.account()], |r| {
-                Ok(Reaction {
-                    emoji: r.get(0)?,
-                    sender_jid: r.get(1)?,
-                    sender_name: r.get(2)?,
-                    ts: r.get(3)?,
-                })
-            })?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row?);
-            }
-            Ok(out)
+            recount(c, &account, poll_id, None)
         })
+    }
+
+    /// The choices of a poll changed; the votes on it did not.
+    pub fn set_poll_options(&self, poll_id: &str, names: &[String]) -> Result<Option<Message>> {
+        self.with(|c| recount(c, &self.account(), poll_id, Some(names)))
     }
 
     // -- labels ---------------------------------------------------------
@@ -759,10 +823,15 @@ impl Store {
     pub fn clear_chat(&self, jid: &str) -> Result<usize> {
         self.with(|c| {
             let account = self.account();
-            let n = c.execute(
-                "DELETE FROM messages WHERE account = ?1 AND chat_jid = ?2",
+            // The bridge keeps its copy, so what is gone has to stay gone: nothing
+            // up to this moment is taken in again.
+            c.execute(
+                "UPDATE chats SET cleared_at = MAX(cleared_at, last_message_at, COALESCE(
+                    (SELECT MAX(ts) FROM messages WHERE account = ?1 AND chat_jid = ?2), 0))
+                 WHERE account = ?1 AND jid = ?2",
                 params![account, jid],
             )?;
+            let n = forget_messages(c, &account, jid)?;
             c.execute(
                 "UPDATE chats SET preview = NULL, preview_kind = NULL, unread = 0,
                     unread_count = 0 WHERE account = ?1 AND jid = ?2",
@@ -786,24 +855,49 @@ impl Store {
     /// Messages starred on this device, newest first, with their chats.
     pub fn starred(&self, limit: u32) -> Result<Vec<(Chat, Message)>> {
         self.with(|c| {
-            let mut st = c.prepare(
-                "SELECT m.id, m.chat_jid, m.sender_jid, m.sender_name, m.ts, m.from_me, m.kind,
-                        m.text, m.reply_to, m.reply_preview, m.media, m.edited_at, m.starred,
-                        m.forwarded, m.view_once, m.expires_at, m.ack, m.poll, m.location,
-                        m.contacts
-                 FROM messages m
-                 WHERE m.account = ?1 AND m.starred = 1 AND m.deleted = 0
-                 ORDER BY m.ts DESC LIMIT ?2",
+            let account = self.account();
+            let found = pick(
+                c,
+                "account = ?1 AND starred = 1 ORDER BY ts DESC LIMIT ?2",
+                params![account, limit.clamp(1, 500)],
             )?;
-            let mut rows = st.query(params![self.account(), limit.clamp(1, 500)])?;
             let mut out = Vec::new();
-            while let Some(r) = rows.next()? {
-                let message = row_to_message(r)?;
-                if let Some(chat) = self.chat(&message.chat_jid)? {
+            for message in found {
+                if let Some(chat) = one_chat(c, &account, &message.chat_jid)? {
                     out.push((chat, message));
                 }
             }
             Ok(out)
+        })
+    }
+
+    // -- files ----------------------------------------------------------
+
+    /// Forget where downloaded files are, for every account, and say where they
+    /// were. Only files inside `dir`: something the user sent is still theirs.
+    pub fn forget_files(&self, dir: &Path) -> Result<Vec<std::path::PathBuf>> {
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            let mut gone = Vec::new();
+            {
+                let mut st = tx.prepare("SELECT rowid, media FROM messages WHERE media LIKE '%local_path%'")?;
+                let mut rows = st.query([])?;
+                while let Some(r) = rows.next()? {
+                    let Some(mut media) = from_json::<Media>(r.get(1)?) else { continue };
+                    let Some(path) = media.local_path.take().map(std::path::PathBuf::from) else { continue };
+                    if !path.starts_with(dir) {
+                        continue;
+                    }
+                    media.state = joney_protocol::MediaState::Remote;
+                    tx.execute(
+                        "UPDATE messages SET media = ?2 WHERE rowid = ?1",
+                        params![r.get::<_, i64>(0)?, serde_json::to_string(&media)?],
+                    )?;
+                    gone.push(path);
+                }
+            }
+            tx.commit()?;
+            Ok(gone)
         })
     }
 
@@ -825,6 +919,207 @@ impl Store {
             Ok((messages as u64, chats as u64))
         })
     }
+}
+
+/// The columns [`row_to_message`] reads, in its order.
+const COLUMNS: &str = "id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text, reply_to,
+    reply_preview, media, edited_at, starred, forwarded, view_once, expires_at, ack, poll,
+    location, contacts";
+
+fn pick(c: &Connection, rest: &str, with: impl rusqlite::Params) -> Result<Vec<Message>> {
+    let mut st = c.prepare(&format!("SELECT {COLUMNS} FROM messages WHERE {rest}"))?;
+    let rows = st.query_map(with, row_to_message)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn one_message(c: &Connection, account: &str, id: &str) -> Result<Option<Message>> {
+    let mut found = pick(c, "account = ?1 AND id = ?2", params![account, id])?.pop();
+    if let Some(m) = &mut found {
+        m.reactions = reactions_on(c, account, id)?;
+    }
+    Ok(found)
+}
+
+fn one_chat(c: &Connection, account: &str, jid: &str) -> Result<Option<Chat>> {
+    Ok(c.query_row(
+        "SELECT jid, kind, name, last_message_at, preview, preview_kind, archived,
+                ephemeral_secs, labels, unread, unread_count, pinned, muted_until,
+                draft, last_read_at
+         FROM chats WHERE account = ?1 AND jid = ?2",
+        params![account, jid],
+        row_to_chat,
+    )
+    .optional()?)
+}
+
+fn reactions_on(c: &Connection, account: &str, id: &str) -> Result<Vec<Reaction>> {
+    let mut st = c.prepare_cached(
+        "SELECT emoji, sender_jid, sender_name, ts FROM reactions
+         WHERE account = ?1 AND message_id = ?2 ORDER BY ts",
+    )?;
+    let rows = st.query_map(params![account, id], |r| {
+        Ok(Reaction {
+            emoji: r.get(0)?,
+            sender_jid: r.get(1)?,
+            sender_name: r.get(2)?,
+            ts: r.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+fn put_reaction(c: &Connection, account: &str, id: &str, r: &Reaction) -> Result<()> {
+    c.execute(
+        "INSERT INTO reactions (account, message_id, sender_jid, emoji, sender_name, ts)
+         VALUES (?1,?2,?3,?4,?5,?6)
+         ON CONFLICT(account, message_id, sender_jid) DO UPDATE SET
+            emoji = excluded.emoji, sender_name = excluded.sender_name, ts = excluded.ts",
+        params![account, id, r.sender_jid, r.emoji, r.sender_name, r.ts],
+    )?;
+    Ok(())
+}
+
+/// Every message of a chat, and what hangs off them.
+fn forget_messages(c: &Connection, account: &str, jid: &str) -> Result<usize> {
+    for (table, column) in [("reactions", "message_id"), ("edits", "message_id"), ("votes", "poll_id")] {
+        c.execute(
+            &format!(
+                "DELETE FROM {table} WHERE account = ?1 AND {column} IN
+                    (SELECT id FROM messages WHERE account = ?1 AND chat_jid = ?2)"
+            ),
+            params![account, jid],
+        )?;
+    }
+    Ok(c.execute(
+        "DELETE FROM messages WHERE account = ?1 AND chat_jid = ?2",
+        params![account, jid],
+    )?)
+}
+
+/// Count a poll's votes again, with new choices if there are any.
+fn recount(c: &Connection, account: &str, id: &str, names: Option<&[String]>) -> Result<Option<Message>> {
+    let Some(mut message) = one_message(c, account, id)? else {
+        return Ok(None);
+    };
+    let Some(poll) = &mut message.poll else {
+        return Ok(None);
+    };
+    if let Some(names) = names {
+        let blank = |name: &String| joney_protocol::PollOption {
+            name: name.clone(),
+            votes: 0,
+            voters: None,
+        };
+        poll.options = names.iter().map(blank).collect();
+    }
+    let mut st = c.prepare("SELECT voter, picks FROM votes WHERE account = ?1 AND poll_id = ?2")?;
+    let votes: Vec<(String, String)> = st
+        .query_map(params![account, id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?;
+    poll.options.iter_mut().for_each(|o| o.votes = 0);
+    poll.my_votes.clear();
+    for (voter, picks) in votes {
+        let picks: Vec<String> = serde_json::from_str(&picks)?;
+        for option in poll.options.iter_mut().filter(|o| picks.contains(&o.name)) {
+            option.votes += 1;
+        }
+        if voter == "me" {
+            poll.my_votes = picks;
+        }
+    }
+    write_message(c, account, &message)?;
+    Ok(Some(message))
+}
+
+/// What is known about a message once `new` has been heard as well.
+fn learn(old: &Message, new: &Message) -> Message {
+    let mut m = new.clone();
+    let or = |new: &str, old: &str| if new.is_empty() { old.to_string() } else { new.to_string() };
+    m.sender_jid = or(&new.sender_jid, &old.sender_jid);
+    m.sender_name = or(&new.sender_name, &old.sender_name);
+    // The list has a word for a file and nothing for the rest: a poll or a place
+    // comes out of it as text, a voice note as audio, a gif as video. And a
+    // deleted message stays deleted, whatever a copy of it still says.
+    let vague = matches!(
+        (old.kind, new.kind),
+        (_, MessageKind::Text)
+            | (MessageKind::Voice, MessageKind::Audio)
+            | (MessageKind::Gif, MessageKind::Video)
+            | (MessageKind::Revoked, _)
+    );
+    if vague {
+        m.kind = old.kind;
+    }
+    if old.kind == MessageKind::Revoked || new.kind == MessageKind::Revoked {
+        (m.kind, m.text, m.media) = (MessageKind::Revoked, None, None);
+    } else {
+        if m.text.is_none() || (old.edited_at.is_some() && new.edited_at.is_none()) {
+            m.text = old.text.clone();
+        }
+        m.media = match (&old.media, &new.media) {
+            // the file is here, or it is a voice note that knows how long it is
+            (Some(o), Some(n)) if o.local_path.is_some() || n.mime.is_empty() => Some(o.clone()),
+            (o, n) => n.clone().or_else(|| o.clone()),
+        };
+    }
+    let rank = |a: Ack| a as u8;
+    if rank(old.ack) > rank(new.ack) {
+        m.ack = old.ack;
+    }
+    m.starred |= old.starred;
+    m.view_once |= old.view_once;
+    m.forwarded = m.forwarded.max(old.forwarded);
+    m.edited_at = m.edited_at.or(old.edited_at);
+    m.expires_at = m.expires_at.or(old.expires_at);
+    m.reply_to = m.reply_to.or_else(|| old.reply_to.clone());
+    m.reply_preview = m.reply_preview.or_else(|| old.reply_preview.clone());
+    // votes are counted here, so a poll that is known is never read again
+    m.poll = old.poll.clone().or(m.poll);
+    m.location = m.location.or_else(|| old.location.clone());
+    m.contacts = m.contacts.or_else(|| old.contacts.clone());
+    m
+}
+
+fn write_message(c: &Connection, account: &str, m: &Message) -> Result<()> {
+    let word = |v: serde_json::Result<serde_json::Value>| v.map(|v| v.as_str().unwrap_or_default().to_string());
+    c.execute(
+        "INSERT INTO messages (id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text,
+                               reply_to, reply_preview, media, edited_at, starred, forwarded,
+                               view_once, expires_at, ack, poll, location, contacts, account)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+         ON CONFLICT(account, id) DO UPDATE SET
+            sender_jid = excluded.sender_jid, sender_name = excluded.sender_name,
+            ts = excluded.ts, kind = excluded.kind, text = excluded.text,
+            reply_to = excluded.reply_to, reply_preview = excluded.reply_preview,
+            media = excluded.media, edited_at = excluded.edited_at, starred = excluded.starred,
+            forwarded = excluded.forwarded, view_once = excluded.view_once,
+            expires_at = excluded.expires_at, ack = excluded.ack, poll = excluded.poll,
+            location = excluded.location, contacts = excluded.contacts",
+        params![
+            m.id,
+            m.chat_jid,
+            m.sender_jid,
+            m.sender_name,
+            m.ts,
+            m.from_me as i32,
+            word(serde_json::to_value(m.kind))?,
+            m.text,
+            m.reply_to,
+            m.reply_preview,
+            opt_json(&m.media)?,
+            m.edited_at,
+            m.starred as i32,
+            m.forwarded,
+            m.view_once as i32,
+            m.expires_at,
+            word(serde_json::to_value(m.ack))?,
+            opt_json(&m.poll)?,
+            opt_json(&m.location)?,
+            opt_json(&m.contacts)?,
+            account,
+        ],
+    )?;
+    Ok(())
 }
 
 fn opt_json<T: serde::Serialize>(v: &Option<T>) -> Result<Option<String>> {
@@ -975,6 +1270,113 @@ mod tests {
         s.set_ack(&["m1".into()], Ack::Read).unwrap();
         s.set_ack(&["m1".into()], Ack::Delivered).unwrap();
         assert_eq!(s.message("m1").unwrap().unwrap().ack, Ack::Read);
+    }
+
+    #[test]
+    fn a_thinner_copy_teaches_nothing_wrong() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        let mut full = msg("m1", "a@s.whatsapp.net", 1, "");
+        full.text = None;
+        full.kind = MessageKind::Voice;
+        full.media = Some(Media { seconds: Some(9), local_path: Some("x.ogg".into()), ..Default::default() });
+        assert!(s.upsert_message(&full).unwrap(), "new the first time");
+        s.set_ack(&["m1".into()], Ack::Played).unwrap();
+
+        let mut thin = msg("m1", "a@s.whatsapp.net", 1, "");
+        thin.text = None;
+        thin.kind = MessageKind::Audio;
+        thin.media = Some(Media::default());
+        thin.reactions = vec![Reaction { emoji: "🔥".into(), sender_jid: "u".into(), sender_name: "U".into(), ts: 2 }];
+        assert!(!s.upsert_message(&thin).unwrap(), "and not the second");
+
+        let got = &s.messages("a@s.whatsapp.net", None, 5).unwrap().0[0];
+        assert_eq!((got.kind, got.ack), (MessageKind::Voice, Ack::Played));
+        assert_eq!(got.media.as_ref().unwrap().local_path.as_deref(), Some("x.ogg"));
+        assert_eq!(got.reactions.len(), 1, "a page comes with its reactions");
+
+        s.mark_revoked("m1").unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "secret")).unwrap();
+        assert!(s.message("m1").unwrap().unwrap().text.is_none(), "deleted stays deleted");
+    }
+
+    #[test]
+    fn starred_messages_come_with_their_chat() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "x")).unwrap();
+        s.set_star("m1", true).unwrap();
+        let found = s.starred(10).unwrap();
+        assert_eq!((found[0].0.name.as_str(), found[0].1.id.as_str()), ("Chat", "m1"));
+    }
+
+    #[test]
+    fn a_cleared_chat_stays_clear() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 5, "x")).unwrap();
+        assert_eq!(s.clear_chat("a@s.whatsapp.net").unwrap(), 1);
+        assert!(!s.upsert_message(&msg("m1", "a@s.whatsapp.net", 5, "x")).unwrap());
+        assert!(s.upsert_message(&msg("m2", "a@s.whatsapp.net", 6, "y")).unwrap());
+        assert_eq!(s.messages("a@s.whatsapp.net", None, 9).unwrap().0.len(), 1);
+    }
+
+    #[test]
+    fn votes_are_counted_and_can_be_taken_back() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("g@g.us")).unwrap();
+        let mut m = msg("p", "g@g.us", 1, "");
+        m.kind = MessageKind::Poll;
+        let option = |n: &str| joney_protocol::PollOption { name: n.into(), votes: 0, voters: None };
+        m.poll = Some(Poll { question: "?".into(), options: vec![option("a"), option("b")], max_answers: 1, my_votes: vec![] });
+        s.upsert_message(&m).unwrap();
+        s.vote("p", "u1", false, &["a".into()]).unwrap();
+        let poll = s.vote("p", "x", true, &["a".into()]).unwrap().unwrap().poll.unwrap();
+        assert_eq!((poll.options[0].votes, poll.my_votes), (2, vec!["a".to_string()]));
+        let poll = s.vote("p", "u1", false, &[]).unwrap().unwrap().poll.unwrap();
+        assert_eq!(poll.options[0].votes, 1);
+        assert!(s.vote("nope", "u1", false, &[]).unwrap().is_none());
+    }
+
+    #[test]
+    fn search_ignores_case_in_any_alphabet() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        s.upsert_chat(&chat("b@s.whatsapp.net")).unwrap();
+        s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "ПРИВЕТ 100%")).unwrap();
+        s.upsert_message(&msg("m2", "b@s.whatsapp.net", 2, "привет")).unwrap();
+        assert_eq!(s.search(None, "Привет", 10).unwrap().len(), 2);
+        assert_eq!(s.search(Some("a@s.whatsapp.net"), "привет", 10).unwrap().len(), 1);
+        assert_eq!(s.search(None, "0%", 10).unwrap().len(), 1);
+        assert!(s.search(None, "  ", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn around_a_moment() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        for i in 0..10 {
+            s.upsert_message(&msg(&format!("m{i}"), "a@s.whatsapp.net", i, "t")).unwrap();
+        }
+        let (page, more) = s.around("a@s.whatsapp.net", 5, 4).unwrap();
+        let ids: Vec<_> = page.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!((ids, more), (vec!["m6", "m5", "m4", "m3"], true));
+        assert_eq!(s.span("a@s.whatsapp.net").unwrap(), Some((0, 9)));
+        assert_eq!(s.span("nobody").unwrap(), None);
+    }
+
+    #[test]
+    fn only_joneys_own_files_are_forgotten() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        for (id, path) in [("m1", "cache/a.jpg"), ("m2", "holiday/a.jpg")] {
+            let mut m = msg(id, "a@s.whatsapp.net", 1, "x");
+            m.media = Some(Media { local_path: Some(path.into()), state: joney_protocol::MediaState::Ready, ..Default::default() });
+            s.upsert_message(&m).unwrap();
+        }
+        assert_eq!(s.forget_files(Path::new("cache")).unwrap(), vec![Path::new("cache/a.jpg")]);
+        assert!(s.message("m1").unwrap().unwrap().media.unwrap().local_path.is_none());
+        assert!(s.message("m2").unwrap().unwrap().media.unwrap().local_path.is_some());
     }
 
     #[test]
