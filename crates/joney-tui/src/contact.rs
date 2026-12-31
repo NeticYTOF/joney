@@ -86,6 +86,9 @@ impl ContactInfo {
     }
 
     fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {
+        // the tile sits at the top left, so the words beside it start after it
+        let lead = usize::from(crate::avatar::CELLS_ACROSS) + 1;
+        let beside = width.saturating_sub(lead);
         let mut out = Vec::new();
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
@@ -95,30 +98,30 @@ impl ContactInfo {
             return out;
         }
         out.push(Line::from(Span::styled(
-            format!(" {}", truncate(&self.name, width)),
+            format!("{}{}", " ".repeat(lead), truncate(&self.name, beside)),
             Style::default()
                 .fg(s.text.into())
                 .add_modifier(Modifier::BOLD),
         )));
         out.push(Line::from(Span::styled(
-            format!(" {}", truncate(&self.number(), width)),
+            format!("{}{}", " ".repeat(lead), truncate(&self.number(), beside)),
             Style::default().fg(s.dim.into()),
         )));
         if !self.answered {
             out.push(Line::from(Span::styled(
-                " asking the server…",
+                format!("{}asking the server…", " ".repeat(lead)),
                 Style::default().fg(s.faint.into()),
             )));
         }
         if self.is_business {
             out.push(Line::from(Span::styled(
-                " business account",
+                format!("{}business account", " ".repeat(lead)),
                 Style::default().fg(s.dim.into()),
             )));
         }
         if let Some(about) = &self.about {
             out.push(Line::from(Span::styled(
-                format!(" {}", truncate(about, width)),
+                format!("{}{}", " ".repeat(lead), truncate(about, beside)),
                 Style::default().fg(s.dim.into()),
             )));
         }
@@ -143,7 +146,13 @@ impl ContactInfo {
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
+    pub fn draw(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        s: &Skin,
+        avatar: Option<&crate::avatar::Avatar>,
+    ) {
         let width = WIDTH.min(area.width);
         let lines = self.lines(width.saturating_sub(2) as usize, s);
         let height = (lines.len() as u16 + 2).min(area.height);
@@ -160,6 +169,15 @@ impl ContactInfo {
         }
 
         let inner = card(buf, rect, "contact", s);
+        // the picture, or the letters when there is none: the card never has a
+        // hole where a face would be
+        let tile = Rect {
+            x: inner.x,
+            y: inner.y,
+            width: crate::avatar::CELLS_ACROSS,
+            height: crate::avatar::CELLS_DOWN,
+        };
+        crate::avatar::draw_tile(buf, tile, &self.name, avatar, s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -185,7 +203,7 @@ mod tests {
         let card = ContactInfo::loading(String::from("919876543210@s.whatsapp.net"), String::from("Rachael"));
         let (w, h) = (40u16, 12u16);
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
-        card.draw(&mut buf, Rect::new(0, 0, w, h), s);
+        card.draw(&mut buf, Rect::new(0, 0, w, h), s, None);
         let all = text(&buf, w, h);
         assert!(all.contains("Rachael"), "{all}");
         assert!(all.contains("asking the server"), "{all}");
@@ -200,7 +218,7 @@ mod tests {
         card.set_business(true, String::from("open 9 to 5, closed on Sunday"));
         let (w, h) = (48u16, 12u16);
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
-        card.draw(&mut buf, Rect::new(0, 0, w, h), s);
+        card.draw(&mut buf, Rect::new(0, 0, w, h), s, None);
         let all = text(&buf, w, h);
         assert!(all.contains("business account"), "{all}");
         assert!(all.contains("open 9 to 5"), "{all}");
@@ -213,7 +231,7 @@ mod tests {
         card.set_contact(Wire { name: String::from("Rachael"), phone: Some(String::from("+91 98765 43210")) });
         let (w, h) = (40u16, 12u16);
         let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
-        card.draw(&mut buf, Rect::new(0, 0, w, h), s);
+        card.draw(&mut buf, Rect::new(0, 0, w, h), s, None);
         let all = text(&buf, w, h);
         assert!(all.contains("Rachael"), "{all}");
         assert!(all.contains("+91 98765 43210"), "{all}");

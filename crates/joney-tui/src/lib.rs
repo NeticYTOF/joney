@@ -6,6 +6,7 @@
 //! nothing heavy linked into it.
 
 pub mod app;
+pub mod avatar;
 pub mod color;
 pub mod demo;
 pub mod ipc;

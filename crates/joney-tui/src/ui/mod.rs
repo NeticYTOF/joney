@@ -261,7 +261,8 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let Some(card) = &app.contact {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body, &pen.s);
+        let avatar = app.avatars.get(&card.jid);
+        card.draw(pen.buf, body, &pen.s, avatar);
     }
     if let Some(card) = &app.channels {
         pen.cursor = None;

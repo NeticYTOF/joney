@@ -136,6 +136,12 @@ pub struct App {
     pub typing_sent: bool,
     /// The number being asked about, until WhatsApp answers.
     pub checking: Option<String>,
+    /// The pictures that have been read, by jid. The cache on disk means one
+    /// read per chat, not one per frame.
+    pub avatars: std::collections::HashMap<String, crate::avatar::Avatar>,
+    /// The chat whose picture is being fetched, so an answer is never given to
+    /// the wrong chat. One at a time, because the answer does not name it.
+    pub avatar_for: Option<String>,
     /// The poll composer, while a poll is being put together.
     pub poll: Option<crate::poll_compose::PollCompose>,
     /// What happened to one message, when that card is open.
@@ -230,6 +236,8 @@ impl Default for App {
             chat_labels: None,
             typing_sent: false,
             checking: None,
+            avatars: std::collections::HashMap::new(),
+            avatar_for: None,
             poll: None,
             info: None,
             settings: None,
@@ -398,6 +406,22 @@ impl App {
                 if self.status.is_some() {
                     self.status = None;
                     self.say("Status posted.", Tone::Plain);
+                }
+            }
+            "avatar" => {
+                // the daemon writes the picture and answers where; what is kept
+                // is the 32 by 32 blob, not the picture (spec 5.9). The answer
+                // does not say which chat it is for, so only one is asked at a
+                // time and this is that one.
+                let jid = self.avatar_for.take();
+                if let (Some(jid), Some(path)) = (
+                    jid,
+                    result.get("path").and_then(serde_json::Value::as_str),
+                ) && let Ok(bytes) = std::fs::read(path)
+                    && let Ok(avatar) = crate::avatar::decode(&bytes)
+                {
+                    crate::avatar::write_cached(&jid, &avatar);
+                    self.avatars.insert(jid, avatar);
                 }
             }
             "business_profile" => {
@@ -768,6 +792,21 @@ impl App {
         self.out.push(Command::AccountLoginQr { device_id: account.device_id.clone() });
         self.popup = None;
         self.linking = Some(Linking { qr: None, until: None, code: None, problem: None });
+    }
+
+    /// Ask for a chat's picture, unless it is already here or already asked for.
+    /// The cache on disk is read first, so a picture fetched once is not fetched
+    /// again on the next run.
+    fn want_avatar(&mut self, jid: &str) {
+        if self.avatars.contains_key(jid) || self.avatar_for.is_some() {
+            return;
+        }
+        if let Some(avatar) = crate::avatar::read_cached(jid) {
+            self.avatars.insert(jid.to_string(), avatar);
+            return;
+        }
+        self.avatar_for = Some(jid.to_string());
+        self.out.push(Command::Avatar { jid: jid.to_string() });
     }
 
     /// The members as a csv, in the directory joney was started from. The path is
@@ -2043,7 +2082,8 @@ impl App {
                 self.out.push(Command::ContactInfo { jid: jid.clone() });
                 // asked for at the same time, because the card says whether this
                 // is a business account and what its about line is
-                self.out.push(Command::BusinessProfile { jid });
+                self.out.push(Command::BusinessProfile { jid: jid.clone() });
+                self.want_avatar(&jid);
             }
             Act::Channels => {
                 self.channels = Some(crate::channel::ChannelList::loading());
@@ -3688,6 +3728,31 @@ mod tests {
             app.out.iter().any(|command| matches!(command, Command::GroupInvite { .. })),
             "and the new one is asked for straight away"
         );
+    }
+
+    #[test]
+    fn opening_a_contact_card_asks_for_the_picture_once() {
+        let mut app = talking();
+        app.act(Act::ContactInfo(DM.to_string()));
+        let asked = app
+            .out
+            .iter()
+            .filter(|command| matches!(command, Command::Avatar { .. }))
+            .count();
+        assert_eq!(asked, 1, "the card asks for the picture as it opens");
+        assert_eq!(
+            app.avatar_for.as_deref(),
+            Some(DM),
+            "and remembers which chat it asked about, because the answer does not say"
+        );
+        // asking again while an answer is outstanding does not ask twice
+        app.act(Act::ContactInfo(DM.to_string()));
+        let asked = app
+            .out
+            .iter()
+            .filter(|command| matches!(command, Command::Avatar { .. }))
+            .count();
+        assert_eq!(asked, 1, "one picture at a time");
     }
 
     #[test]

@@ -260,7 +260,8 @@ pub fn paint(app: &App, buf: &mut Buffer, area: Rect, s: &Skin) -> bool {
     } else if let Some(c) = &app.channel {
         c.draw(buf, area, s);
     } else if let Some(c) = &app.contact {
-        c.draw(buf, area, s);
+        let avatar = app.avatars.get(&c.jid);
+        c.draw(buf, area, s, avatar);
     } else if let Some(c) = &app.status {
         c.draw(buf, area, s);
     } else {
