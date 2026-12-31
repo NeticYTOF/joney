@@ -1211,7 +1211,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if matches!(what, CacheKind::Media | CacheKind::All) {
                 match daemon.store.forget_files(&daemon_media_dir(&daemon)) {
                     Ok(gone) => files.extend(gone),
-                    Err(e) => return Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
+                    Err(e) => return Reply::err(id, ErrorCode::Store, format!("couldn't clear that · {e}")),
                 }
             }
             if matches!(what, CacheKind::Avatars | CacheKind::All)
