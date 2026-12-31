@@ -32,6 +32,7 @@ pub mod labels;
 pub mod overlay;
 pub mod poll_compose;
 pub mod settings;
+pub mod shots;
 pub mod starred;
 pub mod tile;
 
