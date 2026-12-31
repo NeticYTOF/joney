@@ -1422,7 +1422,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     expires_in,
                     source,
                 }) => Reply::ok(id, Pairing::Qr { png, expires_in, source }),
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse_session(id, e),
             }
         }
 
@@ -1436,9 +1436,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         phone,
                     },
                 ),
-                // The host speaks in session errors; a bridge refusal would be
-                // the wrong vocabulary and the wrong code.
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                // A bridge refusal keeps its own codes here: unreachable, not
+                // paired, rate limited. Those are what the interface acts on.
+                Err(e) => refuse(id, e),
             }
         }
 
@@ -1459,8 +1459,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                     Reply::ok_empty(id)
                 }
-                // Unlinking speaks session errors, like the pairing arm above.
-                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
+                Err(e) => refuse_session(id, e),
             }
         }
 
@@ -1658,6 +1657,15 @@ fn refuse(id: String, err: joney_bridge::BridgeError) -> Reply {
         _ => ErrorCode::BridgeError,
     };
     Reply::err(id, code, err.to_string())
+}
+
+/// A refusal from the host that holds the session. The code is the bridge's
+/// vocabulary - the interface knows one set of codes - and the sentence is the
+/// host's own. Keeping this separate from [`refuse`] is what stops a session
+/// error being handed to a function that expects a bridge one, which is how the
+/// merge broke the build.
+fn refuse_session(id: String, err: joney_session::SessionError) -> Reply {
+    Reply::err(id, ErrorCode::BridgeError, err.to_string())
 }
 
 fn done(id: String, result: Result<(), joney_bridge::BridgeError>) -> Reply {
