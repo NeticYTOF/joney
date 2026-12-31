@@ -22,10 +22,10 @@ thirteen frames.
 - **§4.1–4.2, the inks.** One dark palette became a set of themes and a `Skin`
   derived from the chosen theme. The palette table is gone; `themes.rs` is the
   source of the values.
-- **§5, the frame.** Four panes with a rail and an info card became two panes, a
+- **§5, the frame.** Four panes with a rail and an info pane became two panes, a
   wallpaper and a one-row footer. The width ladder is now one threshold: below 80
   columns there is one pane at a time.
-- **§6, how state is announced.** The footer's three slots became the footer's
+- **§6, how state is announced.** The status bar's three slots became the footer's
   hint row, the connection dot and word, and a single toast pill.
 - **§7, overlays.** Framed modals became cards: a box with the card's name on its
   top edge, centred over the panes.
@@ -37,7 +37,7 @@ thirteen frames.
   one list and one thread, and every other surface opens as a card or a popup from
   a key. A rail for four sections that are all one keystroke away was a column of
   chrome for nothing.
-- **The info card** (34 columns, right side). Dropped: the contact, group and
+- **The info pane** (34 columns, right side). Dropped: the contact, group and
   channel cards do the same job as a centred card and can be any size they need,
   including 34 columns, without permanently spending a third of a narrow terminal.
 - **The four-pane width ladder** (132 / 110–131 / 96–109 / 80–95 / 64–79). Dropped
@@ -45,7 +45,7 @@ thirteen frames.
 - **One palette, no themes.** Dropped: the client ships eleven themes, a theme
   switch on `F2` and a theme list on `F3`, because the wallpaper is the thing he
   looks at all day and one palette cannot carry eleven wallpapers.
-- **The footer's three slots.** Dropped: the footer's left side is the hint
+- **The status bar's three slots.** Dropped: the footer's left side is the hint
   row for the focused pane, its right side is the connection dot and the theme
   name, and anything that must be said is said in a toast.
 - **No letter type-ahead in the chat list.** Dropped: typing in the list filters
