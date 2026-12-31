@@ -707,6 +707,151 @@ mod stream_tests {
         );
     }
 
+    /// A draft is local state. It is set, it reads back, and blank text takes it
+    /// away rather than storing an empty one - the composer's own rule, kept
+    /// where the store cannot disagree with it.
+    #[tokio::test]
+    async fn a_draft_is_set_read_back_and_taken_away_by_blank_text() {
+        let dir = scratch("draft");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+        let jid = String::from("919999999999@s.whatsapp.net");
+        let chat = Chat {
+            jid: jid.clone(),
+            kind: ChatKind::of_jid(&jid),
+            ..Default::default()
+        };
+        daemon.store.upsert_chat(&chat).expect("chat");
+        let mut message = joney_protocol::Message::new("3EB1", &jid, 1_700_000_000_000);
+        message.text = Some(String::from("hello"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        let set = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::DraftSet {
+                chat_jid: jid.clone(),
+                text: String::from("half a thought"),
+            },
+        )
+        .await;
+        assert!(set.ok, "setting a draft is answered: {:?}", set.error);
+        assert_eq!(
+            daemon.store.chat(&jid).expect("chat").expect("the chat is there").draft.as_deref(),
+            Some("half a thought"),
+            "the draft is in the store, where a restart can find it"
+        );
+
+        let cleared = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::DraftSet {
+                chat_jid: jid.clone(),
+                text: String::from("   "),
+            },
+        )
+        .await;
+        assert!(cleared.ok, "clearing a draft is answered: {:?}", cleared.error);
+        assert_eq!(
+            daemon.store.chat(&jid).expect("chat").expect("the chat is there").draft,
+            None,
+            "blank text is no draft, not an empty one"
+        );
+    }
+
+    /// A star is joney's own set, because the bridge never lists one. The
+    /// starred screen reads the store, so the store is what this pins.
+    #[tokio::test]
+    async fn starring_a_message_lists_it_and_unstarring_takes_it_back() {
+        let dir = scratch("star");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+        let jid = String::from("919999999999@s.whatsapp.net");
+        let chat = Chat {
+            jid: jid.clone(),
+            kind: ChatKind::of_jid(&jid),
+            ..Default::default()
+        };
+        daemon.store.upsert_chat(&chat).expect("chat");
+        let mut message = joney_protocol::Message::new("3EB1", &jid, 1_700_000_000_000);
+        message.text = Some(String::from("hello"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        let on = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::Star {
+                chat_jid: jid.clone(),
+                message_id: String::from("3EB1"),
+                on: true,
+            },
+        )
+        .await;
+        assert!(on.ok, "starring is answered: {:?}", on.error);
+        let listed = daemon.store.starred(10).expect("starred");
+        assert_eq!(listed.len(), 1, "one message is starred");
+        assert_eq!(listed[0].1.id, "3EB1");
+
+        let off = crate::commands::handle(
+            daemon.clone(),
+            String::from("2"),
+            joney_protocol::Command::Star {
+                chat_jid: jid.clone(),
+                message_id: String::from("3EB1"),
+                on: false,
+            },
+        )
+        .await;
+        assert!(off.ok, "unstarring is answered: {:?}", off.error);
+        assert!(
+            daemon.store.starred(10).expect("starred").is_empty(),
+            "nothing is starred afterwards"
+        );
+    }
+
+    /// "Delete for me" takes the row out of the store whatever the bridge says
+    /// about it. The bridge call is best effort by design, so this also pins
+    /// that a bridge that is not there does not stop the local delete.
+    #[tokio::test]
+    async fn deleting_for_me_takes_the_row_out_of_the_store() {
+        let dir = scratch("delete-local");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+        let jid = String::from("919999999999@s.whatsapp.net");
+        let chat = Chat {
+            jid: jid.clone(),
+            kind: ChatKind::of_jid(&jid),
+            ..Default::default()
+        };
+        daemon.store.upsert_chat(&chat).expect("chat");
+        let mut message = joney_protocol::Message::new("3EB1", &jid, 1_700_000_000_000);
+        message.text = Some(String::from("hello"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::DeleteLocal {
+                chat_jid: jid.clone(),
+                message_id: String::from("3EB1"),
+            },
+        )
+        .await;
+        assert!(reply.ok, "deleting for me is answered: {:?}", reply.error);
+        assert!(
+            daemon.store.message("3EB1").expect("message").is_none(),
+            "the row is gone from the store"
+        );
+        let (rows, _more) = daemon.store.messages(&jid, None, 10).expect("messages");
+        assert!(rows.is_empty(), "and gone from the chat: {} rows", rows.len());
+    }
+
     /// Pairing is asked of the host that holds the session, not of the bridge.
     /// The scripted host refuses with its own sentence, and that sentence coming
     /// back is the proof this arm takes the sidecar route: the bridge route would
