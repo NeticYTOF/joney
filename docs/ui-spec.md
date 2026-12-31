@@ -1306,7 +1306,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Channel info card.** Name, description, subscriber count, verification, invite code, mute toggle, follow/unfollow, and `owned` with an `edit` action when this account created it.
 
-**Find channels: the directory is built, without a search line.** The main menu's `Channels` row opens it (`Act::Channels` asks `ChannelDirectory` with no view, no query and no cursor), it lists the channels this account follows, `Enter` opens one, and `n` starts creating a channel. Not built, and nothing on screen advertises it: a search line, the `view` row of chips (Recommended, Trending, Popular, New, Featured - the command is always sent with `view: None`), category filters, and paging on the cursor. So a channel this account does not already follow cannot be found from the client yet. `Ctrl-F` opens the every-chat search, not this card.
+**Find channels: the directory is built, without a search line.** The main menu's `Channels` row opens it (`Act::Channels` asks `ChannelDirectory` with no view, no query and no cursor), it lists the channels this account follows, `Enter` opens one, and `n` starts creating a channel. Not built, and nothing on screen advertises it: a search line, the `view` row of chips (Recommended, Trending, Popular, New, Featured - the command is always sent with `view: None`), category filters, and paging on the cursor. So a channel this account does not already follow cannot be found from the client yet. That is a daemon gap, not a client one: `channel_directory` answers only `view: subscribed`, refuses every other view with the reason that searching all channels needs the directory cursor, and ignores `query` outright (see Missing on the daemon). `Ctrl-F` opens the every-chat search, not this card.
 
 **States.**
 
@@ -1824,6 +1824,12 @@ Two panes: the chat list and the thread, over the theme's wallpaper, with a one-
   community screen until the daemon can send one, so no key advertises it.
 - **Calls.** Every call command is refused by the daemon with its own reason, so
   the contact card does not advertise c and the chat menu offers no call.
+- **Searching all channels.** `channel_directory` answers only `view: subscribed`,
+  which is the list this account already follows. Every other view is refused
+  with the reason that searching all channels needs the directory cursor, and
+  `query` is ignored. So the channel card offers no search line and no view
+  chips, and a channel this account does not follow cannot be found from the
+  client until the daemon can answer that question.
 - **Other people's statuses.** status_list is refused on a linked device with
   the daemon's own reason, so the status screen posts and never draws a list of
   other people's posts.
