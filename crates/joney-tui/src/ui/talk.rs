@@ -173,6 +173,9 @@ fn items<'a>(pen: &Pen, open: &'a OpenChat, room: usize) -> Vec<Item<'a>> {
     let mut today = String::new();
     let mut speaker: Option<&str> = None;
     for m in &open.messages {
+        if !shown(app.find.as_ref(), &m.id) {
+            continue;
+        }
         let on = day(m.ts, pen.now);
         if on != today {
             out.push(Item::Chip(format!(" {on} ")));
@@ -205,6 +208,17 @@ fn items<'a>(pen: &Pen, open: &'a OpenChat, room: usize) -> Vec<Item<'a>> {
         out.push(Item::Said(m, bubble));
     }
     out
+}
+
+/// Whether the thread shows this message: everything, unless the find line is
+/// showing what it found. Esc puts the line away and the whole thread is back.
+fn shown(find: Option<&crate::app::Find>, id: &str) -> bool {
+    match find {
+        Some(find) if find.asked && !find.hits.is_empty() => {
+            find.hits.iter().any(|hit| hit == id)
+        }
+        _ => true,
+    }
 }
 
 fn name_of(m: &Message, open: &OpenChat) -> String {
@@ -489,6 +503,21 @@ fn said(pen: &mut Pen, area: Rect, top: i32, m: &Message, bubble: &Bubble) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_thread_shows_only_the_matches_while_the_find_line_is_showing_them() {
+        let mut find = crate::app::Find::default();
+        assert!(shown(Some(&find), "m1"), "before a search the thread is whole");
+        find.asked = true;
+        assert!(
+            shown(Some(&find), "m1"),
+            "a search with nothing in it does not hide the thread"
+        );
+        find.hits = vec![String::from("m2")];
+        assert!(!shown(Some(&find), "m1"), "a message that was not found is hidden");
+        assert!(shown(Some(&find), "m2"), "and one that was is not");
+        assert!(shown(None, "m1"), "with the find line away everything is back");
+    }
 
     fn text(words: &str) -> Message {
         let mut m = Message::new("a", "c@s.whatsapp.net", 1_700_000_000_000);
