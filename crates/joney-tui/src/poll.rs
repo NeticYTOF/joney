@@ -10,7 +10,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::truncate;
 
 /// One answer, as the picker holds it.
 #[derive(Debug, Clone)]
@@ -100,14 +101,14 @@ impl PollPicker {
             .collect()
     }
 
-    fn lines(&self, width: usize, rows: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = vec![Line::from(Span::styled(
             format!(" {}", truncate(&self.question, width.saturating_sub(2))),
-            Style::default().fg(palette::TEXT),
+            Style::default().fg(s.text.into()),
         ))];
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
         // The card is only as tall as the frame allows and a poll can carry
         // twelve answers, so the list is a window that follows the cursor. It
@@ -128,11 +129,11 @@ impl PollPicker {
             let chosen = index == self.selected;
             let style = if chosen {
                 Style::default()
-                    .fg(palette::GROUND)
-                    .bg(palette::ACCENT)
+                    .fg(s.on_accent.into())
+                    .bg(s.accent.into())
                     .add_modifier(Modifier::BOLD)
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             };
             let mark = if row.picked { "[x]" } else { "[ ]" };
             // No count is drawn: a linked device is never told how many votes an
@@ -149,12 +150,12 @@ impl PollPicker {
                     " {}",
                     crate::ui::counted(not_shown, "more option", "more options")
                 ),
-                Style::default().fg(palette::FAINT),
+                Style::default().fg(s.faint.into()),
             )));
         }
         out.push(Line::from(Span::styled(
             " counts not shown here",
-            Style::default().fg(palette::FAINT),
+            Style::default().fg(s.faint.into()),
         )));
         out.push(Line::from(Span::styled(
             format!(
@@ -162,31 +163,18 @@ impl PollPicker {
                 self.chosen().len(),
                 self.max
             ),
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 52.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
-        let lines = self.lines(width.saturating_sub(2) as usize, rows);
+        let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
-
-        for y in rect.y..rect.y.saturating_add(rect.height) {
-            for x in rect.x..rect.x.saturating_add(rect.width) {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
-                }
-            }
-        }
-
-        let block = overlay_block("poll");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = crate::ui::card(buf, rect, "poll", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -194,6 +182,11 @@ impl PollPicker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn skin() -> &'static crate::themes::Skin {
+        static ONCE: std::sync::OnceLock<crate::themes::Skin> = std::sync::OnceLock::new();
+        ONCE.get_or_init(|| crate::themes::Skin::of(&crate::themes::THEMES[0]))
+    }
 
     fn poll(max_answers: u32, my_votes: &[&str]) -> joney_protocol::Poll {
         joney_protocol::Poll {
@@ -297,7 +290,7 @@ mod tests {
 
     fn drawn(picker: &PollPicker, width: u16, height: u16) -> String {
         let mut buf = Buffer::empty(Rect::new(0, 0, width, height));
-        picker.draw(&mut buf, Rect::new(0, 0, width, height));
+        picker.draw(&mut buf, Rect::new(0, 0, width, height), skin());
         let mut out = String::new();
         for y in 0..height {
             for x in 0..width {
