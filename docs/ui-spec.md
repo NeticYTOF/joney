@@ -1591,6 +1591,32 @@ every card below into a plain buffer with a fixture app - no daemon, no session 
 and prints each frame with its size. The frames are how a layout change is judged
 without a live account, and they are what the twelve screenshots in the last
 review were shot from.
+**What each card's frame must show.** The size is the room the card was drawn in;
+the card is centred in it, so the frame also shows how it sits over the chat list
+behind. Every one of these was shot on 31 December and read line by line.
+
+| Card | Frame | What the frame must show |
+|---|---|---|
+| Starred | 100x26 | the count in the border, then each hit as chat name and message, `[photo]` where a picture came with no caption, and the key line |
+| Blocked | 100x24 | the numbers as `+91 90000 00018`, never a wire address, and `u unblock · esc close` |
+| Disappearing | 100x24 | the chat's name in the title, off, 24 hours, 7 days and 90 days, with the current one marked `now` |
+| Labels | 100x24 | `filter the list by label`, all chats, then each label with a dot in its own colour, and `n new · r rename · d delete` |
+| Message info | 100x26 | sender and time, the receipt word, starred and edited, a rule, then the message itself |
+| Settings | 100x28 | the account's number as `+91 98765 43210`, name, about, devices, a rule, the six privacy rows, and two key lines that fit 52 columns |
+| Diagnostics | 100x26 | the daemon's version and socket, the session, messages and chats stored, events since start, database and media sizes, the clear key |
+| Channels | 100x24 | each channel with its follower count, and the key line |
+| A channel's card | 100x26 | followers, a rule, the description, `enter load the last posts`, `f follow · u unfollow · m mute`, and the invite code the daemon gave |
+| Contact info | 100x24 | name, the number in the same shape as settings, a rule, then `m message · b block`, `y copy · x clear · l labels`, `esc closes`, each of which fits 34 columns |
+| Posting a status | 100x24 | where a status goes, what has been typed, `enter post · esc cancel`, `ctrl-a attach a photo or a video` |
+| Composing a poll | 100x24 | the composer line reading `poll to Rachael · answer 1: yes · enter adds…`, drawn in the composer rather than in a card of its own |
+| Forward, two marked | 100x26 | `Forward to · 2 marked` in the title, a search row, each chosen chat marked, and `↑↓ choose  Enter do it   Esc close` |
+
+The fixtures behind these frames live in `crates/joney-tui/src/shots.rs`, so the
+example and `tests/skin.rs` shoot the same screens: the test fails if a card draws
+a colour that is not in the skin, and fails if a card stops being painted at all.
+The example prints text only, so a frame proves layout, borders, glyphs and
+wrapping; the inks are proved by the test, which reads the styles in the buffer.
+
 **The declarations that were missing.** Thirteen modules the tree referenced were
 declared nowhere in lib.rs - locked, channel, contact, diagnostics,
 disappearing, group, groupcreate, info, labels, overlay,
