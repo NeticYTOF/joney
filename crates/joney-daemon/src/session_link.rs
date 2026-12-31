@@ -3669,6 +3669,38 @@ mod stream_tests {
         );
     }
 
+    /// The directory answers the followed list and nothing else: searching
+    /// across all channels needs a cursor whatsmeow does not expose. Any other
+    /// view is refused, and the sentence it is refused with is the answer the
+    /// docs point at, which is why it is pinned here.
+    #[tokio::test]
+    async fn a_channel_directory_asking_for_any_view_but_the_followed_one_is_refused() {
+        let dir = scratch("channel-view");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ChannelDirectory {
+                view: Some(String::from("trending")),
+                query: Some(String::from("football")),
+                cursor: None,
+            },
+        )
+        .await;
+        let error = reply.error.expect("a view nobody can answer is refused");
+        assert_eq!(error.code, joney_protocol::ErrorCode::Unsupported);
+        assert!(
+            error.message.contains("directory cursor"),
+            "the refusal names what is missing rather than saying 'not built yet': {}",
+            error.message
+        );
+    }
+
     #[tokio::test]
     async fn a_poll_on_a_session_that_cannot_make_one_says_so() {
         let dir = scratch("poll-no-route");
