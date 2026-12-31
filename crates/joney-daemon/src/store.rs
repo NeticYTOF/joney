@@ -1279,6 +1279,32 @@ mod tests {
         m
     }
 
+    /// The same message arrives from the list and again from the socket, and
+    /// the second copy must not become a second row. The answer says which copy
+    /// this was, which is what lets the caller decide whether to announce it.
+    #[test]
+    fn the_same_message_twice_is_one_row_and_the_second_says_it_was_known() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+
+        let first = msg("m1", "a@s.whatsapp.net", 100, "hello");
+        assert!(
+            s.upsert_message(&first).unwrap(),
+            "the first copy of a message is new"
+        );
+
+        let again = msg("m1", "a@s.whatsapp.net", 100, "hello");
+        assert!(
+            !s.upsert_message(&again).unwrap(),
+            "the second copy of the same id is known, not new"
+        );
+
+        let (rows, more) = s.messages("a@s.whatsapp.net", None, 10).unwrap();
+        assert_eq!(rows.len(), 1, "one row, not two: {:?}", rows.len());
+        assert_eq!(rows[0].id, "m1");
+        assert!(!more, "there is nothing older behind a single message");
+    }
+
     #[test]
     fn chats_sort_pinned_then_newest() {
         let s = Store::in_memory().unwrap();
