@@ -7,9 +7,10 @@
 //! None of them was compiled or run when it was written: the first build is the
 //! 04:20 gate, and the first run is after that.
 //!
-//! Where a test needs behaviour the fix has to choose (T4 needs the daemon to
-//! *tell the interface* about a connection's read error, not only log it), the
-//! header says so. That one is a design amendment, not an assumption.
+//! T4 carries a decision made after the review: a connection that dies
+//! mid-request is told to the interface as one `Notice`, once per connection, and
+//! it must not read as if the session ended - the session is fine, one client
+//! went away. The test asserts the `Notice`, never its wording.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
