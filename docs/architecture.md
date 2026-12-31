@@ -40,9 +40,11 @@ running, keeps receiving, and the next `joney` attaches to the same store.
 |---|---|---|
 | `joney-protocol` | the entities, commands and events both halves speak | depend on anything heavy; it is linked twice |
 | `joney-bridge` | the bridge's REST and websocket, typed | decide policy: no retries, no caching, no interpretation |
+| `joney-session` | the seam both hosts sit behind: one trait, one set of frames | know which host it is talking to |
+| `joney-sidecar` | the Go side of that seam: whatsmeow, its own store, length-prefixed JSON over a pipe | do anything a linked device cannot |
 | `joney-daemon` | store, event fan-out, command handling, the socket | hold a whole chat, or decode media nobody asked for |
 | `joney-tui` | the frame, panes, keys | touch the network, or open the store |
-| `joney` | the binary: `ui`, `daemon`, `doctor` | contain logic of its own |
+| `joney` | the binary: `ui`, `demo`, `daemon`, `doctor` | contain logic of its own |
 
 ## Data flow
 
