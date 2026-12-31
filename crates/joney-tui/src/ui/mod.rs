@@ -431,6 +431,11 @@ fn header(pen: &mut Pen, area: Rect, open: &crate::app::OpenChat) {
 fn about(pen: &Pen, open: &crate::app::OpenChat) -> (String, Rgb) {
     use joney_protocol::{ChatKind, ChatPresenceState as P};
     let (app, s) = (pen.app, &pen.s);
+    // the find line takes the slot under the name while it is open, because it
+    // is what the person is looking at
+    if let Some(find) = &app.find {
+        return (find.line(), s.dim);
+    }
     if let Some((state, _)) = app.typing.get(&open.jid) {
         return (if *state == P::Recording { "recording a voice message…" } else { "typing…" }.into(), s.good);
     }

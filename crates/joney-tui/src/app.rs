@@ -74,6 +74,36 @@ pub enum Hit {
     Newest,
 }
 
+/// The find line under the open chat's header: the query being typed, and what
+/// the chat's own index answered.
+#[derive(Debug, Clone, Default)]
+pub struct Find {
+    pub query: crate::text::Field,
+    /// The matches, oldest first, as ids.
+    pub hits: Vec<String>,
+    /// Which of them the thread is on.
+    pub at: usize,
+    /// Whether enter has been pressed, which is what hands the keys to n and N.
+    pub asked: bool,
+}
+
+impl Find {
+    /// What the header's line says while the find line is open.
+    pub fn line(&self) -> String {
+        let asked = self.query.text.trim();
+        if asked.is_empty() {
+            return String::from("find in this chat");
+        }
+        if !self.asked {
+            return format!("find {asked} · enter to look");
+        }
+        if self.hits.is_empty() {
+            return format!("find {asked} · nothing");
+        }
+        format!("find {asked} · {} of {}", self.at + 1, self.hits.len())
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct OpenChat {
     pub jid: String,
@@ -136,6 +166,9 @@ pub struct App {
     pub typing_sent: bool,
     /// The number being asked about, until WhatsApp answers.
     pub checking: Option<String>,
+    /// The find line: what is being looked for in the open chat, and what the
+    /// chat's own index said it found.
+    pub find: Option<Find>,
     /// The accounts card, when it is open. The accounts themselves are in
     /// `accounts`, which is what the daemon's own list fills.
     pub accounts_card: Option<crate::accounts::Accounts>,
@@ -240,6 +273,7 @@ impl Default for App {
             typing_sent: false,
             checking: None,
             accounts_card: None,
+            find: None,
             avatars: std::collections::HashMap::new(),
             avatar_for: None,
             poll: None,
@@ -678,10 +712,23 @@ impl App {
                 }
             }
             "search_in_chat" => {
-                if let (Ok(found), Some(popup)) = (serde_json::from_value::<Vec<Message>>(result), &mut self.popup)
-                    && popup.kind == Kind::Find
-                {
-                    popup.fill_found(&found);
+                if let Ok(found) = serde_json::from_value::<Vec<Message>>(result) {
+                    if let Some(popup) = &mut self.popup
+                        && popup.kind == Kind::Find
+                    {
+                        popup.fill_found(&found);
+                    }
+                    // the find line walks the same hits, in the thread's own
+                    // order, and lands on the first of them
+                    let hits: Vec<String> = found.iter().rev().map(|m| m.id.clone()).collect();
+                    let first = hits.first().cloned();
+                    if let Some(find) = &mut self.find {
+                        find.hits = hits;
+                        find.at = 0;
+                    }
+                    if let Some(id) = first {
+                        self.jump_to(&id);
+                    }
                 }
             }
             "search_all" => {
@@ -1389,6 +1436,83 @@ impl App {
             self.channels = None;
         }
         true
+    }
+
+    /// The find line takes the keys while it is open: a query to type, then n
+    /// and N to walk what the chat's index found. Enter goes back to the query.
+    fn find_key(&mut self, key: KeyEvent, command: bool) -> bool {
+        if self.find.is_none() {
+            return false;
+        }
+        if command {
+            return true;
+        }
+        if key.code == KeyCode::Esc {
+            self.find = None;
+            return true;
+        }
+        let asked = self.find.as_ref().is_some_and(|find| find.asked);
+        if !asked {
+            match key.code {
+                KeyCode::Enter => {
+                    let query = self
+                        .find
+                        .as_ref()
+                        .map(|find| find.query.text.trim().to_owned())
+                        .unwrap_or_default();
+                    if query.is_empty() {
+                        return true;
+                    }
+                    if let Some(open) = &self.open {
+                        self.out.push(Command::SearchInChat {
+                            chat_jid: open.jid.clone(),
+                            query,
+                            limit: 200,
+                        });
+                    }
+                    if let Some(find) = &mut self.find {
+                        find.asked = true;
+                    }
+                }
+                KeyCode::Backspace => {
+                    if let Some(find) = &mut self.find {
+                        find.query.text.pop();
+                    }
+                }
+                KeyCode::Char(c) => {
+                    if let Some(find) = &mut self.find {
+                        find.query.put(&c.to_string());
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
+        match key.code {
+            KeyCode::Char('n') => self.step_find(1),
+            KeyCode::Char('N') => self.step_find(-1),
+            // enter goes back to the query, so a wrong word can be fixed
+            KeyCode::Enter => {
+                if let Some(find) = &mut self.find {
+                    find.asked = false;
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// Walk the matches and land on the one chosen, round the end the way the
+    /// web does.
+    fn step_find(&mut self, by: isize) {
+        let Some(find) = &mut self.find else { return };
+        if find.hits.is_empty() {
+            return;
+        }
+        let count = find.hits.len() as isize;
+        find.at = (find.at as isize + by).rem_euclid(count) as usize;
+        let id = find.hits[find.at].clone();
+        self.jump_to(&id);
     }
 
     /// Send a key to the accounts card: the two things the daemon can be asked
@@ -2486,6 +2610,9 @@ impl App {
             return self.popup_key(key, command);
         }
         // the group card owns every key while it is open
+        if self.find.is_some() && self.find_key(key, command) {
+            return;
+        }
         if self.group.is_some() && self.group_key(key) {
             return;
         }
@@ -2560,7 +2687,16 @@ impl App {
             KeyCode::Char('n') if command => return self.act(Act::NewChat),
             // with a chat open this searches that chat and with none open it
             // searches every chat, which is what the web's one search box does
-            KeyCode::Char('f') if command => return self.act(Act::Find),
+            KeyCode::Char('f') if command => {
+                // in a chat the search is the find line, under the header; with
+                // no chat open it is the card that searches every chat
+                return if self.open.is_some() {
+                    self.find = Some(Find::default());
+                    self.focus = Focus::Talk;
+                } else {
+                    self.act(Act::Find)
+                };
+            }
             KeyCode::Char('p') if command && self.can_write() => return self.act(Act::PollCompose),
             KeyCode::Char('j') if command && self.open.is_some() => {
                 return self.act(Act::JumpDate);
@@ -3829,6 +3965,53 @@ mod tests {
             app.out.iter().any(|command| matches!(command, Command::GroupInvite { .. })),
             "and the new one is asked for straight away"
         );
+    }
+
+    #[test]
+    fn ctrl_f_in_a_chat_opens_the_find_line_and_n_walks_what_it_found() {
+        let mut app = talking();
+        app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
+        assert!(app.find.is_some(), "ctrl-f opens the find line in a chat");
+        assert!(app.popup.is_none(), "and not a card");
+        for c in "invoice".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::SearchInChat { query, .. }) if query == "invoice"),
+            "enter asks the chat's own index"
+        );
+        app.on_event(Event::MessageNew { message: message("m1", 1, "the invoice") });
+        app.on_event(Event::MessageNew { message: message("m2", 2, "another invoice") });
+        app.on_reply(answer(
+            "search_in_chat",
+            serde_json::json!([
+                message("m2", 2, "another invoice"),
+                message("m1", 1, "the invoice"),
+            ]),
+        ));
+        assert_eq!(app.find.as_ref().map(|find| find.hits.len()), Some(2));
+        assert_eq!(
+            app.find.as_ref().map(|find| find.line()),
+            Some(String::from("find invoice · 1 of 2")),
+            "the header says which match the thread is on"
+        );
+        assert_eq!(
+            app.open.as_ref().and_then(|open| open.picked.clone()),
+            Some(String::from("m1")),
+            "and it landed on the first one, oldest first"
+        );
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.find.as_ref().map(|find| find.at), Some(1), "n goes to the next match");
+        assert_eq!(
+            app.open.as_ref().and_then(|open| open.picked.clone()),
+            Some(String::from("m2"))
+        );
+        press(&mut app, KeyCode::Char('n'));
+        assert_eq!(app.find.as_ref().map(|find| find.at), Some(0), "and round to the first again");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.find.is_none(), "esc puts the find line away");
     }
 
     #[test]
