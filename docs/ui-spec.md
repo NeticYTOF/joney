@@ -580,12 +580,15 @@ footer already says.
 There is no fourth level: the client has no global binding that fires while a card
 or a popup is up, because a card that is open owns the frame.
 
-**Global, always available:** `Ctrl-Q` quit · `F1` help (every binding for the
-current context, generated from the same dispatcher that runs them, so it cannot
-go stale) · `F2` next theme · `F3` theme list · `Ctrl-X` blocked numbers ·
-`Ctrl-K` focus the chat list · `Ctrl-N` new chat by number · `Ctrl-F` search: find
-in an open chat, or the list's filter when the list has focus · `Ctrl-J` jump to a
-date, in an open chat · `Ctrl-P` compose a poll · `Ctrl-E` emoji · `Ctrl-O` attach ·
+**Global, always available:** `Ctrl-Q` quit · `F1` help (the keys for what is on
+screen, written by hand and checked against the dispatcher; it is not generated
+from it, which is how two rows came to say things the code does not do) · `F2`
+next theme · `F3` theme list · `Ctrl-X` blocked numbers ·
+`Ctrl-K` focus the chat list · `Ctrl-N` new chat by number · `Ctrl-F` search: the
+find line in an open chat, the card that searches every chat when none is open ·
+`Ctrl-Shift-F` that same card from anywhere, inside a chat included · `Ctrl-J`
+jump to a date, in an open chat · `Ctrl-P` compose a poll · `Ctrl-E` emoji ·
+`Ctrl-O` attach ·
 `Alt-Up` / `Alt-Down` previous / next chat · `Tab` / `Shift-Tab` next / previous of
 the three focus states.
 
@@ -603,9 +606,9 @@ the client can take on a message is in one list, drawn from the same `Act` value
 that a click would fire, so the menu cannot drift from the bindings and there is no
 letter to remember.
 
-**The composer:** `Enter` sends · `Esc` leaves the composer and keeps the draft ·
-`↑` chooses a message to edit or answer · typing inserts. There is no newline key
-today: `Enter` always sends, which is a hole rather than a decision (see §11).
+**The composer:** `Enter` sends · `Shift-Enter` or `Alt-Enter` starts a new line,
+so a message can be more than one line · `Esc` leaves the composer and keeps the
+draft · `↑` chooses a message to edit or answer · typing inserts.
 
 **Cards:** each card's own last lines say what its keys are, and they are the
 authority — `↑↓ choose · enter opens · esc closes` is the shape of all of them.
