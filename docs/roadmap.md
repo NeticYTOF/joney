@@ -56,14 +56,17 @@ a composer that sends optimistically.
 
 **Pairing.** QR (fetched as a PNG from the bridge's statics, or as a raw string
 from the sidecar) and pairing code, through `account_login_qr` /
-`account_login_code`. The QR is not drawn in the terminal yet — that is the first
-item below.
+`account_login_code`. The QR is drawn in the terminal: two squares to a cell,
+dark on light, with the margin a camera needs (`crates/joney-tui/src/ui/login.rs`,
+`squares_of`).
 
 ## Next, in order
 
-1. **Pairing screen** (`ui-spec` 10.2): draw the QR in half blocks at 2 cells per
-   module, with the countdown and the `p` for a pairing code. The sidecar already
-   hands over the raw string, so this is a drawing job, not a transport job.
+1. ~~**Pairing screen** (10.2)~~ done: the code is drawn two squares to a cell
+   with the margin a camera needs, the countdown counts, an expired code is
+   replaced by the next one, and a window too small for the code says so instead
+   of drawing half of it. The sidecar hands over the raw string; the bridge hands
+   over a PNG, which `pictures::Qr::read` turns back into squares.
 2. ~~**The line index** (9.1)~~ done: measured once per width, cached by id,
    drawn only for the viewport, and anchored so a scrolled view stays put.
 3. **Media tiles**: half-block images decoded at display size, an LRU capped at
