@@ -442,10 +442,14 @@ impl App {
                     card.set_privacy(privacy);
                 }
             }
+            "group_join" => {
+                self.say("Joined the group.", Tone::Plain);
+                self.out.push(Command::ChatsList { archived: false });
+            }
             "group_create" => {
                 // the card has done its job; the list comes back with the new group in it
                 self.group_create = None;
-                self.out.push(Command::ChatsList);
+                self.out.push(Command::ChatsList { archived: false });
                 self.say("group made", Tone::Plain);
             }
             "profile_get" => {
@@ -2069,6 +2073,13 @@ impl App {
                 });
             }
             Act::JumpDate => self.jump = Some(crate::jump::JumpToDate::new()),
+            Act::JoinGroup => {
+                self.popup = Some(Popup::prompt(
+                    crate::popup::Prompt::JoinLink,
+                    "Join a group",
+                    "https://chat.whatsapp.com/...",
+                ));
+            }
             Act::NewGroup => {
                 self.group_create = Some(crate::groupcreate::GroupCreate::new());
             }
@@ -2615,6 +2626,16 @@ impl App {
                     }
                     Some(crate::popup::Prompt::LabelRename(id)) => {
                         self.out.push(Command::LabelRename { id, name: typed.clone(), color: None });
+                    }
+                    Some(crate::popup::Prompt::JoinLink) => {
+                        // a group is joined by its own link and by nothing else,
+                        // so anything else is said to be what it is rather than
+                        // sent and refused by WhatsApp
+                        if typed.contains("chat.whatsapp.com/") {
+                            self.out.push(Command::GroupJoin { link: typed.clone() });
+                        } else {
+                            self.say("That isn't a group invite link.", Tone::Bad);
+                        }
                     }
                     None => {}
                 }
@@ -3463,6 +3484,42 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
+        );
+    }
+
+    #[test]
+    fn a_group_link_from_the_menu_joins_the_group() {
+        let mut app = talking();
+        app.act(Act::JoinGroup);
+        assert!(app.popup.is_some(), "the prompt opens");
+        typed(&mut app, "https://chat.whatsapp.com/ABC123");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::GroupJoin { link }) if link.contains("ABC123")),
+            "enter sends the link"
+        );
+        app.on_reply(answer("group_join", serde_json::json!(null)));
+        assert!(
+            app.out.iter().any(|command| matches!(command, Command::ChatsList { .. })),
+            "and the list comes back with the group in it"
+        );
+    }
+
+    #[test]
+    fn something_that_is_not_a_group_link_is_not_sent() {
+        let mut app = talking();
+        app.act(Act::JoinGroup);
+        typed(&mut app, "hello");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            !app.out.iter().any(|command| matches!(command, Command::GroupJoin { .. })),
+            "a word is not a link and is not sent as one"
+        );
+        assert!(
+            app.toast.as_ref().is_some_and(|(words, _, _)| words.contains("isn't a group invite link")),
+            "and it is said plainly"
         );
     }
 

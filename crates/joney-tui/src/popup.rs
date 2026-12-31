@@ -69,6 +69,8 @@ pub enum Act {
     PollVoteMenu(String),
     /// Make a group: a name, and the people to put in it.
     NewGroup,
+    /// Join a group from the link someone sent.
+    JoinGroup,
     /// Attach a photo or a video to the status being written.
     StatusAttach,
     MessageMenu(String),
@@ -116,6 +118,8 @@ pub enum Prompt {
     ProfileAbout,
     /// A new name for the label with this id.
     LabelRename(String),
+    /// The link to a group to join.
+    JoinLink,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -221,6 +225,7 @@ impl Popup {
         Popup::new(Kind::Menu, "joney", vec![
             Row::new("New chat", "Ctrl+N", Act::NewChat),
             Row::new("New group", "", Act::NewGroup),
+            Row::new("Join a group", "", Act::JoinGroup),
             Row::new("Themes", "F3", Act::Themes),
             Row::new(if motion { "Turn motion off" } else { "Turn motion on" }, "", Act::ToggleMotion),
             Row::new("Link a phone", "", Act::Link),
