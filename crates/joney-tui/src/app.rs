@@ -74,6 +74,10 @@ pub enum Hit {
     Newest,
 }
 
+/// How many chat rows have their picture asked for when the list arrives. 5.9
+/// asks for the visible rows only, and a page of the list is what is visible.
+const AVATARS: usize = 24;
+
 /// The find line under the open chat's header: the query being typed, and what
 /// the chat's own index answered.
 #[derive(Debug, Clone, Default)]
@@ -411,6 +415,14 @@ impl App {
                     self.chats = list.chats;
                     self.loaded = true;
                     self.sort_chats();
+                    // 5.9: pictures are fetched per visible row, not for the whole
+                    // list. The list draws what it is given, so the first page of
+                    // rows is what is asked for.
+                    let wanted: Vec<String> =
+                        self.chats.iter().take(AVATARS).map(|chat| chat.jid.clone()).collect();
+                    for jid in wanted {
+                        self.want_avatar(&jid);
+                    }
                 }
             }
             "load_messages" => {
@@ -4011,6 +4023,35 @@ mod tests {
             .expect("the post is in the channel");
         assert_eq!(message.views, Some(1200), "the view count is what was reported");
         assert_eq!(message.forwards, Some(4));
+    }
+
+    #[test]
+    fn the_chat_list_asks_for_the_pictures_of_the_rows_it_draws() {
+        let mut app = talking();
+        app.out.clear();
+        app.on_reply(answer(
+            "chats_list",
+            joney_protocol::ChatList { chats: vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 20)] },
+        ));
+        let asked: Vec<String> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::Avatar { jid } => Some(jid.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(asked.len(), 2, "one picture per row the list draws: {asked:?}");
+        // the same list again does not ask again
+        app.out.clear();
+        app.on_reply(answer(
+            "chats_list",
+            joney_protocol::ChatList { chats: vec![chat("a@s.whatsapp.net", 10), chat("b@s.whatsapp.net", 20)] },
+        ));
+        assert!(
+            !app.out.iter().any(|command| matches!(command, Command::Avatar { .. })),
+            "a picture already asked for is not asked for twice"
+        );
     }
 
     #[test]
