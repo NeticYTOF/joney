@@ -150,6 +150,8 @@ pub struct App {
     pub jump: Option<crate::jump::JumpToDate>,
     /// The poll picker, when a poll with more than one answer is open.
     pub poll_vote: Option<crate::poll::PollPicker>,
+    /// The new-group card, when it is open.
+    pub group_create: Option<crate::groupcreate::GroupCreate>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -229,6 +231,7 @@ impl Default for App {
             status: None,
             jump: None,
             poll_vote: None,
+            group_create: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -424,6 +427,12 @@ impl App {
                 ) {
                     card.set_privacy(privacy);
                 }
+            }
+            "group_create" => {
+                // the card has done its job; the list comes back with the new group in it
+                self.group_create = None;
+                self.out.push(Command::ChatsList);
+                self.say("group made", Tone::Plain);
             }
             "profile_get" => {
                 if let (Ok(profile), Some(card)) = (
@@ -1400,6 +1409,43 @@ impl App {
         true
     }
     /// Send a key to the blocklist. It owns the keys while it is open.
+    /// Send a key to the new-group card. It owns the keys while it is open.
+    fn group_create_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let Some(mut card) = self.group_create.take() else {
+            return true;
+        };
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Tab => {
+                card.tab();
+                self.group_create = Some(card);
+            }
+            KeyCode::Backspace => {
+                card.backspace();
+                self.group_create = Some(card);
+            }
+            KeyCode::Enter => {
+                if card.can_create() {
+                    self.out.push(Command::GroupCreate {
+                        name: card.name.trim().to_string(),
+                        participants: card.participants(),
+                    });
+                } else {
+                    card.set_error(String::from("a group needs a name and at least one person"));
+                    self.group_create = Some(card);
+                }
+            }
+            KeyCode::Char(c) => {
+                card.type_char(c);
+                self.group_create = Some(card);
+            }
+            _ => self.group_create = Some(card),
+        }
+        true
+    }
     /// Send a key to the poll picker. It owns the keys while it is open.
     fn poll_vote_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
@@ -1871,6 +1917,9 @@ impl App {
             }
             Act::Find => self.popup = Some(Popup::find()),
             Act::JumpDate => self.jump = Some(crate::jump::JumpToDate::new()),
+            Act::NewGroup => {
+                self.group_create = Some(crate::groupcreate::GroupCreate::new());
+            }
             Act::PollVoteMenu(id) => {
                 let poll = self.message(&id).and_then(|m| m.poll.clone());
                 if let Some(poll) = poll {
@@ -2085,6 +2134,9 @@ impl App {
             return;
         }
         if self.channel.is_some() && self.channel_key(key) {
+            return;
+        }
+        if self.group_create.is_some() && self.group_create_key(key) {
             return;
         }
         if self.poll_vote.is_some() && self.poll_vote_key(key) {
@@ -2840,6 +2892,42 @@ mod tests {
             "both answers go in one vote"
         );
         assert!(app.poll_vote.is_none(), "sending closes the picker");
+    }
+
+    #[test]
+    fn the_new_group_card_takes_a_name_and_people_and_sends_one_group_create() {
+        let mut app = talking();
+        app.act(Act::NewGroup);
+        assert!(app.group_create.is_some(), "the card is open");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(app.out.is_empty(), "an empty card asks for nothing");
+        assert!(app.group_create.is_some(), "and it stays open to be filled in");
+        for c in "the koi club".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Tab);
+        for c in "919876543210".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        let made: Vec<(String, Vec<String>)> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::GroupCreate { name, participants } => {
+                    Some((name.clone(), participants.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            made,
+            vec![(String::from("the koi club"), vec![String::from("919876543210")])],
+            "one group, with the name and the people that were typed"
+        );
+        assert!(app.group_create.is_none(), "the card closes once the group is asked for");
     }
 
     #[test]

@@ -298,6 +298,11 @@ pub fn draw(frame: &mut Frame, app: &App) {
         pen.live = true;
         picker.draw(pen.buf, body, &pen.s);
     }
+    if let Some(card) = &app.group_create {
+        pen.cursor = None;
+        pen.live = true;
+        card.draw(pen.buf, body, &pen.s);
+    }
     if let Some(picker) = &app.poll_vote {
         pen.cursor = None;
         pen.live = true;
