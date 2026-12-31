@@ -312,6 +312,7 @@ Short list. Everything not on it is buildable and belongs in 3.3.
 | **WhatsApp's own linked-devices list** | The list of devices linked to the phone is a phone-side view; there is no query for it. | Settings shows Joney's own accounts instead, titled "Accounts", with a line saying they are not the phone's linked devices. |
 | **Edit history beyond what we saw** | WhatsApp sends the new text only, never the previous versions. | Message info shows edits Joney observed while running. Earlier ones are simply absent, with no placeholder. |
 | **Who viewed your status, view counts** | Not delivered to linked devices. | Nothing. Own posts show no view count at all rather than `0 views`. |
+| **Renaming a channel** | whatsmeow has no route to change a channel's name or description from a linked device, and the daemon refuses `channel_update` with that reason. | Creating a channel is offered on the channels list where a sidecar can make one. Nothing offers a rename, because a key that cannot do its job is not advertised. |
 | **Group voice and video calls, community calls** | Only 1:1 calls have a protocol path worth having. | Calls are declared and visibly unsupported (10.21). |
 
 ### 3.3 Available, and therefore required
@@ -321,7 +322,7 @@ Every one of these is achievable and is expected to be built. A screen that omit
 | Surface | Notes for the backend |
 |---|---|
 | **Group admin, in full** | Create, add (with `send_invite` fallback), remove, promote, demote, join requests approve and reject, invite link get and revoke, name, topic, photo set, locked, announce, member add mode, join approval, disappearing timer, leave, export participants. |
-| **Channels** | Directory with views and categories and cursor paging, follow, unfollow, mute, unmute, read posts, media download, counters (views, forwards, reactions). **Create a channel** and edit its name and description. |
+| **Channels** | Directory with views and categories and cursor paging, follow, unfollow, mute, unmute, read posts, media download, counters (views, forwards, reactions). **Create a channel** where a sidecar can make one; renaming one or changing its description is not available from a linked device (3.2). |
 | **Polls** | Create with question, options and max answers; vote and withdraw; results with counts. |
 | **Profile** | Push name, about, profile photo upload and removal. |
 | **Privacy** | Read **and write** last seen, profile photo, about, status, read receipts, group add. |
