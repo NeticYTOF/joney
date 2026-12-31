@@ -8,6 +8,36 @@
 > `work/agent-night` at d095884, and is history.
 
 
+## Changelog for 2.1, 31 December 2026 (night)
+
+Written against the same branch, the same evening. Nothing in 2.0 was reversed;
+these are the places where the document was behind what the client now does, and
+one class of fault it did not name.
+
+- **Answers that were never read.** Four commands were sent and their answers
+  dropped on the floor, because the reply match ends in `_ => {}`: the group's
+  invite link (`i` asked, nothing drew it), the member export (`e` promised a CSV
+  and wrote none), following or muting a channel (the card went on saying
+  "mute"), and the phone's status audience (the composer could only say "the
+  audience set on your phone"). All four now show what came back. The catch-all
+  is what let them sit there, so §10.36 says how to sweep for the next one.
+- **§10.6 search.** One card with two scopes: a chat's messages when a chat is
+  open, every chat when none is. Flat rows that name their chat, and a note that
+  says how many messages were looked at.
+- **§10.7 composer.** The other side is told when a message is being written, and
+  told again when the box empties.
+- **§10.14 contact info.** The card asks for the business profile as it opens, so
+  it may say "business account" and draw the about line.
+- **§10.15 group info.** The invite link the card asks for is kept and drawn, and
+  `I` asks for a new one, which kills the old.
+- **§10.18 channels.** Following and muting are said out loud and the card is
+  asked again, because it draws only what the server says.
+- **§10.20 status.** The composer asks who sees a status and says it in the
+  phone's own word.
+- **New since 2.0:** the new-group card (§10.29), Enter on a channel card loading
+  its posts, labels on a chat from its menu (§10.25), and joining a group from the
+  link someone sent (main menu, "Join a group").
+
 ## Changelog for 2.0, 31 December 2026
 
 **The branch is the product.** This document now describes the client that
@@ -1596,6 +1626,18 @@ been compiled until the 04:20 gate on the 31st.
 | New group | main menu, "New group" | groupcreate.rs |
 | A channel's posts | Enter on a channel card | channel.rs |
 | Typing and recording, sent | the composer, as it is typed in | app.rs |
+| Join a group | main menu, "Join a group" | popup.rs |
+| Business profile | a direct chat's menu, on the contact card | contact.rs |
+| Member export | the group card, `e` | app.rs |
+| A new invite link | the group card, `I` | group.rs |
+| Who sees a status | the status screen, as it opens | status.rs |
+
+**How to find the next dead answer.** Every command the daemon answers with data
+needs a reply arm, and the reply match ends in `_ => {}`, which swallows the ones
+that are missing without a word. The sweep is two greps: the commands the daemon
+answers with `Reply::ok` and a payload, against the `"tag" =>` arms in `app.rs`.
+It found four on the night of 31 December; the ones that answer `ok_empty` need
+no arm, because what changed arrives as an event.
 
 **The cards take their colours from the theme.** They were written against a
 crate::ui::palette that no longer exists; every colour on them now comes from
