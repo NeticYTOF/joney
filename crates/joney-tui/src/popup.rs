@@ -300,6 +300,7 @@ impl Popup {
             row("Page Up / Down", "Scroll"),
             row("Ctrl+K", "Search your chats"),
             row("Ctrl+F", "Search this chat or every chat"),
+        row("Ctrl+Shift+F", "Search every chat"),
             row("Ctrl+N", "Start a new chat"),
             row("Ctrl+E", "Emoji"),
             row("Ctrl+O", "Send a file"),

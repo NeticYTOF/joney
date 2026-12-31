@@ -2753,6 +2753,14 @@ impl App {
             KeyCode::Char('n') if command => return self.act(Act::NewChat),
             // with a chat open this searches that chat and with none open it
             // searches every chat, which is what the web's one search box does
+            // the web's second search: every chat, from inside one as well as
+            // from the list. A terminal that cannot say shift with a control key
+            // sends plain ctrl-f, which is why that one still works on its own.
+            KeyCode::Char('f' | 'F')
+                if command && key.modifiers.contains(KeyModifiers::SHIFT) =>
+            {
+                return self.act(Act::Find);
+            }
             KeyCode::Char('f') if command => {
                 // in a chat the search is the find line, under the header; with
                 // no chat open it is the card that searches every chat
@@ -4101,6 +4109,21 @@ mod tests {
             !app.out.iter().any(|command| matches!(command, Command::Avatar { .. })),
             "a picture already asked for is not asked for twice"
         );
+    }
+
+    #[test]
+    fn ctrl_shift_f_searches_every_chat_from_inside_one() {
+        let mut app = talking();
+        app.key(KeyEvent::new(
+            KeyCode::Char('F'),
+            KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+        ));
+        let popup = app.popup.as_ref().expect("the card that searches every chat opens");
+        assert_eq!(
+            popup.title, "Search every chat",
+            "ctrl-shift-f is the every-chat search, not the find line"
+        );
+        assert!(app.find.is_none(), "the find line stays shut");
     }
 
     #[test]
