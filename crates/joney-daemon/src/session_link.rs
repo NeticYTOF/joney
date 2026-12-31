@@ -661,6 +661,52 @@ mod stream_tests {
         assert!(theirs.exists(), "a file joney did not write is left where it was");
     }
 
+    /// Clearing a chat is local: the store keeps the rows behind a watermark,
+    /// answers how many it cleared, and the chat shows nothing afterwards. The
+    /// count in the answer is what the interface reports, so it is worth pinning
+    /// that it is the rows that were there and not a fixed number.
+    #[tokio::test]
+    async fn clearing_a_chat_says_how_many_rows_went_and_leaves_nothing_showing() {
+        let dir = scratch("clear-chat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+
+        let jid = String::from("919999999999@s.whatsapp.net");
+        let chat = Chat {
+            jid: jid.clone(),
+            kind: ChatKind::of_jid(&jid),
+            ..Default::default()
+        };
+        daemon.store.upsert_chat(&chat).expect("chat");
+        let mut message = joney_protocol::Message::new("3EB1", &jid, 1_700_000_000_000);
+        message.text = Some(String::from("hello"));
+        daemon.store.upsert_message(&message).expect("message");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::ChatClear {
+                chat_jid: jid.clone(),
+            },
+        )
+        .await;
+        assert!(reply.ok, "clearing a chat is answered: {:?}", reply.error);
+        assert_eq!(
+            reply.result["cleared"], 1,
+            "the answer counts the row that was there: {}",
+            reply.result
+        );
+
+        let (rows, _more) = daemon.store.messages(&jid, None, 10).expect("messages");
+        assert!(
+            rows.is_empty(),
+            "a cleared chat shows nothing, found {} rows",
+            rows.len()
+        );
+    }
+
     /// Pairing is asked of the host that holds the session, not of the bridge.
     /// The scripted host refuses with its own sentence, and that sentence coming
     /// back is the proof this arm takes the sidecar route: the bridge route would
