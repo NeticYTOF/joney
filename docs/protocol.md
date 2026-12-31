@@ -44,7 +44,7 @@ changes.
 `wrong_chat_kind`. `message` is a sentence for a person. Both are always present:
 a code cannot be shown, a message cannot be switched on.
 
-`unsupported` means the command is declared and not built. It is never silent.
+`unsupported` means the command is declared and cannot be done. It is never silent.
 
 ## Requests and pushes
 
@@ -55,10 +55,9 @@ that it gets pushes too. This lets a script use the socket without being flooded
 
 `Chat.preview` is the last message's body, already truncated to 120 characters
 with `one_line`, and `preview_kind` says what kind of message it was. The bridge
-does not return a preview at all (`docs/bridge.md`), so the daemon asks for one
-message per chat that the UI asks about — `load_messages{limit:1}` is that
-request — and caches the answer forever. A row the UI has never asked about shows
-its time and nothing else, which is honest and is what the spec wants.
+does not return a preview at all (`docs/bridge.md`), so when the daemon connects it
+asks for one message for each of the 60 most recent chats it has nothing for. A row
+past those shows its time and nothing else until it is opened.
 
 ## Command status
 
@@ -86,17 +85,22 @@ Built and tested (answer with real data):
 `account_login_code`, `account_logout`, `account_reconnect`, `profile_set`
 (pushname, about, photo), `daemon_status`, `chat_delete`, `chat_clear`,
 `draft_set`, `block`, `contact_check`, `business_profile`, `message_info`,
-`starred_list`, `search_in_chat`, `storage_info`.
-
-Declared, answering `unsupported` with a sentence:
-
-`channel_info`, `channel_create`, `channel_update`, `channel_follow`,
+`starred_list`, `search_in_chat`, `search_all`, `load_around`, `storage_info`,
+`clear_cache`, `channel_info`, `channel_create`, `channel_follow`,
 `channel_mute`, `channel_messages`, `channel_directory`, `send_status`,
 `delete_status`, `label_create`, `label_rename`, `label_delete`, `group_create`,
 `group_export_participants`, `group_photo`, `profile_get`, `privacy_get`,
-`privacy_set`, `blocklist_list`, `community_info`, `community_link`,
-`community_unlink`, `search_all`, `load_around`, `clear_cache`, `call_start`,
-`call_answer`, `call_reject`, `call_hangup`, `call_state`.
+`blocklist_list`.
+
+Tested means against a stand-in bridge that refuses any route or field not in the
+published spec (`crates/joney-daemon/tests/bridge.rs`), not a real account.
+
+Declared, answering `unsupported` with a sentence:
+
+`channel_update`, `privacy_set`, `community_info`, `community_link`,
+`community_unlink`, `status_list`, `status_privacy`, `call_start`, `call_answer`,
+`call_reject`, `call_hangup`, `call_state`. The bridge has no
+route for them, except calls, which are explained below.
 
 Two of those can never be built on a linked device and say so in their sentence:
 `status_list` and `status_privacy` (other people's statuses are delivered to the
@@ -109,7 +113,7 @@ signalling plus an SRTP/DTLS media path that no library in this stack implements
 ## Events the daemon pushes
 
 `MessageNew`, `MessageEdit`, `MessageRevoked`, `MessageDeleted`,
-`ReactionChanged`, `Receipt`, `ChatUpsert`, `ChatRemoved`, `ChatFlagChanged`,
+`ReactionChanged`, `PollChanged`, `Receipt`, `ChatUpsert`, `ChatRemoved`, `ChatFlagChanged`,
 `Presence`, `ChatPresence`, `GroupParticipantsChanged`, `GroupInfoChanged`,
 `LabelChanged`, `NewsletterUpdate`, `CallOffer`, `CallState`, `AccountState`,
 `SendQueued`, `SendResult`, `MediaProgress`, `MediaReady`, `Backlog`,
@@ -118,9 +122,11 @@ signalling plus an SRTP/DTLS media path that no library in this stack implements
 ## Socket lifecycle
 
 - The daemon starts, binds the socket, and serves.
-- A connection is two tasks: a reader that answers commands, and a writer fed by
-  a queue carrying both replies and pushes. A slow command cannot delay a push
-  behind it.
+- A connection has a reader, and a writer fed by a queue carrying both replies and
+  pushes. Sends are done one after the other, and so are other changes, so that
+  what is said first happens first. Questions wait for neither: a chat opens
+  while a video uploads. Replies can therefore come out of order; match them by
+  `id`.
 - If a connection falls behind on pushes, it is told how many events it missed
   (`Notice` with level `warn`) instead of being silently wrong. The UI refetches.
 - A stale Unix socket from a crashed daemon is removed on start; a Windows pipe

@@ -58,18 +58,44 @@ Event names the bridge emits: `message`, `message.reaction`, `message.revoked`,
 
 Two properties that shape the daemon:
 
-- **Nothing is replayed.** Events missed while the socket is down are gone. On
-  reconnect joney refetches the chat list and lets the UI refetch the open chat.
+- **Nothing is replayed.** Events missed while the socket is down are gone, but
+  the messages are in the bridge's store. On reconnect joney refetches the chat
+  list and, for every chat that moved on, reads back to the last message it has
+  (`crates/joney-daemon/src/history.rs`). Those count as unread.
 - **A socket that falls behind is disconnected by the server.** joney treats
   that as a reconnect, not an error.
 
-Four payload shapes that are easy to get wrong, taken from the docs:
+Shapes that are easy to get wrong, taken from the docs:
 
 - `message.ack` carries **`ids`** (an array) plus `receipt_type`
   (`delivered` / `read` / `played`).
 - `message.edited` names the edited message **`original_message_id`**, not `id`.
 - `message.revoked` names it **`revoked_message_id`**.
 - `chat_presence` says **`composing`** / **`paused`**, not `start` / `stop`.
+  Recording a voice note is `composing` with `media: "audio"`.
+- A live photo, video or voice note is a **key** on the message (`image`,
+  `video`, `video_note`, `audio`, `document`, `sticker`) with `media_info` beside
+  it. The REST row says `media_type` instead.
+- A poll vote is a **`message`** event with `poll.type: "vote"`. It is not a
+  message and must not be shown or counted as one.
+- `group.participants` says `type` (`join` / `leave` / `promote` / `demote`) and
+  `jids`, with the group in `chat_id`.
+- Reading a chat on the phone arrives as a `read` or `read-self` ack **from your
+  own jid**.
+
+And of REST:
+
+- `results` is **left out** when there is nothing to say. That is a success.
+- A page is at most 100 rows.
+- `POST /chat/{jid}/read` only sets the chat's mark. The blue ticks come from
+  `POST /message/{id}/read`, once per message.
+- `POST /chat/{jid}/history` only asks the phone. What comes back lands in the
+  bridge's store with no event, so joney looks there for half a minute.
+- `POST /group/participants` can succeed as a request and fail for each person;
+  the answer has a line per person.
+- `GET /user/avatar` answers with a link to WhatsApp's own servers. joney fetches
+  it **without** the bridge's password.
+- Mute takes 8 hours, a week, or forever, and nothing else.
 
 ## What the bridge does not give us
 
@@ -78,22 +104,22 @@ does not expose, and what joney does instead.
 
 | WhatsApp Web has | bridge reality | joney |
 |---|---|---|
-| last-message preview in the list | `GET /chats` returns jid, name, time, archived, ephemeral, labels — no preview | the daemon asks for one message per chat it is asked about (`load_messages{limit:1}`), caches it forever, and the row shows only the time until it lands |
-| unread count | no count anywhere | membership comes from the built-in Unread label list; the count is the daemon's own (incoming messages newer than the local read watermark) |
+| last-message preview in the list | `GET /chats` returns jid, name, time, archived, ephemeral, labels, no preview | the daemon asks for one message for each of the 60 most recent chats it knows nothing about, once, and keeps the row current from events after that |
+| unread count | no count anywhere | the daemon counts what arrives and what was missed while the line was down; reading on the phone clears it. On the very first look everything is taken as read |
 | pinned state | settable, never returned | local: the daemon persists it and re-applies it |
 | muted state | settable, never returned | local, same caveat |
 | ticks on your own messages | not in the REST message row | `message.ack` events only; before one, `sent` |
-| "edited" marker | not on the stored message | the daemon keeps an edit map from `message.edited`; edits from before joney ran are invisible |
+| "edited" marker | not on the stored message | the daemon remembers `message.edited`; edits from before joney ran are invisible |
 | starred list | settable, never listed | local set: "starred on this device" |
-| group and channel photos | no read endpoint, only a write | initials tile, never a spinner |
+| profile and group photos | `GET /user/avatar` gives a link | fetched once and kept on disk |
 | viewing other people's statuses | not exposed | posting and deleting only; the screen says so in one line |
 | privacy settings | `GET /user/my/privacy` is read-only | read-only screen with the reason shown |
 | WhatsApp's linked-device list | not exposed | the screen lists bridge device slots and says that is what they are |
-| global message search | only `?search=` inside one chat | bounded fan-out over the N most recent chats, cancellable, with the scope shown |
-| communities | `group/info` carries `is_parent`, `linked_parent_jid`, `is_default_sub_group`; no admin routes | read-only view |
-| group calls, video calls | voice 1:1 only, beta | behind a setting, off by default |
+| global message search | only `?search=` inside one chat | joney's own store for everything, plus the bridge for the N most recent chats |
+| communities | `group/info` says whether a group belongs to one; no list and no admin routes | answers `unsupported` with that sentence |
+| calls | signalling for 1:1 voice, beta | answers `unsupported`: there is no audio path in joney |
 | view-once media | handed over like any other file | honour-system gate in the UI |
-| sending a GIF | no GIF endpoint; `gif_playback` is receive-only | a GIF is sent as an mp4 through `/send/video` and arrives as a looping video, stated in the picker |
+| sending a GIF | `gif_playback` on `/send/video` | an mp4 is sent with it; a real `.gif` file is not converted |
 | typing and presence | receive works, but an "available" device stops the phone getting push notifications | presence is a setting, default off, with that consequence written next to it |
 
 Anything not in that table is fully supported and should be built without

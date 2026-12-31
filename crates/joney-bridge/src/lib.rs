@@ -16,7 +16,6 @@
 //! - `GET /chat/{jid}/messages` has no ack state, no poll, no location, no
 //!   contacts, and no `view_once`; those arrive only on the websocket.
 //! - There is no global message search, only `?search=` inside one chat.
-//! - There is no group or channel photo read, only a write.
 //! - There is no status *viewing*, only posting.
 //!
 //! # Auth
@@ -31,15 +30,9 @@ pub mod events;
 pub mod models;
 pub mod ws;
 
-pub use client::{BridgeConfig, BridgeError, Client};
+pub use client::{BridgeConfig, BridgeError, Client, STATUS, Upload};
 pub use events::BridgeEvent;
 pub use ws::Socket;
-
-/// Percent-encode the `@` in a JID so a path segment survives every shell and
-/// proxy between here and the bridge.
-pub fn encode_jid(jid: &str) -> String {
-    jid.replace('@', "%40")
-}
 
 /// The phone digits of a phone JID, or `""` for a group/channel/lid.
 pub fn phone_of(jid: &str) -> &str {

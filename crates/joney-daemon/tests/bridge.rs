@@ -1,0 +1,715 @@
+//! The daemon against a bridge that is as strict as the real one.
+//!
+//! No account and no network: the bridge here is a few hundred lines that know
+//! the routes joney uses, with the fields v10.9.0's `openapi.yaml` gives them. A
+//! field that is not in there, or one missing that has to be, is a 400, the same
+//! as it would be from the real thing. Answers are the spec's own examples, down
+//! to leaving `results` out when there is nothing to say.
+
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use futures_util::{SinkExt, StreamExt};
+use joney_daemon::{Daemon, commands, config::Config, link};
+use joney_protocol::*;
+use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::broadcast;
+
+const ME: &str = "10@s.whatsapp.net";
+const ANA: &str = "20@s.whatsapp.net";
+const GROUP: &str = "77@g.us";
+
+/// `method route`, the fields that must be there, and the ones that may be.
+const ROUTES: &[(&str, &str, &str)] = &[
+    ("GET /app/info", "", ""),
+    ("GET /devices", "", "limit offset"),
+    ("POST /devices", "", "device_id"),
+    ("GET /devices/*/status", "", ""),
+    ("POST /devices/*/logout", "", ""),
+    ("GET /chats", "", "limit offset search archived label_id include_labels"),
+    ("GET /chat/*/messages", "", "limit offset start_time end_time search"),
+    ("POST /chat/*/history", "", "count"),
+    ("POST /chat/*/read", "read", ""),
+    ("POST /chat/*/pin", "pinned", ""),
+    ("POST /chat/*/mute", "muted", "duration_seconds"),
+    ("POST /chat/*/archive", "archived", ""),
+    ("POST /chat/*/disappearing", "timer_seconds", ""),
+    ("POST /chat/*/delete", "", ""),
+    ("POST /chat/*/label", "label_id labeled", ""),
+    ("GET /labels", "", "limit offset"),
+    ("POST /labels", "name", "color"),
+    ("PATCH /labels/*", "", "name color"),
+    ("DELETE /labels/*", "", ""),
+    ("POST /send/message", "phone message", "reply_message_id mentions background_color text_color font"),
+    ("POST /send/image", "phone image", "caption reply_message_id view_once"),
+    ("POST /send/video", "phone video", "caption reply_message_id view_once gif_playback"),
+    ("POST /send/audio", "phone audio", "ptt reply_message_id"),
+    ("POST /send/file", "phone file", "caption reply_message_id"),
+    ("POST /send/poll", "phone question options max_answer", ""),
+    ("POST /message/*/read", "phone", ""),
+    ("POST /message/*/reaction", "phone emoji", ""),
+    ("POST /message/*/update", "phone message", "media_type"),
+    ("POST /message/*/revoke", "phone", ""),
+    ("POST /message/*/star", "phone", ""),
+    ("POST /message/*/forward", "phone", ""),
+    ("POST /message/*/poll-vote", "phone options", ""),
+    ("GET /message/*/download", "phone", ""),
+    ("GET /user/info", "phone", ""),
+    ("GET /user/avatar", "phone", "is_preview"),
+    ("GET /user/my/contacts", "", ""),
+    ("GET /user/my/privacy", "", ""),
+    ("GET /user/my/blocklist", "", ""),
+    ("GET /user/business-profile", "phone", ""),
+    ("POST /user/pushname", "push_name", ""),
+    ("POST /user/about", "about", ""),
+    ("GET /group/info", "group_id", ""),
+    ("POST /group", "title participants", ""),
+    ("GET /group/participants", "group_id", ""),
+    ("POST /group/participants", "group_id participants", "send_invite"),
+    ("POST /group/photo", "group_id photo", ""),
+    ("POST /group/member-add-mode", "group_id member_add_mode", ""),
+    ("POST /group/join-approval", "group_id join_approval", ""),
+    ("GET /group/invite-link", "group_id reset", ""),
+    ("GET /newsletter/info", "newsletter_id", ""),
+    ("POST /newsletter/follow", "newsletter_id", ""),
+    ("POST /newsletter/unmute", "newsletter_id", ""),
+    ("GET /newsletter/messages", "newsletter_id count", "before"),
+    ("GET /newsletter/directory", "search_text", "cursor"),
+];
+
+struct Fake {
+    url: String,
+    /// Slots, and whether each has a phone.
+    slots: Mutex<Vec<(String, bool)>>,
+    chats: Mutex<Vec<Value>>,
+    /// Newest first, as the bridge gives them.
+    messages: Mutex<Vec<Value>>,
+    /// Older ones only the phone has.
+    phone: Mutex<Vec<Value>>,
+    /// Everything that was asked, as `METHOD /path {fields}`.
+    asked: Mutex<Vec<(String, Value)>>,
+    /// Everything that was asked wrongly. Always empty at the end of a test.
+    wrong: Mutex<Vec<String>>,
+    socket: broadcast::Sender<Value>,
+}
+
+impl Fake {
+    async fn start(linked: bool) -> Arc<Fake> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let fake = Arc::new(Fake {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            slots: Mutex::new(if linked { vec![("one".into(), true)] } else { vec![] }),
+            chats: Mutex::default(),
+            messages: Mutex::default(),
+            phone: Mutex::default(),
+            asked: Mutex::default(),
+            wrong: Mutex::default(),
+            socket: broadcast::channel(64).0,
+        });
+        let f = fake.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(f.clone().serve(stream));
+            }
+        });
+        fake
+    }
+
+    /// Something happened on WhatsApp.
+    fn happens(&self, event: &str, payload: Value) {
+        self.socket
+            .send(json!({"code": "WEBHOOK_EVENT", "message": event, "result": {
+                "event": event, "device_id": "one", "device_jid": ME,
+                "timestamp": "2026-12-24T10:00:00Z", "payload": payload}}))
+            .expect("joney is listening");
+    }
+
+    fn chat(&self, jid: &str, last: i64) {
+        self.chats.lock().unwrap().push(json!({"jid": jid, "name": format!("chat {jid}"),
+            "last_message_time": time(last), "archived": false}));
+    }
+
+    fn asked(&self, route: &str) -> Vec<Value> {
+        let asked = self.asked.lock().unwrap();
+        asked.iter().filter(|(r, _)| r == route).map(|(_, v)| v.clone()).collect()
+    }
+
+    async fn serve(self: Arc<Self>, mut stream: TcpStream) {
+        let mut head = [0u8; 8];
+        while stream.peek(&mut head).await.is_ok_and(|n| n > 0 && n < 7) {}
+        if head.starts_with(b"GET /ws") {
+            let mut events = self.socket.subscribe();
+            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+            loop {
+                tokio::select! {
+                    event = events.recv() => {
+                        let Ok(event) = event else { return };
+                        if event.is_null() { return } // the line drops
+                        let _ = socket.send(event.to_string().into()).await;
+                    }
+                    frame = socket.next() => if !matches!(frame, Some(Ok(_))) { return },
+                }
+            }
+        }
+        let mut buf = Vec::new();
+        let end = loop {
+            if let Some(at) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                break at + 4;
+            }
+            if stream.read_buf(&mut buf).await.unwrap_or(0) == 0 {
+                return;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..end]).to_string();
+        let field = |name: &str| {
+            let line = head.lines().find(|l| l.to_lowercase().starts_with(&format!("{name}:")));
+            line.map(|l| l[name.len() + 1..].trim().to_string())
+        };
+        let length: usize = field("content-length").and_then(|l| l.parse().ok()).unwrap_or(0);
+        while buf.len() < end + length {
+            if stream.read_buf(&mut buf).await.unwrap_or(0) == 0 {
+                return;
+            }
+        }
+        let mut line = head.split_whitespace();
+        let (method, target) = (line.next().unwrap().to_string(), line.next().unwrap().to_string());
+        let target = url::Url::parse(&format!("{}{target}", self.url)).unwrap();
+        let body = &buf[end..];
+
+        let mut given = serde_json::Map::new();
+        for (k, v) in target.query_pairs() {
+            given.insert(k.to_string(), v.to_string().into());
+        }
+        if field("content-type").is_some_and(|c| c.starts_with("multipart/")) {
+            for part in String::from_utf8_lossy(body).split("name=\"").skip(1) {
+                let (name, rest) = part.split_once('"').unwrap();
+                if name.contains('.') { continue } // the tail of `filename="`
+                let value = rest.split_once("\r\n\r\n").map_or("", |(_, v)| v.split("\r\n").next().unwrap());
+                given.insert(name.into(), value.into());
+            }
+        } else if !body.is_empty() {
+            given.extend(serde_json::from_slice::<serde_json::Map<_, _>>(body).unwrap());
+        }
+
+        let (status, answer) = self.answer(&method, target.path(), Value::Object(given));
+        let (kind, answer) = match answer {
+            Value::String(file) => ("application/octet-stream", file),
+            json => ("application/json", json.to_string()),
+        };
+        let head = format!(
+            "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+            answer.len()
+        );
+        let _ = stream.write_all((head + &answer).as_bytes()).await;
+    }
+
+    fn answer(&self, method: &str, path: &str, given: Value) -> (u16, Value) {
+        if path.starts_with("/statics/") {
+            return (200, "file bytes".into());
+        }
+        let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+        let fits = |route: &str| {
+            let (m, p) = route.split_once(' ').unwrap();
+            let p: Vec<&str> = p.trim_matches('/').split('/').collect();
+            m == method && p.len() == parts.len() && p.iter().zip(&parts).all(|(a, b)| *a == "*" || a == b)
+        };
+        let Some((route, must, may)) = ROUTES.iter().find(|(r, ..)| fits(r)) else {
+            self.wrong.lock().unwrap().push(format!("no such route: {method} {path}"));
+            return (404, json!({"code": "NOT_FOUND", "message": "no such route"}));
+        };
+        let keys = given.as_object().unwrap();
+        let missing = must.split_whitespace().find(|m| !keys.contains_key(*m));
+        let extra = keys.keys().find(|k| !must.split(' ').chain(may.split(' ')).any(|m| m == *k));
+        let too_many = given["limit"].as_str().is_some_and(|l| l.parse::<u32>().unwrap() > 100);
+        let length = given["duration_seconds"].as_i64().is_some_and(|d| ![0, 28800, 604800].contains(&d));
+        if missing.is_some() || extra.is_some() || too_many || length {
+            self.wrong.lock().unwrap().push(format!("{route} {given}: missing {missing:?}, unknown {extra:?}"));
+            return (400, json!({"code": "VALIDATION_ERROR", "message": "that is not in the spec"}));
+        }
+        let id = parts.get(1).copied().unwrap_or("").replace("%40", "@");
+        let mut log = given.clone();
+        log["id"] = id.clone().into();
+        self.asked.lock().unwrap().push((route.to_string(), log));
+
+        let slot = |(id, linked): &(String, bool)| {
+            json!({"id": id, "display_name": "Me", "phone_number": "10",
+                   "jid": if *linked { "10:3@s.whatsapp.net" } else { "" },
+                   "state": if *linked { "logged_in" } else { "disconnected" }})
+        };
+        let sent = json!({"message_id": format!("S{}", self.asked.lock().unwrap().len()), "status": "sent"});
+        let results = match *route {
+            "GET /app/info" => json!({"version": "v10.9.0"}),
+            "GET /devices" => json!({"data": self.slots.lock().unwrap().iter().map(slot).collect::<Vec<_>>()}),
+            "POST /devices" => {
+                let new = (given["device_id"].as_str().unwrap().to_string(), false);
+                let answer = slot(&new);
+                self.slots.lock().unwrap().push(new);
+                answer
+            }
+            "GET /devices/*/status" => {
+                let linked = self.slots.lock().unwrap().iter().any(|s| s.0 == id && s.1);
+                json!({"device_id": id, "is_logged_in": linked, "jid": if linked { "10:3@s.whatsapp.net" } else { "" }})
+            }
+            "GET /chats" => {
+                let chats = self.chats.lock().unwrap();
+                let skip = given["offset"].as_str().unwrap().parse().unwrap();
+                json!({"data": chats.iter().skip(skip).take(100).collect::<Vec<_>>(), "pagination": {"total": chats.len()}})
+            }
+            "GET /chat/*/messages" => {
+                let number = |k: &str| given[k].as_str().unwrap().parse::<usize>().unwrap();
+                let until = given["end_time"].as_str().unwrap_or("9999").to_string();
+                let word = given["search"].as_str().unwrap_or("").to_string();
+                let all = self.messages.lock().unwrap();
+                let found = all.iter().filter(|m| m["chat_jid"] == id.as_str());
+                let found = found.filter(|m| *m["timestamp"].as_str().unwrap() <= *until);
+                let found = found.filter(|m| m["content"].as_str().unwrap().contains(&word));
+                json!({"data": found.skip(number("offset")).take(number("limit")).collect::<Vec<_>>()})
+            }
+            "POST /chat/*/history" => {
+                let mut older = std::mem::take(&mut *self.phone.lock().unwrap());
+                self.messages.lock().unwrap().append(&mut older);
+                json!({"status": "requested"})
+            }
+            "GET /labels" => json!({"data": [
+                {"id": "1", "name": "Unread", "color": 0, "type": "UNREAD"},
+                {"id": "5", "name": "VIP", "color": 1, "type": "CUSTOM"}]}),
+            "POST /labels" => json!({"id": "6", "name": given["name"], "color": 2, "type": "CUSTOM"}),
+            r if r.starts_with("POST /send/") || r.ends_with("/forward") => sent,
+            "GET /message/*/download" => json!({"filename": "a.jpg", "media_type": "image",
+                "file_url": format!("{}/statics/media/a.jpg", self.url)}),
+            "GET /user/info" => json!({"data": [{"name": "Ana", "verified_name": "", "status": "hi there"}]}),
+            "GET /user/avatar" => json!({"url": format!("{}/statics/face.jpg", self.url)}),
+            "GET /user/my/contacts" => json!({"data": [{"jid": ANA, "name": "Ana"}]}),
+            "GET /user/my/privacy" => json!({"group_add": "all", "last_seen": "none", "status": "contacts", "profile": "all", "read_receipts": "all"}),
+            "GET /user/my/blocklist" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net", "active": true}, {"lid": "8@lid", "active": false}]}),
+            "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c"}),
+            "GET /group/info" => json!({"jid": GROUP, "name": "Trip", "participant_count": 2, "admin_count": 1}),
+            "POST /group" => json!({"group_id": "88@g.us"}),
+            "GET /group/participants" => json!({"group_id": GROUP, "data": [
+                {"jid": ME, "phone_number": "10", "display_name": "Me", "is_admin": true},
+                {"jid": ANA, "phone_number": "20", "display_name": "Ana"}]}),
+            "POST /group/participants" => json!([{"participant": ANA, "status": "error", "message": "not allowed"}]),
+            "GET /group/invite-link" => json!({"invite_link": "https://chat.whatsapp.com/X"}),
+            "GET /newsletter/info" => json!({"id": "5@newsletter", "thread_metadata": {
+                "name": {"text": "News"}, "subscribers_count": "1200", "verification": "verified"}, "viewer_metadata": null}),
+            "GET /newsletter/messages" => json!({"data": [{"server_id": 7, "message_id": "N", "type": "text",
+                "timestamp": time(5), "text": "post", "reaction_counts": {"👍": 3}}], "next_before": 7}),
+            "GET /newsletter/directory" => json!({"data": [{"id": "5@newsletter"}], "next_cursor": "c", "has_more": true}),
+            // nothing to say, and the bridge does not say it
+            _ => return (200, json!({"code": "SUCCESS", "message": "done"})),
+        };
+        (200, json!({"code": "SUCCESS", "message": "done", "results": results}))
+    }
+}
+
+fn time(seconds: i64) -> String {
+    format!("2026-12-24T09:{:02}:{:02}Z", seconds / 60, seconds % 60)
+}
+
+fn row(id: &str, chat: &str, at: i64, text: &str) -> Value {
+    json!({"id": id, "chat_jid": chat, "sender_jid": ANA, "sender_display_name": "Ana",
+           "content": text, "timestamp": time(at), "is_from_me": false, "media_type": ""})
+}
+
+/// `count` messages of one chat, the newest at `last` seconds.
+fn rows(chat: &str, last: i64, count: i64) -> Vec<Value> {
+    (0..count).map(|i| row(&format!("m{}", last - i), chat, last - i, "hello")).collect()
+}
+
+struct Joney {
+    daemon: Arc<Daemon>,
+    events: broadcast::Receiver<Event>,
+    fake: Arc<Fake>,
+    dir: std::path::PathBuf,
+}
+
+impl Joney {
+    async fn start(fake: &Arc<Fake>, name: &str) -> Joney {
+        let dir = std::env::temp_dir().join(format!("joney-test-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut config = Config::default();
+        config.bridge.url = fake.url.clone();
+        config.daemon.db = dir.join("db").to_string_lossy().into();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into();
+        let daemon = Daemon::new(config).unwrap();
+        let events = daemon.events.subscribe();
+        let mut joney = Joney { daemon: daemon.clone(), events, fake: fake.clone(), dir };
+        tokio::spawn(link::run(daemon));
+        joney.until(|e| matches!(e, Event::BridgeState { state: BridgeConnState::Ok, .. })).await;
+        joney
+    }
+
+    async fn until(&mut self, wanted: impl Fn(&Event) -> bool) -> Event {
+        let wait = async {
+            loop {
+                let event = self.events.recv().await.unwrap();
+                if wanted(&event) {
+                    return event;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait).await.expect("it never happened")
+    }
+
+    async fn ask(&self, command: Command) -> Reply {
+        let name = command.name();
+        let answer = commands::handle(self.daemon.clone(), "1".into(), command);
+        tokio::time::timeout(Duration::from_secs(10), answer).await.unwrap_or_else(|_| panic!("{name} hangs"))
+    }
+
+    async fn get(&self, command: Command) -> Value {
+        let reply = self.ask(command).await;
+        assert!(reply.ok, "{:?}", reply.error);
+        reply.result.unwrap_or_default()
+    }
+
+    async fn page(&self, chat: &str, before: Option<&str>) -> MessagePage {
+        let page = Command::LoadMessages { chat_jid: chat.into(), before: before.map(str::to_string), limit: 50 };
+        serde_json::from_value(self.get(page).await).unwrap()
+    }
+
+    fn unread(&self, chat: &str) -> (bool, Option<u32>) {
+        let chat = self.daemon.store.chat(chat).unwrap().unwrap();
+        (chat.unread, chat.unread_count)
+    }
+
+    fn end(self) {
+        let wrong = self.fake.wrong.lock().unwrap().clone();
+        assert!(wrong.is_empty(), "the real bridge would have refused:\n{}", wrong.join("\n"));
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+fn s(x: &str) -> String {
+    x.into()
+}
+
+#[tokio::test]
+async fn what_was_said_while_the_line_was_down_arrives() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 300);
+    *fake.messages.lock().unwrap() = rows(ANA, 300, 3);
+    let mut joney = Joney::start(&fake, "gap").await;
+    joney.until(|e| matches!(e, Event::Backlog { .. })).await;
+    assert_eq!(joney.daemon.store.chat(ANA).unwrap().unwrap().preview.as_deref(), Some("hello"));
+    assert_eq!(joney.unread(ANA), (false, None), "history is not news");
+
+    // 250 messages are three pages of the bridge's, and all of them are missed
+    let mut all = rows(ANA, 550, 250);
+    all.append(&mut fake.messages.lock().unwrap());
+    *fake.messages.lock().unwrap() = all;
+    fake.chats.lock().unwrap().clear();
+    fake.chat(ANA, 550);
+    fake.socket.send(Value::Null).unwrap();
+    joney.until(|e| matches!(e, Event::Backlog { count: 250.., .. })).await;
+    assert_eq!(joney.unread(ANA), (true, Some(250)));
+
+    // and another drop with nothing said leaves the mark alone
+    fake.socket.send(Value::Null).unwrap();
+    joney.until(|e| matches!(e, Event::BridgeState { state: BridgeConnState::Ok, .. })).await;
+    assert_eq!(joney.unread(ANA), (true, Some(250)));
+    joney.end();
+}
+
+#[tokio::test]
+async fn scrolling_up_goes_through_the_bridge_and_then_to_the_phone() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 300);
+    *fake.messages.lock().unwrap() = rows(ANA, 300, 120);
+    *fake.phone.lock().unwrap() = rows(ANA, 180, 30);
+    let mut joney = Joney::start(&fake, "older").await;
+    joney.until(|e| matches!(e, Event::Backlog { .. })).await;
+
+    assert_eq!(joney.page(ANA, None).await.messages.len(), 1, "only the preview is here at first");
+    joney.until(|e| matches!(e, Event::Backlog { .. })).await;
+    let mut seen = joney.page(ANA, None).await;
+    assert_eq!((seen.messages.len(), seen.has_more), (50, true));
+    let mut ids: Vec<String> = seen.messages.iter().map(|m| m.id.clone()).collect();
+    while seen.has_more {
+        seen = joney.page(ANA, ids.last().map(|x| x.as_str())).await;
+        ids.extend(seen.messages.iter().map(|m| m.id.clone()));
+        assert!(ids.len() <= 120, "goes round in circles");
+    }
+    let want: Vec<String> = (181..=300).rev().map(|i| format!("m{i}")).collect();
+    assert_eq!(ids, want, "every one, once, in order");
+
+    joney.get(Command::LoadOlder { chat_jid: s(ANA), count: 50 }).await;
+    joney.until(|e| matches!(e, Event::Backlog { count: 30, .. })).await;
+    assert_eq!(joney.page(ANA, Some("m181")).await.messages.len(), 30);
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_new_bridge_gets_a_slot_and_a_linked_phone_gets_its_chats() {
+    let fake = Fake::start(false).await;
+    let mut joney = Joney::start(&fake, "fresh").await;
+    let accounts: Vec<Account> = serde_json::from_value(joney.get(Command::AccountList).await).unwrap();
+    assert_eq!((accounts[0].device_id.as_str(), accounts[0].state), ("joney", AccountState::Disconnected));
+    let refused = joney.ask(Command::ProfileGet).await;
+    assert_eq!(refused.error.unwrap().code, ErrorCode::NotPaired);
+
+    fake.slots.lock().unwrap()[0].1 = true;
+    fake.chat(ANA, 10);
+    let mut paired = json!({"code": "WEBHOOK_EVENT", "result": {"event": "device.paired",
+        "device_id": "joney", "device_jid": ME, "payload": {"jid": "10:3@s.whatsapp.net"}}});
+    fake.socket.send(paired.take()).unwrap();
+    let Event::AccountState { account } = joney.until(|e| matches!(e, Event::AccountState { .. })).await else { panic!() };
+    assert_eq!((account.jid.as_str(), account.state), (ME, AccountState::LoggedIn));
+    joney.until(|e| matches!(e, Event::ChatUpsert { chat } if chat.jid == ANA)).await;
+    assert_eq!(joney.daemon.store.account(), ME);
+    joney.end();
+}
+
+#[tokio::test]
+async fn things_that_happen_on_whatsapp() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "live").await;
+    let says = |id: &str, more: Value| {
+        let mut p = json!({"id": id, "chat_id": ANA, "from": ANA, "timestamp": "2026-12-24T10:00:00Z", "is_from_me": false});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        fake.happens("message", p);
+    };
+    let new = |e: &Event| matches!(e, Event::MessageNew { .. });
+
+    says("P", json!({"image": {"url": "https://mmg.whatsapp.net/x"}, "body": "look",
+        "media_info": {"mime_type": "image/jpeg", "width": 10, "height": 20}}));
+    let Event::MessageNew { message } = joney.until(new).await else { panic!() };
+    assert_eq!((message.kind, message.media.unwrap().width), (MessageKind::Image, Some(10)));
+    assert_eq!(joney.unread(ANA), (true, Some(1)));
+
+    says("V", json!({"audio": "statics/media/1.ogg", "media_info": {"ptt": true, "seconds": 4}}));
+    let Event::MessageNew { message } = joney.until(new).await else { panic!() };
+    assert_eq!(message.kind, MessageKind::Voice);
+
+    let choices = json!([{"name": "Pizza"}, {"name": "Sushi"}]);
+    says("Q", json!({"body": "Poll: Lunch?", "poll": {"type": "creation", "poll_id": "Q", "question": "Lunch?",
+        "options": choices, "selectable_options_count": 1}}));
+    joney.until(new).await;
+    // neither of these is a message
+    says("A", json!({"album": {"expected_image_count": 3}}));
+    says("X", json!({"body": "Poll vote: Sushi", "poll": {"type": "vote", "poll_id": "Q", "question": "Lunch?",
+        "options": choices, "selected_options": ["Sushi"], "resolution_status": "resolved"}}));
+    let Event::PollChanged { poll, .. } = joney.until(|e| matches!(e, Event::PollChanged { .. })).await else { panic!() };
+    assert_eq!((poll.options[0].votes, poll.options[1].votes), (0, 1));
+    assert_eq!(joney.unread(ANA), (true, Some(3)));
+    assert_eq!(joney.daemon.store.counts().unwrap().0, 3);
+
+    fake.happens("chat_presence", json!({"chat_id": ANA, "from": ANA, "state": "composing", "media": "audio"}));
+    joney.until(|e| matches!(e, Event::ChatPresence { state: ChatPresenceState::Recording, .. })).await;
+
+    // read on the phone: not unread here either
+    fake.happens("message.ack", json!({"ids": ["P", "V", "Q"], "chat_id": ANA, "from": ME, "receipt_type": "read"}));
+    joney.until(|e| matches!(e, Event::ChatFlagChanged { unread: Some(false), .. })).await;
+    assert_eq!(joney.unread(ANA), (false, Some(0)));
+
+    fake.happens("group.participants", json!({"chat_id": GROUP, "type": "join", "jids": [ANA]}));
+    joney.until(|e| matches!(e, Event::GroupParticipantsChanged { added, .. } if added.len() == 1)).await;
+
+    // a warning about new chats does not sign anybody out
+    fake.happens("device.reachout_timelock", json!({"is_active": true}));
+    joney.until(|e| matches!(e, Event::Notice { .. })).await;
+    assert_eq!(joney.daemon.me().unwrap().state, AccountState::LoggedIn);
+    joney.end();
+}
+
+#[tokio::test]
+async fn sending_and_what_becomes_of_it() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "send").await;
+    let send = |text: &str| Command::SendText { chat_jid: s(ANA), text: s(text), reply_to: None, mentions: vec![], client_id: s("c") };
+    joney.get(send("hi")).await;
+    let Event::MessageNew { message } = joney.until(|e| matches!(e, Event::MessageNew { .. })).await else { panic!() };
+    assert_eq!((message.sender_jid.as_str(), message.ack), (ME, Ack::Sent));
+    let chat = joney.daemon.store.chat(ANA).unwrap().unwrap();
+    assert_eq!(chat.preview.as_deref(), Some("hi"), "the list shows what I said last");
+
+    // read by them, then heard of again from the list, which has no ticks
+    fake.happens("message.ack", json!({"ids": [message.id], "chat_id": ANA, "from": ANA, "receipt_type": "read"}));
+    joney.until(|e| matches!(e, Event::Receipt { kind: Ack::Read, .. })).await;
+    joney.daemon.store.upsert_message(&Message::new(message.id.clone(), ANA, message.ts)).unwrap();
+    assert_eq!(joney.daemon.store.message(&message.id).unwrap().unwrap().ack, Ack::Read);
+
+    let file = joney.dir.join("cat.mp4");
+    std::fs::write(&file, "meow").unwrap();
+    let file = file.to_string_lossy().to_string();
+    for (kind, caption) in [(MediaKind::Gif, Some(s("cat"))), (MediaKind::Voice, None), (MediaKind::Document, None), (MediaKind::Image, None)] {
+        joney.get(Command::SendMedia { chat_jid: s(ANA), path: file.clone(), kind, caption, reply_to: None,
+            voice_note: false, view_once: false, client_id: s("c") }).await;
+    }
+    assert_eq!(fake.asked("POST /send/video")[0]["gif_playback"], "true");
+    assert_eq!(fake.asked("POST /send/audio")[0]["ptt"], "true");
+    joney.get(Command::SendPoll { chat_jid: s(ANA), question: s("?"), options: vec![s("a"), s("b")], max_answers: 1, client_id: s("p") }).await;
+    let id = message.id;
+    joney.get(Command::React { chat_jid: s(ANA), message_id: id.clone(), emoji: s("👍") }).await;
+    joney.get(Command::Edit { chat_jid: s(ANA), message_id: id.clone(), text: s("hey") }).await;
+    assert_eq!(joney.page(ANA, None).await.messages.last().unwrap().reactions.len(), 1);
+    joney.get(Command::Forward { chat_jid: s(ANA), message_id: id.clone(), to_jid: vec![s("40@s.whatsapp.net")] }).await;
+    assert_eq!(joney.page("40@s.whatsapp.net", None).await.messages[0].text.as_deref(), Some("hey"));
+    joney.get(Command::Revoke { chat_jid: s(ANA), message_id: id }).await;
+    joney.get(Command::SendStatus { kind: StatusKind::Text, text: Some(s("away")), path: None, background: Some(s("#14532D")), font: None, client_id: s("s") }).await;
+    assert_eq!(fake.asked("POST /send/message")[1]["phone"], "status@broadcast");
+    joney.end();
+}
+
+#[tokio::test]
+async fn reading_a_chat_turns_their_ticks_blue() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "read").await;
+    for id in ["A", "B"] {
+        fake.happens("message", json!({"id": id, "chat_id": ANA, "from": ANA, "timestamp": "2026-12-24T10:00:00Z", "body": "x"}));
+        joney.until(|e| matches!(e, Event::MessageNew { .. })).await;
+    }
+    joney.get(Command::MarkRead { chat_jid: s(ANA), up_to_message_id: None }).await;
+    assert_eq!(joney.unread(ANA), (false, Some(0)));
+    for _ in 0..100 {
+        if !fake.asked("POST /chat/*/read").is_empty() { break }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let read: Vec<Value> = fake.asked("POST /message/*/read").iter().map(|r| r["id"].clone()).collect();
+    assert_eq!(read, ["A", "B"]);
+    joney.end();
+}
+
+#[tokio::test]
+async fn every_question_and_setting_is_one_the_bridge_knows() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 5);
+    fake.chat(GROUP, 5);
+    *fake.messages.lock().unwrap() = vec![row("f", ANA, 5, "find me")];
+    let mut joney = Joney::start(&fake, "all").await;
+    joney.until(|e| matches!(e, Event::Backlog { .. })).await;
+    let (ana, group) = (|| s(ANA), || s(GROUP));
+
+    let info = joney.get(Command::GroupInfo { jid: group() }).await;
+    assert_eq!((&info["jid"], &info["participants"][1]["name"]), (&json!(GROUP), &json!("Ana")));
+    let face = joney.get(Command::Avatar { jid: ana() }).await;
+    assert_eq!(std::fs::read_to_string(face["path"].as_str().unwrap()).unwrap(), "file bytes", "the picture, not a link to it");
+    assert_eq!(joney.get(Command::ContactInfo { jid: ana() }).await["about"], "hi there");
+    assert_eq!(joney.get(Command::ContactList).await[0]["phone"], "20");
+    assert_eq!(joney.get(Command::ProfileGet).await["jid"], ME);
+    assert_eq!(joney.get(Command::PrivacyGet).await["writable"], false);
+    let blocked = joney.get(Command::BlocklistList).await;
+    assert_eq!((blocked.as_array().unwrap().len(), &blocked[0]["name"]), (1, &json!("+30")));
+    assert_eq!(joney.get(Command::BusinessProfile { jid: ana() }).await["email"], "a@b.c");
+    assert_eq!(joney.get(Command::GroupInvite { jid: group() }).await["link"], "https://chat.whatsapp.com/X");
+    assert_eq!(joney.get(Command::GroupCreate { name: s("New"), participants: vec![ana()] }).await["jid"], "88@g.us");
+    let table = joney.get(Command::GroupExportParticipants { jid: group() }).await;
+    assert_eq!(std::fs::read_to_string(table["path"].as_str().unwrap()).unwrap().lines().count(), 3);
+
+    joney.get(Command::Mute { chat_jid: ana(), until: Some(chrono::Utc::now().timestamp_millis() + 8 * 3_600_000) }).await;
+    joney.get(Command::Mute { chat_jid: ana(), until: None }).await;
+    joney.get(Command::Pin { chat_jid: ana(), on: true }).await;
+    joney.get(Command::Archive { chat_jid: ana(), on: false }).await;
+    joney.get(Command::Disappearing { chat_jid: ana(), secs: 86400 }).await;
+    joney.get(Command::ProfileSet { field: ProfileField::Pushname, value: s("Me") }).await;
+    joney.get(Command::ProfileSet { field: ProfileField::About, value: s("x") }).await;
+    joney.get(Command::GroupSet { jid: group(), field: GroupField::MemberAddMode, value: s("admin_add") }).await;
+    joney.get(Command::GroupSet { jid: group(), field: GroupField::JoinApproval, value: s("on") }).await;
+    let photo = joney.dir.join("p.png");
+    std::fs::write(&photo, "png").unwrap();
+    joney.get(Command::GroupPhoto { jid: group(), path: photo.to_string_lossy().into() }).await;
+    // the request works and the person is not in the group: that is a no
+    let refused = joney.ask(Command::GroupAdd { jid: group(), participants: vec![ana()], send_invite: true }).await;
+    assert_eq!(refused.error.unwrap().message, "+20: not allowed");
+
+    joney.get(Command::LabelCreate { name: s("Work"), color: Some(s("2")) }).await;
+    joney.get(Command::LabelRename { id: s("6"), name: s("Job"), color: None }).await;
+    joney.get(Command::LabelDelete { id: s("6") }).await;
+    joney.get(Command::LabelAdd { chat_jid: ana(), label_id: s("5") }).await;
+    joney.get(Command::LabelRemove { chat_jid: ana(), label_id: s("5") }).await;
+    assert_eq!(fake.asked("POST /chat/*/label")[1]["labeled"], false);
+    assert_eq!(joney.get(Command::LabelsList).await.as_array().unwrap().len(), 1, "not WhatsApp's own lists");
+
+    let channel = joney.get(Command::ChannelInfo { id: s("5@newsletter") }).await;
+    assert_eq!((&channel["name"], &channel["subscribers"]), (&json!("News"), &json!(1200)));
+    let posts = joney.get(Command::ChannelMessages { id: s("5@newsletter"), before: None, count: None }).await;
+    let next = posts["next_before"].as_str().map(str::to_string);
+    joney.get(Command::ChannelMessages { id: s("5@newsletter"), before: next, count: Some(5) }).await;
+    joney.get(Command::ChannelDirectory { view: None, query: Some(s("news")), cursor: None }).await;
+    joney.get(Command::ChannelFollow { id: s("5@newsletter"), on: true }).await;
+    joney.get(Command::ChannelMute { id: s("5@newsletter"), on: false }).await;
+
+    joney.get(Command::Star { chat_jid: ana(), message_id: s("f"), on: true }).await;
+    assert_eq!(joney.get(Command::StarredList { limit: 10 }).await[0]["chat_name"], format!("chat {ANA}"));
+    assert_eq!(joney.get(Command::SearchAll { query: s("FIND"), chats: 10 }).await[0]["message"]["id"], "f");
+    assert_eq!(joney.get(Command::SearchInChat { chat_jid: ana(), query: s("find"), limit: 200 }).await.as_array().unwrap().len(), 1);
+    let ts = joney_bridge::events::parse_ts(&time(5)).unwrap();
+    assert_eq!(joney.get(Command::LoadAround { chat_jid: ana(), ts, limit: 20 }).await["messages"][0]["id"], "f");
+
+    joney.get(Command::DownloadMedia { chat_jid: ana(), message_id: s("f"), want: MediaWant::Full }).await;
+    let Event::MediaReady { media, .. } = joney.until(|e| matches!(e, Event::MediaReady { .. })).await else { panic!() };
+    let file = media.local_path.unwrap();
+    assert!(joney.get(Command::StorageInfo).await["media_files"].as_u64().unwrap() >= 2);
+    let mine = joney.dir.join("media").join("mine.txt");
+    std::fs::write(&mine, "not joney's").unwrap();
+    assert_eq!(joney.get(Command::ClearCache { what: CacheKind::All }).await["files"], 2);
+    assert!(!std::path::Path::new(&file).exists() && mine.exists(), "only what joney put there");
+
+    joney.get(Command::ChatClear { chat_jid: ana() }).await;
+    assert!(joney.page(ANA, None).await.messages.is_empty());
+    joney.get(Command::ChatDelete { chat_jid: ana() }).await;
+    joney.get(Command::AccountLogout { device_id: s("one") }).await;
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_bridge_set_up_again_does_not_empty_the_store() {
+    let fake = Fake::start(true).await;
+    (0..20).for_each(|i| fake.chat(&format!("{}@s.whatsapp.net", 100 + i), i));
+    let mut joney = Joney::start(&fake, "keep").await;
+    let count = |j: &Joney| j.daemon.store.chats(false).unwrap().len();
+    let ok = |e: &Event| matches!(e, Event::BridgeState { state: BridgeConnState::Ok, .. });
+    fake.chats.lock().unwrap().truncate(18);
+    fake.socket.send(Value::Null).unwrap();
+    joney.until(ok).await;
+    assert_eq!(count(&joney), 18, "two deleted on the phone are gone here");
+    fake.chats.lock().unwrap().truncate(1);
+    fake.socket.send(Value::Null).unwrap();
+    joney.until(ok).await;
+    assert_eq!(count(&joney), 18, "seventeen at once is not somebody tidying up");
+    joney.end();
+}
+
+/// Over the real pipe: a slow upload must not hold up a question, and two things
+/// said one after the other must stay in that order.
+#[tokio::test]
+async fn a_question_does_not_wait_for_a_send() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+    // a bridge that never answers
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut config = Config::default();
+    config.bridge.url = format!("http://{}", listener.local_addr().unwrap());
+    config.daemon.db = s(":memory:");
+    let daemon = Daemon::new(config).unwrap();
+    let path = if cfg!(windows) {
+        format!(r"\\.\pipe\joney-test-{}", std::process::id())
+    } else {
+        std::env::temp_dir().join(format!("joney-test-{}.sock", std::process::id())).to_string_lossy().into()
+    };
+    let at = path.clone();
+    tokio::spawn(async move { joney_daemon::socket::serve(daemon, &at).await });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let conn = joney_daemon::socket::Conn::connect(&path).await.unwrap();
+    let (rd, mut wr) = tokio::io::split(conn);
+    for (id, command) in [
+        ("send", Command::SendText { chat_jid: s(ANA), text: s("x"), reply_to: None, mentions: vec![], client_id: s("c") }),
+        ("ask", Command::ChatsList { archived: false }),
+        ("draft", Command::DraftSet { chat_jid: s(ANA), text: s("later") }),
+    ] {
+        let line = serde_json::to_string(&Request { id: id.into(), command }).unwrap();
+        wr.write_all(format!("{line}\n").as_bytes()).await.unwrap();
+    }
+    let mut lines = BufReader::new(rd).lines();
+    let mut answered = Vec::new();
+    for _ in 0..2 {
+        let line = tokio::time::timeout(Duration::from_secs(3), lines.next_line()).await.expect("stuck behind the send");
+        answered.push(serde_json::from_str::<Reply>(&line.unwrap().unwrap()).unwrap().id);
+    }
+    answered.sort();
+    assert_eq!(answered, ["ask", "draft"]);
+}

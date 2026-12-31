@@ -14,6 +14,23 @@ use url::Url;
 
 use crate::models::*;
 
+/// How long a file may take. The ordinary timeout is for a question and an
+/// answer, and a video on a slow line is neither.
+const FILE_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// Where a status is sent: a chat like any other, as far as sending goes.
+pub const STATUS: &str = "status@broadcast";
+
+/// A file on its way out.
+pub struct Upload<'a> {
+    pub kind: joney_protocol::MediaKind,
+    pub bytes: Vec<u8>,
+    pub filename: &'a str,
+    pub caption: Option<&'a str>,
+    pub reply_to: Option<&'a str>,
+    pub view_once: bool,
+}
+
 /// How to reach one bridge.
 #[derive(Debug, Clone)]
 pub struct BridgeConfig {
@@ -53,8 +70,8 @@ pub enum BridgeError {
     #[error("the bridge rejected the credentials (401)")]
     Unauthorized,
     /// 409 `DEVICE_NOT_READY`: paired slot that needs a reconnect or a pairing.
-    #[error("device {device_id} is not ready: {detail}")]
-    DeviceNotReady { device_id: String, detail: String },
+    #[error("this account is not linked or not connected: {detail}")]
+    DeviceNotReady { detail: String },
     /// 429 from WhatsApp's own pacing, with the bridge's advice.
     #[error("sending is paced: {message}")]
     RateLimited { message: String, retry_after: Option<u64> },
@@ -71,17 +88,17 @@ pub enum BridgeError {
 }
 
 impl BridgeError {
-    fn from_status(status: StatusCode, body: String) -> BridgeError {
+    fn from_status(status: StatusCode, raw: String) -> BridgeError {
+        let json = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or_default();
+        let body = match json["message"].as_str() {
+            Some(said) if !said.is_empty() => said.to_string(),
+            _ => raw.chars().take(300).collect(),
+        };
         match status {
             StatusCode::UNAUTHORIZED => BridgeError::Unauthorized,
-            StatusCode::CONFLICT => BridgeError::DeviceNotReady {
-                device_id: String::new(),
-                detail: body,
-            },
+            StatusCode::CONFLICT => BridgeError::DeviceNotReady { detail: body },
             StatusCode::TOO_MANY_REQUESTS => BridgeError::RateLimited {
-                retry_after: serde_json::from_str::<serde_json::Value>(&body)
-                    .ok()
-                    .and_then(|v| v["results"]["retry_after"].as_u64()),
+                retry_after: json["results"]["retry_after"].as_u64(),
                 message: body,
             },
             other => BridgeError::Status {
@@ -96,6 +113,9 @@ impl BridgeError {
 #[derive(Clone)]
 pub struct Client {
     http: reqwest::Client,
+    /// The same thing without the bridge's password, for links that lead
+    /// somewhere else: a profile picture lives on WhatsApp's own servers.
+    outside: reqwest::Client,
     cfg: BridgeConfig,
 }
 
@@ -116,7 +136,11 @@ impl Client {
             .default_headers(headers)
             .build()
             .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
-        Ok(Client { http, cfg })
+        let outside = reqwest::Client::builder()
+            .timeout(cfg.timeout)
+            .build()
+            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+        Ok(Client { http, outside, cfg })
     }
 
     pub fn config(&self) -> &BridgeConfig {
@@ -129,6 +153,7 @@ impl Client {
         cfg.device_id = Some(device_id.into());
         Client {
             http: self.http.clone(),
+            outside: self.outside.clone(),
             cfg,
         }
     }
@@ -154,10 +179,44 @@ impl Client {
         if !status.is_success() {
             return Err(BridgeError::from_status(status, body));
         }
-        let env: Envelope<T> = serde_json::from_str(&body).map_err(|e| {
-            BridgeError::Decode(format!("{e}: {}", body.chars().take(300).collect::<String>()))
-        })?;
-        Ok(env.results)
+        let short = || body.chars().take(300).collect::<String>();
+        let env: Envelope<T> = serde_json::from_str(&body)
+            .map_err(|e| BridgeError::Decode(format!("{e}: {}", short())))?;
+        env.results
+            .ok_or_else(|| BridgeError::Decode(format!("no results in {}", short())))
+    }
+
+    /// Send something whose answer is only "it worked".
+    ///
+    /// The bridge leaves `results` out of those answers altogether, so asking
+    /// for it would turn every success into a decode error.
+    async fn send_ok(&self, req: reqwest::RequestBuilder) -> Result<(), BridgeError> {
+        let resp = req
+            .send()
+            .await
+            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+        let status = resp.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        Err(BridgeError::from_status(
+            status,
+            resp.text().await.unwrap_or_default(),
+        ))
+    }
+
+    /// A request to `path` that says which device slot it is about.
+    fn request(&self, method: reqwest::Method, path: &str) -> Result<reqwest::RequestBuilder, BridgeError> {
+        let req = self.http.request(method, self.url(path)?);
+        Ok(match &self.cfg.device_id {
+            Some(d) => req.header("X-Device-Id", escape(d, "@:")),
+            None => req,
+        })
+    }
+
+    async fn post_ok<B: serde::Serialize>(&self, path: &str, body: &B) -> Result<(), BridgeError> {
+        self.send_ok(self.request(reqwest::Method::POST, path)?.json(body))
+            .await
     }
 
     async fn post_json<B: serde::Serialize, T: DeserializeOwned>(
@@ -165,12 +224,8 @@ impl Client {
         path: &str,
         body: &B,
     ) -> Result<T, BridgeError> {
-        let url = self.url(path)?;
-        let mut req = self.http.post(url).json(body);
-        if let Some(d) = &self.cfg.device_id {
-            req = req.header("X-Device-Id", d);
-        }
-        self.send(req).await
+        self.send(self.request(reqwest::Method::POST, path)?.json(body))
+            .await
     }
 
     async fn get<T: DeserializeOwned>(
@@ -178,12 +233,8 @@ impl Client {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<T, BridgeError> {
-        let url = self.url(path)?;
-        let mut req = self.http.get(url).query(query);
-        if let Some(d) = &self.cfg.device_id {
-            req = req.header("X-Device-Id", d);
-        }
-        self.send(req).await
+        self.send(self.request(reqwest::Method::GET, path)?.query(query))
+            .await
     }
 
     // -- app ------------------------------------------------------------
@@ -220,16 +271,17 @@ impl Client {
     }
 
     pub async fn device_status(&self, device_id: &str) -> Result<DeviceStatus, BridgeError> {
-        self.get(&format!("/devices/{device_id}/status"), &[]).await
+        self.get(&format!("/devices/{}/status", escape(device_id, "@")), &[]).await
     }
 
-    pub async fn device_add(&self, display_name: &str) -> Result<DeviceAdded, BridgeError> {
-        self.post_json("/devices", &DeviceAddBody { display_name })
-            .await
+    /// `POST /devices`: an empty slot for a phone to be linked to. The bridge
+    /// starts with none.
+    pub async fn device_add(&self, device_id: &str) -> Result<DeviceAdded, BridgeError> {
+        self.post_json("/devices", &DeviceAddBody { device_id }).await
     }
 
     pub async fn device_delete(&self, device_id: &str) -> Result<(), BridgeError> {
-        let url = self.url(&format!("/devices/{device_id}"))?;
+        let url = self.url(&format!("/devices/{}", escape(device_id, "@")))?;
         let resp = self
             .http
             .delete(url)
@@ -248,42 +300,47 @@ impl Client {
 
     /// `GET /devices/{id}/login`: the QR to draw, and how long it lives.
     pub async fn login_qr(&self, device_id: &str) -> Result<LoginQr, BridgeError> {
-        self.get(&format!("/devices/{device_id}/login"), &[]).await
+        self.get(&format!("/devices/{}/login", escape(device_id, "@")), &[]).await
     }
 
     /// `POST /devices/{id}/login/code`: pair with a phone number instead.
     pub async fn login_code(&self, device_id: &str, phone: &str) -> Result<LoginCode, BridgeError> {
         self.post_json(
-            &format!("/devices/{device_id}/login/code"),
+            &format!("/devices/{}/login/code", escape(device_id, "@")),
             &LoginCodeBody { phone },
         )
         .await
     }
 
     pub async fn device_logout(&self, device_id: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(&format!("/devices/{device_id}/logout"), &serde_json::json!({}))
-            .await?;
-        Ok(())
+        self
+            .post_ok(&format!("/devices/{}/logout", escape(device_id, "@")), &serde_json::json!({}))
+            .await
     }
 
     pub async fn device_reconnect(&self, device_id: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/devices/{device_id}/reconnect"),
+        self
+            .post_ok(
+                &format!("/devices/{}/reconnect", escape(device_id, "@")),
                 &serde_json::json!({}),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Fetch a file the bridge serves under `/statics` (a QR image, or media
     /// after a download). Statics need the same basic auth when
     /// `/app/info` says `statics_require_auth`.
     pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, BridgeError> {
-        let resp = self
-            .http
-            .get(url)
+        let link = Url::parse(url).map_err(|e| BridgeError::Url(e.to_string()))?;
+        // the bridge's password goes to the bridge and nobody else
+        let client = if link.origin() == self.cfg.base_url.origin() {
+            &self.http
+        } else {
+            &self.outside
+        };
+        let resp = client
+            .get(link)
+            .timeout(FILE_TIMEOUT)
             .send()
             .await
             .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
@@ -333,13 +390,15 @@ impl Client {
         self.get("/chats", &q).await
     }
 
-    /// `GET /chat/{jid}/messages`. Newest first, as the bridge returns it.
+    /// `GET /chat/{jid}/messages`. Newest first, at most 100 at a time. `until`
+    /// is an RFC 3339 time, and a message sent exactly then is included.
     pub async fn messages(
         &self,
         chat_jid: &str,
         limit: u32,
         offset: u32,
         search: Option<&str>,
+        until: Option<&str>,
     ) -> Result<MessagePage, BridgeError> {
         let path = format!("/chat/{}/messages", encode_jid(chat_jid));
         let mut q: Vec<(&str, String)> = vec![
@@ -349,39 +408,39 @@ impl Client {
         if let Some(s) = search {
             q.push(("search", s.to_string()));
         }
+        if let Some(t) = until {
+            q.push(("end_time", t.to_string()));
+        }
         self.get(&path, &q).await
     }
 
     /// `POST /chat/{jid}/history`: ask the phone for older messages. Answers
     /// immediately; the messages arrive later as history sync.
     pub async fn request_history(&self, chat_jid: &str, count: u32) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 &format!("/chat/{}/history", encode_jid(chat_jid)),
                 &HistoryBody { count },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn chat_read(&self, chat_jid: &str, read: bool) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 &format!("/chat/{}/read", encode_jid(chat_jid)),
                 &ReadBody { read },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn chat_pin(&self, chat_jid: &str, pinned: bool) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 &format!("/chat/{}/pin", encode_jid(chat_jid)),
                 &PinBody { pinned },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn chat_mute(
@@ -390,60 +449,55 @@ impl Client {
         muted: bool,
         duration_seconds: Option<i64>,
     ) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 &format!("/chat/{}/mute", encode_jid(chat_jid)),
                 &MuteBody {
                     muted,
                     duration_seconds,
                 },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn chat_archive(&self, chat_jid: &str, archived: bool) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 &format!("/chat/{}/archive", encode_jid(chat_jid)),
                 &ArchiveBody { archived },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn chat_disappearing(
         &self,
         chat_jid: &str,
-        duration: i64,
+        timer_seconds: i64,
     ) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 &format!("/chat/{}/disappearing", encode_jid(chat_jid)),
-                &DisappearingBody { duration },
+                &DisappearingBody { timer_seconds },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn chat_delete(&self, chat_jid: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 &format!("/chat/{}/delete", encode_jid(chat_jid)),
                 &serde_json::json!({}),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
-    pub async fn chat_label(&self, chat_jid: &str, label_id: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+    pub async fn chat_label(&self, chat_jid: &str, label_id: &str, labeled: bool) -> Result<(), BridgeError> {
+        self
+            .post_ok(
                 &format!("/chat/{}/label", encode_jid(chat_jid)),
-                &LabelBody { label_id },
+                &LabelBody { label_id, labeled },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     // -- sending --------------------------------------------------------
@@ -492,43 +546,62 @@ impl Client {
     }
 
     /// `/send/image`, `/send/file`, `/send/audio`, `/send/video`,
-    /// `/send/sticker` — one multipart shape, five field names.
-    pub async fn send_media(
-        &self,
-        endpoint: &str,
-        field: &str,
-        phone: &str,
-        bytes: Vec<u8>,
-        filename: &str,
-        caption: Option<&str>,
-        reply_to: Option<&str>,
-        view_once: bool,
-        voice_note: bool,
-    ) -> Result<SendResult, BridgeError> {
+    /// `/send/sticker`: one multipart shape, and a few fields only some of them
+    /// have.
+    pub async fn send_media(&self, phone: &str, file: Upload<'_>) -> Result<SendResult, BridgeError> {
+        use joney_protocol::MediaKind as K;
+        let field = match file.kind {
+            K::Image => "image",
+            K::Video | K::Gif => "video",
+            K::Audio | K::Voice => "audio",
+            K::Sticker => "sticker",
+            K::Document => "file",
+        };
         let mut form = reqwest::multipart::Form::new()
             .text("phone", phone.to_string())
             .part(
-                field.to_string(),
-                reqwest::multipart::Part::bytes(bytes).file_name(filename.to_string()),
+                field,
+                reqwest::multipart::Part::bytes(file.bytes).file_name(file.filename.to_string()),
             );
-        if let Some(c) = caption {
+        if let Some(c) = file.caption
+            && matches!(field, "image" | "video" | "file")
+        {
             form = form.text("caption", c.to_string());
         }
-        if let Some(r) = reply_to {
+        if let Some(r) = file.reply_to {
             form = form.text("reply_message_id", r.to_string());
         }
-        if view_once {
-            form = form.text("view_once", "true".to_string());
+        if file.view_once && matches!(field, "image" | "video") {
+            form = form.text("view_once", "true");
         }
-        if voice_note {
-            form = form.text("ptt", "true".to_string());
+        if file.kind == K::Voice {
+            form = form.text("ptt", "true");
         }
-        let url = self.url(endpoint)?;
-        let mut req = self.http.post(url).multipart(form);
-        if let Some(d) = &self.cfg.device_id {
-            req = req.header("X-Device-Id", d);
+        if file.kind == K::Gif {
+            form = form.text("gif_playback", "true");
         }
-        self.send(req).await
+        let req = self.request(reqwest::Method::POST, &format!("/send/{field}"))?;
+        self.send(req.timeout(FILE_TIMEOUT).multipart(form)).await
+    }
+
+    /// Text on a coloured card, posted as a status.
+    pub async fn send_status_text(
+        &self,
+        text: &str,
+        background: Option<&str>,
+        font: Option<&str>,
+    ) -> Result<SendResult, BridgeError> {
+        let body = SendTextBody {
+            phone: STATUS,
+            message: text,
+            reply_message_id: None,
+            mentions: Vec::new(),
+            duration: None,
+            background_color: background,
+            text_color: None,
+            font,
+        };
+        self.post_json("/send/message", &body).await
     }
 
     /// `POST /send/presence`: the account-wide online state. Turning this on
@@ -536,18 +609,16 @@ impl Client {
     /// default and only sent when the user asked for it.
     pub async fn send_presence(&self, available: bool) -> Result<(), BridgeError> {
         let kind = if available { "available" } else { "unavailable" };
-        let _: serde_json::Value = self
-            .post_json("/send/presence", &PresenceBody { kind })
-            .await?;
-        Ok(())
+        self
+            .post_ok("/send/presence", &PresenceBody { kind })
+            .await
     }
 
     /// `POST /send/chat-presence`: typing / recording in one chat.
     pub async fn chat_presence(&self, phone: &str, action: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/send/chat-presence", &ChatPresenceBody { phone, action })
-            .await?;
-        Ok(())
+        self
+            .post_ok("/send/chat-presence", &ChatPresenceBody { phone, action })
+            .await
     }
 
     // -- messages -------------------------------------------------------
@@ -558,13 +629,12 @@ impl Client {
         phone: &str,
         emoji: &str,
     ) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/reaction"),
+        self
+            .post_ok(
+                &format!("/message/{}/reaction", escape(message_id, "")),
                 &ReactionBody { phone, emoji },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn message_edit(
@@ -572,82 +642,76 @@ impl Client {
         message_id: &str,
         phone: &str,
         text: &str,
+        media_type: Option<&str>,
     ) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/update"),
+        self
+            .post_ok(
+                &format!("/message/{}/update", escape(message_id, "")),
                 &EditBody {
                     phone,
                     message: text,
-                    media_type: None,
+                    media_type,
                 },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn message_revoke(&self, message_id: &str, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/revoke"),
+        self
+            .post_ok(
+                &format!("/message/{}/revoke", escape(message_id, "")),
                 &serde_json::json!({ "phone": phone }),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     /// Delete for this device only. Local, and the bridge's store is the only
     /// place it happens, which is exactly what "for me" means.
     pub async fn message_delete(&self, message_id: &str, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/delete"),
+        self
+            .post_ok(
+                &format!("/message/{}/delete", escape(message_id, "")),
                 &serde_json::json!({ "phone": phone }),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn message_star(&self, message_id: &str, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/star"),
+        self
+            .post_ok(
+                &format!("/message/{}/star", escape(message_id, "")),
                 &serde_json::json!({ "phone": phone }),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn message_unstar(&self, message_id: &str, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/unstar"),
+        self
+            .post_ok(
+                &format!("/message/{}/unstar", escape(message_id, "")),
                 &serde_json::json!({ "phone": phone }),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn message_read(&self, message_id: &str, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/read"),
+        self
+            .post_ok(
+                &format!("/message/{}/read", escape(message_id, "")),
                 &serde_json::json!({ "phone": phone }),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     /// `POST /message/{id}/played`: the receipt that turns a voice note's mic
     /// blue on the sender's phone.
     pub async fn message_played(&self, message_id: &str, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/played"),
+        self
+            .post_ok(
+                &format!("/message/{}/played", escape(message_id, "")),
                 &serde_json::json!({ "phone": phone }),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     /// `GET /message/{id}/download?phone=<chat jid>`. The bridge saves the file
@@ -658,13 +722,37 @@ impl Client {
         chat_jid: &str,
     ) -> Result<MediaDownload, BridgeError> {
         self.get(
-            &format!("/message/{message_id}/download"),
+            &format!("/message/{}/download", escape(message_id, "")),
             &[("phone", chat_jid.to_string())],
         )
         .await
     }
 
+    /// `POST /message/{id}/forward`: the bridge has the message, so nothing has
+    /// to come down here and go back up.
+    pub async fn message_forward(&self, message_id: &str, to: &str) -> Result<SendResult, BridgeError> {
+        let req = self
+            .request(reqwest::Method::POST, &format!("/message/{}/forward", escape(message_id, "")))?
+            .timeout(FILE_TIMEOUT)
+            .json(&serde_json::json!({ "phone": to }));
+        self.send(req).await
+    }
+
     // -- labels ---------------------------------------------------------
+
+    pub async fn label_create(&self, name: &str, color: Option<i64>) -> Result<WireLabel, BridgeError> {
+        self.post_json("/labels", &LabelEditBody { name, color }).await
+    }
+
+    pub async fn label_update(&self, id: &str, name: &str, color: Option<i64>) -> Result<(), BridgeError> {
+        let req = self.request(reqwest::Method::PATCH, &format!("/labels/{}", escape(id, "")))?;
+        self.send_ok(req.json(&LabelEditBody { name, color })).await
+    }
+
+    pub async fn label_delete(&self, id: &str) -> Result<(), BridgeError> {
+        self.send_ok(self.request(reqwest::Method::DELETE, &format!("/labels/{}", escape(id, "")))?)
+            .await
+    }
 
     pub async fn labels(&self) -> Result<Vec<WireLabel>, BridgeError> {
         let list: LabelList = self.get("/labels", &[]).await?;
@@ -673,32 +761,37 @@ impl Client {
 
     // -- users ----------------------------------------------------------
 
+    /// `GET /user/info`. The bridge answers with a list, even for one person.
     pub async fn user_info(&self, phone: &str) -> Result<UserInfo, BridgeError> {
-        self.get("/user/info", &[("phone", phone.to_string())]).await
+        let list: Rows<UserInfo> = self.get("/user/info", &[("phone", phone.to_string())]).await?;
+        Ok(list.data.into_iter().next().unwrap_or_default())
     }
 
-    pub async fn user_avatar(&self, phone: &str) -> Result<Vec<u8>, BridgeError> {
-        let url = self.url("/user/avatar")?;
-        let mut req = self.http.get(url).query(&[("phone", phone)]);
-        if let Some(d) = &self.cfg.device_id {
-            req = req.header("X-Device-Id", d);
+    /// `GET /user/avatar`: where the picture is, not the picture. Empty when
+    /// there is none to see.
+    pub async fn user_avatar(&self, phone: &str) -> Result<String, BridgeError> {
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Avatar {
+            url: String,
         }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
-        let status = resp.status();
-        if !status.is_success() {
-            return Err(BridgeError::from_status(
-                status,
-                resp.text().await.unwrap_or_default(),
-            ));
-        }
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
-        Ok(bytes.to_vec())
+        let a: Avatar = self
+            .get("/user/avatar", &[("phone", phone.to_string()), ("is_preview", "true".into())])
+            .await?;
+        Ok(a.url)
+    }
+
+    pub async fn business_profile(&self, phone: &str) -> Result<serde_json::Value, BridgeError> {
+        self.get("/user/business-profile", &[("phone", phone.to_string())]).await
+    }
+
+    pub async fn privacy(&self) -> Result<Privacy, BridgeError> {
+        self.get("/user/my/privacy", &[]).await
+    }
+
+    pub async fn blocklist(&self) -> Result<Vec<Blocked>, BridgeError> {
+        let list: Rows<Blocked> = self.get("/user/my/blocklist", &[]).await?;
+        Ok(list.data)
     }
 
     pub async fn user_check(&self, phone: &str) -> Result<serde_json::Value, BridgeError> {
@@ -711,43 +804,38 @@ impl Client {
     }
 
     pub async fn block(&self, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/user/block", &serde_json::json!({ "phone": phone }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/user/block", &serde_json::json!({ "phone": phone }))
+            .await
     }
 
     pub async fn unblock(&self, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/user/unblock", &serde_json::json!({ "phone": phone }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/user/unblock", &serde_json::json!({ "phone": phone }))
+            .await
     }
 
     /// `POST /user/pushname`: the account's own display name.
     pub async fn set_pushname(&self, name: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/user/pushname", &serde_json::json!({ "pushname": name }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/user/pushname", &serde_json::json!({ "push_name": name }))
+            .await
     }
 
     /// `POST /user/about`: the account's own about text.
     pub async fn set_about(&self, about: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/user/about", &serde_json::json!({ "about": about }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/user/about", &serde_json::json!({ "about": about }))
+            .await
     }
 
     pub async fn presence_subscribe(&self, phone: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
+        self
+            .post_ok(
                 "/user/presence/subscribe",
                 &PresenceSubscribeBody { phone },
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     // -- groups ---------------------------------------------------------
@@ -761,7 +849,7 @@ impl Client {
         &self,
         group_jid: &str,
     ) -> Result<Vec<GroupMember>, BridgeError> {
-        let list: GroupParticipants = self
+        let list: Rows<GroupMember> = self
             .get("/group/participants", &[("group_id", group_jid.to_string())])
             .await?;
         Ok(list.data)
@@ -774,61 +862,58 @@ impl Client {
         group_jid: &str,
         participants: &[String],
         action: GroupAction,
-    ) -> Result<(), BridgeError> {
+        send_invite: bool,
+    ) -> Result<Vec<ParticipantResult>, BridgeError> {
         let path = match action {
             GroupAction::Add => "/group/participants",
             GroupAction::Remove => "/group/participants/remove",
             GroupAction::Promote => "/group/participants/promote",
             GroupAction::Demote => "/group/participants/demote",
         };
-        let body = serde_json::json!({
+        let mut body = serde_json::json!({
             "group_id": group_jid,
             "participants": participants,
         });
-        let _: serde_json::Value = self.post_json(path, &body).await?;
-        Ok(())
+        if send_invite {
+            body["send_invite"] = true.into();
+        }
+        self.post_json(path, &body).await
     }
 
     pub async fn set_group_name(&self, group_jid: &str, name: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/name", &serde_json::json!({ "group_id": group_jid, "name": name }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/name", &serde_json::json!({ "group_id": group_jid, "name": name }))
+            .await
     }
 
     pub async fn set_group_topic(&self, group_jid: &str, topic: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/topic", &serde_json::json!({ "group_id": group_jid, "topic": topic }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/topic", &serde_json::json!({ "group_id": group_jid, "topic": topic }))
+            .await
     }
 
     pub async fn set_group_locked(&self, group_jid: &str, locked: bool) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/locked", &serde_json::json!({ "group_id": group_jid, "locked": locked }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/locked", &serde_json::json!({ "group_id": group_jid, "locked": locked }))
+            .await
     }
 
     pub async fn set_group_announce(&self, group_jid: &str, announce: bool) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/announce", &serde_json::json!({ "group_id": group_jid, "announce": announce }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/announce", &serde_json::json!({ "group_id": group_jid, "announce": announce }))
+            .await
     }
 
     pub async fn set_group_member_add_mode(&self, group_jid: &str, mode: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/member-add-mode", &serde_json::json!({ "group_id": group_jid, "mode": mode }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/member-add-mode", &serde_json::json!({ "group_id": group_jid, "member_add_mode": mode }))
+            .await
     }
 
     pub async fn set_group_join_approval(&self, group_jid: &str, required: bool) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/join-approval", &serde_json::json!({ "group_id": group_jid, "required": required }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/join-approval", &serde_json::json!({ "group_id": group_jid, "join_approval": required }))
+            .await
     }
 
     /// The invite link, or a fresh one when `reset` is set.
@@ -837,7 +922,6 @@ impl Client {
         #[serde(default)]
         struct Invite {
             invite_link: String,
-            link: String,
         }
         let r: Invite = self
             .get(
@@ -845,14 +929,13 @@ impl Client {
                 &[("group_id", group_jid.to_string()), ("reset", reset.to_string())],
             )
             .await?;
-        Ok(if r.invite_link.is_empty() { r.link } else { r.invite_link })
+        Ok(r.invite_link)
     }
 
     pub async fn group_join(&self, link: String) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/join-with-link", &serde_json::json!({ "link": link }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/join-with-link", &serde_json::json!({ "link": link }))
+            .await
     }
 
     pub async fn group_requests(&self, group_jid: &str) -> Result<Vec<serde_json::Value>, BridgeError> {
@@ -873,21 +956,19 @@ impl Client {
         } else {
             "/group/participant-requests/reject"
         };
-        let _: serde_json::Value = self
-            .post_json(path, &serde_json::json!({ "group_id": group_jid, "participants": [participant] }))
-            .await?;
-        Ok(())
+        self
+            .post_ok(path, &serde_json::json!({ "group_id": group_jid, "participants": [participant] }))
+            .await
     }
 
     /// `POST /message/{id}/poll-vote`. An empty list withdraws the vote.
     pub async fn poll_vote(&self, message_id: &str, phone: &str, options: Vec<String>) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json(
-                &format!("/message/{message_id}/poll-vote"),
+        self
+            .post_ok(
+                &format!("/message/{}/poll-vote", escape(message_id, "")),
                 &serde_json::json!({ "phone": phone, "options": options }),
             )
-            .await?;
-        Ok(())
+            .await
     }
 
     pub async fn set_profile_photo(&self, bytes: Vec<u8>, filename: &str) -> Result<(), BridgeError> {
@@ -895,42 +976,94 @@ impl Client {
             "avatar",
             reqwest::multipart::Part::bytes(bytes).file_name(filename.to_string()),
         );
-        let url = self.url("/user/avatar")?;
-        let mut req = self.http.post(url).multipart(form);
-        if let Some(d) = &self.cfg.device_id {
-            req = req.header("X-Device-Id", d);
-        }
-        let _: serde_json::Value = self.send(req).await?;
-        Ok(())
+        let req = self.request(reqwest::Method::POST, "/user/avatar")?;
+        self.send_ok(req.timeout(FILE_TIMEOUT).multipart(form)).await
     }
 
     pub async fn group_leave(&self, group_jid: &str) -> Result<(), BridgeError> {
-        let _: serde_json::Value = self
-            .post_json("/group/leave", &serde_json::json!({ "group_id": group_jid }))
-            .await?;
-        Ok(())
+        self
+            .post_ok("/group/leave", &serde_json::json!({ "group_id": group_jid }))
+            .await
     }
 
-    pub async fn group_invite(&self, group_jid: &str) -> Result<String, BridgeError> {
+    pub async fn group_create(&self, title: &str, participants: &[String]) -> Result<String, BridgeError> {
         #[derive(serde::Deserialize, Default)]
         #[serde(default)]
-        struct Invite {
-            invite_link: String,
+        struct Made {
+            group_id: String,
         }
-        let r: Invite = self
-            .get(
-                "/group/invite-link",
-                &[("group_id", group_jid.to_string())],
-            )
+        let made: Made = self
+            .post_json("/group", &serde_json::json!({ "title": title, "participants": participants }))
             .await?;
-        Ok(r.invite_link)
+        Ok(made.group_id)
+    }
+
+    pub async fn set_group_photo(&self, group_jid: &str, bytes: Vec<u8>, filename: &str) -> Result<(), BridgeError> {
+        let form = reqwest::multipart::Form::new()
+            .text("group_id", group_jid.to_string())
+            .part("photo", reqwest::multipart::Part::bytes(bytes).file_name(filename.to_string()));
+        let req = self.request(reqwest::Method::POST, "/group/photo")?;
+        self.send_ok(req.timeout(FILE_TIMEOUT).multipart(form)).await
+    }
+
+    // -- channels -------------------------------------------------------
+
+    pub async fn channel_info(&self, id: &str) -> Result<Newsletter, BridgeError> {
+        self.get("/newsletter/info", &[("newsletter_id", id.to_string())]).await
+    }
+
+    pub async fn channel_create(&self, name: &str, description: Option<&str>) -> Result<Newsletter, BridgeError> {
+        let mut body = serde_json::json!({ "name": name });
+        if let Some(d) = description {
+            body["description"] = d.into();
+        }
+        self.post_json("/newsletter/create", &body).await
+    }
+
+    pub async fn channel_follow(&self, id: &str, on: bool) -> Result<(), BridgeError> {
+        let path = if on { "/newsletter/follow" } else { "/newsletter/unfollow" };
+        self.post_ok(path, &serde_json::json!({ "newsletter_id": id })).await
+    }
+
+    pub async fn channel_mute(&self, id: &str, on: bool) -> Result<(), BridgeError> {
+        let path = if on { "/newsletter/mute" } else { "/newsletter/unmute" };
+        self.post_ok(path, &serde_json::json!({ "newsletter_id": id })).await
+    }
+
+    pub async fn channel_messages(&self, id: &str, count: u32, before: Option<u64>) -> Result<ChannelPage, BridgeError> {
+        let mut q = vec![("newsletter_id", id.to_string()), ("count", count.to_string())];
+        if let Some(b) = before {
+            q.push(("before", b.to_string()));
+        }
+        self.get("/newsletter/messages", &q).await
+    }
+
+    /// Find channels by name. Browsing without a name needs a country code,
+    /// which joney has no honest way to guess.
+    pub async fn channel_search(&self, text: &str, cursor: Option<&str>) -> Result<ChannelDirectory, BridgeError> {
+        let mut q = vec![("search_text", text.to_string())];
+        if let Some(c) = cursor {
+            q.push(("cursor", c.to_string()));
+        }
+        self.get("/newsletter/directory", &q).await
     }
 }
 
-/// Percent-encode a JID for a path segment. A JID's `@` and `.` are fine in a
-/// path, but `%40` is accepted too and is what a shell will not mangle.
 fn encode_jid(jid: &str) -> String {
-    jid.replace('@', "%40")
+    escape(jid, "")
+}
+
+/// Percent-encode everything but letters, digits, `-._~` and what is in `keep`.
+pub(crate) fn escape(raw: &str, keep: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) || keep.as_bytes().contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
 }
 
 /// Minimal base64 for the basic-auth header, so this crate does not pull a
@@ -976,5 +1109,6 @@ mod tests {
     #[test]
     fn jids_are_path_safe() {
         assert_eq!(encode_jid("a@g.us"), "a%40g.us");
+        assert_eq!(escape("my slot/1", "@"), "my%20slot%2F1");
     }
 }

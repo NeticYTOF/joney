@@ -14,13 +14,17 @@ paging and flag rules, the bridge's event parsing (including the four payload
 shapes that are easy to get wrong), the config's defaults, and the UI's sorting,
 window cap and key handling.
 
-**The bridge client.** REST and websocket against the real v10.9.0 API surface,
-read from its own `openapi.yaml` and `webhook-payload.md`. Basic auth,
+**The bridge client.** REST and websocket, matched field by field to the v10.9.0
+`openapi.yaml` and `webhook-payload.md`. Basic auth (never sent to another host),
 `X-Device-Id`, the `409`/`429` cases, and the statics fetch for QR images.
 
 **The daemon.** sqlite store with windowed reads, an event fan-out, duplicate
 suppression, the local socket on both platforms, and a reconnect loop that
-refetches the chat list because the bridge does not replay.
+fetches what was said while the line was down. Older messages come from the
+bridge and then from the phone. The commands reach most of what the bridge can do:
+channels, status posting, labels, group creation, search, polls, privacy (read
+only). Checked by `crates/joney-daemon/tests/bridge.rs`, which runs the daemon
+against a stand-in bridge that refuses any route or field not in the spec.
 
 **The UI shell.** The frame (rail, list, thread, composer, status bar, banner),
 the palette and glyphs from the spec, the chat list with previews and badges, a
@@ -47,14 +51,14 @@ terminal yet — that is the first item below.
    daemon's count as the badge, mark read on open.
 6. **Search**: in-conversation first (10.6), then the bounded global fan-out.
 7. **Attachments out** with the file browser (10.9).
-8. **Group info and management** (10.15): the bridge has every route; the
-   daemon's `group_*` commands are declared and waiting.
+8. **Group info and management** (10.15): the daemon's `group_*` commands work and
+   are waiting for screens. So do those for channels, labels and status below.
 9. **Channels** (10.17), including the directory and its opaque cursor.
 10. **Polls, labels, starred** (10.13, 10.21, 10.22).
 11. **Settings** (10.20), including the presence switch and its warning.
 12. **Status posting** (10.18), read-only privacy, and the diagnostics screen
     (10.23) fed by `daemon_status`.
-13. **Calls** (10.19), beta and off by default.
+13. **Calls** (10.19): the bridge can ring, but joney has no way to carry sound.
 
 ## Not doing
 
@@ -63,14 +67,16 @@ terminal yet — that is the first item below.
 - WhatsApp's own GIF search: it is not in the bridge.
 - Viewing other people's statuses: not in the bridge.
 - Group voice and video calls: not in the bridge.
+- Changing privacy settings, editing a channel, managing communities: not in the
+  bridge.
 - Anything that reads messages with a model.
 
 ## Testing posture
 
 There is no live WhatsApp account behind any of this yet. The store, the protocol
-and the event parser are covered by unit tests; the bridge client is written
-against the published API and has not been run against a live bridge in this
-repo's history. `joney doctor` exists so the first live run starts with a
+and the event parser are covered by unit tests, and the daemon as a whole by the
+stand-in bridge. That proves joney asks for what the spec describes. It does not
+prove the bridge does what its spec says: nothing here has met a live one. `joney doctor` exists so the first live run starts with a
 reachability answer instead of a guess.
 
 The one thing that must never happen in a test is a write to a real account.

@@ -16,6 +16,7 @@ use joney_protocol::{
 };
 use joney_protocol::{BridgeConnState, NoticeLevel};
 
+use crate::history::{self, Behind};
 use crate::state::{Daemon, now_ms};
 
 /// Run the link forever. This is a task, not a function: it never returns except
@@ -61,36 +62,29 @@ async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
         s.last_error = None;
     });
 
-    // 2. Which slot are we?
-    let accounts = refresh_accounts(&daemon).await?;
-    let device = match daemon.active_device() {
-        Some(d) => d,
-        None => {
-            daemon.emit(Event::BridgeState {
-                state: BridgeConnState::Offline,
-                detail: Some("the bridge has no device slot yet; pair one to start".into()),
-            });
-            anyhow::bail!("no device slot on the bridge");
-        }
-    };
-    daemon.set_device(Some(device.clone()));
-    // Every row from here on belongs to this account. Switching accounts points
-    // the store at the other one instead of mixing two people's chats.
-    if let Some(account) = accounts.iter().find(|a| a.device_id == device) {
-        daemon.store.set_account(&account.jid);
+    // 2. Which slot are we? A bridge that has just been installed has none, and
+    // a phone can only be linked to one that exists.
+    if refresh_accounts(&daemon).await?.is_empty() {
+        client.device_add("joney").await?;
+        refresh_accounts(&daemon).await?;
     }
+    let Some(device) = daemon.active_device() else {
+        anyhow::bail!("no device slot on the bridge");
+    };
+    speak_for(&daemon, &device);
     let client = daemon.bridge_client();
 
     // 3. Listen.
     let mut socket = joney_bridge::Socket::connect(client.config(), &device).await?;
     daemon.set_bridge_status(|s| s.ws_connected = true);
-    tracing::info!(device = %device, accounts = accounts.len(), "bridge socket connected");
+    tracing::info!(device = %device, "bridge socket connected");
+    daemon.forget_history();
 
     // 4. The chat list, because events missed while we were away are not replayed.
     // `Ok` is announced only once the refetch has landed, so a UI that sees it
     // knows its view is current rather than merely connected.
-    if let Err(err) = refresh_chats(&daemon).await {
-        tracing::warn!(error = %err, "chat refresh failed");
+    if daemon.me().is_some_and(|a| a.state == AccountState::LoggedIn) {
+        settle(&daemon).await;
     }
     daemon.emit(Event::BridgeState {
         state: BridgeConnState::Ok,
@@ -108,6 +102,67 @@ async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Point everything at one slot. Every row from here on belongs to its account:
+/// switching accounts opens the other one's chats instead of mixing two people's.
+fn speak_for(daemon: &Daemon, device: &str) {
+    daemon.set_device(Some(device.to_string()));
+    if let Some(account) = daemon.accounts().iter().find(|a| a.device_id == device) {
+        daemon.store.set_account(&account.jid);
+    }
+}
+
+/// Everything a linked account needs once: its chats, what was missed, its
+/// labels, and being seen online if that was asked for.
+async fn settle(daemon: &Arc<Daemon>) {
+    match refresh_chats(daemon).await {
+        Ok(behind) => {
+            tokio::spawn(history::catch_up(daemon.clone(), behind));
+        }
+        Err(err) => tracing::warn!(error = %err, "chat refresh failed"),
+    }
+    let daemon = daemon.clone();
+    tokio::spawn(async move {
+        refresh_labels(&daemon).await;
+        if daemon.config.read().is_ok_and(|c| c.client.presence) {
+            let _ = daemon.bridge_client().send_presence(true).await;
+        }
+    });
+}
+
+/// A phone was just linked. It sends its history over the next minute or two and
+/// the bridge does not say when it is done, so the list is read again as it grows.
+async fn settle_in(daemon: Arc<Daemon>) {
+    for wait in [1, 4, 10, 20, 40, 80] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        settle(&daemon).await;
+    }
+}
+
+/// The labels that can be put on a chat. WhatsApp keeps its own lists (unread,
+/// groups, favourites) among them, and those cannot.
+pub async fn refresh_labels(daemon: &Daemon) {
+    let Ok(labels) = daemon.bridge_client().labels().await else { return };
+    let labels: Vec<joney_protocol::Label> = labels
+        .into_iter()
+        .filter(|l| matches!(l.kind.as_str(), "" | "NONE" | "CUSTOM" | "PREDEFINED"))
+        .map(|l| joney_protocol::Label {
+            id: l.id,
+            name: l.name,
+            color: l.color.map(|c| c.to_string()),
+        })
+        .collect();
+    let _ = daemon.store.replace_labels(&labels);
+    daemon.emit(Event::LabelChanged { labels });
+}
+
+/// A JID without the `:12` that says which of a person's devices it is.
+fn bare(jid: &str) -> String {
+    match jid.split_once('@') {
+        Some((user, host)) => format!("{}@{host}", user.split(':').next().unwrap_or(user)),
+        None => jid.to_string(),
+    }
+}
+
 /// Ask the bridge for its slots and keep the local list in step.
 pub async fn refresh_accounts(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Account>> {
     let client = daemon.bridge_client();
@@ -117,11 +172,13 @@ pub async fn refresh_accounts(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Accoun
         let status = client.device_status(&d.id).await.ok();
         out.push(Account {
             device_id: d.id.clone(),
-            jid: status
-                .as_ref()
-                .map(|s| s.jid.clone())
-                .filter(|j| !j.is_empty())
-                .unwrap_or(d.jid),
+            jid: bare(
+                status
+                    .as_ref()
+                    .map(|s| s.jid.as_str())
+                    .filter(|j| !j.is_empty())
+                    .unwrap_or(&d.jid),
+            ),
             phone: d.phone_number.clone(),
             display_name: d.display_name.clone(),
             state: AccountState::parse(&d.state),
@@ -137,7 +194,9 @@ pub async fn refresh_accounts(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Accoun
 /// Emitting every row on every refresh would make the UI redraw the whole list
 /// on every reconnect, which is the sort of cost that only shows up on a slow
 /// laptop.
-pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
+///
+/// Says which chats have messages that are not here, so somebody can get them.
+pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Behind>> {
     let client = daemon.bridge_client();
     let page_size = daemon
         .config
@@ -146,7 +205,7 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
         .unwrap_or(200)
         .clamp(1, 100);
     let mut offset = 0u32;
-    let mut changed = 0usize;
+    let mut behind = Vec::new();
     let mut seen: Vec<String> = Vec::new();
     loop {
         let page = client.chats(None, None, None, page_size, offset, true).await?;
@@ -175,14 +234,18 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
                 merged.muted_until = old.muted_until;
                 merged.draft = old.draft.clone();
                 merged.last_read_at = old.last_read_at;
+                merged.unread = old.unread;
                 merged.unread_count = old.unread_count;
                 merged.preview = old.preview.clone();
                 merged.preview_kind = old.preview_kind;
             }
             daemon.store.upsert_chat(&merged)?;
             if materially_different {
-                changed += 1;
                 daemon.emit(Event::ChatUpsert { chat: merged });
+            }
+            let newest = daemon.store.span(&wire.jid)?.map(|(_, newest)| newest);
+            if newest.is_none_or(|n| n < chat.last_message_at) {
+                behind.push(Behind { jid: wire.jid.clone(), newest });
             }
         }
         offset += page.data.len() as u32;
@@ -190,17 +253,21 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<usize> {
             break;
         }
     }
-    // A chat the bridge no longer lists has been removed on the phone. Saying so
-    // is better than leaving a row the user can open and find nothing in.
-    if !seen.is_empty() {
-        for stored in daemon.store.chats(false).unwrap_or_default() {
-            if !seen.contains(&stored.jid) {
-                let _ = daemon.store.remove_chat(&stored.jid);
-                daemon.emit(Event::ChatRemoved { jid: stored.jid });
-            }
+    // A chat the bridge no longer lists has been removed on the phone, and a row
+    // that opens onto nothing is worse than no row. But a bridge that was set up
+    // again from scratch lists hardly anything, and that must not take years of
+    // messages with it: a few gone is somebody tidying up, many is not.
+    let stored = [false, true].map(|archived| daemon.store.chats(archived).unwrap_or_default()).concat();
+    let gone: Vec<&Chat> = stored.iter().filter(|c| !seen.contains(&c.jid)).collect();
+    if !seen.is_empty() && gone.len() <= 5 {
+        for chat in gone {
+            let _ = daemon.store.remove_chat(&chat.jid);
+            daemon.emit(Event::ChatRemoved { jid: chat.jid.clone() });
         }
+    } else if !gone.is_empty() {
+        tracing::warn!(missing = gone.len(), "the bridge lists far fewer chats than are here; keeping them");
     }
-    Ok(changed)
+    Ok(behind)
 }
 
 fn chat_from_wire(wire: &joney_bridge::models::WireChat) -> Chat {
@@ -313,18 +380,23 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
         BridgeEvent::Ack(ack) => {
             let kind = match ack.receipt_type.as_str() {
                 "delivered" => Ack::Delivered,
-                "read" => Ack::Read,
+                "read" | "read-self" => Ack::Read,
                 "played" => Ack::Played,
-                _ => Ack::Sent,
+                _ => return,
             };
-            let ids = if ack.ids.is_empty() {
-                vec![ack.id]
-            } else {
-                ack.ids
-            };
-            if daemon.store.set_ack(&ids, kind).is_ok() {
+            // The same event says two things: somebody read what I wrote, or I
+            // read what they wrote, on my phone.
+            let me = daemon.me().map(|a| a.jid).unwrap_or_default();
+            let mine = ack.receipt_type == "read-self"
+                || (!me.is_empty() && bare(&ack.from) == me)
+                || ack.ids.iter().any(|id| daemon.store.message(id).ok().flatten().is_some_and(|m| !m.from_me));
+            if mine {
+                if kind == Ack::Read {
+                    read_elsewhere(daemon, &ack.chat_id, &ack.ids);
+                }
+            } else if daemon.store.set_ack(&ack.ids, kind).is_ok() {
                 daemon.emit(Event::Receipt {
-                    message_ids: ids,
+                    message_ids: ack.ids,
                     chat_jid: ack.chat_id,
                     kind,
                     from_jid: ack.from,
@@ -333,8 +405,8 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
         }
         BridgeEvent::ChatPresence(p) => {
             let state = match p.state.as_str() {
-                "composing" | "start" => ChatPresenceState::Typing,
-                "recording" => ChatPresenceState::Recording,
+                "composing" if p.media == "audio" => ChatPresenceState::Recording,
+                "composing" => ChatPresenceState::Typing,
                 _ => ChatPresenceState::Paused,
             };
             daemon.emit(Event::ChatPresence {
@@ -363,14 +435,14 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             let mut promoted = Vec::new();
             let mut demoted = Vec::new();
             match g.action.as_str() {
-                "add" => added = g.participants,
-                "remove" => removed = g.participants,
-                "promote" => promoted = g.participants,
-                "demote" => demoted = g.participants,
+                "join" => added = g.jids,
+                "leave" => removed = g.jids,
+                "promote" => promoted = g.jids,
+                "demote" => demoted = g.jids,
                 _ => {}
             }
             daemon.emit(Event::GroupParticipantsChanged {
-                group_jid: g.group_id,
+                group_jid: g.chat_id,
                 added,
                 removed,
                 promoted,
@@ -378,23 +450,25 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             });
         }
         BridgeEvent::GroupInfo(g) => {
+            if let (Some(name), Ok(Some(mut chat))) = (g.name, daemon.store.chat(&g.chat_id)) {
+                chat.name = name;
+                let _ = daemon.store.upsert_chat(&chat);
+                daemon.emit(Event::ChatUpsert { chat });
+            }
             daemon.emit(Event::GroupInfoChanged {
-                group_jid: g.group_id,
+                group_jid: g.chat_id,
                 fields: g.changes,
             });
         }
-        BridgeEvent::LabelEdit | BridgeEvent::LabelAssociation { .. } => {
-            if let Ok(labels) = daemon.bridge_client().labels().await {
-                let mapped: Vec<joney_protocol::Label> = labels
-                    .into_iter()
-                    .map(|l| joney_protocol::Label {
-                        id: l.id,
-                        name: l.name,
-                        color: l.color,
-                    })
-                    .collect();
-                let _ = daemon.store.replace_labels(&mapped);
-                daemon.emit(Event::LabelChanged { labels: mapped });
+        BridgeEvent::LabelEdit => refresh_labels(daemon).await,
+        BridgeEvent::LabelAssociation { chat_jid, label_id, on } => {
+            if let Ok(Some(mut chat)) = daemon.store.chat(&chat_jid) {
+                chat.labels.retain(|l| *l != label_id);
+                if on {
+                    chat.labels.push(label_id);
+                }
+                let _ = daemon.store.upsert_chat(&chat);
+                daemon.emit(Event::ChatUpsert { chat });
             }
         }
         BridgeEvent::NewsletterMessage { id } => {
@@ -428,63 +502,143 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
                 group_jid: c.group_jid,
             });
         }
-        BridgeEvent::CallAccept(c) | BridgeEvent::CallReject(c) | BridgeEvent::CallTerminate(c) => {
-            daemon.emit(Event::CallState {
-                call_id: c.call_id,
-                state: c.state.unwrap_or_default(),
-            });
+        BridgeEvent::CallAccept(c) => call_state(daemon, c.call_id, "accepted".into()),
+        BridgeEvent::CallReject(c) => call_state(daemon, c.call_id, "rejected".into()),
+        BridgeEvent::CallTerminate(c) => {
+            call_state(daemon, c.call_id, c.reason.unwrap_or_else(|| "ended".into()))
         }
-        BridgeEvent::Device { kind, payload } => {
-            let state = match kind.as_str() {
-                "device.paired" | "device.connected" => AccountState::LoggedIn,
-                "device.logged_out" => AccountState::Disconnected,
-                _ => AccountState::parse(&payload.state),
-            };
-            let account = Account {
-                device_id: payload.device_id.clone(),
-                jid: payload.jid.clone(),
-                phone: joney_bridge::phone_of(&payload.jid).to_string(),
-                display_name: String::new(),
-                state,
-                is_business: false,
-            };
-            daemon.update_account(account.clone());
-            daemon.emit(Event::AccountState { account });
-            match kind.as_str() {
-                "device.logged_out" => daemon.emit(Event::BridgeState {
-                    state: BridgeConnState::LoggedOut,
-                    detail: Some("this account was logged out on the phone".into()),
-                }),
-                "device.temporary_ban" => daemon.emit(Event::Notice {
-                    level: NoticeLevel::Error,
-                    text: format!(
-                        "this account was banned by WhatsApp{}",
-                        payload
-                            .reason
-                            .map(|r| format!(": {r}"))
-                            .unwrap_or_default()
-                    ),
-                }),
-                "device.reachout_timelock" => daemon.emit(Event::Notice {
-                    level: NoticeLevel::Warn,
-                    text: "WhatsApp is restricting new chats for this account for a while".into(),
-                }),
-                _ => {}
-            }
-        }
-        BridgeEvent::GroupJoined { group_jid } => {
-            daemon.emit(Event::ChatUpsert {
-                chat: Chat {
-                    jid: group_jid.clone(),
-                    kind: ChatKind::Group,
-                    name: display_fallback(&group_jid),
-                    ..Default::default()
-                },
-            });
-        }
+        BridgeEvent::Device { kind, payload } => apply_device(daemon, &kind, payload).await,
+        BridgeEvent::GroupJoined { .. } => refresh_soon(daemon),
         BridgeEvent::Unhandled { event, .. } => {
             tracing::debug!(event = %event, "bridge event with no handler yet");
         }
+    }
+}
+
+fn call_state(daemon: &Daemon, call_id: String, state: String) {
+    daemon.emit(Event::CallState { call_id, state });
+}
+
+/// Read the chat list again beside everything else: something is in it that
+/// joney has no name for yet.
+fn refresh_soon(daemon: &Arc<Daemon>) {
+    let daemon = daemon.clone();
+    tokio::spawn(async move {
+        if let Ok(behind) = refresh_chats(&daemon).await {
+            history::catch_up(daemon, behind).await;
+        }
+    });
+}
+
+/// These were read on the phone, so they are not unread here either.
+fn read_elsewhere(daemon: &Daemon, jid: &str, ids: &[String]) {
+    let known = ids.iter().filter_map(|id| daemon.store.message(id).ok().flatten()).map(|m| m.ts);
+    let Ok(Some(chat)) = daemon.store.chat(jid) else { return };
+    let read = known.max().unwrap_or_else(now_ms).max(chat.last_read_at.unwrap_or(0));
+    // never more than there were: the store also holds messages from before
+    // anybody was counting
+    let left = daemon.store.incoming_since(jid, read, 999).map_or(0, |m| m.len() as u32);
+    let left = left.min(chat.unread_count.unwrap_or(0));
+    let _ = daemon
+        .store
+        .set_chat_flags(jid, None, None, None, Some(left > 0), Some(Some(left)), Some(read));
+    daemon.emit(Event::ChatFlagChanged {
+        jid: jid.to_string(),
+        archived: None,
+        pinned: None,
+        muted_until: None,
+        unread: Some(left > 0),
+        unread_count: Some(Some(left)),
+    });
+}
+
+/// What happened to the account itself.
+async fn apply_device(daemon: &Arc<Daemon>, kind: &str, p: joney_bridge::models::DevicePayload) {
+    let why = p.reason.map(|r| format!(": {r}")).unwrap_or_default();
+    let state = match kind {
+        "device.paired" | "device.connected" => AccountState::LoggedIn,
+        "device.disconnected" | "device.logged_out" | "device.temporary_ban" => AccountState::Disconnected,
+        "device.reachout_timelock" => {
+            // sent again when it is over
+            if p.is_active != Some(false) {
+                daemon.emit(Event::Notice {
+                    level: NoticeLevel::Warn,
+                    text: "WhatsApp is not letting this account start new chats for a while".into(),
+                });
+            }
+            return;
+        }
+        _ => return,
+    };
+    let known = daemon.accounts().into_iter().find(|a| a.device_id == p.device_id);
+    let was = known.as_ref().map(|a| (a.state, a.jid.clone()));
+    let mut account = known.unwrap_or(Account {
+        device_id: p.device_id.clone(),
+        jid: String::new(),
+        phone: String::new(),
+        display_name: String::new(),
+        state,
+        is_business: false,
+    });
+    account.state = state;
+    if !p.jid.is_empty() {
+        account.jid = bare(&p.jid);
+        account.phone = joney_bridge::phone_of(&account.jid).to_string();
+    }
+    let fresh = was != Some((state, account.jid.clone()));
+    daemon.update_account(account.clone());
+    daemon.emit(Event::AccountState { account });
+    match kind {
+        "device.paired" => {
+            speak_for(daemon, &p.device_id);
+            daemon.forget_history();
+            tokio::spawn(settle_in(daemon.clone()));
+        }
+        // whatever arrived while the bridge itself was cut off
+        "device.connected" if fresh => settle(daemon).await,
+        "device.logged_out" => daemon.emit(Event::BridgeState {
+            state: BridgeConnState::LoggedOut,
+            detail: Some(format!("this account was logged out{why}")),
+        }),
+        "device.temporary_ban" => daemon.emit(Event::Notice {
+            level: NoticeLevel::Error,
+            text: format!("WhatsApp has banned this account for a while{why}"),
+        }),
+        _ => {}
+    }
+}
+
+/// A vote, or a change to the choices. Both arrive as messages and neither is
+/// one: they change a poll that is already on the screen.
+fn apply_poll(daemon: &Daemon, p: &joney_bridge::models::MessagePayload, poll: &serde_json::Value) {
+    let Some(id) = poll["poll_id"].as_str() else { return };
+    let strings = |v: &serde_json::Value| -> Option<Vec<String>> {
+        v.as_array().map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+    };
+    let changed = if poll["type"] == "vote" {
+        // left out when the vote could not be read, which is not an empty vote
+        let Some(picks) = strings(&poll["selected_options"]) else { return };
+        if poll["resolution_status"] == "definition_missing" {
+            return;
+        }
+        daemon.store.vote(id, &p.from, p.is_from_me, &picks)
+    } else {
+        let names = parse_poll(poll.clone()).map(|p| p.options.into_iter().map(|o| o.name).collect::<Vec<_>>());
+        let Some(names) = names else { return };
+        daemon.store.set_poll_options(id, &names)
+    };
+    if let Ok(Some(message)) = changed {
+        poll_changed(daemon, message);
+    }
+}
+
+pub fn poll_changed(daemon: &Daemon, message: Message) {
+    if let Some(poll) = message.poll {
+        daemon.emit(Event::PollChanged {
+            message_id: message.id,
+            chat_jid: message.chat_jid,
+            poll,
+        });
     }
 }
 
@@ -496,7 +650,22 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
         return;
     }
 
+    if let Some(poll) = p.poll.as_ref().filter(|poll| poll["type"].as_str().is_some_and(|t| t != "creation")) {
+        return apply_poll(daemon, &p, poll);
+    }
+
     let mut message = message_from_payload(&p, ts);
+    if message.kind == MessageKind::Text && message.text.is_none() {
+        // An order or a list is a message joney has no picture of, and it says
+        // so. An album heading or a stray key exchange is not a message.
+        let odd = |(key, v): (&String, &serde_json::Value)| {
+            v.is_object() && !matches!(key.as_str(), "album" | "conversion" | "referral" | "raw")
+        };
+        if !p.rest.iter().any(odd) {
+            return;
+        }
+        message.text = Some("This message can't be shown here. Open it on your phone.".into());
+    }
     if message.sender_name.is_empty() {
         message.sender_name = display_fallback(&message.sender_jid);
     }
@@ -506,7 +675,9 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
         let chat = Chat {
             jid: message.chat_jid.clone(),
             kind: ChatKind::of_jid(&message.chat_jid),
-            name: if message.chat_jid.ends_with("@g.us") {
+            // in a group, or when it was me who wrote, the sender is not the chat
+            name: if ChatKind::of_jid(&message.chat_jid) != ChatKind::Dm || message.from_me {
+                refresh_soon(daemon);
                 display_fallback(&message.chat_jid)
             } else {
                 message.sender_name.clone()
@@ -518,7 +689,8 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
         daemon.emit(Event::ChatUpsert { chat });
     }
 
-    if daemon.store.upsert_message(&message).is_err() {
+    // `false` is a message that is here already, from the list or from sending it
+    if !daemon.store.upsert_message(&message).unwrap_or(false) {
         return;
     }
 
@@ -567,16 +739,18 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
 
 /// A bridge message payload, as the daemon's row.
 pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timestamp) -> Message {
-    let media_kind = p
-        .media_info
-        .as_ref()
-        .and_then(|m| m.ptt.filter(|p| *p).map(|_| MediaKind::Voice))
-        .or_else(|| {
-            p.media_info
-                .as_ref()
-                .and_then(|m| m.gif_playback.filter(|g| *g).map(|_| MediaKind::Gif))
-        })
-        .or_else(|| p.media_type.as_deref().map(media_kind_of));
+    let info = p.media_info.clone().unwrap_or_default();
+    let media_kind = if p.image.is_some() {
+        Some(MediaKind::Image)
+    } else if p.video.is_some() || p.video_note.is_some() {
+        Some(if info.gif_playback == Some(true) { MediaKind::Gif } else { MediaKind::Video })
+    } else if p.audio.is_some() {
+        Some(if info.ptt == Some(true) { MediaKind::Voice } else { MediaKind::Audio })
+    } else if p.document.is_some() {
+        Some(MediaKind::Document)
+    } else {
+        p.sticker.is_some().then_some(MediaKind::Sticker)
+    };
 
     let kind = match media_kind {
         Some(MediaKind::Image) => MessageKind::Image,
@@ -603,20 +777,18 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
         }
     };
 
-    let media = media_kind.map(|k| {
-        let info = p.media_info.clone().unwrap_or_default();
-        Media {
-            kind: k,
-            mime: info.mime_type.unwrap_or_default(),
-            filename: p.filename.clone(),
-            bytes: p.file_length.or(info.file_length).unwrap_or(0),
-            width: info.width,
-            height: info.height,
-            seconds: info.seconds,
-            state: MediaState::Remote,
-            local_path: None,
-            thumb: None,
-        }
+    let named = p.document.as_ref().and_then(|d| d["filename"].as_str());
+    let media = media_kind.map(|kind| Media {
+        kind,
+        mime: info.mime_type.unwrap_or_default(),
+        filename: info.file_name.or_else(|| named.map(str::to_string)),
+        bytes: info.file_length.unwrap_or(0),
+        width: info.width,
+        height: info.height,
+        seconds: info.seconds,
+        state: MediaState::Remote,
+        local_path: None,
+        thumb: None,
     });
 
     Message {
@@ -640,10 +812,10 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
         reactions: Vec::new(),
         edited_at: None,
         starred: false,
-        forwarded: p.forwarding_score.unwrap_or(0),
+        forwarded: p.forwarding_score.unwrap_or(0).max((p.forwarded == Some(true)) as i32),
         view_once: p.view_once.unwrap_or(false),
         expires_at: p.expiration.filter(|e| *e > 0).map(|e| ts + e * 1000),
-        ack: if p.is_from_me { Ack::Sent } else { Ack::Sent },
+        ack: Ack::Sent,
         poll: p.poll.clone().and_then(parse_poll),
         location: p
             .location
@@ -660,7 +832,7 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
 
 /// The list row's kind glyph comes from the message kind, which is the same
 /// mapping the UI uses.
-fn preview_kind_of(m: &Message) -> Option<joney_protocol::PreviewKind> {
+pub fn preview_kind_of(m: &Message) -> Option<joney_protocol::PreviewKind> {
     use joney_protocol::PreviewKind as P;
     Some(match m.kind {
         MessageKind::Text => P::Text,
@@ -680,21 +852,9 @@ fn preview_kind_of(m: &Message) -> Option<joney_protocol::PreviewKind> {
     })
 }
 
-fn media_kind_of(media_type: &str) -> MediaKind {
-    match media_type.to_ascii_lowercase().as_str() {
-        "image" => MediaKind::Image,
-        "video" => MediaKind::Video,
-        "audio" => MediaKind::Audio,
-        "ptt" | "voice" => MediaKind::Voice,
-        "document" => MediaKind::Document,
-        "sticker" => MediaKind::Sticker,
-        _ => MediaKind::Document,
-    }
-}
-
 /// The one-line summary a chat row shows. Documents and stickers get a word,
 /// because their "text" is a filename and the row is not the place for it.
-fn preview_for(m: &Message, max: usize) -> String {
+pub fn preview_for(m: &Message, max: usize) -> String {
     match m.kind {
         MessageKind::Text => joney_protocol::one_line(m.text.as_deref().unwrap_or(""), max),
         MessageKind::Image => m
@@ -748,7 +908,7 @@ fn parse_poll(raw: serde_json::Value) -> Option<joney_protocol::Poll> {
     Some(joney_protocol::Poll {
         question,
         options,
-        max_answers: raw.get("max_answer").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
+        max_answers: raw.get("selectable_options_count").and_then(|v| v.as_u64()).unwrap_or(1) as u32,
         my_votes: Vec::new(),
     })
 }
@@ -762,18 +922,18 @@ fn parse_location(raw: serde_json::Value) -> Option<joney_protocol::Location> {
             .get("address")
             .and_then(|v| v.as_str())
             .map(str::to_string),
-        live: raw.get("live").and_then(|v| v.as_bool()).unwrap_or(false),
+        live: raw.get("is_live").and_then(|v| v.as_bool()).unwrap_or(false),
     })
 }
 
 fn parse_contacts(raw: serde_json::Value) -> Option<Vec<joney_protocol::ContactCard>> {
     let one = |v: &serde_json::Value| joney_protocol::ContactCard {
         name: v
-            .get("name")
+            .get("display_name")
             .and_then(|x| x.as_str())
             .unwrap_or_default()
             .to_string(),
-        phone: v.get("phone").and_then(|x| x.as_str()).map(str::to_string),
+        phone: v.get("phone_number").and_then(|x| x.as_str()).map(str::to_string),
     };
     match raw {
         serde_json::Value::Array(items) => Some(items.iter().map(one).collect()),
@@ -811,7 +971,7 @@ mod tests {
     fn a_voice_note_is_a_voice_note_not_an_audio_file() {
         let mut p = payload();
         p.body = String::new();
-        p.media_type = Some("audio".into());
+        p.audio = Some("statics/media/1.ogg".into());
         p.media_info = Some(joney_bridge::models::MediaInfo {
             mime_type: Some("audio/ogg".into()),
             ptt: Some(true),
@@ -822,6 +982,31 @@ mod tests {
         assert_eq!(m.kind, MessageKind::Voice);
         assert_eq!(m.media.as_ref().unwrap().seconds, Some(12));
         assert!(m.text.is_none());
+    }
+
+    #[test]
+    fn a_document_keeps_its_name() {
+        let mut p = payload();
+        p.document = Some(serde_json::json!({"url": "https://mmg.whatsapp.net/x", "filename": "report.pdf"}));
+        let m = message_from_payload(&p, 1000);
+        assert_eq!(m.kind, MessageKind::Document);
+        assert_eq!(m.media.unwrap().filename.as_deref(), Some("report.pdf"));
+        assert_eq!(m.text.as_deref(), Some("hello"), "the caption");
+    }
+
+    #[test]
+    fn a_shared_contact_has_a_name_and_a_number() {
+        let mut p = payload();
+        p.contact = Some(serde_json::json!({"display_name": "3Care", "phone_number": "+62 132"}));
+        let card = &message_from_payload(&p, 1000).contacts.unwrap()[0];
+        assert_eq!((card.name.as_str(), card.phone.as_deref()), ("3Care", Some("+62 132")));
+    }
+
+    #[test]
+    fn jids_lose_their_device() {
+        assert_eq!(bare("9198:12@s.whatsapp.net"), "9198@s.whatsapp.net");
+        assert_eq!(bare("9198@s.whatsapp.net"), "9198@s.whatsapp.net");
+        assert_eq!(bare(""), "");
     }
 
     #[test]

@@ -5,7 +5,7 @@ use joney_protocol::{Chat, ChatKind, Command, Contact, Message, MessageKind};
 
 use crate::app::{clock, gist};
 use crate::text::Field;
-use crate::themes::THEMES;
+use crate::looks::Look;
 
 /// How many emoji there are in a row.
 pub const ACROSS: usize = 8;
@@ -59,7 +59,7 @@ pub enum Kind {
     Menu,
     Help,
     /// The theme to go back to if none is chosen.
-    Themes { was: usize },
+    Themes { was: Look },
     Emoji,
     Contacts,
     Forward,
@@ -158,10 +158,10 @@ impl Popup {
         ])
     }
 
-    pub fn themes(was: usize) -> Popup {
-        let rows = THEMES.iter().enumerate().map(|(i, t)| Row::new(t.name, t.about, Act::Theme(i))).collect();
+    pub fn themes(was: Look) -> Popup {
+        let rows = Look::ALL.iter().enumerate().map(|(i, look)| Row::new(look.name(), look.recipe().about, Act::Theme(i))).collect();
         let mut popup = Popup::new(Kind::Themes { was }, "Themes", rows).typed("Search themes");
-        popup.at = was;
+        popup.at = Look::ALL.iter().position(|look| *look == was).unwrap_or(0);
         popup
     }
 
@@ -266,7 +266,7 @@ impl Popup {
 
     pub fn chat_menu(chat: &Chat) -> Popup {
         let jid = || chat.jid.clone();
-        let muted = chat.muted_until.is_some_and(|until| until > chrono::Utc::now().timestamp_millis());
+        let muted = crate::app::muted(chat, chrono::Utc::now().timestamp_millis());
         let mut rows = vec![
             Row::new(if chat.pinned { "Unpin" } else { "Pin to the top" }, "", Act::Pin(jid(), !chat.pinned)),
             if muted {

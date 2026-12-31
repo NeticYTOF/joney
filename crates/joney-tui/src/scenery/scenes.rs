@@ -1,4 +1,4 @@
-//! The scenes themselves, one to a theme. They are janem's.
+//! The scenes themselves, one to a look.
 //!
 //! Each is a function of the time and of where there is room. Sizes are in dots, which are
 //! square: two to a column and four to a row.
@@ -6,7 +6,8 @@
 use std::f32::consts::{PI, TAU};
 
 use super::canvas::{Canvas, Point, Rgb, chance, cloud, mix, noise, rgb, smooth};
-use super::{Home, Patch, Room, Scene, World, zoom};
+use super::{Home, Patch, Room, World, zoom};
+use crate::looks::Scene;
 
 const WHITE: Rgb = [1.0, 1.0, 1.0];
 
@@ -21,6 +22,7 @@ pub(super) fn room(scene: Scene, zoom: f32) -> Room {
         Scene::Ocean => ((12, 5), (26, 10), 1),
         Scene::Glow => ((9, 7), (22, 16), 6),
         Scene::Veins | Scene::Seigaiha | Scene::Rainfall | Scene::Curtains | Scene::Cracks | Scene::Mango => ((1, 1), (1, 1), 0),
+        Scene::Ember | Scene::Doodle | Scene::Indigo | Scene::Firefly | Scene::Chai | Scene::Jali | Scene::Kites | Scene::Marigold => ((1, 1), (1, 1), 0),
     };
     // the sky of the two that have a sky
     let down = match scene {
@@ -84,6 +86,7 @@ pub(super) fn paint(c: &mut Canvas, world: &mut World, scene: Scene, t: f32) {
         }
         Scene::Cracks => cracks(c, &mut world.still, t),
         Scene::Mango => mango(c, &mut world.still, world.page, t, zoom),
+        Scene::Ember | Scene::Doodle | Scene::Indigo | Scene::Firefly | Scene::Chai | Scene::Jali | Scene::Kites | Scene::Marigold => super::own::paint(c, scene, t),
     }
     world.homes = homes;
 }

@@ -557,7 +557,9 @@ pub enum Command {
 
     // --- chat flags -------------------------------------------------------
     Pin { chat_jid: String, on: bool },
-    /// `until` is a timestamp; `None` means "always".
+    /// `until` is a timestamp, and `None` takes a mute off. WhatsApp knows 8
+    /// hours, a week and always, so the daemon asks for the nearest that is
+    /// long enough.
     Mute { chat_jid: String, until: Option<Timestamp> },
     Archive { chat_jid: String, on: bool },
     Disappearing { chat_jid: String, secs: i64 },
@@ -853,6 +855,16 @@ pub struct StorageInfo {
     pub chats: u64,
 }
 
+/// The linked account's own profile.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Profile {
+    pub jid: String,
+    pub phone: String,
+    pub name: String,
+    pub about: String,
+    pub is_business: bool,
+}
+
 /// Privacy settings, in the transport's own words ("contacts", "everyone",
 /// "nobody") rather than an enum of ours, because a wrong mapping silently
 /// sets the wrong thing.
@@ -894,6 +906,40 @@ pub struct ChannelInfo {
     pub subscribers: u64,
     pub verified: bool,
     pub invite: Option<String>,
+}
+
+/// One page of a channel's posts. A post is numbered by the channel, and
+/// `next_before` is that number, not a message id.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChannelPosts {
+    pub posts: Vec<ChannelPost>,
+    pub next_before: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChannelPost {
+    pub message_id: String,
+    pub ts: Timestamp,
+    pub kind: String,
+    pub text: String,
+    /// Zero unless this account runs the channel.
+    pub views: u64,
+    pub forwards: u64,
+    pub reactions: Vec<(String, u64)>,
+}
+
+/// Channels found by name.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChannelList {
+    pub channels: Vec<ChannelInfo>,
+    pub next_cursor: Option<String>,
+}
+
+/// What a cache clear got back.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Cleared {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 /// Which size of media to fetch.
@@ -984,6 +1030,16 @@ pub struct DaemonStatus {
 // Events: daemon -> UI, unsolicited
 // ---------------------------------------------------------------------------
 
+/// Tells `null` apart from not being there at all. Without it "no longer muted"
+/// arrives as "nothing about muting changed".
+fn said<'de, D, T>(d: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(d).map(Some)
+}
+
 /// Everything the daemon pushes.
 ///
 /// The names are the spec's, and the UI switches on them. An event the daemon
@@ -1014,6 +1070,12 @@ pub enum Event {
         chat_jid: String,
         reactions: Vec<Reaction>,
     },
+    /// Somebody voted, or the choices changed.
+    PollChanged {
+        message_id: String,
+        chat_jid: String,
+        poll: Poll,
+    },
     Receipt {
         message_ids: Vec<String>,
         chat_jid: String,
@@ -1032,11 +1094,11 @@ pub enum Event {
         archived: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         pinned: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "said", skip_serializing_if = "Option::is_none")]
         muted_until: Option<Option<Timestamp>>,
         #[serde(skip_serializing_if = "Option::is_none")]
         unread: Option<bool>,
-        #[serde(skip_serializing_if = "Option::is_none")]
+        #[serde(default, deserialize_with = "said", skip_serializing_if = "Option::is_none")]
         unread_count: Option<Option<u32>>,
     },
     Presence {
@@ -1301,7 +1363,7 @@ pub fn one_line(text: &str, max: usize) -> String {
 pub fn kind_from_media_type(media_type: Option<&str>) -> MessageKind {
     match media_type.map(str::to_ascii_lowercase).as_deref() {
         Some("image") => MessageKind::Image,
-        Some("video") => MessageKind::Video,
+        Some("video") | Some("video_note") => MessageKind::Video,
         Some("audio") => MessageKind::Audio,
         Some("ptt") | Some("voice") => MessageKind::Voice,
         Some("document") => MessageKind::Document,
@@ -1368,6 +1430,23 @@ mod tests {
         let m = Push::new(Event::MessageRevoked { id: "1".into(), chat_jid: "c".into() });
         let s = serde_json::to_string(&m).unwrap();
         assert!(s.contains(r#""event":"MessageRevoked""#), "{s}");
+    }
+
+    #[test]
+    fn an_unmute_is_not_silence() {
+        let flags = |muted_until| Event::ChatFlagChanged {
+            jid: "a".into(),
+            archived: None,
+            pinned: None,
+            muted_until,
+            unread: None,
+            unread_count: None,
+        };
+        for sent in [None, Some(None), Some(Some(5))] {
+            let wire = serde_json::to_string(&flags(sent)).unwrap();
+            let Event::ChatFlagChanged { muted_until, .. } = serde_json::from_str(&wire).unwrap() else { panic!() };
+            assert_eq!(muted_until, sent, "{wire}");
+        }
     }
 
     #[test]

@@ -108,14 +108,14 @@ impl Client {
         Some(id)
     }
 
-    /// The next thing the daemon said. `None` means the connection is gone.
-    pub async fn recv(&mut self) -> Option<Incoming> {
-        self.rx.recv().await
-    }
-
-    /// Another thing it has already said, without waiting for one.
-    pub fn waiting(&mut self) -> Option<Incoming> {
-        self.rx.try_recv().ok()
+    /// The next thing the daemon has said already, or nothing yet. An error means the
+    /// connection is gone.
+    pub fn waiting(&mut self) -> Result<Option<Incoming>, mpsc::error::TryRecvError> {
+        match self.rx.try_recv() {
+            Ok(incoming) => Ok(Some(incoming)),
+            Err(mpsc::error::TryRecvError::Empty) => Ok(None),
+            Err(gone) => Err(gone),
+        }
     }
 
     /// Let what was sent last get out before joney closes, but not for ever.

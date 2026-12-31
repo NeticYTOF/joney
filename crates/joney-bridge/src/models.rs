@@ -17,13 +17,34 @@
 use serde::{Deserialize, Serialize};
 
 /// The bridge's envelope around every response: `{code, message, results}`.
+///
+/// `results` is left out entirely when there is nothing to say.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
 pub struct Envelope<T> {
     #[serde(default)]
     pub code: String,
     #[serde(default)]
     pub message: String,
-    pub results: T,
+    #[serde(default = "Option::default")]
+    pub results: Option<T>,
+}
+
+/// A list that may arrive as `null`, which is how Go writes an empty one.
+fn rows<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<Vec<T>>::deserialize(d)?.unwrap_or_default())
+}
+
+/// `{"data": [...]}`, the shape of every plain list.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(bound(deserialize = "T: Deserialize<'de>"))]
+pub struct Rows<T> {
+    #[serde(default = "Vec::new", deserialize_with = "rows")]
+    pub data: Vec<T>,
 }
 
 /// `GET /app/info` results.
@@ -62,11 +83,7 @@ pub struct DeviceInfo {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct DeviceList {
-    pub data: Vec<DeviceInfo>,
-}
+pub type DeviceList = Rows<DeviceInfo>;
 
 /// `GET /devices/{id}/status`.
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -128,12 +145,14 @@ pub struct WireChat {
     pub created_at: String,
     pub updated_at: String,
     pub archived: bool,
+    #[serde(deserialize_with = "rows")]
     pub labels: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ChatPage {
+    #[serde(deserialize_with = "rows")]
     pub data: Vec<WireChat>,
     pub pagination: Pagination,
 }
@@ -154,6 +173,7 @@ pub struct WireMessage {
     pub timestamp: String,
     pub is_from_me: bool,
     pub media_type: Option<String>,
+    #[serde(deserialize_with = "rows")]
     pub reactions: Vec<WireReaction>,
     pub call_metadata: Option<String>,
     pub context_metadata: Option<String>,
@@ -177,6 +197,7 @@ pub struct WireReaction {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct MessagePage {
+    #[serde(deserialize_with = "rows")]
     pub data: Vec<WireMessage>,
     pub pagination: Pagination,
     pub chat_info: WireChat,
@@ -210,46 +231,62 @@ pub struct MediaDownload {
 pub struct WireLabel {
     pub id: String,
     pub name: String,
-    pub color: Option<String>,
+    pub color: Option<i64>,
+    /// `CUSTOM` and `PREDEFINED` can be put on a chat. WhatsApp keeps its own
+    /// lists (`UNREAD`, `GROUPS`, ...) in the same place.
+    #[serde(rename = "type")]
+    pub kind: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct LabelList {
-    pub data: Vec<WireLabel>,
-}
+pub type LabelList = Rows<WireLabel>;
 
-/// `GET /user/info`.
+/// One person from `GET /user/info`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct UserInfo {
     pub name: String,
-    pub phone: String,
+    /// Set for a business that WhatsApp has verified.
+    pub verified_name: String,
+    /// The "about" line, not a status post.
     pub status: String,
-    pub picture: String,
-    pub is_business: bool,
+    pub picture_id: String,
+}
+
+/// `GET /user/my/privacy`. There is no route that writes any of it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Privacy {
+    pub group_add: String,
+    pub last_seen: String,
+    pub status: String,
+    pub profile: String,
+    pub read_receipts: String,
+}
+
+/// One row of `GET /user/my/blocklist`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Blocked {
+    pub lid: String,
+    pub pn: String,
+    pub active: bool,
 }
 
 /// `GET /user/my/contacts`.
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
-pub struct ContactList {
-    pub data: Vec<WireContact>,
-}
+pub type ContactList = Rows<WireContact>;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct WireContact {
     pub jid: String,
     pub name: String,
-    pub phone: String,
 }
 
-/// `GET /group/info`.
+/// `GET /group/info`. Who is in the group is a question of its own.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct GroupInfo {
-    pub group_id: String,
+    pub jid: String,
     pub name: String,
     pub topic: String,
     pub participant_count: u32,
@@ -262,22 +299,84 @@ pub struct GroupInfo {
     pub member_add_mode: String,
     pub is_parent: bool,
     pub linked_parent_jid: String,
-    pub participants: Vec<GroupMember>,
 }
 
+/// One row of `GET /group/participants`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct GroupMember {
     pub jid: String,
-    pub name: String,
+    pub phone_number: String,
+    pub lid: String,
+    pub display_name: String,
     pub is_admin: bool,
     pub is_super_admin: bool,
 }
 
+/// How one person's add, removal or promotion went. The request as a whole
+/// succeeds even when WhatsApp refuses everybody in it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
-pub struct GroupParticipants {
-    pub data: Vec<GroupMember>,
+pub struct ParticipantResult {
+    pub participant: String,
+    pub status: String,
+    pub message: String,
+}
+
+/// A channel, as `/newsletter/info` and the directory give it.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Newsletter {
+    pub id: String,
+    pub thread_metadata: Thread,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Thread {
+    pub invite: String,
+    pub name: Worded,
+    pub description: Worded,
+    /// A number, written as a string.
+    pub subscribers_count: String,
+    pub verification: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Worded {
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelPost {
+    pub server_id: u64,
+    pub message_id: String,
+    #[serde(rename = "type")]
+    pub kind: String,
+    pub timestamp: String,
+    pub views_count: u64,
+    pub forwards_count: u64,
+    pub reaction_counts: Option<std::collections::BTreeMap<String, u64>>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelPage {
+    #[serde(deserialize_with = "rows")]
+    pub data: Vec<ChannelPost>,
+    pub next_before: Option<u64>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct ChannelDirectory {
+    #[serde(deserialize_with = "rows")]
+    pub data: Vec<Newsletter>,
+    pub next_cursor: String,
+    pub has_more: bool,
 }
 
 /// One frame of the bridge's websocket.
@@ -317,14 +416,23 @@ pub struct MessagePayload {
     pub timestamp: String,
     pub is_from_me: bool,
     pub body: String,
-    pub media_type: Option<String>,
-    pub filename: Option<String>,
-    pub file_length: Option<u64>,
     pub replied_to_id: Option<String>,
     pub quoted_body: Option<String>,
     pub forwarding_score: Option<i32>,
     pub view_once: Option<bool>,
     pub media_info: Option<MediaInfo>,
+    /// The kind of file is which of these six is there. The value is a path or
+    /// an object, and joney asks for the file by message id either way.
+    pub image: Option<serde_json::Value>,
+    pub video: Option<serde_json::Value>,
+    pub video_note: Option<serde_json::Value>,
+    pub audio: Option<serde_json::Value>,
+    pub document: Option<serde_json::Value>,
+    pub sticker: Option<serde_json::Value>,
+    pub forwarded: Option<bool>,
+    /// Whatever else was in there: an order, a list, an album heading.
+    #[serde(flatten)]
+    pub rest: serde_json::Map<String, serde_json::Value>,
     pub poll: Option<serde_json::Value>,
     pub location: Option<serde_json::Value>,
     pub live_location: Option<serde_json::Value>,
@@ -340,6 +448,7 @@ pub struct MessagePayload {
 #[serde(default)]
 pub struct MediaInfo {
     pub mime_type: Option<String>,
+    pub file_name: Option<String>,
     pub file_length: Option<u64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -352,12 +461,10 @@ pub struct MediaInfo {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct AckPayload {
-    pub id: String,
     pub chat_id: String,
     pub from: String,
+    /// `delivered`, `read`, `read-self` or `played`.
     pub receipt_type: String,
-    pub timestamp: String,
-    #[serde(alias = "message_ids")]
     pub ids: Vec<String>,
 }
 
@@ -368,9 +475,9 @@ pub struct ChatPresencePayload {
     pub chat_id: String,
     pub from: String,
     pub state: String,
-    /// The bridge spells the typing action as `composing` / `paused` in some
-    /// builds and `start` / `stop` in others; both are read.
-    pub action: Option<String>,
+    /// `audio` while a voice note is being recorded: the state still says
+    /// `composing`.
+    pub media: String,
 }
 
 /// A `presence` payload.
@@ -386,8 +493,10 @@ pub struct PresencePayload {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct GroupParticipantsPayload {
-    pub group_id: String,
-    pub participants: Vec<String>,
+    pub chat_id: String,
+    pub jids: Vec<String>,
+    /// `join`, `leave`, `promote` or `demote`.
+    #[serde(rename = "type")]
     pub action: String,
 }
 
@@ -395,18 +504,23 @@ pub struct GroupParticipantsPayload {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct GroupInfoPayload {
-    pub group_id: String,
+    pub chat_id: String,
     pub changes: Vec<String>,
+    /// The new name, when that is what changed.
+    pub name: Option<String>,
 }
 
 /// A device lifecycle payload (`device.connected`, `device.logged_out`, …).
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct DevicePayload {
+    /// Which slot, and whose number: both come from around the payload, not
+    /// from inside it.
     pub device_id: String,
     pub jid: String,
-    pub state: String,
     pub reason: Option<String>,
+    /// Only on a reach-out timelock: whether it is starting or over.
+    pub is_active: Option<bool>,
 }
 
 /// A call payload.
@@ -416,7 +530,7 @@ pub struct CallPayload {
     pub call_id: String,
     pub from: String,
     pub group_jid: Option<String>,
-    pub state: Option<String>,
+    pub reason: Option<String>,
 }
 
 /// Which participant change to make. Four routes, one shape.
@@ -505,7 +619,7 @@ pub struct ArchiveBody {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DisappearingBody {
-    pub duration: i64,
+    pub timer_seconds: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -516,11 +630,19 @@ pub struct HistoryBody {
 #[derive(Debug, Clone, Serialize)]
 pub struct LabelBody<'a> {
     pub label_id: &'a str,
+    pub labeled: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct LabelEditBody<'a> {
+    pub name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<i64>,
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct DeviceAddBody<'a> {
-    pub display_name: &'a str,
+    pub device_id: &'a str,
 }
 
 #[derive(Debug, Clone, Serialize)]

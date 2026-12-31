@@ -60,7 +60,7 @@ pub enum BridgeEvent {
     GroupInfo(GroupInfoPayload),
     GroupJoined { group_jid: String },
     LabelEdit,
-    LabelAssociation { chat_jid: String },
+    LabelAssociation { chat_jid: String, label_id: String, on: bool },
     NewsletterJoined { id: String },
     NewsletterLeft { id: String },
     NewsletterMessage { id: String },
@@ -241,30 +241,38 @@ pub fn parse(body: WebhookBody) -> BridgeEvent {
             },
         },
         "group.joined" => BridgeEvent::GroupJoined {
-            group_jid: p["group_id"].as_str().unwrap_or_default().to_string(),
+            group_jid: p["chat_id"].as_str().unwrap_or_default().to_string(),
         },
         "label.edit" => BridgeEvent::LabelEdit,
         "label.association" => BridgeEvent::LabelAssociation {
             chat_jid: p["chat_id"].as_str().unwrap_or_default().to_string(),
+            label_id: p["label_id"].as_str().unwrap_or_default().to_string(),
+            on: p["labeled"].as_bool().unwrap_or(true),
         },
         "newsletter.joined" => BridgeEvent::NewsletterJoined {
-            id: p["id"].as_str().unwrap_or_default().to_string(),
+            id: p["newsletter_id"].as_str().unwrap_or_default().to_string(),
         },
         "newsletter.left" => BridgeEvent::NewsletterLeft {
-            id: p["id"].as_str().unwrap_or_default().to_string(),
+            id: p["newsletter_id"].as_str().unwrap_or_default().to_string(),
         },
         "newsletter.message" => BridgeEvent::NewsletterMessage {
-            id: p["id"].as_str().unwrap_or_default().to_string(),
+            id: p["newsletter_id"].as_str().unwrap_or_default().to_string(),
         },
         "newsletter.mute" => BridgeEvent::NewsletterMute {
-            id: p["id"].as_str().unwrap_or_default().to_string(),
+            id: p["newsletter_id"].as_str().unwrap_or_default().to_string(),
         },
         "call.offer" => BridgeEvent::CallOffer(call_payload(p)),
         "call.accept" => BridgeEvent::CallAccept(call_payload(p)),
         "call.reject" => BridgeEvent::CallReject(call_payload(p)),
         "call.terminate" => BridgeEvent::CallTerminate(call_payload(p)),
         e if e.starts_with("device.") => {
-            let payload = serde_json::from_value::<DevicePayload>(p.clone()).unwrap_or_default();
+            let mut payload = serde_json::from_value::<DevicePayload>(p.clone()).unwrap_or_default();
+            // the slot is named on the envelope, and only a fresh pairing says
+            // the number inside
+            payload.device_id = body.device_id.unwrap_or_default();
+            if payload.jid.is_empty() {
+                payload.jid = body.device_jid.unwrap_or_default();
+            }
             BridgeEvent::Device {
                 kind: e.to_string(),
                 payload,
@@ -383,15 +391,29 @@ mod tests {
     }
 
     #[test]
-    fn device_events_keep_their_kind() {
-        let b = body(
-            "device.temporary_ban",
-            serde_json::json!({"device_id":"d1","jid":"x@s.whatsapp.net","state":"banned","reason":"spam"}),
-        );
+    fn device_events_keep_their_kind_and_slot() {
+        let mut b = body("device.temporary_ban", serde_json::json!({"code":101,"reason":"spam"}));
+        b.device_id = Some("d1".into());
+        b.device_jid = Some("x@s.whatsapp.net".into());
         match parse(b) {
             BridgeEvent::Device { kind, payload } => {
                 assert_eq!(kind, "device.temporary_ban");
                 assert_eq!(payload.reason.as_deref(), Some("spam"));
+                assert_eq!((payload.device_id.as_str(), payload.jid.as_str()), ("d1", "x@s.whatsapp.net"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn group_events_read_the_documented_names() {
+        let b = body(
+            "group.participants",
+            serde_json::json!({"chat_id":"1@g.us","type":"join","jids":["a@s.whatsapp.net"]}),
+        );
+        match parse(b) {
+            BridgeEvent::GroupParticipants(g) => {
+                assert_eq!((g.chat_id.as_str(), g.action.as_str(), g.jids.len()), ("1@g.us", "join", 1));
             }
             other => panic!("{other:?}"),
         }

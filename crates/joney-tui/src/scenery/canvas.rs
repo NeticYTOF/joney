@@ -78,15 +78,37 @@ pub(super) struct Canvas {
     dots: Vec<Rgb>,
     /// what may be painted on just now, from one corner to the other
     within: (i32, i32, i32, i32),
-    /// how clear of words each cell is, for what would rather not be behind them
-    open: Vec<f32>,
+    /// how much of the painting shows at each dot: none beside a word, all of it well away
+    veil: Vec<f32>,
 }
 
 impl Canvas {
     /// `open` is how clear of words each cell is, nought to one
-    pub fn new(cells: (usize, usize), paper: Rgb, open: Vec<f32>) -> Self {
-        let (w, h) = (cells.0 * 2, cells.1 * 4);
-        Self { w: w as f32, h: h as f32, paper, dots: vec![paper; w * h], within: (0, 0, w as i32, h as i32), open }
+    pub fn new(cells: (usize, usize), paper: Rgb, open: &[f32]) -> Self {
+        let (columns, rows) = cells;
+        let (w, h) = (columns * 2, rows * 4);
+        let mut veil = vec![0.0; w * h];
+        share(&mut veil, w, 40_000, |first, veil| {
+            for (line, veil) in veil.chunks_mut(w).enumerate() {
+                let y = first / w + line;
+                // the middles of the cells either side of this dot
+                let down = (y as f32 + 0.5) / 4.0 - 0.5;
+                let (above, fy) = (down.floor(), down - down.floor());
+                let above_row = above.max(0.0) as usize;
+                let below_row = ((above + 1.0) as usize).min(rows - 1);
+                for (x, veil) in veil.iter_mut().enumerate() {
+                    if open[y / 4 * columns + x / 2] <= 0.0 {
+                        continue;
+                    }
+                    let along = (x as f32 + 0.5) / 2.0 - 0.5;
+                    let (left, fx) = (along.floor(), along - along.floor());
+                    let (l, r) = (left.max(0.0) as usize, ((left + 1.0) as usize).min(columns - 1));
+                    let row = |row: usize| open[row * columns + l] * (1.0 - fx) + open[row * columns + r] * fx;
+                    *veil = row(above_row) * (1.0 - fy) + row(below_row) * fy;
+                }
+            }
+        });
+        Self { w: w as f32, h: h as f32, paper, dots: vec![paper; w * h], within: (0, 0, w as i32, h as i32), veil }
     }
 
     /// how clear of words a stretch of it is, nought to one
@@ -94,11 +116,18 @@ impl Canvas {
         let (mut sum, mut count) = (0.0, 0.0f32);
         for y in (from.1.max(0.0) as usize..to.1.clamp(0.0, self.h) as usize).step_by(4) {
             for x in (from.0.max(0.0) as usize..to.0.clamp(0.0, self.w) as usize).step_by(4) {
-                sum += self.open[y / 4 * (self.w as usize / 2) + x / 2];
+                sum += self.veil[y * self.w as usize + x];
                 count += 1.0;
             }
         }
         sum / count.max(1.0)
+    }
+
+    /// the whole picture at once, from somebody who painted it elsewhere
+    pub fn put(&mut self, dots: impl Iterator<Item = Rgb>) {
+        for (dot, new) in self.dots.iter_mut().zip(dots) {
+            *dot = new;
+        }
     }
 
     /// lay a colour over one dot
@@ -108,7 +137,9 @@ impl Canvas {
             return;
         }
         let at = y as usize * self.w as usize + x as usize;
-        self.dots[at] = mix(self.dots[at], color, much);
+        if self.veil[at] > 0.0 {
+            self.dots[at] = mix(self.dots[at], color, much);
+        }
     }
 
     /// paint every dot of a rectangle with whatever `ink` says is there: a colour, and how much
@@ -118,8 +149,10 @@ impl Canvas {
         let (x1, y1) = ((to.0.ceil() as i32).min(within.2), (to.1.ceil() as i32).min(within.3));
         for y in y0..y1 {
             for x in x0..x1 {
-                let (color, much) = ink(x as f32 + 0.5, y as f32 + 0.5);
-                self.dot(x, y, color, much);
+                if self.veil[y as usize * self.w as usize + x as usize] > 0.0 {
+                    let (color, much) = ink(x as f32 + 0.5, y as f32 + 0.5);
+                    self.dot(x, y, color, much);
+                }
             }
         }
     }
@@ -131,14 +164,16 @@ impl Canvas {
 
     /// the same for what never comes up past some height, which leaves the rest alone
     pub fn wash_below(&mut self, top: f32, ink: impl Fn(f32, f32) -> (Rgb, f32) + Sync) {
-        let w = self.w as usize;
+        let (w, veil) = (self.w as usize, &self.veil);
         let skip = top.clamp(0.0, self.h) as usize * w;
         share(&mut self.dots[skip..], w, 40_000, |first, dots| {
             for (at, dot) in dots.iter_mut().enumerate() {
                 let at = skip + first + at;
-                let (color, much) = ink((at % w) as f32 + 0.5, (at / w) as f32 + 0.5);
-                if much > 0.003 {
-                    *dot = mix(*dot, color, much);
+                if veil[at] > 0.0 {
+                    let (color, much) = ink((at % w) as f32 + 0.5, (at / w) as f32 + 0.5);
+                    if much > 0.003 {
+                        *dot = mix(*dot, color, much);
+                    }
                 }
             }
         });
@@ -302,7 +337,7 @@ impl Canvas {
         let mut dots = [self.paper; 8];
         for (at, dot) in dots.iter_mut().enumerate() {
             let from = (row * 4 + at / 2) * w + column * 2 + at % 2;
-            *dot = mix(self.paper, self.dots[from], shown);
+            *dot = mix(self.paper, self.dots[from], self.veil[from] * shown);
         }
         if coarse {
             // the older quarter blocks are the same thing with half as many rows
@@ -379,4 +414,37 @@ impl Cell {
 
 fn bytes(color: Rgb) -> [u8; 3] {
     color.map(|part| (part.clamp(0.0, 1.0) * 255.0).round() as u8)
+}
+
+/// the character that fills these eight blocks of a cell
+pub(super) fn block(bits: u8) -> char {
+    // sixteen patterns are the older quarter blocks, counted as top left, top right,
+    // bottom left and bottom right
+    const QUARTERS: [char; 16] = [
+        ' ', '\u{2598}', '\u{259d}', '\u{2580}', '\u{2596}', '\u{258c}', '\u{259e}', '\u{259b}',
+        '\u{2597}', '\u{259a}', '\u{2590}', '\u{259c}', '\u{2584}', '\u{2599}', '\u{259f}', '\u{2588}',
+    ];
+    const MASKS: [u8; 4] = [0x05, 0x0a, 0x50, 0xa0];
+    // and ten more are characters of their own, outside the run of octants
+    const ODD: [(u8, char); 10] = [
+        (0x01, '\u{1cea8}'),
+        (0x02, '\u{1ceab}'),
+        (0x03, '\u{1fb82}'),
+        (0x14, '\u{1fbe6}'),
+        (0x28, '\u{1fbe7}'),
+        (0x3f, '\u{1fb85}'),
+        (0x40, '\u{1cea3}'),
+        (0x80, '\u{1cea0}'),
+        (0xc0, '\u{2582}'),
+        (0xfc, '\u{2586}'),
+    ];
+    let quarters = |n: usize| (0..4).filter(|at| n & (1 << at) != 0).fold(0u8, |all, at| all | MASKS[at]);
+    if let Some(n) = (0..16).find(|n| quarters(*n) == bits) {
+        return QUARTERS[n];
+    }
+    if let Some((_, glyph)) = ODD.iter().find(|(known, _)| *known == bits) {
+        return *glyph;
+    }
+    let skipped = (0..16).filter(|n| quarters(*n) < bits).count() + ODD.iter().filter(|(known, _)| *known < bits).count();
+    char::from_u32(0x1cd00 + u32::from(bits) - skipped as u32).unwrap_or(' ')
 }

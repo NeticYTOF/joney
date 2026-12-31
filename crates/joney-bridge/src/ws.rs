@@ -24,7 +24,12 @@ pub struct Socket {
     inner: tokio_tungstenite::WebSocketStream<
         tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
     >,
+    /// A ping is out and nothing has come back since.
+    pinged: bool,
 }
+
+/// How long nothing may arrive before asking whether anyone is still there.
+const QUIET: std::time::Duration = std::time::Duration::from_secs(30);
 
 impl Socket {
     /// Connect. The URL is derived from the bridge's HTTP URL, so a bridge
@@ -39,7 +44,8 @@ impl Socket {
             .map_err(|_| BridgeError::Url("cannot build a websocket url".into()))?;
         let base = url.path().trim_end_matches('/').to_string();
         url.set_path(&format!("{base}/ws"));
-        url.set_query(Some(&format!("device_id={device_id}&events=*")));
+        let slot = crate::client::escape(device_id, "");
+        url.set_query(Some(&format!("device_id={slot}&events=*")));
 
         let mut request = url
             .as_str()
@@ -59,7 +65,7 @@ impl Socket {
         let (inner, _resp) = tokio_tungstenite::connect_async(request)
             .await
             .map_err(|e| BridgeError::Unreachable(format!("websocket: {e}")))?;
-        Ok(Socket { inner })
+        Ok(Socket { inner, pinged: false })
     }
 
     /// The next bridge event, or `None` when the socket closed.
@@ -69,7 +75,18 @@ impl Socket {
     /// caller that had to filter them would just duplicate this loop.
     pub async fn next_event(&mut self) -> Option<BridgeEvent> {
         loop {
-            match self.inner.next().await {
+            // A laptop that slept comes back holding a socket nobody is on the
+            // other end of, and reading it would wait for ever. A quiet account
+            // answers the ping; a dead line does not.
+            let Ok(frame) = tokio::time::timeout(QUIET, self.inner.next()).await else {
+                if self.pinged || !self.ping().await {
+                    return None;
+                }
+                self.pinged = true;
+                continue;
+            };
+            self.pinged = false;
+            match frame {
                 Some(Ok(Message::Text(text))) => {
                     if let Some(event) = decode_frame(&text) {
                         return Some(event);
@@ -97,7 +114,7 @@ impl Socket {
         let _ = self.inner.close(None).await;
     }
 
-    /// Answer the bridge's ping so a quiet account does not look dead.
+    /// Ask whether the bridge is still there.
     pub async fn ping(&mut self) -> bool {
         self.inner.send(Message::Ping(Vec::new().into())).await.is_ok()
     }

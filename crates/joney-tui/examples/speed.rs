@@ -8,7 +8,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use joney_tui::app::App;
-use joney_tui::{demo, themes, ui, wallpaper};
+use joney_tui::looks::Look;
+use joney_tui::{demo, ui};
 use ratatui::backend::CrosstermBackend;
 use ratatui::layout::Rect;
 use ratatui::{Terminal, TerminalOptions, Viewport};
@@ -30,13 +31,14 @@ fn main() {
     let size = std::env::args().nth(1).unwrap_or_else(|| "120x36".into());
     let (w, h) = size.split_once('x').expect("a size like 120x36");
     let area = Rect::new(0, 0, w.parse().expect("a width"), h.parse().expect("a height"));
-    wallpaper::assume_octants(true);
     println!("{:10} {:>8} {:>8} {:>9}", "theme", "mean ms", "worst ms", "KB/frame");
-    for (at, theme) in themes::THEMES.iter().enumerate() {
+    for look in Look::ALL {
         let mut app = App::default();
         let mut phone = demo::Phone::new(chrono::Utc::now().timestamp_millis());
-        app.motion.on.set(true);
-        app.wear(at);
+        app.motion.advance(0.0);
+        app.theme.wear(look);
+        app.theme.coarse = std::env::var("COARSE").is_ok();
+        app.sheet.replace(app.theme.coarse.then(joney_tui::sheet::Sheet::default));
         app.out = App::startup_commands();
         demo::settle(&mut app, &mut phone, 0);
         let jid = app.visible()[0].jid.clone();
@@ -48,8 +50,7 @@ fn main() {
         let (mut sum, mut worst, mut sent) = (0.0f32, 0.0f32, 0);
         // the first second is a theme melting in; what comes after is what it costs to sit there
         for frame in 0..180 {
-            app.motion.step(1.0 / 60.0);
-            app.clock.step(1.0 / 60.0);
+            app.motion.advance(1000.0 / 60.0);
             let from = Instant::now();
             terminal.draw(|f| ui::draw(f, &app)).expect("a frame");
             let took = from.elapsed().as_secs_f32() * 1000.0;
@@ -60,6 +61,6 @@ fn main() {
                 sent += bytes;
             }
         }
-        println!("{:10} {:>8.2} {worst:>8.2} {:>9.1}", theme.name, sum / 90.0, sent as f32 / 90.0 / 1024.0);
+        println!("{:10} {:>8.2} {worst:>8.2} {:>9.1}", look.name(), sum / 90.0, sent as f32 / 90.0 / 1024.0);
     }
 }

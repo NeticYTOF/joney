@@ -22,6 +22,7 @@
 
 pub mod commands;
 pub mod config;
+pub mod history;
 pub mod link;
 pub mod socket;
 pub mod state;

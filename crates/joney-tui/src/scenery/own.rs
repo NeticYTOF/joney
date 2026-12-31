@@ -1,16 +1,188 @@
-//! One function to a theme. Each paints a whole wallpaper for a moment in time
-//! and remembers nothing, so any frame can be drawn on its own.
-//!
-//! Bubbles cover the middle of the window most of the time. So a scene keeps its
-//! big shapes to the edges, or lets them wander through, and stays quiet between.
+//! The scenes of joney's own eight looks. Each paints a whole picture for a moment in time
+//! and remembers nothing, and janem's canvas shows it the way it shows its own.
 
 use std::f32::consts::{PI, TAU};
 
-use super::Canvas;
-use crate::color::{Rgb, WHITE};
-use crate::themes::Skin;
+use super::canvas;
+use crate::looks::{Look, Scene};
+use crate::theme::Token;
 
-pub type Scene = fn(&mut Canvas, f32, &Skin);
+/// The colours a scene is painted with.
+struct Skin {
+    paints: [Rgb; 4],
+    dim: Rgb,
+}
+
+/// Paint one of them over the whole canvas.
+pub(super) fn paint(c: &mut canvas::Canvas, scene: Scene, t: f32) {
+    let Some(look) = Look::ALL.into_iter().find(|look| look.recipe().scene == scene) else { return };
+    let of = |hex: u32| Rgb(((hex >> 16) & 255) as f32, ((hex >> 8) & 255) as f32, (hex & 255) as f32);
+    let [a, b, d, e, _] = look.recipe().pigments;
+    let dim = match look.color(Token::Muted) {
+        ratatui::style::Color::Rgb(r, g, b) => Rgb(r.into(), g.into(), b.into()),
+        _ => WHITE,
+    };
+    let skin = Skin { paints: [a, b, d, e].map(of), dim };
+    let paper = c.paper.map(|part| part * 255.0);
+    let mut own = Canvas::new(c.w as usize / 2, c.h as usize / 4, Rgb(paper[0], paper[1], paper[2]));
+    let scene = match scene {
+        Scene::Doodle => doodle,
+        Scene::Indigo => indigo,
+        Scene::Firefly => firefly,
+        Scene::Chai => chai,
+        Scene::Jali => jali,
+        Scene::Kites => kites,
+        Scene::Marigold => marigold,
+        _ => ember,
+    };
+    scene(&mut own, t, &skin);
+    c.put(own.dots.iter().map(|dot| [dot.0 / 255.0, dot.1 / 255.0, dot.2 / 255.0]));
+}
+
+/// A colour, each part from 0 to 255. Fractions are kept so that slow fades do
+/// not step.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Rgb(f32, f32, f32);
+
+
+impl Rgb {
+    /// Step `t` of the way towards another colour.
+    fn to(self, other: Rgb, t: f32) -> Rgb {
+        let t = t.clamp(0.0, 1.0);
+        Rgb(
+            self.0 + (other.0 - self.0) * t,
+            self.1 + (other.1 - self.1) * t,
+            self.2 + (other.2 - self.2) * t,
+        )
+    }
+}
+
+const WHITE: Rgb = Rgb(255.0, 255.0, 255.0);
+
+type Spot = (f32, f32);
+
+/// Something to paint on. It is measured in dots unless a scene says otherwise.
+struct Canvas {
+    w: f32,
+    h: f32,
+    /// How many dots there are to the scene's own measure.
+    unit: f32,
+    wide: usize,
+    tall: usize,
+    dots: Vec<Rgb>,
+}
+
+impl Canvas {
+    fn new(columns: usize, rows: usize, paper: Rgb) -> Canvas {
+        let (wide, tall) = (columns * 2, rows * 4);
+        Canvas { w: wide as f32, h: tall as f32, unit: 1.0, wide, tall, dots: vec![paper; wide * tall] }
+    }
+
+    /// Paint in steps of so many dots from here on.
+    fn measure(&mut self, unit: f32) {
+        self.unit = unit;
+        (self.w, self.h) = (self.wide as f32 / unit, self.tall as f32 / unit);
+    }
+
+    /// Colour everything. The brush is told where each dot is.
+    fn flood(&mut self, brush: impl Fn(f32, f32) -> (Rgb, f32) + Sync) {
+        self.below(0.0, brush);
+    }
+
+    /// Colour everything from a height down. A big window is shared out between
+    /// a few threads, because this is where the time goes.
+    fn below(&mut self, top: f32, brush: impl Fn(f32, f32) -> (Rgb, f32) + Sync) {
+        let (unit, wide) = (self.unit, self.wide);
+        let first = ((top * unit).max(0.0) as usize).min(self.tall);
+        let rows = self.tall - first;
+        let row = |y: usize, dots: &mut [Rgb]| {
+            for (x, dot) in dots.iter_mut().enumerate() {
+                let (color, strength) = brush((x as f32 + 0.5) / unit, (y as f32 + 0.5) / unit);
+                if strength > 0.0 {
+                    *dot = dot.to(color, strength);
+                }
+            }
+        };
+        let dots = &mut self.dots[first * wide..];
+        if rows * wide < 24_000 {
+            dots.chunks_mut(wide).enumerate().for_each(|(i, dots)| row(first + i, dots));
+            return;
+        }
+        let hands = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        let each = rows.div_ceil(hands);
+        std::thread::scope(|threads| {
+            for (part, dots) in dots.chunks_mut(each * wide).enumerate() {
+                let row = &row;
+                threads.spawn(move || dots.chunks_mut(wide).enumerate().for_each(|(i, dots)| row(first + part * each + i, dots)));
+            }
+        });
+    }
+
+    /// Colour a rectangle.
+    fn patch(&mut self, x0: f32, y0: f32, x1: f32, y1: f32, brush: impl Fn(f32, f32) -> (Rgb, f32)) {
+        let u = self.unit;
+        let span = |a: f32, b: f32, most: usize| (a * u).floor().clamp(0.0, most as f32) as usize..(b * u).ceil().clamp(0.0, most as f32) as usize;
+        for y in span(y0, y1, self.tall) {
+            for x in span(x0, x1, self.wide) {
+                let (color, strength) = brush((x as f32 + 0.5) / u, (y as f32 + 0.5) / u);
+                if strength > 0.0 {
+                    let dot = &mut self.dots[y * self.wide + x];
+                    *dot = dot.to(color, strength);
+                }
+            }
+        }
+    }
+
+    /// An ellipse, turned by `turn` radians, with an edge one dot soft.
+    fn blob(&mut self, (cx, cy): Spot, (rx, ry): Spot, turn: f32, color: Rgb, strength: f32) {
+        let reach = rx.max(ry) + 1.0;
+        let (s, c) = turn.sin_cos();
+        let thin = rx.min(ry).max(0.3) * self.unit;
+        self.patch(cx - reach, cy - reach, cx + reach, cy + reach, |x, y| {
+            let (dx, dy) = (x - cx, y - cy);
+            let d = ((dx * c + dy * s) / rx).hypot((dy * c - dx * s) / ry);
+            (color, strength * ((1.0 - d) * thin + 0.5).clamp(0.0, 1.0))
+        });
+    }
+
+    /// Light that fades with distance.
+    fn glow(&mut self, (cx, cy): Spot, r: f32, color: Rgb, strength: f32) {
+        self.patch(cx - r, cy - r, cx + r, cy + r, |x, y| {
+            let near = 1.0 - ((x - cx).hypot(y - cy) / r).min(1.0);
+            (color, strength * near * near)
+        });
+    }
+
+    /// One dot.
+    fn dot(&mut self, x: f32, y: f32, color: Rgb, strength: f32) {
+        let (x, y) = ((x * self.unit).floor(), (y * self.unit).floor());
+        if x >= 0.0 && y >= 0.0 && x < self.wide as f32 && y < self.tall as f32 {
+            let dot = &mut self.dots[y as usize * self.wide + x as usize];
+            *dot = dot.to(color, strength);
+        }
+    }
+
+    /// A line one dot wide.
+    fn line(&mut self, from: Spot, to: Spot, color: Rgb, strength: f32) {
+        let steps = ((to.0 - from.0).abs().max((to.1 - from.1).abs()) * self.unit).ceil().clamp(1.0, 4000.0);
+        for i in 0..steps as usize {
+            let t = i as f32 / steps;
+            self.dot(from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t, color, strength);
+        }
+    }
+
+    /// Lines from each point to the next.
+    fn trace(&mut self, points: impl IntoIterator<Item = Spot>, color: Rgb, strength: f32) {
+        let mut last = None;
+        for point in points {
+            if let Some(from) = last {
+                self.line(from, point, color, strength);
+            }
+            last = Some(point);
+        }
+    }
+
+}
 
 /// A fixed roll of the dice for thing number `n`, roll number `k`: 0 to 1.
 fn roll(n: usize, k: usize) -> f32 {
@@ -46,7 +218,7 @@ fn sway(t: f32, x: f32) -> f32 {
 
 // ---- ember -----------------------------------------------------------------
 
-pub fn ember(c: &mut Canvas, t: f32, s: &Skin) {
+fn ember(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let [orange, gold, red, dark] = s.paints;
     let h = c.h;
@@ -78,7 +250,7 @@ pub fn ember(c: &mut Canvas, t: f32, s: &Skin) {
 
 // ---- doodle ----------------------------------------------------------------
 
-pub fn doodle(c: &mut Canvas, t: f32, s: &Skin) {
+fn doodle(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let [quiet, bright, light, gold] = s.paints;
     let (across, down) = (15.0, 13.0);
@@ -170,7 +342,7 @@ fn sketch(c: &mut Canvas, at: (f32, f32), tilt: f32, size: f32, kind: usize, ink
 
 // ---- indigo ----------------------------------------------------------------
 
-pub fn indigo(c: &mut Canvas, t: f32, s: &Skin) {
+fn indigo(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let [mid, pale, mustard, dark] = s.paints;
     let (across, down) = (18.0, 16.0);
@@ -201,7 +373,7 @@ pub fn indigo(c: &mut Canvas, t: f32, s: &Skin) {
 
 // ---- firefly ---------------------------------------------------------------
 
-pub fn firefly(c: &mut Canvas, t: f32, s: &Skin) {
+fn firefly(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let [glow, grass, shade, heart] = s.paints;
     let (w, h) = (c.w, c.h);
@@ -238,7 +410,7 @@ pub fn firefly(c: &mut Canvas, t: f32, s: &Skin) {
 
 // ---- chai ------------------------------------------------------------------
 
-pub fn chai(c: &mut Canvas, t: f32, s: &Skin) {
+fn chai(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let [clay, brown, steam, tan] = s.paints;
     let (w, h) = (c.w, c.h);
@@ -278,7 +450,7 @@ pub fn chai(c: &mut Canvas, t: f32, s: &Skin) {
 
 // ---- jali ------------------------------------------------------------------
 
-pub fn jali(c: &mut Canvas, t: f32, s: &Skin) {
+fn jali(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let [stone, sun, deep, soft] = s.paints;
     let size = 17.0;
@@ -322,7 +494,7 @@ pub fn jali(c: &mut Canvas, t: f32, s: &Skin) {
 
 // ---- kites -----------------------------------------------------------------
 
-pub fn kites(c: &mut Canvas, t: f32, s: &Skin) {
+fn kites(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let (w, h) = (c.w, c.h);
     c.flood(|x, y| {
@@ -363,7 +535,7 @@ pub fn kites(c: &mut Canvas, t: f32, s: &Skin) {
 
 // ---- marigold --------------------------------------------------------------
 
-pub fn marigold(c: &mut Canvas, t: f32, s: &Skin) {
+fn marigold(c: &mut Canvas, t: f32, s: &Skin) {
     c.measure(2.0);
     let [orange, yellow, green, deep] = s.paints;
     let (w, h) = (c.w, c.h);

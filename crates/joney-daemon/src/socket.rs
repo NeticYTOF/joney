@@ -8,6 +8,11 @@
 //! lines into commands, and a writer fed by a queue that carries both replies
 //! and pushes. A command that takes a moment therefore cannot delay a message
 //! arriving behind it.
+//!
+//! Nor can it delay the next command. What goes out to people is done strictly in
+//! order, and so is everything else that changes something, but the two do not
+//! wait for each other, and a question waits for nobody: a video on its way up
+//! must not keep a chat from opening.
 
 use std::sync::Arc;
 
@@ -134,6 +139,9 @@ where
         }
     });
 
+    let sending = lane(&daemon, &tx);
+    let changing = lane(&daemon, &tx);
+
     let mut lines = BufReader::new(rd).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let line = line.trim();
@@ -154,25 +162,114 @@ where
                 continue;
             }
         };
-        let id = request.id.clone();
-        let command = request.command;
-        let name = command.name();
-        let wants_pushes = matches!(command, Command::Subscribe);
-        if wants_pushes {
+        if matches!(request.command, Command::Subscribe) {
             subscribed.notify_one();
         }
-        let mut reply = commands::handle(daemon.clone(), id, command).await;
-        reply.cmd = Some(name.to_string());
-        if let Ok(text) = serde_json::to_string(&reply)
-            && tx.send(text).await.is_err()
-        {
+        let gone = match kind_of(&request.command) {
+            Kind::Send => sending.send(request).is_err(),
+            Kind::Change => changing.send(request).is_err(),
+            Kind::Ask => {
+                let (daemon, tx) = (daemon.clone(), tx.clone());
+                tokio::spawn(async move { answer(daemon, &tx, request).await });
+                false
+            }
+        };
+        if gone {
             break;
         }
     }
 
+    // what was asked for is still done after the window closes
+    drop((sending, changing));
     drop(tx);
     pusher.abort();
     let _ = writer.await;
+}
+
+/// Requests that are carried out one after the other.
+fn lane(daemon: &Arc<Daemon>, tx: &mpsc::Sender<String>) -> mpsc::UnboundedSender<Request> {
+    let (lane, mut waiting) = mpsc::unbounded_channel::<Request>();
+    let (daemon, tx) = (daemon.clone(), tx.clone());
+    tokio::spawn(async move {
+        while let Some(request) = waiting.recv().await {
+            answer(daemon.clone(), &tx, request).await;
+        }
+    });
+    lane
+}
+
+async fn answer(daemon: Arc<Daemon>, tx: &mpsc::Sender<String>, request: Request) {
+    let name = request.command.name();
+    let mut reply = commands::handle(daemon, request.id, request.command).await;
+    reply.cmd = Some(name.to_string());
+    if let Ok(text) = serde_json::to_string(&reply) {
+        // nobody left to tell is not a reason to stop doing what was asked
+        let _ = tx.send(text).await;
+    }
+}
+
+enum Kind {
+    /// Goes out to people, who read it in the order it was written.
+    Send,
+    /// Changes something.
+    Change,
+    /// Only wants to know.
+    Ask,
+}
+
+fn kind_of(command: &Command) -> Kind {
+    use Command as C;
+    match command {
+        C::SendText { .. }
+        | C::SendMedia { .. }
+        | C::SendPoll { .. }
+        | C::SendStatus { .. }
+        | C::DeleteStatus { .. }
+        | C::Forward { .. }
+        | C::Edit { .. }
+        | C::Revoke { .. }
+        | C::React { .. }
+        | C::Unreact { .. }
+        | C::PollVote { .. } => Kind::Send,
+        C::Hello { .. }
+        | C::Subscribe
+        | C::ChatsList { .. }
+        | C::ChatGet { .. }
+        | C::LoadMessages { .. }
+        | C::LoadOlder { .. }
+        | C::LoadAround { .. }
+        | C::DownloadMedia { .. }
+        | C::ContactList
+        | C::ContactInfo { .. }
+        | C::ContactCheck { .. }
+        | C::BusinessProfile { .. }
+        | C::Avatar { .. }
+        | C::PresenceSubscribe { .. }
+        | C::GroupInfo { .. }
+        | C::GroupParticipants { .. }
+        | C::GroupExportParticipants { .. }
+        | C::GroupRequests { .. }
+        | C::GroupInvite { .. }
+        | C::CommunityInfo { .. }
+        | C::LabelsList
+        | C::ChannelInfo { .. }
+        | C::ChannelMessages { .. }
+        | C::ChannelDirectory { .. }
+        | C::ProfileGet
+        | C::PrivacyGet
+        | C::BlocklistList
+        | C::StatusList
+        | C::StatusPrivacy
+        | C::CallState
+        | C::MessageInfo { .. }
+        | C::StarredList { .. }
+        | C::SearchInChat { .. }
+        | C::SearchAll { .. }
+        | C::StorageInfo
+        | C::AccountList
+        | C::DaemonStatus => Kind::Ask,
+        _ => Kind::Change,
+    }
 }
 
 #[cfg(unix)]

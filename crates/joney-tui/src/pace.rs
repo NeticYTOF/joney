@@ -1,53 +1,37 @@
-//! Sixty frames a second, evenly.
-//!
-//! The runtime's own timer rounds up to the system's tick, which on Windows turns
-//! sixty frames into thirty. So a thread that does nothing else sleeps until the
-//! next frame is due, a little at a time, and says so.
+//! Sixty frames a second, evenly. This is janem's.
 
-use std::sync::mpsc;
-use std::time::{Duration, Instant};
-
-use tokio::sync::mpsc as wake;
-
-const FRAME: Duration = Duration::from_micros(16_667);
-/// Past this many milliseconds a frame a terminal cannot keep up, and gets every other
-/// one, evenly. Under the second it is given them all again.
-const SLOW: f32 = 14.0;
-const FAST: f32 = 9.0;
-
+/// when the next frame is due
+///
+/// waiting on the terminal for a key is only good to about sixteen milliseconds on windows,
+/// which is a whole frame, so while something moves the wait is made of short sleeps instead
 pub struct Pace {
-    started: Instant,
-    due: Instant,
-    /// What a frame has been costing, in milliseconds.
+    started: std::time::Instant,
+    due: std::time::Instant,
+    /// what a frame has been costing, in milliseconds
     cost: f32,
+    /// a terminal that cannot keep up is given every other frame, evenly
     half: bool,
-    asked: Option<Instant>,
-    ask: mpsc::Sender<Instant>,
-    rung: wake::UnboundedReceiver<Instant>,
 }
 
 impl Pace {
+    pub const FRAME: std::time::Duration = std::time::Duration::from_micros(16_667);
+    /// anything the motion clock asks for sooner than this is something moving
+    pub const SLOW: std::time::Duration = std::time::Duration::from_millis(40);
+
     pub fn new() -> Self {
-        let (ask, asks) = mpsc::channel::<Instant>();
-        let (ring, rung) = wake::unbounded_channel();
-        // it ends when the pace is dropped
-        std::thread::spawn(move || {
-            for due in asks {
-                while let Some(left) = due.checked_duration_since(Instant::now()).filter(|l| !l.is_zero()) {
-                    std::thread::sleep(left.min(Duration::from_millis(4)));
-                }
-                if ring.send(due).is_err() {
-                    return;
-                }
-            }
-        });
-        let now = Instant::now();
-        Pace { started: now, due: now, cost: 0.0, half: false, asked: None, ask, rung }
+        // the first frame is due at once
+        let now = std::time::Instant::now();
+        Self { started: now, due: now, cost: 0.0, half: false }
+    }
+
+    /// whether the last frame is so recent that another would hardly be seen
+    pub fn early(&self) -> bool {
+        std::time::Instant::now() < self.due
     }
 
     pub fn start(&mut self) {
-        self.started = Instant::now();
-        let frame = if self.half { FRAME * 2 } else { FRAME };
+        self.started = std::time::Instant::now();
+        let frame = if self.half { Self::FRAME * 2 } else { Self::FRAME };
         // counted from when the last was due, so a sleep that runs over is made up for, and
         // from now when that has already gone by
         self.due = (self.due + frame).max(self.started + frame / 2).min(self.started + frame);
@@ -56,25 +40,20 @@ impl Pace {
     pub fn finish(&mut self) {
         let took = self.started.elapsed().as_secs_f32() * 1000.0;
         self.cost += (took - self.cost) * 0.05;
-        self.half = self.cost > if self.half { FAST } else { SLOW };
+        self.half = self.cost > if self.half { 9.0 } else { 14.0 };
     }
 
-    /// Whether the last frame is so recent that another would hardly be seen.
-    pub fn early(&self) -> bool {
-        Instant::now() < self.due
-    }
-
-    /// Wait for the next frame. It can be dropped and asked for again.
-    pub async fn due(&mut self) {
-        let due = self.due;
-        if self.asked != Some(due) {
-            self.asked = Some(due);
-            let _ = self.ask.send(due);
-        }
-        while let Some(rung) = self.rung.recv().await {
-            if rung >= due {
-                return;
+    /// wait for a key or for the next frame, whichever is first. true is a key
+    pub fn key_or_frame(&self) -> std::io::Result<bool> {
+        loop {
+            if crossterm::event::poll(std::time::Duration::ZERO)? {
+                return Ok(true);
             }
+            let left = self.due.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return Ok(false);
+            }
+            std::thread::sleep(left.min(std::time::Duration::from_millis(4)));
         }
     }
 }
@@ -83,17 +62,17 @@ impl Pace {
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn frames_come_sixty_times_a_second() {
+    #[test]
+    fn a_frame_is_due_a_sixtieth_of_a_second_after_the_last() {
         let mut pace = Pace::new();
-        let from = Instant::now();
-        for _ in 0..30 {
-            pace.start();
-            pace.finish();
-            pace.due().await;
-        }
-        let each = from.elapsed().as_secs_f32() * 1000.0 / 30.0;
-        // a busy machine can be late, but it is never early
-        assert!((15.5..24.0).contains(&each), "{each} ms");
+        pace.start();
+        assert!(pace.early() && pace.due - pace.started <= Pace::FRAME);
+        // one that is slow every time gets every other frame, and all of them again when it is not
+        pace.cost = 15.0;
+        pace.finish();
+        assert!(pace.half);
+        pace.cost = 5.0;
+        pace.finish();
+        assert!(!pace.half);
     }
 }
