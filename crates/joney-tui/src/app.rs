@@ -170,6 +170,10 @@ pub struct App {
     pub typing_sent: bool,
     /// The number being asked about, until WhatsApp answers.
     pub checking: Option<String>,
+    /// Which groups refuse this account's messages, and why: whether posting is
+    /// limited to admins, and whether the account is one. Read from `group_info`,
+    /// which is the only place the client learns it.
+    pub group_rules: std::collections::HashMap<String, (bool, bool)>,
     /// The find line: what is being looked for in the open chat, and what the
     /// chat's own index said it found.
     pub find: Option<Find>,
@@ -276,6 +280,7 @@ impl Default for App {
             typing_sent: false,
             checking: None,
             accounts_card: None,
+            group_rules: std::collections::HashMap::new(),
             find: None,
             avatars: std::collections::HashMap::new(),
             avatar_asked: std::collections::HashSet::new(),
@@ -712,6 +717,15 @@ impl App {
                         card.set_info(group.clone());
                     }
                     self.members.insert(group.jid.clone(), count);
+                    // an announcement group refuses everybody but its admins, and
+                    // that is the one rule the client can see before it types
+                    let mine = self.accounts.first().map(|a| a.jid.clone()).unwrap_or_default();
+                    let admin = group
+                        .participants
+                        .iter()
+                        .any(|p| p.jid == mine && (p.is_admin || p.is_super_admin));
+                    self.group_rules
+                        .insert(group.jid.clone(), (group.is_announce, admin));
                 }
             }
             "contact_list" => {
@@ -902,6 +916,18 @@ impl App {
             .canonicalize()
             .map(|path| path.display().to_string())
             .unwrap_or(file))
+    }
+
+    /// Whether the open chat refuses this account's messages: an announcement
+    /// group where the account is not an admin. Said rather than guessed, and
+    /// said before the words are typed rather than after the send fails.
+    pub fn may_not_post(&self) -> bool {
+        let Some(open) = &self.open else { return false };
+        open.kind == ChatKind::Group
+            && self
+                .group_rules
+                .get(&open.jid)
+                .is_some_and(|(announce, mine)| *announce && !*mine)
     }
 
     /// WhatsApp Web tells the other side that a message is being written, and
@@ -1205,6 +1231,9 @@ impl App {
     }
 
     pub fn can_write(&self) -> bool {
+        if self.may_not_post() {
+            return false;
+        }
         self.open.as_ref().is_some_and(|o| !matches!(o.kind, ChatKind::Channel | ChatKind::Status))
     }
 
@@ -3999,6 +4028,23 @@ mod tests {
             app.out.iter().any(|command| matches!(command, Command::GroupInvite { .. })),
             "and the new one is asked for straight away"
         );
+    }
+
+    #[test]
+    fn an_announcement_group_refuses_the_box_when_the_account_is_not_an_admin() {
+        let mut app = talking();
+        let group = "120363000000000000@g.us";
+        app.group_rules.insert(group.to_string(), (true, false));
+        app.open_chat(group, Some("the koi group"));
+        assert!(app.may_not_post(), "the rule says only admins post, and the account is not one");
+        assert!(!app.can_write(), "so the box takes nothing");
+        // the account being an admin is the other half of the same rule
+        app.group_rules.insert(group.to_string(), (true, true));
+        assert!(!app.may_not_post());
+        assert!(app.can_write());
+        // and a group where anybody may post is not affected
+        app.group_rules.insert(group.to_string(), (false, false));
+        assert!(app.can_write());
     }
 
     #[test]

@@ -89,7 +89,9 @@ pub fn draw(pen: &mut Pen, area: Rect) {
     let inner = pen.panel(field, s.theirs);
     pen.hit(field, Hit::Write);
     if app.composer.text.is_empty() {
-        pen.put(inner.x + 1, y, room, "Write a message", s.dim, PLAIN);
+        // a box that takes nothing says why, rather than looking broken
+        let words = if app.may_not_post() { "Only admins can post here" } else { "Write a message" };
+        pen.put(inner.x + 1, y, room, words, s.dim, PLAIN);
     }
     for (i, line) in rows.iter().skip(top).take(shown).enumerate() {
         pen.put(inner.x + 1, y + i as u16, room, line, s.text, PLAIN);
