@@ -3,9 +3,10 @@
 //! a person rather than on a message.
 //!
 //! The card shows what the server sent and nothing it did not. `contact_info`
-//! answers with a name and a number; an about text and a business profile are not
-//! part of that answer, so the card does not claim to have one. Presence is not
-//! asked for here either - the thread's own header already carries it.
+//! answers with a name and a number; the about text and whether the number is a
+//! business account come from `business_profile`, which the card asks for at the
+//! same time, so both are shown only when an answer arrived. Presence is not
+//! asked for here - the thread's own header already carries it.
 
 use joney_protocol::ContactCard as Wire;
 use ratatui::buffer::Buffer;
@@ -34,6 +35,10 @@ pub struct ContactInfo {
     /// as "this person has none".
     pub answered: bool,
     pub error: Option<String>,
+    /// Whether WhatsApp says this number is a business account.
+    pub is_business: bool,
+    /// The about text the business profile carried, when it carried one.
+    pub about: Option<String>,
 }
 
 impl ContactInfo {
@@ -44,6 +49,18 @@ impl ContactInfo {
             phone: None,
             answered: false,
             error: None,
+            is_business: false,
+            about: None,
+        }
+    }
+
+    /// What `business_profile` answered. The card asked, so it may say: a
+    /// business account, and the about text that comes with one.
+    pub fn set_business(&mut self, is_business: bool, about: String) {
+        self.is_business = is_business;
+        let about = about.trim().to_string();
+        if !about.is_empty() {
+            self.about = Some(about);
         }
     }
 
@@ -91,6 +108,18 @@ impl ContactInfo {
             out.push(Line::from(Span::styled(
                 " asking the server…",
                 Style::default().fg(s.faint.into()),
+            )));
+        }
+        if self.is_business {
+            out.push(Line::from(Span::styled(
+                " business account",
+                Style::default().fg(s.dim.into()),
+            )));
+        }
+        if let Some(about) = &self.about {
+            out.push(Line::from(Span::styled(
+                format!(" {}", truncate(about, width)),
+                Style::default().fg(s.dim.into()),
             )));
         }
         out.push(Line::from(Span::styled(
@@ -161,6 +190,20 @@ mod tests {
         assert!(all.contains("Rachael"), "{all}");
         assert!(all.contains("asking the server"), "{all}");
         assert!(all.contains("m message"), "{all}");
+    }
+
+    #[test]
+    fn a_business_account_and_its_about_are_drawn_because_the_card_asked() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
+        let mut card = ContactInfo::loading(String::from("919876543210@s.whatsapp.net"), String::from("Rachael"));
+        card.set_contact(Wire { name: String::from("Rachael"), phone: Some(String::from("+91 98765 43210")) });
+        card.set_business(true, String::from("open 9 to 5, closed on Sunday"));
+        let (w, h) = (48u16, 12u16);
+        let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+        card.draw(&mut buf, Rect::new(0, 0, w, h), s);
+        let all = text(&buf, w, h);
+        assert!(all.contains("business account"), "{all}");
+        assert!(all.contains("open 9 to 5"), "{all}");
     }
 
     #[test]

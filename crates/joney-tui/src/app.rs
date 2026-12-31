@@ -400,6 +400,17 @@ impl App {
                     self.say("Status posted.", Tone::Plain);
                 }
             }
+            "business_profile" => {
+                if let Some(card) = &mut self.contact {
+                    let on = result.get("is_business").and_then(serde_json::Value::as_bool).unwrap_or(false);
+                    let about = result
+                        .get("about")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or_default()
+                        .to_string();
+                    card.set_business(on, about);
+                }
+            }
             "contact_info" => {
                 if let (Ok(card), Some(here)) = (
                     serde_json::from_value::<joney_protocol::ContactCard>(result),
@@ -1935,7 +1946,10 @@ impl App {
             Act::ContactInfo(jid) => {
                 let name = self.chat(&jid).map(|chat| chat.name.clone()).unwrap_or_else(|| crate::ui::bare_jid(&jid));
                 self.contact = Some(crate::contact::ContactInfo::loading(jid.clone(), name));
-                self.out.push(Command::ContactInfo { jid });
+                self.out.push(Command::ContactInfo { jid: jid.clone() });
+                // asked for at the same time, because the card says whether this
+                // is a business account and what its about line is
+                self.out.push(Command::BusinessProfile { jid });
             }
             Act::Channels => {
                 self.channels = Some(crate::channel::ChannelList::loading());
@@ -3485,6 +3499,23 @@ mod tests {
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
         );
+    }
+
+    #[test]
+    fn the_contact_card_asks_whether_the_number_is_a_business() {
+        let mut app = talking();
+        app.act(Act::ContactInfo(DM.to_string()));
+        assert!(
+            app.out.iter().any(|command| matches!(command, Command::BusinessProfile { .. })),
+            "the card asks for the business profile as it opens"
+        );
+        app.on_reply(answer(
+            "business_profile",
+            serde_json::json!({ "jid": DM, "name": "Riya", "is_business": true, "about": "open 9 to 5" }),
+        ));
+        let card = app.contact.as_ref().expect("the card is open");
+        assert!(card.is_business, "and says so when the answer says so");
+        assert_eq!(card.about.as_deref(), Some("open 9 to 5"));
     }
 
     #[test]
