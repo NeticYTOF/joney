@@ -2307,8 +2307,9 @@ impl App {
             KeyCode::Char('x') if command => return self.act(Act::Blocked),
             KeyCode::Char('k') if command => return self.focus = Focus::List,
             KeyCode::Char('n') if command => return self.act(Act::NewChat),
-            KeyCode::Char('f') if command => {
-                return if self.open.is_some() { self.act(Act::Find) } else { self.focus = Focus::List };
+            // with a chat open this searches that chat and with none open it
+            // searches every chat, which is what the web's one search box does
+            KeyCode::Char('f') if command => return self.act(Act::Find),
             }
             KeyCode::Char('p') if command && self.can_write() => return self.act(Act::PollCompose),
             KeyCode::Char('j') if command && self.open.is_some() => {
@@ -3444,11 +3445,11 @@ mod tests {
     #[test]
     fn a_search_with_no_chat_open_looks_in_every_chat_and_a_hit_opens_it() {
         let mut app = talking();
-        app.act(Act::Find);
+        app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         assert_eq!(
             app.popup.as_ref().expect("the search is open").title,
             "Search every chat",
-            "with no chat open the search says what it covers"
+            "with no chat open the key says what it covers"
         );
         typed(&mut app, "invoice");
         press(&mut app, KeyCode::Enter);
