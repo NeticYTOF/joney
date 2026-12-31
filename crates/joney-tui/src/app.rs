@@ -146,6 +146,10 @@ pub struct App {
     pub contact: Option<crate::contact::ContactInfo>,
     /// The status composer, when it is open.
     pub status: Option<crate::status::StatusComposer>,
+    /// The jump-to-date box, when it is open.
+    pub jump: Option<crate::jump::JumpToDate>,
+    /// The poll picker, when a poll with more than one answer is open.
+    pub poll_vote: Option<crate::poll::PollPicker>,
     pub accounts: Vec<Account>,
     pub link: BridgeConnState,
     pub link_detail: Option<String>,
@@ -223,6 +227,8 @@ impl Default for App {
             channel: None,
             contact: None,
             status: None,
+            jump: None,
+            poll_vote: None,
             accounts: Vec::new(),
             link: BridgeConnState::Reconnecting,
             link_detail: None,
@@ -1394,6 +1400,81 @@ impl App {
         true
     }
     /// Send a key to the blocklist. It owns the keys while it is open.
+    /// Send a key to the poll picker. It owns the keys while it is open.
+    fn poll_vote_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let Some(mut picker) = self.poll_vote.take() else {
+            return true;
+        };
+        match key.code {
+            KeyCode::Esc => {}
+            KeyCode::Up => {
+                picker.prev();
+                self.poll_vote = Some(picker);
+            }
+            KeyCode::Down => {
+                picker.next();
+                self.poll_vote = Some(picker);
+            }
+            KeyCode::Char(' ') => {
+                let _ = picker.toggle();
+                self.poll_vote = Some(picker);
+            }
+            KeyCode::Enter => {
+                let jid = self.open.as_ref().map(|open| open.jid.clone()).unwrap_or_default();
+                if !jid.is_empty() {
+                    self.out.push(Command::PollVote {
+                        chat_jid: jid,
+                        message_id: picker.message_id.clone(),
+                        options: picker.chosen(),
+                    });
+                }
+            }
+            _ => self.poll_vote = Some(picker),
+        }
+        true
+    }
+    /// Send a key to the jump-to-date box. It owns the keys while it is open.
+    fn jump_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let Some(mut box_) = self.jump.take() else {
+            return true;
+        };
+        let mut land: Option<(String, i64)> = None;
+        match key.code {
+            KeyCode::Esc => return true,
+            KeyCode::Backspace => box_.backspace(),
+            KeyCode::Char(c) => box_.type_char(c),
+            KeyCode::Enter => match box_.day_end_ms() {
+                Ok(end) => {
+                    let hit = self.open.as_ref().and_then(|open| {
+                        open.messages
+                            .iter()
+                            .filter(|m| m.ts <= end)
+                            .max_by_key(|m| m.ts)
+                            .map(|m| (m.id.clone(), m.ts))
+                    });
+                    match hit {
+                        Some((id, ts)) => land = Some((id, ts)),
+                        None => box_.error = Some(String::from("nothing that old is loaded here")),
+                    }
+                }
+                Err(said) => box_.error = Some(said),
+            },
+            _ => {}
+        }
+        match land {
+            Some((id, ts)) => {
+                self.act(Act::LandOn { id, ts });
+            }
+            None => self.jump = Some(box_),
+        }
+        true
+    }
     fn blocked_key(&mut self, key: KeyEvent) -> bool {
         if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
             return false;
@@ -1789,6 +1870,13 @@ impl App {
                 }
             }
             Act::Find => self.popup = Some(Popup::find()),
+            Act::JumpDate => self.jump = Some(crate::jump::JumpToDate::new()),
+            Act::PollVoteMenu(id) => {
+                let poll = self.message(&id).and_then(|m| m.poll.clone());
+                if let Some(poll) = poll {
+                    self.poll_vote = Some(crate::poll::PollPicker::new(id, &poll));
+                }
+            }
             Act::Attach => self.popup = Some(Popup::attach()),
             Act::EmojiMenu(to) => self.popup = Some(Popup::emoji(to)),
             Act::Emoji(emoji) => {
@@ -1999,6 +2087,12 @@ impl App {
         if self.channel.is_some() && self.channel_key(key) {
             return;
         }
+        if self.poll_vote.is_some() && self.poll_vote_key(key) {
+            return;
+        }
+        if self.jump.is_some() && self.jump_key(key) {
+            return;
+        }
         if self.settings.is_some() && self.settings_key(key) {
             return;
         }
@@ -2030,6 +2124,9 @@ impl App {
                 return if self.open.is_some() { self.act(Act::Find) } else { self.focus = Focus::List };
             }
             KeyCode::Char('p') if command && self.can_write() => return self.act(Act::PollCompose),
+            KeyCode::Char('j') if command && self.open.is_some() => {
+                return self.act(Act::JumpDate);
+            }
             // the status box advertises ctrl-a for a photo, so ctrl-a is what it gets
             KeyCode::Char('a') if command && self.status.is_some() => {
                 return self.act(Act::StatusAttach);
@@ -2688,6 +2785,61 @@ mod tests {
         assert!(app.starred.is_some());
         press(&mut app, KeyCode::Esc);
         assert!(app.starred.is_none(), "esc closes it");
+    }
+
+    #[test]
+    fn ctrl_j_takes_a_date_and_lands_on_the_last_message_of_that_day() {
+        let mut app = talking();
+        app.on_event(Event::MessageNew { message: message("m1", 1, "hello") });
+        ctrl(&mut app, 'j');
+        assert!(app.jump.is_some(), "the box is open");
+        for c in "1970-01-01".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        assert!(app.jump.is_none(), "the box closes once the day is taken");
+        assert!(
+            app.open.as_ref().is_some_and(|open| open.picked.as_deref() == Some("m1")),
+            "the last message of that day is the one picked"
+        );
+    }
+
+    #[test]
+    fn a_poll_that_takes_two_answers_opens_the_picker_and_enter_sends_both() {
+        let mut app = talking();
+        let mut polled = message("m1", 1, "");
+        polled.kind = MessageKind::Poll;
+        polled.poll = Some(joney_protocol::Poll {
+            question: String::from("where do we eat"),
+            options: vec![
+                joney_protocol::PollOption { name: String::from("the koi place"), votes: 0, voters: None },
+                joney_protocol::PollOption { name: String::from("the noodle place"), votes: 0, voters: None },
+            ],
+            max_answers: 2,
+            my_votes: Vec::new(),
+        });
+        app.on_event(Event::MessageNew { message: polled });
+        app.act(Act::PollVoteMenu(String::from("m1")));
+        assert!(app.poll_vote.is_some(), "the picker is open");
+        press(&mut app, KeyCode::Char(' '));
+        press(&mut app, KeyCode::Down);
+        press(&mut app, KeyCode::Char(' '));
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        let votes: Vec<Vec<String>> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::PollVote { options, .. } => Some(options.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            votes,
+            vec![vec![String::from("the koi place"), String::from("the noodle place")]],
+            "both answers go in one vote"
+        );
+        assert!(app.poll_vote.is_none(), "sending closes the picker");
     }
 
     #[test]

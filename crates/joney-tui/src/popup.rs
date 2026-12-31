@@ -55,6 +55,10 @@ pub enum Act {
     ContactInfo(String),
     /// Post a status.
     Status,
+    /// Jump to the last message of a day.
+    JumpDate,
+    /// Pick several answers on a poll.
+    PollVoteMenu(String),
     /// Attach a photo or a video to the status being written.
     StatusAttach,
     MessageMenu(String),
@@ -460,8 +464,21 @@ impl Popup {
                     message_id: id(),
                 })));
             }
-            for option in m.poll.iter().flat_map(|p| &p.options) {
-                rows.push(Row::new(format!("Vote for {}", option.name), "", Act::Vote(id(), option.name.clone())));
+            // One answer is a row per option; several answers is the picker,
+            // because a menu can only send one thing at a time and a poll that
+            // takes two needs two choices sent together.
+            if let Some(poll) = &m.poll {
+                if poll.max_answers > 1 {
+                    rows.push(Row::new("Pick answers", "", Act::PollVoteMenu(id())));
+                } else {
+                    for option in &poll.options {
+                        rows.push(Row::new(
+                            format!("Vote for {}", option.name),
+                            "",
+                            Act::Vote(id(), option.name.clone()),
+                        ));
+                    }
+                }
             }
             rows.extend(m.text.clone().map(|t| Row::new("Copy", "", Act::Copy(t))));
             rows.push(Row::new("Forward", "", Act::Forward(id())));
