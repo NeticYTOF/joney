@@ -1306,7 +1306,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Channel info card.** Name, description, subscriber count, verification, invite code, mute toggle, follow/unfollow, and `owned` with an `edit` action when this account created it.
 
-**Find channels: not built.** No directory screen exists and `Ctrl-F` does not open one. The design below is the plan: `Ctrl-F` in the channel section would open the directory - search line, a `view` row of chips (Recommended, Trending, Popular, New, Featured), category filters, and results with name, description and subscriber count. `Enter` opens, `f` follows. Paging follows the backend's cursor.
+**Find channels: the directory is built, without a search line.** The main menu's `Channels` row opens it (`Act::Channels` asks `ChannelDirectory` with no view, no query and no cursor), it lists the channels this account follows, `Enter` opens one, and `n` starts creating a channel. Not built, and nothing on screen advertises it: a search line, the `view` row of chips (Recommended, Trending, Popular, New, Featured - the command is always sent with `view: None`), category filters, and paging on the cursor. So a channel this account does not already follow cannot be found from the client yet. `Ctrl-F` opens the every-chat search, not this card.
 
 **States.**
 
