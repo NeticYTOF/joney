@@ -14,7 +14,8 @@ A request carries its own `id` and the command's fields, flat:
 {"id":"7","cmd":"load_messages","chat_jid":"9198…@s.whatsapp.net","limit":50}
 ```
 
-A reply echoes the id:
+A reply echoes the id, and may also echo the command it answered as `cmd`, so a
+client never has to guess which shape came back:
 
 ```json
 {"id":"7","ok":true,"result":{"messages":[],"has_more":false,"from_store":true}}
