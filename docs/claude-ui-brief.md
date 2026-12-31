@@ -1,8 +1,8 @@
 # Joney's interface: a brief for whoever builds it
 
 This is the instruction sheet for rebuilding Joney's terminal UI from scratch. It
-is derived from `docs/ui-spec.md` (version 1.1, 24 December 2026) and from the
-frames the client draws today. Every claim here carries the spec section it comes
+is derived from `docs/ui-spec.md` (version 2.0, 31 December 2026, brought in line
+with the branch) and from the frames the client draws today. Every claim here carries the spec section it comes
 from, so a disagreement can be settled by reading the source rather than by
 arguing with this file.
 
@@ -82,9 +82,10 @@ one-column marker on its left edge. `Tab` and `Shift-Tab` cycle the panes that
 exist. `Ctrl-Left` / `Ctrl-Right` resize list and info by two columns; widths
 persist and are clamped on every resize (spec §5.3–5.4).
 
-**What the branch draws instead:** no rail, no info pane. Two panes, the chat list
-and the thread, with a koi wallpaper behind both and every secondary surface drawn
-as a centred card over them. The frames in section 10 are all from that client.
+**This is the branch's model**, and spec §5 now says the same. The four-pane frame
+it replaced — a rail, an info pane and a width ladder — is recorded in the spec's
+changelog as considered and dropped, with the reason. The frames in section 9 are
+all from this client.
 
 ---
 
@@ -120,14 +121,13 @@ Rules that matter more than the values (spec §4.1–4.2):
   inside message bodies, reactions and the picker, where width is computed with a
   real East Asian width table.
 
-**What the branch draws instead:** a theme system. `crates/joney-tui/src/themes.rs`
+**The branch's model, and what spec §4.2 now says.** `crates/joney-tui/src/themes.rs`
 defines `THEMES` and a `Skin` of seventeen colours (`paper`, `side`, `panel`,
 `hover`, `select`, `line`, `text`, `dim`, `faint`, `accent`, `on_accent`,
 `theirs`, `mine`, `read`, `good`, `warn`, `bad`) plus four wallpaper `paints`, and every card
 takes its colours from the `Skin` the frame is drawn with. The default theme is
-the koi one, and the wallpaper is drawn from `paints`. Spec §4.1 says "no
-gradients and no themes"; the branch has both. That is a decision to settle, not a
-detail to copy (section 13).
+koi, the wallpaper is drawn from `paints`, and `F2`/`F3` switch themes. The single
+dark palette that §4.2 used to fix is in the spec's changelog as dropped.
 
 ---
 
@@ -333,16 +333,10 @@ From the spec's "Decided, not yet done" and from what has been done since:
 
 These are the questions a builder must not answer by guessing:
 
-- **Which layout is the target** — the spec's four panes with a rail and an info
-  pane (§5), or the branch's two panes with a wallpaper and cards over them.
-- **Themes or one palette** — §4.1 says one dark palette and no theme system; the
-  branch has `THEMES`, a `Skin` per theme, wallpapers and scenery.
-- **In-conversation search** — §10.6 says in one paragraph that both modes are
-  built and in the next that the in-conversation mode is not built. The branch has
-  the search card; a `Ctrl-F` find line with `n`/`N` and a highlight does not exist.
-- **`Ctrl-J`** — §8.2 gives it to "jump to date or message", §8.5 gives it to
-  "newline" inside the composer. The ported jump box takes `Ctrl-J` in a thread; the
-  composer's newline is unbound.
+- **The composer has no newline key.** `Enter` sends and nothing inserts a line
+  break. §8 now says so plainly rather than pretending `Ctrl-J` does it.
+- **In-conversation search** — the find line with `n`/`N` and a highlight is a
+  plan; the search card is what exists. §10.6 now says which is which.
 - **Jump to a date** and **poll voting with more than one answer** are written and
   mounted on the branch but not yet gated, so their behaviour is a plan rather than
   a fact.
@@ -373,21 +367,11 @@ one: a key that cannot do its job is not advertised.
 
 ---
 
-## 13. Where the spec and the frames disagree
+## 13. What the spec no longer disagrees with
 
-Found while writing this brief, listed rather than filled in:
-
-1. **Layout.** §5 describes four panes; every frame from the branch shows two with
-   a wallpaper behind them. A builder told to follow §5 would produce a different
-   program from the one the frames show.
-2. **Ink system.** §4.1–4.2 fix one dark palette and forbid themes; the branch has
-   seventeen-colour skins per theme, four wallpaper paints and a per-card `&Skin`.
-3. **Search.** §10.6 contradicts itself about the in-conversation mode (see §11
-   above).
-4. **`Ctrl-J`** is bound twice, to two different things (§8.2 and §8.5).
-5. **The status bar and the rail** are described in detail in §5.1 and appear in no
-   frame the branch draws.
-6. **Frame sizes** are given per screen in §10 as fractions of the terminal with
-   minimums and maximums, while the frames in section 9 are fixed cell counts for a
-   100-column terminal. The two are compatible only if the card widths (34 for
-   contact, 52 for settings, 40 for jump) are read as the minimums.
+This brief first ended with six places where the spec and the client described two
+different programs. They are settled in the spec's 2.0 changelog: the branch is the
+product, the four-pane frame, the rail, the info pane, the single palette and the
+status bar are recorded as considered and dropped with their reasons, the key model
+was rewritten from the dispatcher, and `Ctrl-J` now has one meaning. What is left is
+the two open questions in section 11 and the daemon gaps in section 12.

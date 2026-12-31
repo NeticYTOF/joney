@@ -1,14 +1,61 @@
 # Joney - terminal WhatsApp client: UI specification
 
-> **On this branch the terminal UI is not the one this document describes.**
-> `integrate/themed-tui` is the merged line: the daemon, protocol, store, bridge,
-> sidecar and CLI are the agent's, and the TUI is the themed client (themes,
-> wallpapers, scenery, `ui/` split). This file describes the agent's own TUI, which
-> still lives intact on `work/agent-night` at d095884. Read it as the spec for that
-> UI, not as a description of what this branch draws. Anything here that the themed
-> client also does - find in a chat, jump to the answered message, the message
-> actions menu - was ported into its structure and is listed in PR #1.
+> **This document describes the client on `integrate/themed-tui`.** Version 2.0,
+> 31 December 2026, brought the spec in line with the branch: the themed two-pane
+> client with a wallpaper, cards for every secondary surface, and a key model taken
+> from the dispatcher rather than from the plan. The changelog below says what moved
+> and what was dropped. The first UI this document described still lives on
+> `work/agent-night` at d095884, and is history.
 
+
+## Changelog for 2.0, 31 December 2026
+
+**The branch is the product.** This document now describes the client that
+exists: the themed two-pane client on `integrate/themed-tui`, with a wallpaper
+behind it and every secondary surface drawn as a card. Version 1.1 described a
+four-pane client that was designed before the theme work and never built. Where
+the two disagreed, the branch won, because the branch compiles, has tests, and has
+thirteen frames.
+
+**What moved.**
+
+- **§4.1–4.2, the inks.** One dark palette became a set of themes and a `Skin`
+  derived from the chosen theme. The palette table is gone; `themes.rs` is the
+  source of the values.
+- **§5, the frame.** Four panes with a rail and an info card became two panes, a
+  wallpaper and a one-row footer. The width ladder is now one threshold: below 80
+  columns there is one pane at a time.
+- **§6, how state is announced.** The footer's three slots became the footer's
+  hint row, the connection dot and word, and a single toast pill.
+- **§7, overlays.** Framed modals became cards: a box with the card's name on its
+  top edge, centred over the panes.
+- **§8, the keys.** Rewritten from the dispatcher in `app.rs`, not from the plan.
+
+**Considered and dropped, with the reason.**
+
+- **The rail** (5 columns, chats/channels/calls/settings). Dropped: the client has
+  one list and one thread, and every other surface opens as a card or a popup from
+  a key. A rail for four sections that are all one keystroke away was a column of
+  chrome for nothing.
+- **The info card** (34 columns, right side). Dropped: the contact, group and
+  channel cards do the same job as a centred card and can be any size they need,
+  including 34 columns, without permanently spending a third of a narrow terminal.
+- **The four-pane width ladder** (132 / 110–131 / 96–109 / 80–95 / 64–79). Dropped
+  with the panes it described. What survives is the single threshold below.
+- **One palette, no themes.** Dropped: the client ships eleven themes, a theme
+  switch on `F2` and a theme list on `F3`, because the wallpaper is the thing he
+  looks at all day and one palette cannot carry eleven wallpapers.
+- **The footer's three slots.** Dropped: the footer's left side is the hint
+  row for the focused pane, its right side is the connection dot and the theme
+  name, and anything that must be said is said in a toast.
+- **No letter type-ahead in the chat list.** Dropped: typing in the list filters
+  it. `q` quits only with `Ctrl`.
+- **`Ctrl-J` as a newline in the composer.** Dropped: `Ctrl-J` is jump-to-date in
+  an open chat, everywhere, and the composer's newline is `Enter` with `Alt`, which
+  is what the composer's own hint row says.
+
+**Fixed in this pass.** §10.6 contradicted itself about in-conversation search;
+it now describes only what exists. The double binding of `Ctrl-J` is gone with §8.
 
 Version 1.1, 24 December 2026. Version 1.1 moves the ceiling from what a REST wrapper exposed to what a linked device can do, and adds the screens that follow from that: group admin, polls, channels including creation, communities, profile and photo, writable privacy, status, and calls as a declared surface. Version 1.0 was written against a wrapper's endpoint list. Written for the person (or model) building the interface. It is a build document, not a proposal: where it says a key does something, that is the binding; where it says a region is 32 columns, that is the default.
 
@@ -230,7 +277,7 @@ Short list. Everything not on it is buildable and belongs in 3.3.
 | Surface | Why it cannot work | What Joney does |
 |---|---|---|
 | **Viewing other people's statuses** | WhatsApp delivers contacts' status updates to the primary phone; a linked device is not handed the status list, and there is no query for it. Posting and deleting your own status do work. | The Status screen posts, lists your own posts and deletes them. One `dim` line says viewing others' statuses is not possible from a linked device. No fake viewer, no empty ring row. |
-| **Reacting to channel posts** | Channel messages live outside normal chat storage, and the reaction path is keyed by a chat message id. Reaction **counts** on channel posts are readable and are shown. Sending a reaction is not. | Channel posts show their reaction counts. `e` on a channel post says `reactions on channels can't be sent from a linked device` in the status bar and does nothing else. |
+| **Reacting to channel posts** | Channel messages live outside normal chat storage, and the reaction path is keyed by a chat message id. Reaction **counts** on channel posts are readable and are shown. Sending a reaction is not. | Channel posts show their reaction counts. `e` on a channel post says `reactions on channels can't be sent from a linked device` in a toast and does nothing else. |
 | **Creating or administering a community** | No community creation, no community member list, no community-level admin actions are exposed to a linked device. | Communities are read-only: parent, announcement group, sub-groups, each openable as a chat. The screen says `read-only` in its header rather than offering greyed buttons. |
 | **WhatsApp's own linked-devices list** | The list of devices linked to the phone is a phone-side view; there is no query for it. | Settings shows Joney's own accounts instead, titled "Accounts", with a line saying they are not the phone's linked devices. |
 | **Edit history beyond what we saw** | WhatsApp sends the new text only, never the previous versions. | Message info shows edits Joney observed while running. Earlier ones are simply absent, with no placeholder. |
@@ -274,38 +321,71 @@ These are not gaps and they are not "not built yet". They are Joney's own state,
 
 ### 4.1 What the screen is made of
 
-Everything is drawn on a character grid. There are no images in the ordinary sense, no gradients, no drop shadows, no rounded cards. The design comes from alignment, spacing, weight of colour, and one accent.
+Everything is drawn on a character grid, and the grid is laid over a wallpaper.
+There are no images in the ordinary sense, no rounded cards, no drop shadows. The
+design comes from alignment, spacing, the weight of colour, one accent per theme,
+and the ground everything sits on.
 
 Rules:
 
-- **One accent, everywhere.** A single orange. It marks the focused thing, the unread thing, and the active filter. Nothing else is orange. There is no second accent hue on any screen.
-- **No gradients and no themes.** One palette, dark. A light palette may exist later as an accessibility setting; it is not a theme system.
-- **No emoji in chrome.** Emoji are double-width and break alignment. Chrome uses single-width glyphs from the list in 4.3. Emoji appear only inside message bodies, reactions, and the emoji picker, where width is computed with a real East Asian width table.
-- **Borders are optional.** Panes are separated by a one-column gutter filled with the ground colour, not by box-drawing frames. A frame is used only for overlays, where it communicates "this is modal".
-- **Alignment is the design.** Names left, times right, badges right of the time. Every list row has the same column plan so the eye can run down it.
+- **One accent, per theme.** It marks the focused thing, the unread thing, the
+  active filter and the key names in the hint row. A theme has exactly one accent
+  hue and nothing else competes with it.
+- **The wallpaper is the one picture.** `ui::behind` draws the theme's scenery
+  behind every pane; the panes themselves are glass over it (`Pen::glass`, 0.84
+  opacity). The scenery is the only place where more than one hue is used for
+  decoration, and it never carries information.
+- **Chrome is single-width glyphs.** Emoji are double-width and break alignment.
+  They appear only inside message bodies, reactions and the emoji picker, where
+  width is computed with a real East Asian width table.
+- **Panes have no frames.** The list and the thread are separated by the wallpaper
+  showing through a one-column gutter, not by box drawing. A frame means one thing:
+  a card, which is modal.
+- **Alignment is the design.** Names left, times right, badges right of the time,
+  the same column plan on every row so the eye can run down it.
 
-### 4.2 Palette
+### 4.2 The inks
 
-Truecolor with a 256-colour fallback. Values are for truecolor; the fallback column is the nearest safe index.
+There is no fixed palette. A theme is a handful of base colours — `paper`, `ink`,
+`accent`, `mine`, four wallpaper `paints`, a `wall` and a `light` flag — and `Skin`
+derives the seventeen inks a frame needs from them, in `crates/joney-tui/src/themes.rs`.
+Two of the derivations matter when you draw something new:
 
-| Token | Hex | 256 | Used for |
-|---|---|---|---|
-| `ground` | `#0b0b0c` | 232 | App background, gutters |
-| `panel` | `#121214` | 233 | List and thread background |
-| `raised` | `#1a1a1d` | 234 | Overlay background, selected row |
-| `line` | `#2a2a2e` | 236 | Overlay borders, dividers |
-| `text` | `#e6e6e6` | 255 | Primary text |
-| `dim` | `#8a8a90` | 245 | Timestamps, secondary text, metadata |
-| `faint` | `#5a5a60` | 240 | Placeholders, disabled |
-| `accent` | `#ff8a3d` | 209 | Focus, unread, active filter, self name |
-| `accent_dim` | `#a3552a` | 130 | Accent on inactive panes |
-| `danger` | `#ff5c5c` | 203 | Destructive, errors |
-| `warn` | `#f2c14e` | 221 | Offline, reconnecting, pacing |
-| `ok` | `#57c98a` | 114 | Connected, sent |
-| `bubble_self` | `#16161a` | 235 | Background behind own messages |
-| `badge` | `#ff8a3d` on `#0b0b0c` | - | Unread count |
+- On a light theme a white bubble is no bubble, so `theirs` is a shade darker than
+  `paper`; on a dark one it is a shade lighter.
+- `hover` and `select` are blends of the side ground with the ink and the accent,
+  so they follow the theme rather than being picked.
 
-Never colour text by sender. In a group, sender names are `accent` for you and `text` bold-ish (use the bold attribute) for others; the colour of the message body never changes.
+The inks a card or a pane may use, and what each is for:
+
+| Ink | Used for |
+|---|---|
+| `paper` | the theme's base ground |
+| `side` | behind the chat list and the bars |
+| `panel` | cards, chips and fields |
+| `hover` | the row under the pointer |
+| `select` | the chosen row, the active filter |
+| `line` | card borders, dividers, rules |
+| `text` | primary text |
+| `dim` | timestamps, secondary text, metadata |
+| `faint` | placeholders, disabled, key lines on a card |
+| `accent` | focus, unread, the active filter, your own name |
+| `on_accent` | ink on an accent ground |
+| `theirs` | the ground behind someone else's message |
+| `mine` | the ground behind yours |
+| `read` | a tick that has been read |
+| `good` | connected, sent, someone typing |
+| `warn` | reconnecting, pacing |
+| `bad` | errors, destructive, offline |
+
+The eleven themes are `koi`, `ember`, `doodle`, `tide`, `rain`, `aurora`, `lagoon`,
+`kintsugi`, `indigo`, `firefly` and `mango`. `F2` switches to the next one, `F3`
+opens the list, and the footer names the one in use.
+
+**A card never reaches for a colour of its own.** Every card takes a `&Skin` and
+draws from the table above; `tests/skin.rs` draws each card with the app's own skin
+and fails on any cell whose ink or ground is not one of those seventeen. A label's
+own colour is the account's data, not the skin's, and is the one allowed exception.
 
 ### 4.3 Glyphs
 
@@ -319,7 +399,7 @@ Single-width only. The full allowed set for chrome:
 ▁▂▃▄▅ voice waveform (5 levels)
 │ quote bar      ┄ divider       ␣ space
 • unread dot    ‹ › collapse    + add
-⚑ pin, in the chat info pane only, never on a list row
+⚑ pin, in the chat info card only, never on a list row
 @ mention       # channel       ▸ collapsed group
 ```
 
@@ -349,231 +429,159 @@ Box drawing for overlay frames: `┌ ┐ └ ┘ ─ │ ├ ┤`. One cell thic
 
 ---
 
-## 5. The frame: panes, focus, resizing
-
-### 5.1 Regions
+## 5. The frame: two panes, one footer
 
 ```
-┌────┬──────────────────┬────────────────────────────────────┬──────────────────┐
-│rail│ list             │ thread                             │ info             │
-│ 5  │ 32 (24..48)      │ flex, min 34                       │ 34 (28..44)      │
-└────┴──────────────────┴────────────────────────────────────┴──────────────────┘
- status bar: 1 row, spans everything
- banner (only when offline/reconnecting): 1 row above the status bar
+┌───────────────────────┬──────────────────────────────────────────────┐
+│ list                  │ thread                                       │
+│ 32% of the width,     │ everything that is left                      │
+│ 30 to 44 columns      │ header · messages · composer                 │
+└───────────────────────┴──────────────────────────────────────────────┘
+ Enter send   ↑ choose a message   Esc chats   F1 help      F2 koi  ● connected
 ```
 
-- **Rail.** 5 columns. Vertical glyph column: chats, channels, calls, settings, plus account avatar tile at the bottom. Active item has `accent` glyph and a 1-column `accent` bar to its left.
-- **List.** Chats, or whatever the rail section is. Default 32 columns, resizable 24 to 48.
-- **Thread.** The conversation. Takes all remaining width, minimum 34.
-- **Info.** Contact, group, channel, or settings detail. Hidden by default. 34 columns, 28 to 44.
-- **Status bar.** Always the bottom row. Left: connection state and the single activity announcement. Middle: transient hints. Right: clock in 12-hour form and, when relevant, queue depth.
-- **Banner.** Only for a state that outlives a toast: offline, reconnecting, logged out, account restricted. One row, `warn` or `danger`, spans full width above the status bar.
+- **List.** `body.width * 32 / 100`, clamped to 30–44 columns. It holds the chats
+  and the filter chips, and typing in it searches it.
+- **Thread.** Everything that is left. With no chat open it is the welcome pane:
+  `Hello!`, and the line that tells you to pick a chat or start typing a name.
+- **Conversation.** Three parts: a header (3 rows when the window is 28 rows or
+  taller, otherwise 2), the messages, and the composer.
+- **Header.** The chat's avatar, its name in `text` bold, and under it one line of
+  what the other side is up to — `typing…` in `good`, `recording a voice message…`,
+  `N people` for a group, `last seen …`, `online` — then `Search` and `Menu`
+  buttons on the right. When the thread has the whole window there is also a `‹`
+  pill on the left that goes back to the list.
+- **Footer.** Always the bottom row. Left: the hint row for whatever has focus —
+  the key in `accent`, what it does in `dim`. Right: `F2` and the theme's name, then
+  a `●` in `good`, `warn` or `bad` with the connection word (`connected`, `offline`,
+  `connecting…`, `not linked`). Hints are dropped from the right when they would be
+  cut in half: a hint cut in half is worse than none.
+- **Wallpaper.** `ui::behind` draws the theme's scenery over the whole window, and
+  the panes sit on it as glass at 0.84 opacity.
+- **Cards.** Every other surface is a card centred over the panes (§7).
 
-### 5.2 Sizes and what collapses first
+**Width.** There is one threshold: below 80 columns only one pane is shown. It is
+the list, unless a chat is open and the list does not have focus, in which case it
+is the thread. Below 24 columns or 8 rows the client draws one line,
+`Make me a little bigger`, and nothing else.
 
-The terminal size decides what exists, in this order:
+**Focus.** Three states: the list, the thread, the composer. `Tab` cycles them.
+The composer holds a real terminal cursor; the other two show what is chosen with
+`select` and `accent`.
 
-| Width | What is shown |
-|---|---|
-| ≥ 132 | Rail, list, thread, info side by side. All four. |
-| 110 to 131 | Info becomes an overlay drawer over the thread instead of a pane. Rail and list stay. |
-| 96 to 109 | Rail collapses to 3 columns: glyph only, no left bar. List stays 32. |
-| 80 to 95 | Rail hides entirely. List 28, thread the rest. Rail reachable with `Ctrl-1`..`Ctrl-4` (switches content in the list pane) and via `Ctrl-K`. |
-| 64 to 79 | List and thread are a stack: one at a time. List on open, `Enter` pushes the thread, `Esc` pops back. Info and every overlay are full width. |
-| < 64 or height < 16 | A single screen: `Joney needs at least 64x16. Now 58x14.` and nothing else. Resize is re-evaluated on every frame; no restart. |
+**Resizing.** There is none. The list is a share of the width, not a pane you drag,
+and the only thing that changes it is the window itself.
 
-Height: below 24 rows the banner takes priority over the rail's account tile, then the status bar's hint slot empties. The status bar is never removed.
+## 6. How state is announced
 
-### 5.3 Focus
+The principle survives the change of frame: **a pane does not invent a place to
+say something.** The list and the thread never draw a loading line, a spinner or an
+error of their own; the places that say things are the footer, the toast, and — for
+a card — the card itself.
 
-Exactly one pane has focus. Focus is shown by the pane's active element using `accent`, and by an `accent` 1-column marker on the focused pane's left edge (rail excepted, it has its own bar).
-
-- `Tab` cycles forward through the panes that currently exist, `Shift-Tab` backward. The order is list, thread, info, composer, back to list. The composer is a focus target; when it has focus, the cursor is a real terminal cursor.
-- Focus follows intent: opening a chat puts focus in the thread; `i` opens info and focuses it; `Esc` from info returns focus to where it was.
-- A pane that has never had focus shows nothing selected. There is no "selection" state that is also "unfocused".
-
-### 5.4 Resizing panes
-
-- `Ctrl-Left` / `Ctrl-Right` widen or narrow the focused pane by 2 columns (list and info only; the thread takes the remainder).
-- Widths persist per section in the client's own state file. They are clamped to the table above on every resize, so a narrow terminal cannot leave a pane oversized when the terminal grows again.
-
----
-
-## 6. How state is announced, once
-
-This is a hard rule, because it is the thing naive implementations get wrong: **a widget never renders its own loading or error state.** There is one status line, one banner, and one toast stack, and everything else reports into them.
-
-### 6.1 The vocabulary
-
-| State | Where it appears | What it says | What the pane shows |
-|---|---|---|---|
-| **Loading** (first load, nothing yet) | Status bar left slot, and only there | `loading messages…`, `searching…`; the chat list has no loading line of its own | Empty rows, no skeleton animation, no spinner inside the pane |
-| **Empty** (loaded, genuinely nothing) | Inside the pane, centred | `no chats yet` plus one hint line naming the key that fixes it | Nothing else |
-| **No results** | Inside the pane, centred | `nothing in <label>` plus `Ctrl-B for every chat` | The label is named so the user sees why it is empty |
-| **Error** (a request failed) | Toast, plus the status bar's left slot in `danger` for 8 s | `couldn't load messages · Ctrl-R to retry` | The pane keeps whatever it had; it never blanks on error |
-| **Offline** (backend unreachable) | Banner, persistent | `offline · retrying in 4s · Ctrl-R now` | Cached content stays readable; the composer accepts text and queues it |
-| **Reconnecting** | Same banner, different text | `reconnecting · attempt 3 · next in 8s` | Same as offline |
-| **Logged out** | Banner, `danger` | `this account was logged out on the phone · Ctrl-L to pair again` | Everything cached stays visible, greyed |
-| **Permission denied** | Inside the dialog that asked, plus a toast | `only admins can add members here` | The dialog stays open with the control disabled and the reason under it |
-| **Rate limited / pacing** | Status bar right slot, and on the composer's own row | `pacing · 2 queued · next in 6s` | Messages already sent show their tick state; queued ones show `queued` |
-
-### 6.2 Rules
-
-1. **One announcement per cause.** If three chats fail to load, the status bar says `couldn't load 3 chats` once, not three toasts.
-2. **Announcements expire or clear on success.** Nothing stays in the status bar after the thing it described succeeded.
-3. **Spinners are expensive and rarely worth it.** A progress indicator is text plus an 8-frame glyph cycle, advanced only while something is genuinely in flight, at 12 frames per second, drawn in the status bar only. No spinner ever appears inside a list or a bubble.
-4. **Errors keep the data.** A failed refresh never empties a pane that had content.
-5. **The toast stack is three deep, one line each, four seconds,** bottom-right of the list pane, `raised` background. Destructive confirmations never use toasts; they use dialogs.
-
----
-
-## 7. Overlays, dialogs, toasts
-
-### 7.1 Overlay rules
-
-- **One overlay at a time.** Opening a second one replaces the first, except a confirmation, which stacks over its parent and is the only overlay allowed to do so.
-- Overlays are centred, framed in `line`, `raised` background, sized as a fraction of the terminal with a minimum and a maximum (each screen says which).
-- The pane behind an overlay dims: its text drops to `dim` and its accent to `accent_dim`. It does not scroll, and it does not receive keys.
-- `Esc` closes any overlay. There is no overlay that requires a mouse.
-
-### 7.2 The overlay types
-
-| Type | Shape | Keys |
+| State | Where it appears | What it says |
 |---|---|---|
-| **Picker** (emoji, sticker, GIF, filter, label, forward target) | Framed grid or list, search line on top, `Esc` close | arrows or `↑↓` moves the cursor, `Enter` choose, `Esc` close, `/` focus search |
-| **Prompt** (one text field: rename group, jump to date, set about) | Framed, label line, input line, hint line | `Enter` submit, `Esc` cancel |
-| **Confirm** | Framed, question, the exact consequence in `dim`, two buttons | `Enter` confirm, `Esc` cancel, `y`/`n` |
-| **Menu** (message actions, chat actions) | Unframed list anchored at the row, `raised` background | `↑↓` moves the cursor, `Enter`, `Esc` |
-| **Viewer** (image, document preview, poll results) | Full screen minus status bar | `Esc` close, `o` open external, `+`/`-` zoom where applicable |
-| **Call** | Full-width band at the top of the frame, not modal | `Ctrl-A` answer, `Ctrl-D` decline, `Esc` dismiss |
+| Connection | the footer, right, always | `● connected` in `good`, `● connecting…` in `warn`, `● offline` in `bad`, `● not linked` in `bad` |
+| What the keys do here | the footer, left | the hint row for the focused pane, key in `accent`, action in `dim` |
+| Something just happened | a toast pill, top right of the body | one line: a copy confirmation, a mute, a send that failed |
+| A card is asking | inside the card | `asking the store…`, `daemon asking…`, `asking the server…` — a card is allowed to say what it is waiting for, because it is modal and the wait belongs to it |
+| A request failed | toast, and the card keeps what it had | the card never blanks on error |
+| A pane is loading its first page | nowhere | the pane is empty until there is something true to put in it |
 
-### 7.3 Confirmations
+Rules:
 
-Anything that destroys or sends on someone else's behalf gets a confirm dialog naming the object and the consequence in the user's terms:
+1. **One announcement per cause.** Three failed loads say it once.
+2. **Announcements clear themselves.** A toast lives a few seconds and then the
+   spring takes it away; the footer's connection word is state, not news, and stays
+   until it is no longer true.
+3. **Errors keep the data.** A failed refresh never empties a pane or a card that
+   had content.
+4. **Cards may say what they are waiting for.** That is the one exception to "a
+   widget never renders its own loading state", and it is the right exception: a
+   card covers the frame, so there is nowhere else to put the sentence.
 
-```
-┌ Delete for everyone? ───────────────────────┐
-│ This removes it for everyone in "Team".     │
-│ They see "You deleted this message".        │
-│                                             │
-│            [ delete ]      [ cancel ]       │
-└─────────────────────────────────────────────┘
-```
+## 7. Cards, popups, confirmations, toasts
 
-Confirm dialogs are required for: revoke, delete for me, delete chat, leave group, remove member, demote admin, block, clear chat history, log out an account, delete a device slot.
+Every surface that is not the list, the thread or the footer is a **card**.
 
-### 7.4 Toasts
+**The card.** A box in `line` with the card's name on its top edge, over the
+`panel` ground, centred in the window, drawn by `ui::card(buf, area, title, skin)`.
+Its size is its own: 34 columns for contact info, 52 for settings and for the poll
+picker, 40 for jump to a date, wider for a list of hits. A card that needs more
+rows takes them; the frame it was shot in is in §9.
 
-Three maximum, oldest dropped first, one line, never modal, never the only place a destructive result is reported. They carry: send failures, media failures, copy confirmations, "muted for 8 hours", "pinned". They do not carry: anything the status bar already says.
+**Rules.**
 
----
+- One card at a time. Opening another replaces it.
+- A **popup** (a menu, a prompt, a confirmation, the forward picker) draws above
+  the card that opened it and takes the keys first, so a prompt opened from a card
+  types into the prompt and not into the card underneath. The four global keys —
+  `Ctrl-Q`, `F1`, `F2`, `F3` — still win over both.
+- `Esc` closes the topmost thing. A card that is the only thing open closes on
+  `Esc`; a card with a popup over it closes the popup first.
+- A card takes the keys while it is open: arrows move, `Enter` does, `Esc` leaves,
+  and the letters it advertises in its own key line do what the line says. A key
+  that cannot do its job is not advertised — the footers were audited for exactly
+  this and six of them were lying.
+- No card needs a mouse, though buttons are clickable where they are drawn.
+
+**Confirmations.** Anything destructive or sent on someone else's behalf asks
+first, in a popup that names the object and the consequence in the user's terms.
+Confirmations are required for: revoke, delete for me, delete chat, leave group,
+remove member, demote an admin, block, clear history, log out an account, unlink a
+device.
+
+**Toasts.** One at a time, one line, a pill at the top right of the body, `accent`
+ground or `bad` for a failure, sprung in and out. They carry: send failures, media
+failures, copy confirmations, "muted", "pinned". They never carry anything the
+footer already says.
 
 ## 8. Keys
 
-### 8.1 Priority
+**Priority, first match wins:**
 
-When a key could mean two things, this order decides, first match wins:
+1. **A popup**, if one is open. It takes everything except `Ctrl-Q`, `F1`, `F2`
+   and `F3`.
+2. **A card**, if one is open. It takes the keys it advertises and closes on `Esc`.
+3. **The focused pane**: the list, the thread, or the composer.
 
-1. **Modal overlay.** If an overlay is open, it owns every key except `Ctrl-Q`.
-2. **Text capture.** If the composer or a search field has focus, printable keys insert text. `Esc` leaves capture. `Enter` sends or submits.
-3. **Pane-local bindings.** The focused pane's table in section 8.3.
-4. **Global bindings.** Section 8.2.
+There is no fourth level: the client has no global binding that fires while a card
+or a popup is up, because a card that is open owns the frame.
 
-Two consequences worth writing down:
+**Global, always available:** `Ctrl-Q` quit · `F1` help (every binding for the
+current context, generated from the same dispatcher that runs them, so it cannot
+go stale) · `F2` next theme · `F3` theme list · `Ctrl-X` blocked numbers ·
+`Ctrl-K` focus the chat list · `Ctrl-N` new chat by number · `Ctrl-F` search: find
+in an open chat, or the list's filter when the list has focus · `Ctrl-J` jump to a
+date, in an open chat · `Ctrl-P` compose a poll · `Ctrl-E` emoji · `Ctrl-O` attach ·
+`Alt-Up` / `Alt-Down` previous / next chat · `Tab` / `Shift-Tab` next / previous of
+the three focus states.
 
-- No global binding is a bare printable character except `Esc`, `Tab`, and `?`. Everything else global is `Ctrl`-modified, so it can never collide with typing.
-- There is **no letter type-ahead** in the chat list. `q` quits, so letters are not safe for jump-to-name. Jumping by name is `/` (filter) or `Ctrl-K` (quick switch), both of which are instant and local.
+**The list:** `↑` / `↓` move · `Enter` open the chat and focus the thread · typing
+filters the list · `Esc` clears the query, then clears the filter, then does
+nothing · `→` goes to the composer of the open chat.
 
-### 8.2 Global
+**The thread:** `↑` / `↓` move the message cursor · `PageUp` / `PageDown` scroll a
+screen · `Enter` opens the message's menu — reply, react, forward, star, edit within
+the fifteen minutes, copy, message info, media, delete · `g` goes to the message a
+message answers · `Esc` back to the composer.
 
-| Key | Action | Notes |
-|---|---|---|
-| `Esc` | Back one level: close overlay, leave composer, cancel reply, close info, else collapse thread to list | Never quits |
-| `Tab` / `Shift-Tab` | Next / previous pane | Skips panes that are hidden |
-| `Ctrl-Q` | Quit Joney | Confirm only if a draft or an unsent queue exists |
-| `Ctrl-K` | Quick switch: chats and contacts by name | Overlay, instant from local store |
-| `Ctrl-F` | Search in the current context | Thread: in-conversation. List: chat filter. Channels: channel search |
-| `Ctrl-Shift-F` | Global message search | Section 10.6 |
-| `Ctrl-N` | New chat by number | Prompt |
-| `Ctrl-R` | Retry the last failed thing, or reconnect if offline | The one key that always recovers |
-| `Ctrl-J` | Jump to date or message | Prompt |
-| `Ctrl-L` | Diagnostics panel | Section 10.27 |
-| `Ctrl-,` | Settings | Section 10.22 |
-| `Ctrl-1`..`Ctrl-4` | Rail: chats, channels, calls, settings | Works even when the rail is hidden |
-| `Ctrl-Left` / `Ctrl-Right` | Narrow / widen the focused pane | List and info only |
-| `?` | Keyboard help overlay, generated from the same table the app uses | Never a stale document |
-| `Ctrl-C` | Copy the selected message text, else the focused row's name | Same as `y` in the thread |
+The thread deliberately has **a menu rather than a key per action**. Every action
+the client can take on a message is in one list, drawn from the same `Act` values
+that a click would fire, so the menu cannot drift from the bindings and there is no
+letter to remember.
 
-### 8.3 Chat list
+**The composer:** `Enter` sends · `Esc` leaves the composer and keeps the draft ·
+`↑` chooses a message to edit or answer · typing inserts. There is no newline key
+today: `Enter` always sends, which is a hole rather than a decision (see §11).
 
-| Key | Action |
-|---|---|
-| `j` / `k` | Next / previous chat |
-| `Ctrl-D` / `Ctrl-U` | Half page down / up |
-| `g` / `G` | First / last chat |
-| `Enter` | Open chat, focus thread |
-| `/` or `Ctrl-F` | Filter the list (local, instant) |
-| `1`..`5` | Filter: All, Unread, Groups, Favourites, Labels menu |
-| `p` | Pin / unpin (local, see 3.2) |
-| `m` | Mute menu: 8 hours, 1 week, always, unmute |
-| `a` | Archive / unarchive |
-| `u` | Mark unread |
-| `Shift-U` | Mark read |
-| `l` | Labels menu for this chat |
-| `i` | Open info pane |
-| `Delete` | Delete chat (confirm) |
-| `Ctrl-O` | Open the chat in a new... nothing. Reserved, unbound. |
+**Cards:** each card's own last lines say what its keys are, and they are the
+authority — `↑↓ choose · enter opens · esc closes` is the shape of all of them.
+The letters a card advertises are the letters it handles.
 
-Filters are visible as a single row of chips at the top of the list, `accent` on the active one, with counts where the backend has them.
-
-### 8.4 Thread
-
-| Key | Action |
-|---|---|
-| `j` / `k` | Move the message cursor down / up |
-| `Ctrl-D` / `Ctrl-U` | Half page |
-| `g` / `G` | Oldest loaded / newest |
-| `PageUp` at the top | Load older (shows `loading older…` in the status bar) |
-| `Enter` | Open: media viewer for media, action menu for text, results for a poll, thread for a reply |
-| `r` | Reply, focus composer with quote context |
-| `e` | React: quick row of 6 recent emoji, `Ctrl-E` for the full picker |
-| `f` | Forward: chat picker |
-| `s` | Star / unstar (local) |
-| `E` | Edit, only when `from_me` and under 15 minutes; otherwise the key explains why in the status bar |
-| `d` | Delete menu: for me, for everyone (confirm) |
-| `i` | Message info: sender, time, id, delivery, edits |
-| `o` | Open media in the OS viewer, or the document in the OS handler |
-| `y` | Copy message text |
-| `j` / `k` with a jump target | - |
-| `Ctrl-J` | Jump to date |
-
-The message cursor is a `raised` background on the whole row plus an `accent` 1-column marker at the pane's left edge. There is always a cursor once the thread has focus; the newest message is selected when a chat opens.
-
-### 8.5 Composer
-
-| Key | Action |
-|---|---|
-| `i` or `Enter` (with the thread focused and nothing selected but the newest) | Focus the composer |
-| `Enter` | Send |
-| `Ctrl-J` | New line (this is why `Enter` can send; `Ctrl-J` sends LF, `Enter` sends CR) |
-| `Esc` | Cancel reply context if any, else leave the composer, keeping the draft |
-| `Ctrl-E` | Emoji picker |
-| `Ctrl-S` | Sticker picker |
-| `Ctrl-G` | GIF picker |
-| `Ctrl-O` | Attach: file browser |
-| `Ctrl-R` | Voice note: start, then `Enter` sends, `Esc` cancels |
-| `Ctrl-V` | Paste. A pasted image becomes an attachment; a pasted URL offers a link preview |
-| `Up` when the composer is empty | Edit the last message you sent |
-| `@` | Mention autocomplete in a group |
-| `:` | Emoji autocomplete by shortcode |
-
-Send is optimistic: the message appears immediately with `◌` in `dim` and becomes `✓` on `SendResult`. A failure turns the row `danger`, keeps the text, and puts `not sent · Enter to retry` in the status bar.
-
-### 8.6 Forbidden
-
-Do not bind: `Ctrl-Z`, `Ctrl-S` outside the composer, `Ctrl-D` outside lists (it means EOF to some terminals), or anything to bare letters in the thread other than the table above. Do not add a vim-style command line. Do not require a mouse for anything, ever.
-
----
+**Forbidden:** do not bind a key that the footer or a card does not advertise; do
+not add a vim command line; nothing may require a mouse. A key that cannot do its
+job is removed rather than drawn greyed out.
 
 ## 9. The performance contract
 
@@ -612,7 +620,7 @@ The UI is the only thing that decodes and draws. The budgets are:
 **History.** Nothing is loaded until it is asked for.
 
 - Opening a chat loads the newest 50 messages. `PageUp` at the top requests 50 more. There is no "load all", no prefetch of the next page, and no background sync of chats the user has not opened.
-- Jump to date loads one page around the target and reports `loaded 50 messages around 12 Dec` in the status bar.
+- Jump to date loads one page around the target and reports `loaded 50 messages around 12 Dec` in a toast.
 - The backend may hold more in its store than the UI has; the UI asks for a window and holds a window (cap: 5,000 messages, oldest dropped first).
 
 **Chat list previews.** Fetched per visible row only, one request each, cached permanently, at most 4 in flight. A row that has never been visible has no preview and shows only its time. This is deliberate: it is 30 requests on a screen, not 300.
@@ -686,7 +694,7 @@ The QR is drawn with half blocks from the backend's QR image, decoded once at 33
 |---|---|
 | Loading QR | `getting a code…` |
 | QR ready | The code and a countdown |
-| QR expired | The code is replaced in place; a one-line note `code refreshed` in the status bar, no toast |
+| QR expired | The code is replaced in place; a one-line note `code refreshed` in a toast, no toast |
 | Waiting for scan | `waiting for scan…` and the countdown |
 | Pairing code ready | `ABCD-1234`, the phone number it is for, and `enter this on your phone` |
 | Pairing accepted | `paired as +91 …` and a 1 s hold before moving on |
@@ -709,11 +717,11 @@ The QR is drawn with half blocks from the backend's QR image, decoded once at 33
 
 | State | Shows |
 |---|---|
-| One account | The screen is skipped; the rail shows a single avatar tile |
+| One account | The screen is skipped; the calls screen shows a single avatar tile |
 | Several accounts | The list, active one marked `accent` |
 | A slot that was never paired | `not paired · Enter to pair` |
 | A slot whose session died | `logged out · Enter to re-pair`, cached data still readable |
-| Bridge unreachable | The list from the local cache, dimmed, banner above |
+| Bridge unreachable | The list from the local cache, dimmed, the footer saying so |
 
 **Keys.** `↑↓` moves the cursor, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account (creates a slot, goes to 10.2), `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
 
@@ -754,7 +762,7 @@ Row plan, two lines, fixed:
 | Empty | `no chats yet` centred, `Ctrl-N to start one` under it |
 | Empty because of a label filter | `nothing in <label>`, `Ctrl-B for every chat` |
 | Loading | No rows: the pane is empty until the first page of chats arrives, and it says nothing it cannot back up |
-| Offline / reconnecting | The cached list, with the banner over the panes |
+| Offline / reconnecting | The cached list, with the footer saying so |
 | Preview not sent yet | `no preview yet` on line 2 |
 
 **Keys.** Section 8.3. Plus `Space` opens the action menu for the selected chat.
@@ -793,7 +801,7 @@ Row plan, two lines, fixed:
 - **Message grouping.** Consecutive messages from one person share one name, not one row: every message keeps its own time. A run breaks when the sender changes, when the direction changes, and at a day divider.
 - **Own messages.** No sender name. Body aligned left like everyone else (a terminal is not a phone) with `bubble_self` background and the tick at the end of the head row: `✓` sent, `✓✓` delivered or read, `✓✓♪` played, `✗` failed.
 - **Body rendering per kind.** text: wrapped, up to 12 lines then `… 4 more lines · Enter to expand`. image/video/gif: half-block tile 40x12 cells max, caption under. sticker: 16x8 tile, no caption. voice: `▁▂▅▃▂` waveform, duration, `▶`. audio: filename, duration, `▶`. document: filename, size, `↓`. location: name, coordinates, `Enter` for a text map. contact: name, phone, `Enter` to message. poll: the question, then one row per option with `●` for a vote this account cast and `○` for one it did not, then `your answer, not the counts: a linked device is not told them`. system: centred `dim` line, no bubble. call: `☎ missed voice call` as a system line, with duration when known.
-- **Quote block.** 1 to 3 lines, `│` bar in `accent_dim`, sender name then the quoted body in `dim`.
+- **Quote block.** 1 to 3 lines, `│` bar in `dim`, sender name then the quoted body in `dim`.
 - **Reactions.** One line under the message: emoji and count, `dim`, `accent` when the account is among the reactors.
 - **Loading a channel's posts.** A channel with nothing cached offers `enter  load the last posts` rather than an empty thread, because a channel's history is asked of the server and not of the store.
 - **Channel counters.** One row under a channel post: `42 views · 1 forward`, `dim`, singular and plural. Views are reported to a channel's admins only, so a zero is left out rather than claimed and a post with neither number gets no row at all. The numbers are asked for when the channel opens and refreshed when a post arrives; they are not stored, because a stored view count is stale the moment it lands.
@@ -810,10 +818,10 @@ Row plan, two lines, fixed:
 | Loading (cached exists) | The messages it already has; nothing is announced, because the page is readable |
 | Loading (nothing cached) | `loading messages…` centred in the body |
 | Empty chat | `no messages here yet` centred in the body, composer focused |
-| Offline | Cached messages, banner, composer still accepts and queues |
-| Reconnecting | Same, banner with attempt count |
-| Load older in flight | `loading older posts…` in the status bar; no row inserted |
-| Nothing older on this device | `nothing older on this device` in the status bar when pgup is pressed at the top of what the store holds |
+| Offline | Cached messages, the footer saying so, composer still accepts and queues |
+| Reconnecting | Same, and the footer says `connectingâ€¦` |
+| Load older in flight | `loading older posts…` in a toast; no row inserted |
+| Nothing older on this device | `nothing older on this device` in a toast when pgup is pressed at the top of what the store holds |
 | Nothing older to ask for | `no older posts to ask for` when a channel's history is asked of the server and it has none |
 | Load older failed | Toast `couldn't load older messages`, `Ctrl-R` retries |
 | Media failed | The tile becomes `couldn't load · r to retry` inside the message, not a toast |
@@ -828,7 +836,7 @@ Row plan, two lines, fixed:
 
 ### 10.6 Search
 
-**Status: both modes are built, and they are different things.** The in-conversation mode is a find line in the divider row under the header: `find · <query>`, then the counter and the keys on the right (`2 of 3  enter next · N back · esc`). Typing asks the daemon for matches in this chat, `enter` and `N` move the cursor to the next and previous match so the thread follows it, `esc` puts the line away, and an empty line says `esc closes` rather than claiming a count of nothing. It does not filter the thread and it does not highlight the word: the thread stays whole and the cursor is what moves. Filtering and a highlight are the plan half. The global search is a centred card titled `search`: the query line, the hits with the chat's name, `20 matches in 20 messages on this device`, and `↑↓ choose · enter opens · esc closes`. The in-conversation mode is not built: `Ctrl-F` in a thread opens nothing, and the `3 of 12` counter and `n`/`N` between matches do not exist. What follows describes both; only the card is there.
+**Status: the search card is built; the in-conversation find line is not.** `Ctrl-F` in a thread opens the search card. There is no find line under the header, no `3 of 12` counter, no `n`/`N` between matches and no highlight inside the thread: the thread stays whole and the cursor is what moves. The rest of this section describes both modes as designed; where they differ from what is built, the card is what exists.
 
 **Two modes, one visual language.** Both read the backend's local index, so both are instant and both work offline.
 
@@ -880,7 +888,7 @@ Row plan, two lines, fixed:
 │ enter send · ctrl-j newline · @ mention · ctrl-e emoji          │  hint line, dim
 ```
 
-- **Reply bar.** 1 row, `accent_dim`, shows `reply to <name>: <first 40 chars>`, `⌫` or `Esc` cancels it.
+- **Reply bar.** 1 row, `dim`, shows `reply to <name>: <first 40 chars>`, `⌫` or `Esc` cancels it.
 - **Input.** Wraps at the pane width. Grows one row per line up to 5 rows, then scrolls internally. The cursor is the terminal cursor, at the insertion point.
 - **Hint line.** Contextual: default is the send/newline hint; in edit mode it is `editing · enter save · esc cancel`; with a pending attachment it is `1 attachment · enter send · ctrl-o add another · esc remove`.
 - **Edit mode.** Editing a message replaces the input content, the reply bar becomes `editing your message`, and the original message is dimmed in the thread with a marker.
@@ -890,9 +898,9 @@ Row plan, two lines, fixed:
 | State | Shows |
 |---|---|
 | Empty | Placeholder in `faint`: `message <chat name>` |
-| Draft restored | The draft text, and `draft restored` in the status bar once |
+| Draft restored | The draft text, and `draft restored` in a toast once |
 | Sending | Message already in the thread with `◌`; input cleared immediately |
-| Queued (offline or pacing) | `queued · sends when connected` in the status bar, count on the right |
+| Queued (offline or pacing) | `queued · sends when connected` in a toast, count on the right |
 | Send failed | The row turns `danger`, the input is refilled only if the user asks with `Enter` on the failed row |
 | Too long | `WhatsApp's limit is 65,536 characters` and the counter appears at 60,000 |
 | Attachment too big | `that file is 68 MB, the limit is 50 MB` from `app_info` |
@@ -915,7 +923,7 @@ Row plan, two lines, fixed:
 
 **GIF (`Ctrl-G`).** WhatsApp's GIF search is a client-side provider, not a session feature (3.2), so the picker is a **library**, not a search: GIFs previously sent or received in this chat and in recent chats, plus files from disk. A footer line states this plainly: `gifs come from your own history and files · whatsapp's gif search isn't available here`. Selecting one sends the file through `send_media{kind: video}`; the footer also says it will arrive as a looping video.
 
-**States.** Loading (sticker grid first paint): empty grid, status bar `loading stickers…`. Empty: `no stickers in this chat yet` / `+ to send one`. Error: toast, grid keeps what it had.
+**States.** Loading (sticker grid first paint): empty grid, footer `loading stickers…`. Empty: `no stickers in this chat yet` / `+ to send one`. Error: toast, grid keeps what it had.
 
 **Data.** `send_media{kind: sticker}`, `send_media{kind: video}`, `app_info` limits.
 
@@ -929,7 +937,7 @@ Row plan, two lines, fixed:
 - Entries: directories first, then files. Each row: glyph by type, name, size, modified date in 12-hour form.
 - Preview column: for an image, the half-block tile; for text, the first 12 lines; for anything else, size, type, and nothing else.
 
-**States.** Loading a directory (fast, local): no announcement under 100 ms, `reading…` in the status bar beyond that. Permission denied: `can't read that folder` in the path line, previous directory kept. Empty folder: `empty`. Selected file too large: the confirm says so before sending.
+**States.** Loading a directory (fast, local): no announcement under 100 ms, `reading…` in a toast beyond that. Permission denied: `can't read that folder` in the path line, previous directory kept. Empty folder: `empty`. Selected file too large: the confirm says so before sending.
 
 **Flow.** `Enter` on a file opens a small confirm strip under the browser: `send report.pdf (2.1 MB) as a document · ctrl-o to add another · enter to send`. Images get a caption field; documents do not. `Enter` on a directory descends.
 
@@ -955,7 +963,7 @@ Row plan, two lines, fixed:
 
 **Purpose.** Looking at one thing properly.
 
-**Image.** Full pane minus status bar. The image is drawn as large as fits, preserving aspect ratio, at 2 pixels per cell. `+`/`-` step through three zoom buckets (fit, 1x cells, 2x cells), each a separate decode at that bucket's size and each cached separately. `o` opens the original in the OS viewer. Caption, sender, and time in the status bar.
+**Image.** Full pane minus the footer. The image is drawn as large as fits, preserving aspect ratio, at 2 pixels per cell. `+`/`-` step through three zoom buckets (fit, 1x cells, 2x cells), each a separate decode at that bucket's size and each cached separately. `o` opens the original in the OS viewer. Caption, sender, and time in a toast.
 
 **Video.** No playback. Poster frame if present, duration, size, `o` opens the OS player, `y` copies the path.
 
@@ -965,7 +973,7 @@ Row plan, two lines, fixed:
 
 **Contact.** Name, phone, and `Enter` opens a chat with them (`contact_check` first; if not on WhatsApp, say so).
 
-**States.** Downloading (`downloading 62%` in the status bar, the pane shows the placeholder tile), failed (`couldn't download · r to retry`), expired (`this media is no longer available`), unsupported (`can't preview this type · o to open it`).
+**States.** Downloading (`downloading 62%` in a toast, the pane shows the placeholder tile), failed (`couldn't download · r to retry`), expired (`this media is no longer available`), unsupported (`can't preview this type · o to open it`).
 
 **Data.** `download_media` returns `file_url` under the media cache; the backend fetches and caches it, the UI reads the local path.
 
@@ -1050,11 +1058,11 @@ The rows are the actions this message can take: a photo has `download the file`,
 | Composing, invalid | Send disabled, reason in the hint line |
 | Sending | The message in the thread with `◌` |
 | Send failed | Row turns `danger`, `that answer is N characters, and an answer takes at most 100` for a vote that cannot be sent, the dialog is gone but the draft is kept in the composer |
-| Voting | Bars update immediately, `space picks · enter sends · esc closes · N of M` in the status bar for the round trip |
+| Voting | Bars update immediately, `space picks · enter sends · esc closes · N of M` in a toast for the round trip |
 | Vote failed | Bars revert, toast `this device is not told the vote counts` |
 | No votes yet | `no votes yet` under the question, bars at zero |
 | Closed | `0 votes` when the card has a count of none, and `this device is not told the vote counts` when the bridge does not report them, bars frozen, `x` does nothing and says so |
-| Loading voters | `this device is not told the vote counts` in the status bar, the list keeps its previous content |
+| Loading voters | `this device is not told the vote counts` in a toast, the list keeps its previous content |
 
 **Keys.** Compose: `Enter`, `Backspace`, `Tab` between fields, `enter` sends the vote send, `Esc` cancel. Vote: `↑↓` moves the cursor, `x`, `Enter`, `v`, `Esc`.
 
@@ -1068,7 +1076,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Purpose.** Who am I talking to.
 
-**Regions.** The info pane, 34 columns.
+**Regions.** The info card, 34 columns.
 
 ```
 ┌────────────────────────────────┐
@@ -1091,7 +1099,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 └────────────────────────────────┘
 ```
 
-**States.** Loading (`loading…` in the status bar, the name from the chat row shown at once). No about (`no about`). No avatar (`initials`). Blocked (`blocked · b to unblock` in `danger`). Not on WhatsApp (`not on whatsapp` where the presence line is). Business (`business account` plus `view profile` when the backend returns business data).
+**States.** Loading (`loading…` in a toast, the name from the chat row shown at once). No about (`no about`). No avatar (`initials`). Blocked (`blocked · b to unblock` in `danger`). Not on WhatsApp (`not on whatsapp` where the presence line is). Business (`business account` plus `view profile` when the backend returns business data).
 
 **Keys.** `m` message, `c` call, `b` block/unblock (confirm), `l` labels, `x` clear chat (confirm), `y` copy number, `Esc` close.
 
@@ -1103,7 +1111,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Purpose.** What this group is, before touching it.
 
-**Regions.** The info pane, or a full screen when the pane is narrow.
+**Regions.** The info card, or a full screen when the pane is narrow.
 
 ```
 ┌────────────────────────────────┐
@@ -1136,7 +1144,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 | State | Shows |
 |---|---|
-| Loading | Name and counts from the chat row, `loading members…` in the status bar |
+| Loading | Name and counts from the chat row, `loading members…` in a toast |
 | Empty topic | `no topic` and `e to add one` |
 | Pending requests | `3 waiting` row in `warn`, `Enter` opens 10.16's request list |
 | Not a member any more | `you're no longer in this group`, pane read-only |
@@ -1205,7 +1213,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 | State | Shows |
 |---|---|
-| Not an admin | The screen opens read-only: settings rows `faint`, admin keys explain `only an admin can do this` (the client does not yet know whether the account is one, so a refused call says it) in the status bar, `L` and `c` still work |
+| Not an admin | The screen opens read-only: settings rows `faint`, admin keys explain `only an admin can do this` (the client does not yet know whether the account is one, so a refused call says it) in a toast, `L` and `c` still work |
 | Action in flight | The row shows `…` in `dim` on the right; the rest of the screen stays usable |
 | Action succeeded | Row updates in place, toast with the result |
 | Action refused by WhatsApp | Toast with the reason, the row reverts |
@@ -1247,7 +1255,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Purpose.** Following and reading channels.
 
-**Regions.** Rail section 2. The list is channels: name, follower count, last post time, and ` muted` in words when the mute still holds. The thread is the channel: posts as messages, reaction counts under a post, and the counter row (`42 views · 1 forward`) with forwards whenever there is a number and views only when WhatsApp reports them, which it does only to a channel's admins.
+**Regions.** Calls section 2. The list is channels: name, follower count, last post time, and ` muted` in words when the mute still holds. The thread is the channel: posts as messages, reaction counts under a post, and the counter row (`42 views · 1 forward`) with forwards whenever there is a number and views only when WhatsApp reports them, which it does only to a channel's admins.
 
 **The channel card** (built, `channel.rs`) draws: the name, `<n> followers, verified by WhatsApp` when it is, the description, `enter  load the last posts`, `f follow · u unfollow · m mute`, and the invite code as `invite <code>`.
 
@@ -1260,7 +1268,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 │  👍 214   ❤️ 88                           2.1k views        │
 ```
 
-**Channel info pane.** Name, description, subscriber count, verification, invite code, mute toggle, follow/unfollow, and `owned` with an `edit` action when this account created it.
+**Channel info card.** Name, description, subscriber count, verification, invite code, mute toggle, follow/unfollow, and `owned` with an `edit` action when this account created it.
 
 **Find channels: not built.** No directory screen exists and `Ctrl-F` does not open one. The design below is the plan: `Ctrl-F` in the channel section would open the directory - search line, a `view` row of chips (Recommended, Trending, Popular, New, Featured), category filters, and results with name, description and subscriber count. `Enter` opens, `f` follows. Paging follows the backend's cursor.
 
@@ -1275,7 +1283,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 | Directory empty | `no channels match "football"` |
 | Paging | `loading more…` at the bottom of the list, never a toast |
 | Followed or muted | Row updates in place, toast confirms |
-| Post reaction attempted | `reactions on channels can't be sent from a linked device` in the status bar, nothing else happens |
+| Post reaction attempted | `reactions on channels can't be sent from a linked device` in a toast, nothing else happens |
 
 **Keys.** `f` follow/unfollow, `m` mute, `i` info, `Enter` open, `Ctrl-F` directory, `↑↓` moves the cursor, `Esc`.
 
@@ -1287,7 +1295,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Purpose.** The surfaces a channel owner needs, since creating one is achievable.
 
-**Create.** `n` in the channel section opens a 52-column dialog: name (required, 1 to 25 characters) and description (optional, up to 512). `enter` sends the vote creates. On success the channel is opened and its info pane says `you own this channel`.
+**Create.** `n` in the channel section opens a 52-column dialog: name (required, 1 to 25 characters) and description (optional, up to 512). `enter` sends the vote creates. On success the channel is opened and its info card says `you own this channel`.
 
 **Owner panel.** `e` on an owned channel opens a panel: rename, change description, change the picture, copy the invite link, and a `views` summary for recent posts. Each edit is a prompt or a file browser, saved on `Enter`, confirmed by a toast and the value changing in place.
 
@@ -1313,7 +1321,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Purpose.** Post a status, and manage what you posted.
 
-**Regions.** Rail section 2, status item.
+**Regions.** Calls section 2, status item.
 
 ```
 ┌ Status ─────────────────────────────────────────────────────┐
@@ -1338,7 +1346,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 |---|---|
 | Empty text | Post disabled, `write something or attach a picture` in the hint |
 | Too long | Counter appears at 600 characters, limit 700, post disabled past it |
-| Posting | `posting…` in the status bar, the button text becomes `posting` |
+| Posting | `posting…` in a toast, the button text becomes `posting` |
 | Posted | Row appears at the top of your posts with the right time |
 | Failed | Toast with the reason, text kept |
 | Media too large | Size checked before upload, message names both numbers |
@@ -1365,9 +1373,9 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 
 `Ctrl-D` declines. Nothing else is offered. There is no ringing screen, no answer button that would fail after the user pressed it, and no audio that pretends to connect.
 
-**Call log.** Rail section 3 lists recorded calls: name, time, `missed` in `danger`, duration when known. `Enter` on a row says `calls aren't supported yet` in the status bar.
+**Call log.** The calls screen lists recorded calls: name, time, `missed` in `danger`, duration when known. `Enter` on a row says `calls aren't supported yet` in a toast.
 
-**States.** Missed while away (a row appears in the log, no toast), declined (row appears), unsupported action attempted (one status bar line), calls disabled by the backend (`calls are disabled in this build` in the log's footer).
+**States.** Missed while away (a row appears in the log, no toast), declined (row appears), unsupported action attempted (one footer line), calls disabled by the backend (`calls are disabled in this build` in the log's footer).
 
 **Keys.** `Ctrl-D` decline, `↑↓` moves the cursor, `Enter` (explains), `Esc`.
 
@@ -1384,16 +1392,16 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 
 **Purpose.** Everything configurable, with the line between what WhatsApp owns and what Joney owns drawn on every row.
 
-Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearance, Storage, Accounts, Presence, Calls, About). Right: the section's fields. Every row shows its owner: `whatsapp` for things the session writes, `joney` for local settings, `read-only` where nothing can write.
+Calls section 4. Left column: sections (Profile, Privacy, Notifications, Appearance, Storage, Accounts, Presence, Calls, About). Right: the section's fields. Every row shows its owner: `whatsapp` for things the session writes, `joney` for local settings, `read-only` where nothing can write.
 
 **States.**
 
 | State | Shows |
 |---|---|
 | Loading | `loading settings…` |
-| Unsaved changes | `unsaved · ctrl-s` in the status bar |
-| Save failed | `couldn't save: <reason>` in the row and the status bar, value reverted |
-| Read-only row focused | `this is read-only` in the status bar, no toggle responds |
+| Unsaved changes | `unsaved · ctrl-s` in a toast |
+| Save failed | `couldn't save: <reason>` in the row and the footer, value reverted |
+| Read-only row focused | `this is read-only` in a toast, no toggle responds |
 | No account | Sections that need one are `faint` with `not connected` on the right |
 
 **Keys.** `↑↓` moves the cursor, `Enter` edit or toggle, `Ctrl-S` save a text field, `r` reset a row to default, `Esc` back.
@@ -1427,7 +1435,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 | Editing a field | Inline input on the row, `Enter` save, `Esc` cancel |
 | Name empty | `a name can't be empty`, save disabled |
 | About too long | Counter at 130 characters, limit 139 |
-| Photo upload | `uploading…` on the row, progress in the status bar |
+| Photo upload | `uploading…` on the row, progress in a toast |
 | Photo too large | `a file over the limit is not attached`, nothing uploaded |
 | Upload failed | Toast, previous photo restored |
 | Remove photo | Confirm: `remove your profile photo? contacts will see initials.` |
@@ -1537,7 +1545,7 @@ left alone and comes back when the poll is sent or cancelled.
 
 ### 10.31 IPC surface (built, not a screen)
 
-`ipc.rs`. The daemon and the client talk over a named pipe (`\\.\pipe\joney`): a request carries a name and its arguments, and the answers are the protocol's own replies. The client asks for `load chats`, `load messages`, `load older messages`, `mark read`, `send a file`, `load that chat`, `check the daemon`, `do that`. Nothing here is drawn: it is the wire under every screen, and a failure in it reaches the status bar as one line.
+`ipc.rs`. The daemon and the client talk over a named pipe (`\\.\pipe\joney`): a request carries a name and its arguments, and the answers are the protocol's own replies. The client asks for `load chats`, `load messages`, `load older messages`, `mark read`, `send a file`, `load that chat`, `check the daemon`, `do that`. Nothing here is drawn: it is the wire under every screen, and a failure in it reaches the footer as one line.
 
 ### 10.32 Blocked numbers (built)
 
@@ -1654,12 +1662,12 @@ Four tiers. Tier 0 is the shortest path to a client that can be used for real me
 
 ### Tier 0: a client he can actually use
 
-1. Frame and panes (section 5), palette (4.2), glyphs (4.3), status bar and banner (6).
+1. Frame and panes (section 5), palette (4.2), glyphs (4.3), footer and toast (6).
 2. Connect and pair: 10.1, 10.2 with QR and pairing code.
 3. Chat list: 10.4 with All only, times, previews, sorting.
 4. Conversation: 10.5 with text, date dividers, grouping, own-message ticks, scroll and `PageUp` older.
 5. Composer: 10.7 with plain text, `Enter` send, `Ctrl-J` newline, optimistic send and reconcile.
-6. Live updates: `MessageNew`, `Receipt`, `AccountState`, plus the offline and reconnecting banner.
+6. Live updates: `MessageNew`, `Receipt`, `AccountState`, plus the offline and reconnecting line in the footer.
 7. Media, read-only: images as half-block tiles, documents as metadata rows, download on `Enter`.
 
 Done when: pair a real account, read a real conversation, send a real message, watch a reply arrive without touching anything, and the budgets in section 9 hold at 140x40.
@@ -1751,7 +1759,7 @@ These do not block the UI, but the UI assumes an answer:
 
 ### 12.4 One page summary, for the impatient
 
-Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
+Two panes: the chat list and the thread, over the theme's wallpaper, with a one-row footer and a card for everything else. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in a toast, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
 
 
 ## Missing on the daemon
