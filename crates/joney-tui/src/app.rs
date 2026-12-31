@@ -726,6 +726,8 @@ impl App {
                         .any(|p| p.jid == mine && (p.is_admin || p.is_super_admin));
                     self.group_rules
                         .insert(group.jid.clone(), (group.is_announce, admin));
+                    // a group has a picture too, and the card draws it
+                    self.want_avatar(&group.jid);
                 }
             }
             "contact_list" => {

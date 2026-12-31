@@ -357,7 +357,7 @@ pub fn draw(frame: &mut Frame, app: &App) {
     if let Some(card) = &app.group {
         pen.cursor = None;
         pen.live = true;
-        card.draw(pen.buf, body, &pen.s);
+        card.draw_with(pen.buf, body, &pen.s, app.avatars.get(&card.jid));
     }
     if app.popup.is_some() {
         pen.cursor = None;

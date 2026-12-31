@@ -472,9 +472,19 @@ impl GroupCard {
     }
 
     fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
+        // the picture sits at the top left, so the first rows start after it
+        let lead = usize::from(crate::avatar::CELLS_ACROSS) + 1;
         let mut out = Vec::new();
+        // a line that shares its row with the picture has that much less room
+        let room = |n: usize| {
+            if n < usize::from(crate::avatar::CELLS_DOWN) {
+                width.saturating_sub(lead)
+            } else {
+                width
+            }
+        };
         out.push(Line::from(Span::styled(
-            format!(" {}", truncate(&self.summary(), width)),
+            format!(" {}", truncate(&self.summary(), room(out.len()))),
             Style::default().fg(s.dim.into()),
         )));
         // The group's own rules, said plainly: a person deciding whether to post
@@ -497,7 +507,7 @@ impl GroupCard {
             // card's width, and a half-said rule is worse than two short ones.
             for rule in rules {
                 out.push(Line::from(Span::styled(
-                    format!(" {}", truncate(rule, width)),
+                    format!(" {}", truncate(rule, room(out.len()))),
                     Style::default().fg(s.faint.into()),
                 )));
             }
@@ -508,7 +518,7 @@ impl GroupCard {
                 secs => format!("messages last {}", spell_duration(secs)),
             };
             out.push(Line::from(Span::styled(
-                format!(" {}", truncate(&expiry, width)),
+                format!(" {}", truncate(&expiry, room(out.len()))),
                 Style::default().fg(s.faint.into()),
             )));
         }
@@ -519,13 +529,13 @@ impl GroupCard {
             .filter(|topic| !topic.trim().is_empty())
         {
             out.push(Line::from(Span::styled(
-                format!(" {}", truncate(topic, width)),
+                format!(" {}", truncate(topic, room(out.len()))),
                 Style::default().fg(s.faint.into()),
             )));
         }
         if let Some(link) = &self.invite {
             out.push(Line::from(Span::styled(
-                format!(" invite {}", truncate(link, width.saturating_sub(8))),
+                format!(" invite {}", truncate(link, room(out.len()).saturating_sub(8))),
                 Style::default().fg(s.text.into()),
             )));
         }
@@ -539,7 +549,7 @@ impl GroupCard {
                 n => format!(" {n} people are waiting to join"),
             };
             out.push(Line::from(Span::styled(
-                truncate(&said, width),
+                truncate(&said, room(out.len())),
                 Style::default().fg(s.text.into()),
             )));
             let start = self.request_cursor.saturating_sub(3);
@@ -558,7 +568,7 @@ impl GroupCard {
                     Style::default().fg(s.faint.into())
                 };
                 out.push(Line::from(Span::styled(
-                    format!("   {}", truncate(&name, width.saturating_sub(4))),
+                    format!("   {}", truncate(&name, room(out.len()).saturating_sub(4))),
                     style,
                 )));
             }
@@ -794,6 +804,19 @@ impl GroupCard {
     }
 
     pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
+        self.draw_with(buf, area, s, None);
+    }
+
+    /// The same card with the group's picture in its corner. A group has a face
+    /// the way a person does, so it is drawn the same way: the picture when the
+    /// daemon has one, the initials when it does not, and never a hole.
+    pub fn draw_with(
+        &self,
+        buf: &mut Buffer,
+        area: Rect,
+        s: &Skin,
+        avatar: Option<&crate::avatar::Avatar>,
+    ) {
         let width = 56.min(area.width);
         let rows = area.height.saturating_sub(2) as usize;
         let lines = self.lines(width.saturating_sub(2) as usize, rows, s);
@@ -817,8 +840,35 @@ impl GroupCard {
             .filter(|name| !name.trim().is_empty())
             .unwrap_or_else(|| crate::ui::bare_jid(&self.jid));
         let inner = card(buf, rect, &title, s);
+        let lines = beside(lines, usize::from(crate::avatar::CELLS_ACROSS) + 1);
         Paragraph::new(lines).render(inner, buf);
+        // the picture goes on last, so nothing the card says can paint over it
+        let tile = Rect {
+            x: inner.x,
+            y: inner.y,
+            width: crate::avatar::CELLS_ACROSS,
+            height: crate::avatar::CELLS_DOWN,
+        };
+        crate::avatar::draw_tile(buf, tile, &title, avatar, s);
     }
+}
+
+/// The first rows of the card share their width with the picture in the corner,
+/// so they start after it.
+fn beside(lines: Vec<Line<'static>>, lead: usize) -> Vec<Line<'static>> {
+    let tall = usize::from(crate::avatar::CELLS_DOWN);
+    lines
+        .into_iter()
+        .enumerate()
+        .map(|(i, line)| {
+            if i >= tall {
+                return line;
+            }
+            let mut spans = vec![Span::raw(" ".repeat(lead))];
+            spans.extend(line.spans);
+            Line::from(spans)
+        })
+        .collect()
 }
 
 /// A disappearing timer in the words the chooser uses. WhatsApp takes four
@@ -895,6 +945,31 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    #[test]
+    fn the_group_card_draws_its_face_beside_the_words() {
+        let s = &crate::themes::Skin::of(&crate::themes::THEMES[0]);
+        let mut card = GroupCard::loading("1@g.us".into());
+        card.set_info(info());
+        let mut buf = Buffer::empty(Rect::new(0, 0, 70, 20));
+        card.draw_with(&mut buf, Rect::new(0, 0, 70, 20), s, None);
+        let drawn = text(&buf, 70, 20);
+        // the corner where a person's picture goes is filled with the group's
+        // initials rather than left a hole, and the words start after it
+        let line = drawn
+            .lines()
+            .find(|line| line.contains("2 members, 1 admin"))
+            .expect("the summary is drawn");
+        let at = line.find("2 members").expect("the summary is on its line");
+        assert!(
+            line[..at].chars().any(|c| !c.is_whitespace()),
+            "the face is drawn before the words: {line:?}"
+        );
+        assert!(
+            line[..at].chars().count() >= usize::from(crate::avatar::CELLS_ACROSS),
+            "the words start clear of it: {line:?}"
+        );
     }
 
     #[test]
