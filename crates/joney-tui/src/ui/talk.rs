@@ -169,6 +169,15 @@ fn items<'a>(pen: &Pen, open: &'a OpenChat, room: usize) -> Vec<Item<'a>> {
     if cache.known.len() > open.messages.len() * 2 + 400 {
         cache.known.retain(|id, _| open.messages.iter().any(|m| m.id == *id));
     }
+    // what the find line is looking for, when it is showing what it found: the
+    // term is drawn in the theme's accent inside the words that carry it
+    let accent: Color = pen.s.accent.into();
+    let find = app
+        .find
+        .as_ref()
+        .filter(|find| find.asked && !find.hits.is_empty())
+        .map(|find| find.query.text.trim().to_owned());
+    let find = find.as_deref();
     let mut out = Vec::with_capacity(open.messages.len() + 8);
     let mut today = String::new();
     let mut speaker: Option<&str> = None;
@@ -194,13 +203,14 @@ fn items<'a>(pen: &Pen, open: &'a OpenChat, room: usize) -> Vec<Item<'a>> {
         let named = open.kind == ChatKind::Group && !m.from_me && speaker != Some(m.sender_jid.as_str());
         speaker = Some(if m.from_me { "" } else { &m.sender_jid });
         let failed = not_sent(app, m);
-        let stamp = stamp(m, named, failed);
+        let hit = find.map(|term| (accent, term));
+        let stamp = stamp(m, named, failed, find);
         let bubble = match cache.known.get(&m.id) {
             Some((known, bubble)) if *known == stamp => bubble.clone(),
             _ => {
                 let answered = m.reply_to.as_ref().and_then(|id| open.messages.iter().find(|o| o.id == *id));
                 let who = answered.map(|a| if a.from_me { "You".into() } else { name_of(a, open) });
-                let bubble = Rc::new(lay(m, room, named, failed, who));
+                let bubble = Rc::new(lay(m, room, named, failed, who, hit));
                 cache.known.insert(m.id.clone(), (stamp, bubble.clone()));
                 bubble
             }
@@ -221,14 +231,57 @@ fn shown(find: Option<&crate::app::Find>, id: &str) -> bool {
     }
 }
 
+/// The term the find line is on, drawn in the accent colour inside the words.
+/// Case is ignored and every occurrence on a line is marked, because a line that
+/// says it twice should say which twice.
+fn highlight(spans: Vec<Span<'static>>, hit: Option<(Color, &str)>) -> Vec<Span<'static>> {
+    let Some((accent, term)) = hit else { return spans };
+    if term.is_empty() {
+        return spans;
+    }
+    // ascii lowercase keeps every byte where it was, so the split indexes stay
+    // right; a term with a case-folding non-ascii letter is left unmarked rather
+    // than marked in the wrong place
+    let needle = term.to_ascii_lowercase();
+    let mut out = Vec::with_capacity(spans.len() + 2);
+    for span in spans {
+        let text = span.content.to_string();
+        let lower = text.to_ascii_lowercase();
+        if !lower.contains(&needle) {
+            out.push(span);
+            continue;
+        }
+        let mut at = 0usize;
+        while let Some(found) = lower[at..].find(&needle) {
+            let start = at + found;
+            let end = start + needle.len();
+            if start > at {
+                out.push(Span::styled(text[at..start].to_string(), span.style));
+            }
+            out.push(Span::styled(
+                text[start..end].to_string(),
+                span.style.fg(accent).add_modifier(Modifier::BOLD),
+            ));
+            at = end;
+        }
+        if at < text.len() {
+            out.push(Span::styled(text[at..].to_string(), span.style));
+        }
+    }
+    out
+}
+
 fn name_of(m: &Message, open: &OpenChat) -> String {
     if m.sender_name.is_empty() { open.name.clone() } else { m.sender_name.clone() }
 }
 
 /// Everything about a message that changes how it is laid out.
-fn stamp(m: &Message, named: bool, failed: bool) -> u64 {
+fn stamp(m: &Message, named: bool, failed: bool, find: Option<&str>) -> u64 {
     let mut h = std::hash::DefaultHasher::new();
     (named, failed, m.kind as u8, &m.text, m.edited_at, m.starred, m.ack as u8, &m.reply_preview).hash(&mut h);
+    // what the find line is looking for changes how the words are drawn, so
+    // a bubble laid out for one search must not be reused for another
+    find.hash(&mut h);
     if let Some(media) = &m.media {
         (media.state as u8, &media.local_path).hash(&mut h);
     }
@@ -237,7 +290,14 @@ fn stamp(m: &Message, named: bool, failed: bool) -> u64 {
     h.finish()
 }
 
-fn lay(m: &Message, room: usize, named: bool, failed: bool, answered: Option<String>) -> Bubble {
+fn lay(
+    m: &Message,
+    room: usize,
+    named: bool,
+    failed: bool,
+    answered: Option<String>,
+    hit: Option<(Color, &str)>,
+) -> Bubble {
     let plain = Style::new().fg(TEXT);
     let dim = Style::new().fg(DIM);
     let link = Style::new().fg(LINK).add_modifier(Modifier::UNDERLINED);
@@ -326,7 +386,11 @@ fn lay(m: &Message, room: usize, named: bool, failed: bool, answered: Option<Str
     };
     if let Some(words) = words {
         let style = if m.kind == MessageKind::Revoked { dim.add_modifier(Modifier::ITALIC) } else { plain };
-        lines.extend(wrap(&dress(words.trim_end(), style, link), room).iter().map(|l| Line::Words(spans(l))));
+        lines.extend(
+            wrap(&dress(words.trim_end(), style, link), room)
+                .iter()
+                .map(|l| Line::Words(highlight(spans(l), hit))),
+        );
     }
 
     let mut foot = Vec::new();
@@ -505,6 +569,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_term_the_find_line_is_on_is_drawn_in_the_accent() {
+        let line = vec![Span::styled(String::from("the invoice is late"), Style::new())];
+        let out = highlight(line, Some((Color::Indexed(2), "invoice")));
+        assert_eq!(out.len(), 3, "the words are split round the term");
+        assert_eq!(out[1].content, "invoice");
+        assert_eq!(out[1].style.fg, Some(Color::Indexed(2)));
+        let upper = vec![Span::styled(String::from("INVOICE"), Style::new())];
+        let out = highlight(upper, Some((Color::Indexed(2), "invoice")));
+        assert_eq!(out.len(), 1, "case does not stop the mark");
+        assert_eq!(out[0].style.fg, Some(Color::Indexed(2)));
+        let twice = vec![Span::styled(String::from("invoice, invoice"), Style::new())];
+        let out = highlight(twice, Some((Color::Indexed(2), "invoice")));
+        assert_eq!(out.len(), 5, "both are marked, with the words between them");
+        assert!(highlight(vec![Span::styled(String::from("nothing"), Style::new())], None).len() == 1);
+    }
+
+    #[test]
     fn the_thread_shows_only_the_matches_while_the_find_line_is_showing_them() {
         let mut find = crate::app::Find::default();
         assert!(shown(Some(&find), "m1"), "before a search the thread is whole");
@@ -527,8 +608,8 @@ mod tests {
 
     #[test]
     fn the_time_shares_the_last_line_when_there_is_room() {
-        assert_eq!(lay(&text("ok"), 40, false, false, None).lines.len(), 1);
-        assert_eq!(lay(&text(&"x".repeat(38)), 40, false, false, None).lines.len(), 2);
+        assert_eq!(lay(&text("ok"), 40, false, false, None, None).lines.len(), 1);
+        assert_eq!(lay(&text(&"x".repeat(38)), 40, false, false, None, None).lines.len(), 2);
     }
 
     #[test]
@@ -537,7 +618,7 @@ mod tests {
         m.reply_preview = Some("what was said before, which went on for quite a while".into());
         m.sender_name = "Somebody With A Long Name".into();
         for room in [8, 13, 24, 64] {
-            let b = lay(&m, room, true, false, Some("Somebody Else Entirely".into()));
+            let b = lay(&m, room, true, false, Some("Somebody Else Entirely".into()), None);
             assert!(b.wide <= room);
             for line in &b.lines {
                 let wide = match line {
