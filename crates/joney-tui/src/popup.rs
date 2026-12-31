@@ -649,6 +649,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_number_is_read_out_of_what_was_typed() {
+        assert_eq!(number_in("919876543210").as_deref(), Some("919876543210"));
+        assert_eq!(
+            number_in("+91 98765 43210").as_deref(),
+            Some("919876543210"),
+            "the spaces a number is written with are not part of it"
+        );
+        assert_eq!(number_in("+91-98765-43210").as_deref(), Some("919876543210"));
+        assert_eq!(number_in("(91) 98765 43210").as_deref(), Some("919876543210"));
+        assert_eq!(number_in("hello"), None, "a word is a word to search for");
+        assert_eq!(number_in("12345"), None, "five digits is not a number to message");
+        assert_eq!(number_in(""), None);
+    }
+
+    #[test]
     fn every_emoji_offered_is_two_cells_wide() {
         for (emoji, _) in EMOJI {
             assert_eq!(crate::text::width(emoji), 2, "{emoji}");
