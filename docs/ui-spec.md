@@ -657,6 +657,8 @@ The UI is the only thing that decodes and draws. The budgets are:
 
 **Avatars.** Fetched per visible row only, cached on disk as a 32x32 RGB blob (3 KB), never as a full image. Group and channel art follows the same rule, and falls back to initials when it is missing or refused.
 
+**Avatars, as built.** `avatar.rs` reads the picture the daemon writes (the `image` crate the UI already links: PNG, JPEG and WebP), reduces it once to the 32x32 blob, keeps that blob in the user's cache directory - `$XDG_CACHE_HOME/joney/avatars`, or `~/.cache/joney/avatars` - one 3 KB file per chat, and draws it as 8 by 4 cells of half blocks, the same half block the rest of the client draws pictures with. When there is no picture, or it cannot be read, the tile shows the initials: the first letter of the first two words of the name. The contact card (10.14) asks as it opens, keeps one request in flight at a time because the answer does not name the chat, and reads the cache before asking at all. Not built: the avatar column in the chat list, and the same tile on group and channel cards.
+
 **Events.** Applied to the in-memory store and the line index incrementally. A new message at the bottom does not reindex the chat; a deletion marks the line range dirty and reindexes from that point.
 
 **Timers.** One timer at 12 fps, running only while something is in flight (a spinner, a progress bar, an animation). No timer when idle. No per-widget timers.
@@ -1133,7 +1135,7 @@ The rows are the actions this message can take: a photo has `download the file`,
 
 **Keys.** `m` message, `c` call, `b` block/unblock (confirm), `l` labels, `x` clear chat (confirm), `y` copy number, `Esc` close.
 
-**Data.** `contact_info{jid}` (name, about, presence, business), `avatar{jid}`, `contact_check{jid}`, `business_profile{jid}`, `block{jid}` / `unblock{jid}`.
+**Data.** `contact_info{jid}` (name, about, presence, business), `avatar{jid}` (the picture, kept as a 32x32 blob, 5.9), `contact_check{jid}`, `business_profile{jid}`, `block{jid}` / `unblock{jid}`.
 
 **Gaps.** No common-groups list: a linked device is not given the intersection cheaply, so that section is absent rather than empty.
 
