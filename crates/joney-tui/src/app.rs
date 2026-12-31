@@ -581,6 +581,18 @@ impl App {
                     popup.fill_found(&found);
                 }
             }
+            "search_all" => {
+                if let Ok(found) = serde_json::from_value::<joney_protocol::SearchResults>(result) {
+                    if let Some(popup) = &mut self.popup
+                        && popup.kind == Kind::Find
+                    {
+                        popup.fill_hits(&found.hits);
+                    }
+                    // the search only covers what has been synced here, so the
+                    // number looked at is said rather than left to be guessed
+                    self.say(format!("{} messages looked at.", found.searched), Tone::Plain);
+                }
+            }
             "account_login_qr" | "account_login_code" => {
                 if let Ok(pairing) = serde_json::from_value::<Pairing>(result) {
                     self.on_pairing(pairing);
@@ -2000,6 +2012,18 @@ impl App {
                     self.out.push(Command::LoadAround { chat_jid: jid, ts, limit: 40 });
                 }
             }
+            Act::OpenHit { jid, id, ts } => {
+                self.popup = None;
+                self.open_chat(&jid, None);
+                // a hit is usually older than the page a chat opens on, so the
+                // page around it is asked for rather than paging back from the top
+                if self.open.as_ref().is_some_and(|open| open.messages.iter().any(|m| m.id == id)) {
+                    self.jump_to(&id);
+                } else {
+                    self.pending_jump = Some(id);
+                    self.out.push(Command::LoadAround { chat_jid: jid, ts, limit: 40 });
+                }
+            }
             Act::Unlink => {
                 // unlinking is not undoable from here: the confirm says what it costs
                 if let Some(account) = self.accounts.first() {
@@ -2011,7 +2035,15 @@ impl App {
                     ));
                 }
             }
-            Act::Find => self.popup = Some(Popup::find()),
+            Act::Find => {
+                // with a chat open the search is that chat's; with none open it
+                // is every chat's, as the web's search box is
+                self.popup = Some(if self.open.is_some() {
+                    Popup::find()
+                } else {
+                    Popup::find_everywhere()
+                });
+            }
             Act::JumpDate => self.jump = Some(crate::jump::JumpToDate::new()),
             Act::NewGroup => {
                 self.group_create = Some(crate::groupcreate::GroupCreate::new());
@@ -2572,8 +2604,15 @@ impl App {
                 }
             }
             Kind::Find if popup.asked != typed && !typed.is_empty() => {
-                let Some(open) = &self.open else { return };
-                self.out.push(Command::SearchInChat { chat_jid: open.jid.clone(), query: typed.clone(), limit: 50 });
+                match &self.open {
+                    Some(open) => {
+                        let chat_jid = open.jid.clone();
+                        self.out.push(Command::SearchInChat { chat_jid, query: typed.clone(), limit: 50 });
+                    }
+                    None => {
+                        self.out.push(Command::SearchAll { query: typed.clone(), chats: 50 });
+                    }
+                }
                 if let Some(popup) = &mut self.popup {
                     popup.searching(typed);
                 }
@@ -3400,6 +3439,49 @@ mod tests {
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
         );
+    }
+
+    #[test]
+    fn a_search_with_no_chat_open_looks_in_every_chat_and_a_hit_opens_it() {
+        let mut app = talking();
+        app.act(Act::Find);
+        assert_eq!(
+            app.popup.as_ref().expect("the search is open").title,
+            "Search every chat",
+            "with no chat open the search says what it covers"
+        );
+        typed(&mut app, "invoice");
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::SearchAll { query, .. }) if query == "invoice"),
+            "and it asks the daemon about every chat"
+        );
+        app.out.clear();
+        let hit = message("m-9", 1_700_000_000_000, "the invoice is late");
+        app.on_reply(answer(
+            "search_all",
+            serde_json::json!({
+                "hits": [{ "chat_jid": DM, "chat_name": "Riya", "message": hit }],
+                "searched": 412,
+            }),
+        ));
+        let popup = app.popup.as_ref().expect("the search stays open");
+        assert_eq!(popup.rows.len(), 1);
+        assert!(
+            popup.rows[0].detail.starts_with("Riya"),
+            "the row says which chat the message is in"
+        );
+        // enter on it opens that chat at the message
+        press(&mut app, KeyCode::Enter);
+        assert!(app.popup.is_none(), "the search closes");
+        assert_eq!(app.open.as_ref().map(|open| open.jid.as_str()), Some(DM), "the chat opens");
+        assert!(
+            app.out
+                .iter()
+                .any(|command| matches!(command, Command::LoadAround { chat_jid, .. } if chat_jid == DM)),
+            "and the page around the hit is asked for"
+        );
+        assert_eq!(app.pending_jump.as_deref(), Some("m-9"), "to land on the message itself");
     }
 
     #[test]

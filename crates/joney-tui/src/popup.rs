@@ -31,6 +31,8 @@ pub enum Act {
     /// Go to a message the search found, loading the page around it when it is
     /// older than what the open chat holds.
     LandOn { id: String, ts: joney_protocol::Timestamp },
+    /// Open the chat a search over every chat found, at the message it found.
+    OpenHit { jid: String, id: String, ts: joney_protocol::Timestamp },
     /// The list of starred messages.
     Starred,
     /// The numbers this account has blocked.
@@ -282,6 +284,12 @@ impl Popup {
         Popup::new(Kind::Find, "Search this chat", Vec::new()).typed("What are you looking for?").noted("Type a word and press Enter.")
     }
 
+    pub fn find_everywhere() -> Popup {
+        Popup::new(Kind::Find, "Search every chat", Vec::new())
+            .typed("What are you looking for?")
+            .noted("Type a word and press Enter.")
+    }
+
     pub fn searching(&mut self, what: String) {
         self.note = format!("Looking for \"{what}\"…");
         self.asked = what;
@@ -307,6 +315,36 @@ impl Popup {
                 )
             })
             .collect();
+    }
+
+    /// What a search over every chat found. Each row names its chat, because
+    /// two chats can say the same thing and the row has to say which one it is.
+    pub fn fill_hits(&mut self, found: &[joney_protocol::SearchHit]) {
+        self.note = match found.len() {
+            0 => format!("Nothing anywhere says \"{}\".", self.asked),
+            1 => "1 message".into(),
+            n => format!("{n} messages"),
+        };
+        self.at = 0;
+        self.rows = found
+            .iter()
+            .map(|hit| {
+                let m = &hit.message;
+                let said = gist(m);
+                Row::new(
+                    joney_protocol::one_line(&said, 60),
+                    format!("{}, {}", hit.chat_name, clock(m.ts)),
+                    Act::OpenHit {
+                        jid: hit.chat_jid.clone(),
+                        id: m.id.clone(),
+                        ts: m.ts,
+                    },
+                )
+            })
+            .collect();
+        if self.rows.is_empty() {
+            self.rows.push(Row::new("Close", "", Act::Close));
+        }
     }
 
     pub fn attach() -> Popup {
