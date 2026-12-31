@@ -25,7 +25,8 @@ one class of fault it did not name.
   open, every chat when none is. Flat rows that name their chat, and a note that
   says how many messages were looked at.
 - **§10.7 composer.** The other side is told when a message is being written, and
-  told again when the box empties.
+  told again when the box empties. A group that limits posting to admins now
+  refuses the box before the words are typed, not after the send fails.
 - **§10.14 contact info.** The card asks for the business profile as it opens, so
   it may say "business account" and draw the about line.
 - **§10.15 group info.** The invite link the card asks for is kept and drawn, and
@@ -861,7 +862,7 @@ Row plan, two lines, fixed:
 | Load older failed | Toast `couldn't load older messages`, `Ctrl-R` retries |
 | Media failed | The tile becomes `couldn't load · r to retry` inside the message, not a toast |
 | Message not found (jump target) | `that message isn't in this chat any more` toast |
-| No permission (announcement group, not admin) | Not built: the composer does not know whether the account may post, so it accepts text in every chat |
+| No permission (announcement group, not admin) | Built. `group_info` carries `is_announce` and each participant's `is_admin` and `is_super_admin`, so once the group card has been asked for that chat the client knows both halves of the rule. When the group limits posting to admins and the account is not one, the box takes no keys and reads `Only admins can post here` in place of `Write a message`. Before that answer arrives the box behaves as it always did, because the client has nothing to judge by and will not guess |
 
 **Keys.** Section 8.4.
 
