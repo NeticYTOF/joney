@@ -10,8 +10,12 @@ would cross it.
 ## 1. The UI does not link anything heavy
 
 `crates/joney-tui/Cargo.toml` depends on the protocol crate, ratatui, crossterm,
-tokio, serde and chrono. It does **not** depend on `joney-daemon` or
-`joney-bridge`.
+tokio, serde, serde_json, chrono, anyhow, base64, unicode-width,
+unicode-segmentation and `image` with the png, jpeg and webp decoders. It does
+**not** depend on `joney-daemon` or `joney-bridge`. The image decoder is the one
+heavy dependency and it is deliberate: `pictures.rs` shrinks a photo to two pixels
+a cell on a thread of its own and keeps at most forty of them, about 2 MB, instead
+of holding anything at full resolution.
 
 **Would break it:** adding `joney-daemon` as a dependency to reach a type or a
 helper. That pulls sqlite (a C library), reqwest and a TLS stack into the process
@@ -51,9 +55,11 @@ that fills in the history of chats nobody has opened.
   writes one file to disk. The message row then carries a `local_path`.
 - `Media.thumb` is only ever populated when the bridge already had a thumbnail.
   Nothing fetches one to draw a list row.
-- The daemon never decodes an image. The UI decodes at display size and holds an
-  LRU; that work is not built yet (roadmap), and when it lands it must decode at
-  the target size rather than full resolution.
+- The daemon never decodes an image. The UI does: `pictures.rs` reads a photo,
+  shrinks it to the size it is shown at - two pixels to a cell - on a thread of its
+  own, and keeps the last forty, about 2 MB. The QR code goes through the same
+  decoder, into the squares it is made of, so the code is drawn at exactly one
+  size and still scans.
 
 **Would break it:** fetching media on `MessageNew`, or keeping the bytes in the
 event instead of a path.
@@ -92,8 +98,11 @@ redelivery cannot grow it without bound.
 
 ## What is not built yet
 
-The UI's line index (spec 9.1), the decoded-image LRU, and per-message wrap
-caching are the parts of the memory contract that belong to the UI and are not in
-this first cut. `ui::draw` wraps the visible window per frame, which is fine at a
-50-message window and is the thing the line index will replace. It is listed in
-`docs/roadmap.md` so it does not get forgotten.
+The UI's line index (spec 9.1) and per-message wrap caching are the parts of the
+memory contract that belong to the UI and are not in this tree. `ui::draw` wraps
+the visible window on every frame, which is fine at a 50-message window and is the
+thing the line index will replace. It is listed in `docs/roadmap.md` so it does not
+get forgotten.
+
+The decoded-image cache is built: `pictures.rs` keeps forty pictures at the size
+they are shown, which is the 2 MB this file budgeted for.

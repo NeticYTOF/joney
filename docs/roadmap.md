@@ -67,8 +67,12 @@ dark on light, with the margin a camera needs (`crates/joney-tui/src/ui/login.rs
    replaced by the next one, and a window too small for the code says so instead
    of drawing half of it. The sidecar hands over the raw string; the bridge hands
    over a PNG, which `pictures::Qr::read` turns back into squares.
-2. ~~**The line index** (9.1)~~ done: measured once per width, cached by id,
-   drawn only for the viewport, and anchored so a scrolled view stays put.
+2. **The line index** (9.1): measure once per width, cache by id, draw only the
+   viewport, and anchor a scrolled view. It was written on the backend line and its
+   file, `crates/joney-tui/src/index.rs`, is not in the tree the merge kept - the
+   interface here wraps the visible window on every frame instead. Not done in this
+   branch. The work is not lost: it is on `backup/main-before-opus` (`b6dbc93`) and
+   would have to be ported into his structure rather than merged.
 3. **Media tiles**: half-block images decoded at display size, an LRU capped at
    24 MB / 64 entries, and culling when a tile scrolls away. Shape decided, not
    yet built: the daemon decodes and the UI only draws, because the TUI crate
