@@ -130,6 +130,8 @@ pub struct App {
     pub disappearing: Option<crate::disappearing::DisappearingPicker>,
     /// The labels card, when it is open.
     pub labels: Option<crate::labels::LabelPicker>,
+    /// The chat whose labels were asked for, until the list comes back.
+    pub chat_labels: Option<String>,
     /// The poll composer, while a poll is being put together.
     pub poll: Option<crate::poll_compose::PollCompose>,
     /// What happened to one message, when that card is open.
@@ -221,6 +223,7 @@ impl Default for App {
             blocked: None,
             disappearing: None,
             labels: None,
+            chat_labels: None,
             poll: None,
             info: None,
             settings: None,
@@ -492,7 +495,16 @@ impl App {
                         self.filter = Filter::All;
                         card.select_filter(None);
                     }
+                    // a chat asked for its labels on the way in: the picker opens
+                    // once the list is in
+                    let wanted = self.chat_labels.take().and_then(|jid| {
+                        self.chat(&jid)
+                            .map(|chat| crate::popup::Popup::chat_labels(chat, &card.labels))
+                    });
                     self.labels = Some(card);
+                    if let Some(popup) = wanted {
+                        self.popup = Some(popup);
+                    }
                 }
             }
             // the server is what assigns a label's id and what removes it, so the
@@ -1900,6 +1912,49 @@ impl App {
                     ));
                 }
             }
+            Act::ChatLabels(jid) => {
+                // a chat's labels are the account's list, so ask for it unless the
+                // labels card already holds one
+                let known = self
+                    .labels
+                    .as_ref()
+                    .map(|card| card.labels.clone())
+                    .filter(|labels| !labels.is_empty());
+                match known {
+                    Some(labels) => {
+                        let popup = self.chat(&jid).map(|chat| Popup::chat_labels(chat, &labels));
+                        if popup.is_some() {
+                            self.popup = popup;
+                        }
+                    }
+                    None => {
+                        self.chat_labels = Some(jid);
+                        self.out.push(Command::LabelsList);
+                    }
+                }
+            }
+            Act::ToggleLabel { chat_jid, label_id, on } => {
+                self.out.push(if on {
+                    Command::LabelAdd {
+                        chat_jid: chat_jid.clone(),
+                        label_id: label_id.clone(),
+                    }
+                } else {
+                    Command::LabelRemove {
+                        chat_jid: chat_jid.clone(),
+                        label_id: label_id.clone(),
+                    }
+                });
+                // the picker stays open so several can be set in a row; its mark moves
+                if let Some(popup) = &mut self.popup
+                    && let Some(row) = popup.rows.iter_mut().find(|row| {
+                        matches!(&row.act, Act::ToggleLabel { label_id: id, .. } if id == &label_id)
+                    })
+                {
+                    row.detail = if on { String::from("on") } else { String::new() };
+                    row.act = Act::ToggleLabel { chat_jid, label_id, on: !on };
+                }
+            }
             Act::Labels => {
                 self.labels = Some(crate::labels::LabelPicker::new(Vec::new()));
                 self.out.push(Command::LabelsList);
@@ -3019,6 +3074,57 @@ mod tests {
         app.on_reply(answer("disappearing", serde_json::json!({ "chat_jid": DM, "secs": 86_400 })));
         assert!(app.disappearing.is_none(), "the box closes once the account has said so");
     }
+    #[test]
+    fn the_chat_menu_puts_a_label_on_a_chat_and_takes_it_off() {
+        let mut app = talking();
+        app.act(Act::ChatMenu(DM.to_string()));
+        let at = app
+            .popup
+            .as_ref()
+            .expect("the chat menu is open")
+            .rows
+            .iter()
+            .position(|row| matches!(&row.act, Act::ChatLabels(_)))
+            .expect("the chat menu offers labels");
+        app.popup.as_mut().expect("the chat menu is open").at = at;
+        // enter opens the picker, asking for the account's labels on the way in
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::LabelsList)),
+            "opening it asks for the labels"
+        );
+        app.out.clear();
+        app.on_reply(answer(
+            "labels_list",
+            serde_json::json!([
+                { "id": "1", "name": "work", "color": null },
+                { "id": "2", "name": "family", "color": null },
+            ]),
+        ));
+        let popup = app.popup.as_ref().expect("the picker opens once the list is in");
+        assert_eq!(popup.rows.len(), 2);
+        assert_eq!(popup.rows[0].label, "work");
+        // enter puts the first one on, and the picker stays open with its mark moved
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::LabelAdd { label_id, .. }) if label_id == "1"),
+            "enter on a label the chat does not have adds it"
+        );
+        assert_eq!(
+            app.popup.as_ref().expect("the picker stays open").rows[0].detail,
+            "on",
+            "and its mark moves"
+        );
+        // enter again takes it off
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::LabelRemove { label_id, .. }) if label_id == "1"),
+            "enter on a label the chat has takes it off"
+        );
+        assert_eq!(app.popup.as_ref().expect("the picker stays open").rows[0].detail, "");
+    }
+
     #[test]
     fn the_labels_card_makes_a_label_and_filters_the_list_by_one() {
         let mut app = talking();

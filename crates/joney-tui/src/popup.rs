@@ -37,6 +37,10 @@ pub enum Act {
     Blocked,
     /// How long this chat's messages last.
     Disappearing(String),
+    /// The labels this chat carries, to put one on or take one off.
+    ChatLabels(String),
+    /// Put a label on this chat, or take it off.
+    ToggleLabel { chat_jid: String, label_id: String, on: bool },
     /// The account's labels, and the filter they set.
     Labels,
     /// Compose a poll in the open chat.
@@ -393,6 +397,37 @@ impl Popup {
         ])
     }
 
+    /// The labels a chat can carry, with the ones it already has marked. Enter
+    /// puts one on or takes one off and the picker stays open, as it does on the
+    /// web.
+    pub fn chat_labels(chat: &Chat, labels: &[joney_protocol::Label]) -> Popup {
+        if labels.is_empty() {
+            return Popup::new(
+                Kind::Menu,
+                "Labels",
+                vec![Row::new("No labels yet", "make one", Act::Labels)],
+            )
+            .noted("a label is made in the labels card, then put on a chat from here");
+        }
+        let rows = labels
+            .iter()
+            .map(|label| {
+                let on = chat.labels.iter().any(|has| has == &label.id);
+                Row::new(
+                    label.name.clone(),
+                    if on { "on" } else { "" },
+                    Act::ToggleLabel {
+                        chat_jid: chat.jid.clone(),
+                        label_id: label.id.clone(),
+                        on: !on,
+                    },
+                )
+            })
+            .collect();
+        Popup::new(Kind::Menu, format!("Labels for {}", chat.name), rows)
+            .noted("enter puts the label on or takes it off")
+    }
+
     pub fn chat_menu(chat: &Chat) -> Popup {
         let jid = || chat.jid.clone();
         let muted = chat.muted_until.is_some_and(|until| until > chrono::Utc::now().timestamp_millis());
@@ -415,6 +450,7 @@ impl Popup {
         if chat.kind == joney_protocol::ChatKind::Channel {
             rows.push(Row::new("Channel info", "", Act::ChannelCard(jid())));
         }
+        rows.push(Row::new("Labels", "", Act::ChatLabels(jid())));
         rows.push(Row::new(
             "Disappearing messages",
             "",
