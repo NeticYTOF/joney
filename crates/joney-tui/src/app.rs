@@ -415,6 +415,11 @@ impl App {
                     card.set_info(info);
                 }
             }
+            "channel_messages" => {
+                if let Ok(page) = serde_json::from_value(result) {
+                    self.on_page(page);
+                }
+            }
             "channel_create" => {
                 if self.channels.is_some() {
                     self.out.push(Command::ChannelDirectory { view: None, query: None, cursor: None });
@@ -1162,12 +1167,15 @@ impl App {
             return false;
         }
         let mut send: Option<Command> = None;
+        let mut load: Option<String> = None;
         let mut close = false;
         if let Some(card) = &mut self.channel {
             let id = card.id.clone();
             let muted = card.info.as_ref().and_then(|info| info.muted).unwrap_or(false);
             match key.code {
                 KeyCode::Esc => close = true,
+                // the card's own line says enter loads the last posts, so it does
+                KeyCode::Enter => load = Some(id.clone()),
                 KeyCode::Char('f') => {
                     if card.ask(crate::channel::Pending::Follow).is_some() {
                         send = Some(Command::ChannelFollow { id, on: true });
@@ -1186,6 +1194,13 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        if let Some(id) = load {
+            // a channel's posts are asked of the server, not of the store: open the
+            // channel as a chat and ask for the last page of it
+            self.channel = None;
+            self.open_chat(&id, None);
+            self.out.push(Command::ChannelMessages { id, before: None, count: None });
         }
         if let Some(command) = send {
             self.out.push(command);
@@ -2928,6 +2943,33 @@ mod tests {
             "one group, with the name and the people that were typed"
         );
         assert!(app.group_create.is_none(), "the card closes once the group is asked for");
+    }
+
+    #[test]
+    fn enter_on_a_channel_card_opens_it_and_asks_for_its_posts() {
+        let mut app = talking();
+        app.act(Act::ChannelCard(String::from("120363000000000002@newsletter")));
+        assert!(app.channel.is_some(), "the card is open");
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(app.channel.is_none(), "the card closes and the channel opens");
+        let asked: Vec<String> = app
+            .out
+            .iter()
+            .filter_map(|command| match command {
+                Command::ChannelMessages { id, .. } => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            asked,
+            vec![String::from("120363000000000002@newsletter")],
+            "one ask for the last posts"
+        );
+        assert!(
+            app.open.as_ref().is_some_and(|open| open.jid == "120363000000000002@newsletter"),
+            "and the channel is open as a chat"
+        );
     }
 
     #[test]
