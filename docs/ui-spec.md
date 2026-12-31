@@ -1633,10 +1633,16 @@ Three modules were written and referenced by nothing at all, and were deleted:
 unreferenced by grep before it went. `overlay.rs` lost the half nothing drew and
 kept the wrap that three cards call.
 
-Eight files are still neither declared nor deleted: `index`, `jump`, `pace`,
-`picker`, `poll`, `qr`, `react` and `search`. They stay until each is either
-mounted or removed, and that list is checked against `lib.rs` rather than
-remembered.
+Six files were neither declared nor deleted, which a second look showed was
+a list of the files declared with `pub mod` only: `pace` and `qr` were declared
+privately and are in use. Of the six, `react`, `picker` and `search` repeated work
+the tree already does - reactions through `Act::React` and `Event::ReactionChanged`,
+attachments through `Popup::attach`, in-chat search through `search_in_chat` - and
+were deleted. `index`, `jump` and `poll` have no equivalent in the tree, but they cannot be
+declared as they stand: written against the `ui::palette` that the port deleted,
+they stop the crate compiling on their own (unresolved `palette`, `overlay_block`,
+`message_lines`, `day_line`). Each needs the same port the thirteen cards had
+before it can be declared and mounted, and that is the next window's work.
 
 ---
 
