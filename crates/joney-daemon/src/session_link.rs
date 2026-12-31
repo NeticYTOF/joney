@@ -3624,6 +3624,51 @@ mod stream_tests {
         assert_eq!(rows[0].text.as_deref(), Some("hello"));
     }
 
+    /// A mention is the one part of a send the sidecar cannot carry, so a
+    /// message with one has to go to the bridge instead. This daemon has no
+    /// bridge, so the difference shows up as the row not claiming it went out:
+    /// if the mention were dropped, the sidecar would have taken the send and
+    /// the row would say it was sent.
+    #[tokio::test]
+    async fn a_message_with_a_mention_goes_to_the_bridge_not_the_sidecar() {
+        let dir = scratch("mention-route");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::as_sidecar(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let chat = "919800000001@s.whatsapp.net";
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::SendText {
+                chat_jid: String::from(chat),
+                text: String::from("riyah, can you look"),
+                reply_to: None,
+                mentions: vec![String::from("919800000009@s.whatsapp.net")],
+                client_id: String::from("local-1"),
+            },
+        )
+        .await;
+        assert!(
+            reply.error.is_none(),
+            "the command is accepted; it is the send that has nowhere to go"
+        );
+
+        let rows = daemon
+            .store
+            .messages(chat, None, 10)
+            .map(|(messages, _)| messages)
+            .unwrap_or_default();
+        assert_eq!(rows.len(), 1, "the row is in the thread either way");
+        assert_ne!(
+            rows[0].ack,
+            joney_protocol::Ack::Sent,
+            "a mention cannot go through the sidecar, and there is no bridge here to carry it"
+        );
+    }
+
     #[tokio::test]
     async fn a_poll_on_a_session_that_cannot_make_one_says_so() {
         let dir = scratch("poll-no-route");
