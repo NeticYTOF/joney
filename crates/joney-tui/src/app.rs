@@ -1868,6 +1868,10 @@ impl App {
                             send = Some(Command::GroupSet { jid, field: joney_protocol::GroupField::Topic, value });
                         }
                     }
+                    // the add prompt's own line promises v: it sends the invite
+                    // instead of adding silently, so it must not type a letter
+                    // into the numbers being collected
+                    KeyCode::Char('v') if card.adding.is_some() => card.toggle_invite(),
                     KeyCode::Char(c) => {
                         if card.adding.is_some() {
                             card.type_digit(c);
@@ -3727,6 +3731,28 @@ mod tests {
         assert!(
             app.out.iter().any(|command| matches!(command, Command::GroupInvite { .. })),
             "and the new one is asked for straight away"
+        );
+    }
+
+    #[test]
+    fn v_in_the_add_prompt_switches_to_sending_the_invite() {
+        let mut app = talking();
+        app.act(Act::GroupCard(DM.to_string()));
+        press(&mut app, KeyCode::Char('a'));
+        for c in "919876543210".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Char('v'));
+        assert_eq!(
+            app.group.as_ref().and_then(|card| card.adding.clone()),
+            Some(String::from("919876543210")),
+            "v does not type a letter into the numbers"
+        );
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::GroupAdd { send_invite: true, .. })),
+            "and the add goes out as an invite, which is what the prompt said v does"
         );
     }
 
