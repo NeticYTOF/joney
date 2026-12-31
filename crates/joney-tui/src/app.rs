@@ -2192,9 +2192,9 @@ impl App {
                 self.checking = Some(phone.clone());
                 self.out.push(Command::ContactCheck { phone });
             }
-            Act::OpenHit { jid, id, ts } => {
+            Act::OpenHit { jid, name, id, ts } => {
                 self.popup = None;
-                self.open_chat(&jid, None);
+                self.open_chat(&jid, Some(&name));
                 // a hit is usually older than the page a chat opens on, so the
                 // page around it is asked for rather than paging back from the top
                 if self.open.as_ref().is_some_and(|open| open.messages.iter().any(|m| m.id == id)) {
@@ -3906,6 +3906,11 @@ mod tests {
         press(&mut app, KeyCode::Enter);
         assert!(app.popup.is_none(), "the search closes");
         assert_eq!(app.open.as_ref().map(|open| open.jid.as_str()), Some(DM), "the chat opens");
+        assert_eq!(
+            app.open.as_ref().map(|open| open.name.as_str()),
+            Some("Riya"),
+            "with the name the search knew it by, not a raw jid in the header"
+        );
         assert!(
             app.out
                 .iter()

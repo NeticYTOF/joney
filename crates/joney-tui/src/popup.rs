@@ -32,7 +32,9 @@ pub enum Act {
     /// older than what the open chat holds.
     LandOn { id: String, ts: joney_protocol::Timestamp },
     /// Open the chat a search over every chat found, at the message it found.
-    OpenHit { jid: String, id: String, ts: joney_protocol::Timestamp },
+    /// The name comes with it, because a hit can be in a chat this client has
+    /// never listed and a header of raw jid would be no help.
+    OpenHit { jid: String, name: String, id: String, ts: joney_protocol::Timestamp },
     /// Ask WhatsApp whether a number is on it, then open the chat if it is.
     CheckNumber(String),
     /// The list of starred messages.
@@ -343,6 +345,7 @@ impl Popup {
                     format!("{}, {}", hit.chat_name, clock(m.ts)),
                     Act::OpenHit {
                         jid: hit.chat_jid.clone(),
+                        name: hit.chat_name.clone(),
                         id: m.id.clone(),
                         ts: m.ts,
                     },
