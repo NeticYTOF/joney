@@ -991,6 +991,28 @@ impl App {
                 }
                 self.sort_chats();
             }
+            Event::NewsletterUpdate { jid, message_id, reactions: _, views, forwards } => {
+                // a channel post's counters arrive one post at a time; a
+                // channel-level change asks the card for the channel again
+                if let Some(id) = message_id.as_deref()
+                    && let Some(open) = &mut self.open
+                    && open.jid == jid
+                    && let Some(message) = open.messages.iter_mut().find(|m| m.id == id)
+                {
+                    if views.is_some() {
+                        message.views = views;
+                    }
+                    if forwards.is_some() {
+                        message.forwards = forwards;
+                    }
+                }
+                if message_id.is_none()
+                    && let Some(id) = self.channel.as_ref().map(|card| card.id.clone())
+                    && id == jid
+                {
+                    self.out.push(Command::ChannelInfo { id });
+                }
+            }
             Event::PollVotesChanged { chat_jid, message_id, my_votes } => {
                 // a vote is the server's to confirm, not the press's: the poll
                 // shows what the account answered only once the daemon says so
@@ -3965,6 +3987,30 @@ mod tests {
             app.out.iter().any(|command| matches!(command, Command::GroupInvite { .. })),
             "and the new one is asked for straight away"
         );
+    }
+
+    #[test]
+    fn a_channel_post_takes_the_counters_the_daemon_reports() {
+        let mut app = talking();
+        let channel = "120363000000000000@newsletter";
+        app.open_chat(channel, Some("the koi post"));
+        let mut post = message("p1", 5, "koi");
+        post.chat_jid = channel.to_string();
+        app.on_event(Event::MessageNew { message: post });
+        app.on_event(Event::NewsletterUpdate {
+            jid: channel.to_string(),
+            message_id: Some(String::from("p1")),
+            reactions: Some(3),
+            views: Some(1200),
+            forwards: Some(4),
+        });
+        let message = app
+            .open
+            .as_ref()
+            .and_then(|open| open.messages.iter().find(|m| m.id == "p1"))
+            .expect("the post is in the channel");
+        assert_eq!(message.views, Some(1200), "the view count is what was reported");
+        assert_eq!(message.forwards, Some(4));
     }
 
     #[test]
