@@ -933,6 +933,17 @@ impl App {
                 }
                 self.sort_chats();
             }
+            Event::PollVotesChanged { chat_jid, message_id, my_votes } => {
+                // a vote is the server's to confirm, not the press's: the poll
+                // shows what the account answered only once the daemon says so
+                if let Some(open) = &mut self.open
+                    && open.jid == chat_jid
+                    && let Some(message) = open.messages.iter_mut().find(|m| m.id == message_id)
+                    && let Some(poll) = &mut message.poll
+                {
+                    poll.my_votes = my_votes;
+                }
+            }
             Event::ChatPresence { jid, state } => {
                 if state == ChatPresenceState::Paused {
                     self.typing.remove(&jid);
@@ -3196,6 +3207,40 @@ mod tests {
     }
 
     #[test]
+    fn a_vote_is_shown_once_the_server_confirms_it() {
+        let mut app = talking();
+        let mut polled = message("m1", 1, "");
+        polled.kind = MessageKind::Poll;
+        polled.poll = Some(joney_protocol::Poll {
+            question: String::from("where do we eat"),
+            options: vec![joney_protocol::PollOption {
+                name: String::from("the koi place"),
+                votes: 0,
+                voters: None,
+            }],
+            max_answers: 1,
+            my_votes: Vec::new(),
+        });
+        app.on_event(Event::MessageNew { message: polled });
+        app.on_event(Event::PollVotesChanged {
+            chat_jid: DM.to_string(),
+            message_id: String::from("m1"),
+            my_votes: vec![String::from("the koi place")],
+        });
+        let poll = app
+            .open
+            .as_ref()
+            .and_then(|open| open.messages.iter().find(|m| m.id == "m1"))
+            .and_then(|m| m.poll.as_ref())
+            .expect("the poll is in the chat");
+        assert_eq!(
+            poll.my_votes,
+            vec![String::from("the koi place")],
+            "the poll says what the account answered"
+        );
+    }
+
+    #[test]
     fn a_poll_that_takes_two_answers_opens_the_picker_and_enter_sends_both() {
         let mut app = talking();
         let mut polled = message("m1", 1, "");
@@ -3836,6 +3881,7 @@ mod tests {
     #[test]
     fn a_number_in_the_every_chat_search_offers_to_message_it() {
         let mut app = talking();
+        app.close_chat();
         app.act(Act::Find);
         typed(&mut app, "919876543210");
         press(&mut app, KeyCode::Enter);
@@ -3875,6 +3921,9 @@ mod tests {
     #[test]
     fn a_search_with_no_chat_open_looks_in_every_chat_and_a_hit_opens_it() {
         let mut app = talking();
+        // talking() opens a chat, and this is about what the search does with
+        // none open
+        app.close_chat();
         app.key(KeyEvent::new(KeyCode::Char('f'), KeyModifiers::CONTROL));
         assert_eq!(
             app.popup.as_ref().expect("the search is open").title,
