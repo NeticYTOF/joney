@@ -758,7 +758,9 @@ The QR is drawn with half blocks from the backend's QR image, decoded once at 33
 
 **Keys.** `↑↓` moves the cursor, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account (creates a slot, goes to 10.2), `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
 
-**Data.** `account_list`, `account_list`, `account_add`, `account_remove`, `account_logout`, `account_reconnect`.
+**Data.** `account_list`, `account_logout`, `account_reconnect`. The protocol has no command for adding, removing or switching an account, so 10.3's `n`, `Delete` and `Enter` cannot be built yet and the card does not offer them.
+
+**As built.** `accounts.rs` draws a centred card titled `accounts`, opened from the main menu: one row per account with its display name, and under it the state in words (`logged in`, `connecting`, `connected`, `disconnected`) and the number in the one shape every card prints. `r` reconnects the account under the cursor and `l` logs it out, asking twice because that ends a session. The footer says plainly that switching, adding and removing have no command behind them rather than showing keys that do nothing. The list is the daemon's own `account_list`, refreshed after a logout.
 
 **Gaps.** These are accounts held by joney, not WhatsApp's linked-devices list. The screen is titled "Accounts" and says `these are the accounts joney holds, not the devices linked to your phone` in one `dim` line at the bottom.
 ### 10.4 Chat list
@@ -1630,6 +1632,7 @@ been compiled until the 04:20 gate on the 31st.
 | A channel's posts | Enter on a channel card | channel.rs |
 | Typing and recording, sent | the composer, as it is typed in | app.rs |
 | Join a group | main menu, "Join a group" | popup.rs |
+| Accounts | main menu, "Accounts" | accounts.rs |
 | Business profile | a direct chat's menu, on the contact card | contact.rs |
 | Member export | the group card, `e` | app.rs |
 | A new invite link | the group card, `I` | group.rs |
