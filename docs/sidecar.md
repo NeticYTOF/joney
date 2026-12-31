@@ -15,9 +15,11 @@ sidecar a second backend.
 
 ## The frames
 
-Newline-delimited JSON. The backend writes requests on the sidecar's stdin; the
-sidecar writes events on its stdout. Logs go to stderr, so stdout is frames
-only.
+Newline-delimited JSON: one object per line, encoded with Go's `json.Encoder`,
+read on the Rust side a line at a time. By default the backend writes requests on
+the sidecar's stdin and the sidecar writes events on its stdout; with `-socket
+<path>` the same frames cross a named pipe instead, and stdin and stdout are free.
+Logs go to stderr in both modes, so a frame stream is never polluted by them.
 
 Backend to sidecar:
 

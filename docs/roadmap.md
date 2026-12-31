@@ -29,7 +29,9 @@ trait, so the daemon, the store and the UI do not know which one is underneath.
 
 **The sidecar.** A Go binary holding whatsmeow and its own sqlite store
 (pure-Go sqlite, no cgo, because this machine has no gcc). It speaks
-length-prefixed JSON frames over a named pipe. Proven end to end on the pipe: a
+newline-delimited JSON frames - one object per line, the same shape the local
+socket uses - over a named pipe with `-socket`, or over stdin and stdout when no
+pipe is named. Proven end to end on the pipe: a
 live 277-character QR arriving from the real unpaired sidecar, a text send, a
 media upload, a media download, incoming messages and receipts, history sync
 streamed into the store conversation by conversation oldest-first without
