@@ -2497,7 +2497,6 @@ impl App {
             // with a chat open this searches that chat and with none open it
             // searches every chat, which is what the web's one search box does
             KeyCode::Char('f') if command => return self.act(Act::Find),
-            }
             KeyCode::Char('p') if command && self.can_write() => return self.act(Act::PollCompose),
             KeyCode::Char('j') if command && self.open.is_some() => {
                 return self.act(Act::JumpDate);
