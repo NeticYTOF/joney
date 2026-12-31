@@ -174,6 +174,10 @@ pub struct App {
     /// limited to admins, and whether the account is one. Read from `group_info`,
     /// which is the only place the client learns it.
     pub group_rules: std::collections::HashMap<String, (bool, bool)>,
+    /// Who the composer has put an `@` in front of, by the name as typed. A
+    /// mention only counts while its name is still in the text, so this is
+    /// filtered at send time rather than tracked as the text changes.
+    pub mentioned: Vec<(String, String)>,
     /// The find line: what is being looked for in the open chat, and what the
     /// chat's own index said it found.
     pub find: Option<Find>,
@@ -281,6 +285,7 @@ impl Default for App {
             checking: None,
             accounts_card: None,
             group_rules: std::collections::HashMap::new(),
+            mentioned: Vec::new(),
             find: None,
             avatars: std::collections::HashMap::new(),
             avatar_asked: std::collections::HashSet::new(),
@@ -1326,7 +1331,16 @@ impl App {
         self.pending.insert(client_id.clone(), text.clone());
         self.motion.knock("sent", 6.0);
         self.motion.knock("land", 16.0);
-        self.out.push(Command::SendText { chat_jid: open.jid.clone(), text, reply_to, mentions: Vec::new(), client_id });
+        // an @ that is still in the message is a mention; one the person
+        // deleted, or typed over, is not
+        let mentions: Vec<String> = self
+            .mentioned
+            .iter()
+            .filter(|(name, _)| text.contains(&format!("@{name}")))
+            .map(|(_, jid)| jid.clone())
+            .collect();
+        self.mentioned.clear();
+        self.out.push(Command::SendText { chat_jid: open.jid.clone(), text, reply_to, mentions, client_id });
     }
 
     fn next_id(&mut self) -> String {
@@ -4112,6 +4126,38 @@ mod tests {
         assert!(
             !app.out.iter().any(|command| matches!(command, Command::Avatar { .. })),
             "a picture already asked for is not asked for twice"
+        );
+    }
+
+    #[test]
+    fn a_message_carries_only_the_mentions_its_text_still_names() {
+        let mut app = talking();
+        app.mentioned = vec![
+            (String::from("Riya"), String::from("91995550001@s.whatsapp.net")),
+            (String::from("Sam"), String::from("91995550002@s.whatsapp.net")),
+        ];
+        for c in "@Riya please check".chars() {
+            press(&mut app, KeyCode::Char(c));
+        }
+        press(&mut app, KeyCode::Enter);
+        let sent = app
+            .out
+            .iter()
+            .rev()
+            .find_map(|command| match command {
+                Command::SendText { mentions, text, .. } => Some((mentions.clone(), text.clone())),
+                _ => None,
+            })
+            .expect("the message is sent");
+        assert_eq!(sent.1, "@Riya please check");
+        assert_eq!(
+            sent.0,
+            vec![String::from("91995550001@s.whatsapp.net")],
+            "only the name still in the text is mentioned; Sam was never typed"
+        );
+        assert!(
+            app.mentioned.is_empty(),
+            "what was mentioned does not carry over to the next message"
         );
     }
 
