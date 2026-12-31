@@ -168,7 +168,7 @@ pub async fn older(daemon: &Daemon, jid: &str, limit: u32) -> Result<u32, Bridge
 pub async fn ask_phone(daemon: Arc<Daemon>, jid: String, count: u32) {
     let say = |level, text: &str| daemon.emit(Event::Notice { level, text: text.into() });
     if let Err(err) = daemon.bridge_client().request_history(&jid, count).await {
-        return say(NoticeLevel::Error, &format!("couldn't ask your phone for older messages · {err}"));
+        return say(NoticeLevel::Error, &format!("couldn't load messages · {err}"));
     }
     for wait in [1, 2, 3, 5, 8, 11] {
         tokio::time::sleep(Duration::from_secs(wait)).await;
@@ -182,5 +182,5 @@ pub async fn ask_phone(daemon: Arc<Daemon>, jid: String, count: u32) {
             Err(err) => tracing::warn!(error = %err, "looking for older messages"),
         }
     }
-    say(NoticeLevel::Info, "Your phone sent nothing older. It may be offline, or this is where the chat begins.");
+    say(NoticeLevel::Info, "nothing older came back · may be offline, or this is where the chat starts");
 }

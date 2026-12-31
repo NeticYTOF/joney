@@ -54,13 +54,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 }
                 Reply::ok(id, ChatList { chats })
             }
-            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
         },
 
         Command::ChatGet { chat_jid } => match daemon.store.chat(&chat_jid) {
             Ok(Some(chat)) => Reply::ok(id, chat),
             Ok(None) => Reply::err(id, ErrorCode::NotFound, "no such chat"),
-            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
         },
 
         Command::LoadMessages {
@@ -72,7 +72,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let (mut messages, mut has_more) = match daemon.store.messages(&chat_jid, before.as_deref(), limit)
             {
                 Ok(v) => v,
-                Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => return Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
             };
             // One message is how the list asks for a preview, and it must never
             // touch the network: the row may be one nobody looks at.
@@ -139,7 +139,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     let has_more = more || (!messages.is_empty() && !daemon.exhausted(&chat_jid));
                     Reply::ok(id, MessagePage { messages, has_more, from_store: true })
                 }
-                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
             }
         }
 
@@ -430,7 +430,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
             }
         }
 
@@ -454,7 +454,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
             }
         }
 
@@ -462,7 +462,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let message = match daemon.store.message(&message_id) {
                 Ok(Some(m)) => m,
                 Ok(None) => return Reply::err(id, ErrorCode::NotFound, "no such message"),
-                Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => return Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
             };
             let client = daemon.bridge_client();
             let mut failures = Vec::new();
@@ -701,7 +701,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::LabelsList => match daemon.store.labels() {
             Ok(labels) => Reply::ok(id, labels),
-            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
         },
 
         // -- media ------------------------------------------------------
@@ -1200,7 +1200,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 }
                 Reply::ok(id, hits)
             }
-            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
         },
 
         Command::ClearCache { what } => {
@@ -1211,7 +1211,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if matches!(what, CacheKind::Media | CacheKind::All) {
                 match daemon.store.forget_files(&daemon_media_dir(&daemon)) {
                     Ok(gone) => files.extend(gone),
-                    Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+                    Err(e) => return Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
                 }
             }
             if matches!(what, CacheKind::Avatars | CacheKind::All)
@@ -1244,7 +1244,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     daemon.emit(Event::ChatRemoved { jid: chat_jid });
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
             }
         }
 
@@ -1260,7 +1260,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 });
                 Reply::ok(id, serde_json::json!({ "cleared": n }))
             }
-            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
         },
 
         Command::DraftSet { chat_jid, text } => {
@@ -1272,7 +1272,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                     Reply::ok_empty(id)
                 }
-                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
             }
         }
 
@@ -1318,7 +1318,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     )
                 }
                 Ok(None) => Reply::err(id, ErrorCode::NotFound, "no such message"),
-                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
             }
         }
 
@@ -1334,7 +1334,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     .collect();
                 Reply::ok(id, hits)
             }
-            Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+            Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
         },
 
         Command::SearchInChat { chat_jid, query, limit } => {
@@ -1357,7 +1357,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     found.truncate(limit as usize);
                     Reply::ok(id, found)
                 }
-                Err(e) => Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
             }
         }
 
@@ -1366,7 +1366,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // empty store and would be a lie about the user's own history.
             let (messages, chats) = match daemon.store.counts() {
                 Ok(counts) => counts,
-                Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+                Err(e) => return Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}")),
             };
             let db_path = daemon
                 .config
