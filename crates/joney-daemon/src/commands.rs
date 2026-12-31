@@ -1436,7 +1436,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         phone,
                     },
                 ),
-                Err(e) => refuse(id, e),
+                // The host speaks in session errors; a bridge refusal would be
+                // the wrong vocabulary and the wrong code.
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
 
@@ -1457,7 +1459,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     }
                     Reply::ok_empty(id)
                 }
-                Err(e) => refuse(id, e),
+                // Unlinking speaks session errors, like the pairing arm above.
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
 

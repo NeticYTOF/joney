@@ -165,8 +165,10 @@ pub async fn run(daemon: Arc<Daemon>) {
                         message.sender_name = name;
                     }
                 }
+                // The store answers whether the row was new; either way the
+                // event goes out, and a repeat is the store's business.
                 match daemon.store.upsert_message(&message) {
-                    Ok(()) => daemon.emit(Event::MessageNew { message }),
+                    Ok(_) => daemon.emit(Event::MessageNew { message }),
                     Err(e) => daemon.emit(Event::Notice {
                         level: NoticeLevel::Warn,
                         text: format!("a message could not be stored: {e}"),

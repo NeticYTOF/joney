@@ -137,12 +137,14 @@ impl SessionHost for BridgeHost {
         _client_id: &str,
     ) -> SessionFuture<'_, SentText> {
         let client = self.client.clone();
-        let (endpoint, field) = match kind {
-            "image" => ("/send/image", "image"),
-            "video" | "gif" => ("/send/video", "video"),
-            "audio" | "voice" => ("/send/audio", "audio"),
-            "sticker" => ("/send/sticker", "sticker"),
-            "document" => ("/send/file", "file"),
+        let kind = match kind {
+            "image" => joney_protocol::MediaKind::Image,
+            "video" => joney_protocol::MediaKind::Video,
+            "gif" => joney_protocol::MediaKind::Gif,
+            "audio" => joney_protocol::MediaKind::Audio,
+            "voice" => joney_protocol::MediaKind::Voice,
+            "sticker" => joney_protocol::MediaKind::Sticker,
+            "document" => joney_protocol::MediaKind::Document,
             other => {
                 let other = other.to_string();
                 return Box::pin(async move {
@@ -157,7 +159,6 @@ impl SessionHost for BridgeHost {
         let to = to.to_string();
         let path = path.to_string();
         let caption = caption.to_string();
-        let voice = kind == "voice";
         Box::pin(async move {
             let bytes = tokio::fs::read(&path)
                 .await
@@ -168,15 +169,15 @@ impl SessionHost for BridgeHost {
                 .unwrap_or_else(|| "file".into());
             let sent = client
                 .send_media(
-                    endpoint,
-                    field,
                     &target,
-                    bytes,
-                    &filename,
-                    if caption.is_empty() { None } else { Some(caption.as_str()) },
-                    None,
-                    false,
-                    voice,
+                    crate::Upload {
+                        kind,
+                        bytes,
+                        filename: &filename,
+                        caption: if caption.is_empty() { None } else { Some(caption.as_str()) },
+                        reply_to: None,
+                        view_once: false,
+                    },
                 )
                 .await
                 .map_err(|e| SessionError::Transport(e.to_string()))?;
