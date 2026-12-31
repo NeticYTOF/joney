@@ -157,13 +157,13 @@ pub struct Row {
 }
 
 impl Row {
-    fn new(label: impl Into<String>, detail: impl Into<String>, act: Act) -> Row {
+    pub(crate) fn new(label: impl Into<String>, detail: impl Into<String>, act: Act) -> Row {
         Row { label: label.into(), detail: detail.into(), act, grave: false, heading: false }
     }
 
     /// A row that names a group of the rows under it. Its act is never taken:
     /// nothing can choose it, and a click on it lands on the row below.
-    fn head(label: impl Into<String>, detail: impl Into<String>) -> Row {
+    pub(crate) fn head(label: impl Into<String>, detail: impl Into<String>) -> Row {
         Row { heading: true, ..Row::new(label, detail, Act::Close) }
     }
 
@@ -234,6 +234,27 @@ impl Popup {
             .find(|(_, row)| !row.heading)
             .map(|(i, _)| i)?;
         rows.get(at).copied()
+    }
+
+    /// Move to the newest hit of the next group, or of the one before it. The
+    /// heading names a chat and the row under it is that chat's newest hit, so
+    /// the cursor lands on the row rather than on the name. It wraps, because a
+    /// group walked off the end should come back round rather than stop dead.
+    pub fn next_group(&mut self, by: isize) {
+        let rows = self.showing();
+        let heads: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| row.heading)
+            .map(|(i, _)| i)
+            .collect();
+        if heads.is_empty() {
+            return;
+        }
+        // the group the cursor is in: the last heading at or before it
+        let here = heads.iter().rposition(|i| *i <= self.at).unwrap_or(0) as isize;
+        let group = (here + by).rem_euclid(heads.len() as isize) as usize;
+        self.at = (heads[group] + 1).min(rows.len() - 1);
     }
 
     pub fn step(&mut self, by: isize) {
@@ -739,6 +760,39 @@ mod tests {
             found,
             vec![("design", "Design crew", 2), ("accounts", "Accounts", 1)],
             "a chat appears once, where it first answered, with every hit counted"
+        );
+    }
+
+    #[test]
+    fn ctrl_g_lands_on_the_first_hit_of_each_group() {
+        let mut popup = Popup::new(
+            Kind::Find,
+            "Search every chat",
+            vec![
+                Row::head("Design crew", "2 hits"),
+                Row::new("the invoice is attached", "rahul, 12:01", Act::Close),
+                Row::new("sent the invoice on", "me, 12:04", Act::Close),
+                Row::head("Accounts", "1 hit"),
+                Row::new("invoice paid, thanks", "priya, 09:12", Act::Close),
+            ],
+        );
+        popup.next_group(1);
+        assert_eq!(
+            popup.chosen().map(|row| row.label.as_str()),
+            Some("invoice paid, thanks"),
+            "the next group's newest hit"
+        );
+        popup.next_group(1);
+        assert_eq!(
+            popup.chosen().map(|row| row.label.as_str()),
+            Some("the invoice is attached"),
+            "walking off the end comes back round to the first group"
+        );
+        popup.next_group(-1);
+        assert_eq!(
+            popup.chosen().map(|row| row.label.as_str()),
+            Some("invoice paid, thanks"),
+            "and back the other way"
         );
     }
 

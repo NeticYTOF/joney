@@ -2982,6 +2982,10 @@ impl App {
             KeyCode::Char(' ') if popup.kind == Kind::Forward => popup.mark(),
             KeyCode::PageUp => popup.step(-8 * across),
             KeyCode::PageDown => popup.step(8 * across),
+            // a search over every chat is drawn in groups, so a key walks them
+            KeyCode::Char('g') if command && popup.kind == Kind::Find => popup.next_group(1),
+            KeyCode::Tab if popup.kind == Kind::Find => popup.next_group(1),
+            KeyCode::BackTab if popup.kind == Kind::Find => popup.next_group(-1),
             KeyCode::F(2) => popup.step(1),
             KeyCode::Enter => return self.choose(),
             _ => {
