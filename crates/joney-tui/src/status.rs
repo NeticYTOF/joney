@@ -30,6 +30,9 @@ pub struct StatusComposer {
     pub path: Option<String>,
     /// Why the last attempt failed, when it did.
     pub error: Option<String>,
+    /// Who will see this status, once the phone has said: the rule's own word
+    /// and how many people it lists.
+    pub audience: Option<(String, u32)>,
 }
 
 impl StatusComposer {
@@ -89,10 +92,29 @@ impl StatusComposer {
         self.error = Some(error);
     }
 
+    /// What the phone says about who sees a status. The rule is WhatsApp's own
+    /// word and is shown as it came, because this client does not get to rename
+    /// the audience the phone chose.
+    pub fn set_audience(&mut self, rule: String, listed: u32) {
+        let rule = rule.trim().to_string();
+        if !rule.is_empty() {
+            self.audience = Some((rule, listed));
+        }
+    }
+
+    /// The line that says who sees this status.
+    pub fn audience_line(&self) -> String {
+        match &self.audience {
+            None => String::from(" your status goes to the audience set on your phone"),
+            Some((rule, 0)) => format!(" your status goes to {rule}"),
+            Some((rule, n)) => format!(" your status goes to {rule} ({n} chosen)"),
+        }
+    }
+
     fn lines(&self, width: usize, rows: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
-            " your status goes to the audience set on your phone",
+            self.audience_line(),
             Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
@@ -192,6 +214,20 @@ impl StatusComposer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_audience_the_phone_sent_is_drawn_in_the_phones_own_word() {
+        let mut card = StatusComposer::new();
+        assert_eq!(
+            card.audience_line(),
+            " your status goes to the audience set on your phone",
+            "before an answer the card says only what it knows"
+        );
+        card.set_audience(String::from("contacts"), 0);
+        assert_eq!(card.audience_line(), " your status goes to contacts");
+        card.set_audience(String::from("allowlist"), 12);
+        assert_eq!(card.audience_line(), " your status goes to allowlist (12 chosen)");
+    }
 
     fn text(buf: &Buffer, width: u16, height: u16) -> String {
         let mut out = String::new();

@@ -453,6 +453,14 @@ impl App {
                     card.set_privacy(privacy);
                 }
             }
+            "status_privacy" => {
+                if let (Ok(audience), Some(card)) = (
+                    serde_json::from_value::<joney_protocol::StatusAudience>(result),
+                    &mut self.status,
+                ) {
+                    card.set_audience(audience.rule, audience.listed);
+                }
+            }
             "channel_follow" => {
                 // the card draws what the server says about a channel, so the
                 // answer is said out loud and the card is asked again
@@ -2015,7 +2023,11 @@ impl App {
                     ));
                 }
             }
-            Act::Status => self.status = Some(crate::status::StatusComposer::new()),
+            Act::Status => {
+                self.status = Some(crate::status::StatusComposer::new());
+                // who sees a status is the phone's to say, so it is asked
+                self.out.push(Command::StatusPrivacy);
+            }
             Act::StatusAttach => {
                 if self.status.is_some() {
                     self.popup = Some(crate::popup::Popup::prompt(
@@ -3580,6 +3592,25 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
+        );
+    }
+
+    #[test]
+    fn the_status_screen_asks_who_will_see_it() {
+        let mut app = talking();
+        app.act(Act::Status);
+        assert!(
+            matches!(app.out.last(), Some(Command::StatusPrivacy)),
+            "opening the composer asks the phone who sees a status"
+        );
+        app.on_reply(answer(
+            "status_privacy",
+            serde_json::json!({ "rule": "contacts", "listed": 0, "is_default": true }),
+        ));
+        assert_eq!(
+            app.status.as_ref().map(|card| card.audience_line()),
+            Some(String::from(" your status goes to contacts")),
+            "and the card says it in the phone's own word"
         );
     }
 
