@@ -13,7 +13,8 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Widget};
 
 use crate::tile::centred;
-use crate::ui::{overlay_block, palette, truncate};
+use crate::themes::Skin;
+use crate::ui::truncate;
 
 /// The date box, as the screen holds it.
 #[derive(Debug, Clone, Default)]
@@ -73,15 +74,15 @@ impl JumpToDate {
             .unwrap_or_default()
     }
 
-    fn lines(&self, width: usize) -> Vec<Line<'static>> {
+    fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {
         let mut out = Vec::new();
         out.push(Line::from(Span::styled(
             " jump to the last message of a day",
-            Style::default().fg(palette::DIM),
+            Style::default().fg(s.dim.into()),
         )));
         out.push(Line::from(Span::styled(
             "─".repeat(width),
-            Style::default().fg(palette::LINE),
+            Style::default().fg(s.line.into()),
         )));
         let typed = if self.input.is_empty() {
             " year-month-day".to_string()
@@ -91,43 +92,30 @@ impl JumpToDate {
         out.push(Line::from(Span::styled(
             typed,
             if self.input.is_empty() {
-                Style::default().fg(palette::FAINT)
+                Style::default().fg(s.faint.into())
             } else {
-                Style::default().fg(palette::TEXT)
+                Style::default().fg(s.text.into())
             },
         )));
         if let Some(error) = &self.error {
             out.push(Line::from(Span::styled(
                 format!(" {}", truncate(error, width)),
-                Style::default().fg(palette::DANGER),
+                Style::default().fg(s.bad.into()),
             )));
         }
         out.push(Line::from(Span::styled(
             " enter jump · esc cancel",
-            Style::default().fg(palette::ACCENT_DIM),
+            Style::default().fg(s.faint.into()),
         )));
         out
     }
 
-    pub fn draw(&self, buf: &mut Buffer, area: Rect) {
+    pub fn draw(&self, buf: &mut Buffer, area: Rect, s: &Skin) {
         let width = 40.min(area.width);
-        let lines = self.lines(width.saturating_sub(2) as usize);
+        let lines = self.lines(width.saturating_sub(2) as usize, s);
         let height = (lines.len() as u16 + 2).min(area.height);
         let rect = centred(area, width, height);
-
-        for y in rect.y..rect.y.saturating_add(rect.height) {
-            for x in rect.x..rect.x.saturating_add(rect.width) {
-                if let Some(cell) = buf.cell_mut((x, y)) {
-                    cell.set_symbol(" ");
-                    cell.set_fg(palette::TEXT);
-                    cell.set_bg(palette::RAISED);
-                }
-            }
-        }
-
-        let block = overlay_block("jump to date");
-        let inner = block.inner(rect);
-        block.render(rect, buf);
+        let inner = crate::ui::card(buf, rect, "jump to date", s);
         Paragraph::new(lines).render(inner, buf);
     }
 }
@@ -146,6 +134,11 @@ mod tests {
             out.push('\n');
         }
         out
+    }
+
+    fn skin() -> &'static crate::themes::Skin {
+        static ONCE: std::sync::OnceLock<crate::themes::Skin> = std::sync::OnceLock::new();
+        ONCE.get_or_init(|| crate::themes::Skin::of(&crate::themes::THEMES[0]))
     }
 
     fn typed(value: &str) -> JumpToDate {
@@ -199,14 +192,14 @@ mod tests {
     #[test]
     fn the_box_shows_what_is_typed_and_what_enter_does() {
         let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
-        JumpToDate::new().draw(&mut buf, Rect::new(0, 0, 60, 20));
+        JumpToDate::new().draw(&mut buf, Rect::new(0, 0, 60, 20), skin());
         let drawn = text(&buf, 60, 20);
         assert!(drawn.contains("jump to date"), "{drawn}");
         assert!(drawn.contains("year-month-day"), "{drawn}");
         assert!(drawn.contains("enter jump"), "{drawn}");
 
         let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
-        typed("2026-12-24").draw(&mut buf, Rect::new(0, 0, 60, 20));
+        typed("2026-12-24").draw(&mut buf, Rect::new(0, 0, 60, 20), skin());
         assert!(text(&buf, 60, 20).contains("2026-12-24"));
     }
 }
