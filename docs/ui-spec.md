@@ -924,7 +924,7 @@ Row plan, two lines, fixed:
 ```
 │ reply to rahul: send me the logs                      ⌫ cancel │  reply bar, only with context
 │ rahul: shipped the build, here are the logs▌                    │  input, grows to 5 lines
-│ enter send · ctrl-j newline · @ mention · ctrl-e emoji          │  hint line, dim
+│ enter send · alt-enter newline · ctrl-e emoji                   │  hint line, dim
 ```
 
 - **Reply bar.** 1 row, `dim`, shows `reply to <name>: <first 40 chars>`, `⌫` or `Esc` cancels it.
@@ -950,7 +950,7 @@ Row plan, two lines, fixed:
 
 **Data.** `send_text` (`message`, `reply_message_id`, `mentions[]`, `duration`), `typing` for typing, `app_info` for limits, a rate-limited error code for pacing.
 
-**Gaps.** There is no delivery guarantee beyond what receipts report; a queued message that fails after a reconnect is reported once, not retried silently.
+**Gaps.** There is no delivery guarantee beyond what receipts report; a queued message that fails after a reconnect is reported once, not retried silently. Mentions are not built: `send_text` carries an empty `mentions[]` on every send, so an `@` typed into a group message notifies nobody, and the hint line does not offer one until it does.
 
 ### 10.8 Emoji, sticker and GIF pickers
 
@@ -1723,7 +1723,7 @@ Four tiers. Tier 0 is the shortest path to a client that can be used for real me
 2. Connect and pair: 10.1, 10.2 with QR and pairing code.
 3. Chat list: 10.4 with All only, times, previews, sorting.
 4. Conversation: 10.5 with text, date dividers, grouping, own-message ticks, scroll and `PageUp` older.
-5. Composer: 10.7 with plain text, `Enter` send, `Ctrl-J` newline, optimistic send and reconcile.
+5. Composer: 10.7 with plain text, `Enter` send, `Alt-Enter` newline, optimistic send and reconcile.
 6. Live updates: `MessageNew`, `Receipt`, `AccountState`, plus the offline and reconnecting line in the footer.
 7. Media, read-only: images as half-block tiles, documents as metadata rows, download on `Enter`.
 
