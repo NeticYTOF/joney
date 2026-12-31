@@ -163,14 +163,28 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 chat_jid: chat_jid.clone(),
             });
 
-            let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
-            let result = client
-                .send_text(&target, &text, reply_to.as_deref(), mentions, None)
-                .await;
+            // A plain text goes through whichever host holds the session. A
+            // reply or mentions need the bridge's richer call, so those keep
+            // using the client directly until the sidecar grows them.
+            let result = if reply_to.is_none() && mentions.is_empty() {
+                daemon
+                    .session
+                    .send_text(&chat_jid, &text, &client_id)
+                    .await
+                    .map(|sent| SentId { id: sent.id })
+                    .map_err(|e| e.to_string())
+            } else {
+                let client = daemon.bridge_client();
+                let target = joney_bridge::as_send_target(&chat_jid);
+                from_bridge(
+                    client
+                        .send_text(&target, &text, reply_to.as_deref(), mentions, None)
+                        .await,
+                )
+            };
 
             finish_send(&daemon, &client_id, &chat_jid, result, |sent, ts| {
-                let mut m = Message::new(sent.message_id.clone(), chat_jid.clone(), ts);
+                let mut m = Message::new(sent.id.clone(), chat_jid.clone(), ts);
                 m.from_me = true;
                 m.text = Some(text.clone());
                 m.reply_to = reply_to.clone();
@@ -190,6 +204,51 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             view_once,
             client_id,
         } => {
+            // A sidecar session sends the file itself. A reply or a view-once
+            // message still needs the bridge's richer call, so those fall through
+            // to the path below.
+            if daemon.session.name() == "sidecar" && reply_to.is_none() && !view_once {
+                let kind_str = serde_json::to_value(kind)
+                    .ok()
+                    .and_then(|v| v.as_str().map(str::to_string))
+                    .unwrap_or_else(|| "document".into());
+                daemon.emit(Event::SendQueued {
+                    client_id: client_id.clone(),
+                    chat_jid: chat_jid.clone(),
+                });
+                let result = daemon
+                    .session
+                    .send_media(
+                        &chat_jid,
+                        &path,
+                        &kind_str,
+                        caption.as_deref().unwrap_or(""),
+                        &client_id,
+                    )
+                    .await
+                    .map(|sent| SentId { id: sent.id })
+                    .map_err(|e| e.to_string());
+                let filename = std::path::Path::new(&path)
+                    .file_name()
+                    .map(|f| f.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "file".into());
+                let cap = caption.clone();
+                let row_jid = chat_jid.clone();
+                finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
+                    sent_media_row(
+                        &sent.id,
+                        ts,
+                        kind,
+                        &row_jid,
+                        cap.as_deref(),
+                        &filename,
+                        &path,
+                        reply_to.as_deref(),
+                    )
+                });
+                return Reply::ok_empty(id);
+            }
+
             let bytes = match tokio::fs::read(&path).await {
                 Ok(b) => b,
                 Err(e) => {
@@ -227,8 +286,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let cap = caption.clone();
             let fname = filename.clone();
             let row_jid = chat_jid.clone();
-            finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
-                let mut m = Message::new(sent.message_id.clone(), row_jid.clone(), ts);
+            finish_send(&daemon, &client_id, &chat_jid, from_bridge(result), move |sent, ts| {
+                let mut m = Message::new(sent.id.clone(), row_jid.clone(), ts);
                 m.from_me = true;
                 m.text = cap.clone();
                 m.reply_to = reply_to.clone();
@@ -667,6 +726,20 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         // -- contacts and groups ----------------------------------------
         Command::ContactList => {
+            // A sidecar session never calls the bridge, so its contact list comes
+            // from the address book the sync brought in.
+            if daemon.session.name() == "sidecar" {
+                let known = daemon.store.contacts().unwrap_or_default();
+                let contacts: Vec<Contact> = known
+                    .into_iter()
+                    .map(|(jid, name)| Contact {
+                        phone: joney_bridge::phone_of(&jid).to_string(),
+                        jid,
+                        name,
+                    })
+                    .collect();
+                return Reply::ok(id, contacts);
+            }
             let client = daemon.bridge_client();
             match client.contacts().await {
                 Ok(list) => {
@@ -685,6 +758,27 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::ContactInfo { jid } => {
+            // With a sidecar there is no bridge to ask, and the address book is
+            // the only thing that knows a name. Everything else stays unknown
+            // rather than being filled with a guess.
+            if daemon.session.name() == "sidecar" {
+                let name = daemon.store.contact_name(&jid).ok().flatten();
+                return match name {
+                    Some(name) => Reply::ok(
+                        id,
+                        serde_json::json!({
+                            "jid": jid,
+                            "name": name,
+                            "phone": joney_bridge::phone_of(&jid),
+                        }),
+                    ),
+                    None => Reply::err(
+                        id,
+                        ErrorCode::NotFound,
+                        "that person is not in the address book this session has",
+                    ),
+                };
+            }
             let client = daemon.bridge_client();
             let phone = number(&jid);
             match client.user_info(phone).await {
@@ -870,8 +964,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 .send_poll(&target, &question, options.clone(), max_answers)
                 .await;
             let row_jid = chat_jid.clone();
-            finish_send(&daemon, &client_id, &chat_jid, result, move |sent, ts| {
-                let mut m = Message::new(sent.message_id.clone(), row_jid.clone(), ts);
+            finish_send(&daemon, &client_id, &chat_jid, from_bridge(result), move |sent, ts| {
+                let mut m = Message::new(sent.id.clone(), row_jid.clone(), ts);
                 m.from_me = true;
                 m.kind = joney_protocol::MessageKind::Poll;
                 m.poll = Some(joney_protocol::Poll {
@@ -1268,7 +1362,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::StorageInfo => {
-            let (messages, chats) = daemon.store.counts().unwrap_or((0, 0));
+            // A failed count is an error, not two zeros: zeros look like an
+            // empty store and would be a lie about the user's own history.
+            let (messages, chats) = match daemon.store.counts() {
+                Ok(counts) => counts,
+                Err(e) => return Reply::err(id, ErrorCode::Store, e.to_string()),
+            };
             let db_path = daemon
                 .config
                 .read()
@@ -1310,25 +1409,20 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             Reply::ok(id, accounts)
         }
 
-        Command::AccountLoginQr { device_id } => {
-            let client = daemon.bridge_client();
-            match client.login_qr(&device_id).await {
-                Ok(qr) => match client.fetch_bytes(&qr.qr_link).await {
-                    Ok(png) => Reply::ok(
-                        id,
-                        Pairing::Qr {
-                            png,
-                            expires_in: qr.qr_duration.max(1),
-                            source: qr.qr_link,
-                        },
-                    ),
-                    Err(e) => Reply::err(
-                        id,
-                        ErrorCode::BridgeError,
-                        format!("the bridge returned a QR url that would not load: {e}"),
-                    ),
-                },
-                Err(e) => refuse(id, e),
+        Command::AccountLoginQr { device_id: _ } => {
+            // Pairing goes through whichever host holds the session. A device
+            // slot is the bridge's idea; a sidecar has exactly one session, so
+            // the slot is not passed on.
+            match daemon.session.pair_start().await {
+                Ok(joney_session::Pairing::Code { code, expires_in }) => {
+                    Reply::ok(id, Pairing::QrCode { code, expires_in })
+                }
+                Ok(joney_session::Pairing::Png {
+                    png,
+                    expires_in,
+                    source,
+                }) => Reply::ok(id, Pairing::Qr { png, expires_in, source }),
+                Err(e) => Reply::err(id, ErrorCode::BridgeError, e.to_string()),
             }
         }
 
@@ -1347,8 +1441,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::AccountLogout { device_id } => {
-            let client = daemon.bridge_client();
-            match client.device_logout(&device_id).await {
+            // Unlink through the host that holds the session, then mark the
+            // account row: the store is ours either way.
+            match daemon.session.logout().await {
                 Ok(()) => {
                     if let Some(account) = daemon
                         .accounts()
@@ -1429,14 +1524,65 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
 /// Finish a send: the optimistic row is replaced by the bridge's real one, or
 /// removed and reported. Either way the UI is told exactly once.
+/// The row a sent file becomes, whichever host sent it.
+#[allow(clippy::too_many_arguments)]
+fn sent_media_row(
+    id: &str,
+    ts: Timestamp,
+    kind: joney_protocol::MediaKind,
+    row_jid: &str,
+    caption: Option<&str>,
+    filename: &str,
+    path: &str,
+    reply_to: Option<&str>,
+) -> Message {
+    let mut m = Message::new(id.to_string(), row_jid.to_string(), ts);
+    m.from_me = true;
+    m.text = caption.map(str::to_string);
+    m.reply_to = reply_to.map(str::to_string);
+    m.kind = match kind {
+        joney_protocol::MediaKind::Image => joney_protocol::MessageKind::Image,
+        joney_protocol::MediaKind::Video => joney_protocol::MessageKind::Video,
+        joney_protocol::MediaKind::Gif => joney_protocol::MessageKind::Gif,
+        joney_protocol::MediaKind::Audio => joney_protocol::MessageKind::Audio,
+        joney_protocol::MediaKind::Voice => joney_protocol::MessageKind::Voice,
+        joney_protocol::MediaKind::Sticker => joney_protocol::MessageKind::Sticker,
+        joney_protocol::MediaKind::Document => joney_protocol::MessageKind::Document,
+    };
+    m.media = Some(joney_protocol::Media {
+        kind,
+        filename: Some(filename.to_string()),
+        state: MediaState::Ready,
+        local_path: Some(path.to_string()),
+        ..Default::default()
+    });
+    m
+}
+
+/// One send that landed: the id the host gave it.
+struct SentId {
+    id: String,
+}
+
+/// The bridge's own answer, in the one shape `finish_send` takes.
+fn from_bridge(
+    result: Result<joney_bridge::models::SendResult, joney_bridge::BridgeError>,
+) -> Result<SentId, String> {
+    result
+        .map(|sent| SentId {
+            id: sent.message_id,
+        })
+        .map_err(|e| e.to_string())
+}
+
 fn finish_send<F>(
     daemon: &Arc<Daemon>,
     client_id: &str,
     chat_jid: &str,
-    result: Result<joney_bridge::models::SendResult, joney_bridge::BridgeError>,
+    result: Result<SentId, String>,
     build: F,
 ) where
-    F: FnOnce(&joney_bridge::models::SendResult, Timestamp) -> Message,
+    F: FnOnce(&SentId, Timestamp) -> Message,
 {
     match result {
         Ok(sent) => {
@@ -1459,7 +1605,7 @@ fn finish_send<F>(
                 client_id: client_id.to_string(),
                 ok: false,
                 message_id: None,
-                error: Some(err.to_string()),
+                error: Some(err),
             });
         }
     }
@@ -1682,6 +1828,33 @@ async fn download_media(
     message_id: &str,
     want: MediaWant,
 ) -> anyhow::Result<()> {
+    // A sidecar session fetches its own media: it holds the message proto and
+    // the keys, so the bytes never travel through the bridge.
+    if daemon.session.name() == "sidecar" {
+        let fetched = daemon
+            .session
+            .download_media(chat_jid, message_id)
+            .await
+            .map_err(|e| anyhow::anyhow!(e.to_string()))?;
+        let path = fetched.path;
+        let size = fetched.size;
+        let mut media = daemon
+            .store
+            .message(message_id)?
+            .and_then(|m| m.media)
+            .unwrap_or_default();
+        media.state = MediaState::Ready;
+        media.bytes = size.max(0) as u64;
+        media.local_path = Some(path);
+        daemon.store.set_media(message_id, &media)?;
+        daemon.emit(Event::MediaReady {
+            message_id: message_id.to_string(),
+            chat_jid: chat_jid.to_string(),
+            media,
+        });
+        return Ok(());
+    }
+
     let client = daemon.bridge_client();
     let target = joney_bridge::as_send_target(chat_jid);
     daemon.emit(Event::MediaProgress {

@@ -19,6 +19,33 @@ pub struct Config {
     pub bridge: BridgeSection,
     pub daemon: DaemonSection,
     pub client: ClientSection,
+    pub session: SessionSection,
+}
+
+/// Who holds the WhatsApp session.
+///
+/// `bridge` is the GOWA HTTP bridge; `sidecar` is the Go process over whatsmeow.
+/// Anything else is an error at start rather than a silent fall back to the
+/// bridge, because a client quietly talking to the wrong host is worse than one
+/// that will not start.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionSection {
+    pub host: String,
+    /// The sidecar executable. Empty means `joney-sidecar` on PATH.
+    pub sidecar_exe: String,
+    /// Where the sidecar keeps its session store. Empty means `<data dir>/session`.
+    pub sidecar_data: String,
+}
+
+impl Default for SessionSection {
+    fn default() -> Self {
+        SessionSection {
+            host: "bridge".into(),
+            sidecar_exe: String::new(),
+            sidecar_data: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

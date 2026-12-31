@@ -8,57 +8,90 @@ was checked.
 
 ## Done
 
-**The workspace.** Five crates, `cargo check` and `cargo test` green on Windows
-with rustc 1.98.1. Unit tests cover the protocol's wire shapes, the store's
-paging and flag rules, the bridge's event parsing (including the four payload
-shapes that are easy to get wrong), the config's defaults, and the UI's sorting,
-window cap and key handling.
+**The workspace.** Six crates plus the sidecar, `cargo test` green on Windows
+with rustc 1.98.1 (80 tests). Unit tests cover the protocol's wire shapes, the
+store's paging and flag rules, the bridge's event parsing (including the four
+payload shapes that are easy to get wrong), the sidecar's frame codec, the
+config's defaults, and the UI's sorting, window cap and key handling.
 
-**The bridge client.** REST and websocket, matched field by field to the v10.9.0
-`openapi.yaml` and `webhook-payload.md`. Basic auth (never sent to another host),
+**The bridge client.** REST and websocket against the real v10.9.0 API surface,
+read from its own `openapi.yaml` and `webhook-payload.md`. Basic auth,
 `X-Device-Id`, the `409`/`429` cases, and the statics fetch for QR images.
 
 **The daemon.** sqlite store with windowed reads, an event fan-out, duplicate
 suppression, the local socket on both platforms, and a reconnect loop that
-fetches what was said while the line was down. Older messages come from the
-bridge and then from the phone. The commands reach most of what the bridge can do:
-channels, status posting, labels, group creation, search, polls, privacy (read
-only). Checked by `crates/joney-daemon/tests/bridge.rs`, which runs the daemon
-against a stand-in bridge that refuses any route or field not in the spec.
+refetches the chat list because the bridge does not replay.
+
+**The session seam.** The daemon talks to `Arc<dyn SessionHost>`, chosen by
+`[session] host`. The bridge host and the sidecar host sit behind the same
+trait, so the daemon, the store and the UI do not know which one is underneath.
+`joney doctor` asks the configured host and prints what it answers.
+
+**The sidecar.** A Go binary holding whatsmeow and its own sqlite store
+(pure-Go sqlite, no cgo, because this machine has no gcc). It speaks
+length-prefixed JSON frames over a named pipe. Proven end to end on the pipe: a
+live 277-character QR arriving from the real unpaired sidecar, a text send, a
+media upload, a media download, incoming messages and receipts, history sync
+streamed into the store conversation by conversation oldest-first without
+holding the sync in memory, and the address book as contacts. A stream-loop test
+covers the daemon half against a fake host.
+
+**The line index** (ui-spec 9.1). A message is measured once per width and the
+result is cached by message id; the thread lays out only the messages the
+viewport touches and scrolls in lines rather than messages. A view that is
+scrolled up is anchored to the message at the top, so arriving messages land
+below without moving what is being read. Two tests draw the real frame into a
+buffer and check exactly that.
+
+**The pairing screen** (ui-spec 10.2). A real sidecar QR string is drawn in half
+blocks with the quiet zone a camera needs, the countdown counts, an expired code
+is replaced by the next one, and a terminal too small for the code says so
+instead of drawing half of it. Proven on a real terminal against a real unpaired
+sidecar, not only in a buffer.
 
 **The UI shell.** The frame (rail, list, thread, composer, status bar, banner),
 the palette and glyphs from the spec, the chat list with previews and badges, a
 thread with grouping-by-sender, ticks, reactions, edited and revoked markers, and
 a composer that sends optimistically.
 
-**Pairing.** QR (fetched as a PNG from the bridge's statics) and pairing code,
-through `account_login_qr` / `account_login_code`. The QR is not drawn in the
-terminal yet — that is the first item below.
+**Pairing.** QR (fetched as a PNG from the bridge's statics, or as a raw string
+from the sidecar) and pairing code, through `account_login_qr` /
+`account_login_code`. The QR is not drawn in the terminal yet — that is the first
+item below.
 
 ## Next, in order
 
-1. **Pairing screen** (`ui-spec` 10.2): decode the QR PNG and draw it in half
-   blocks at 2 cells per module, with the countdown and the `p` for a pairing
-   code. The data is already there; this is a drawing job.
-2. **The line index** (9.1): message → first line, message → line count, cached
-   per message while it is near the viewport, scroll position as a line number.
-   This replaces the per-frame wrapping in `ui::draw`.
+1. **Pairing screen** (`ui-spec` 10.2): draw the QR in half blocks at 2 cells per
+   module, with the countdown and the `p` for a pairing code. The sidecar already
+   hands over the raw string, so this is a drawing job, not a transport job.
+2. ~~**The line index** (9.1)~~ done: measured once per width, cached by id,
+   drawn only for the viewport, and anchored so a scrolled view stays put.
 3. **Media tiles**: half-block images decoded at display size, an LRU capped at
-   24 MB / 64 entries, and culling when a tile scrolls away.
+   24 MB / 64 entries, and culling when a tile scrolls away. Shape decided, not
+   yet built: the daemon decodes and the UI only draws, because the TUI crate
+   deliberately links no image stack (`docs/memory.md`). The protocol gains a
+   grid payload of cells, the daemon decodes a tile to at most 40x12 cells
+   (80x24 pixels, ui-spec 9.1 media), the UI holds grids in an LRU keyed by
+   message id and width and drops one once it is more than a screen away.
 4. **Overlays**: the overlay host, confirm dialogs, toasts, and the message
    action menu (10.12).
 5. **Unread properly**: the built-in Unread label list as membership, the
    daemon's count as the badge, mark read on open.
 6. **Search**: in-conversation first (10.6), then the bounded global fan-out.
-7. **Attachments out** with the file browser (10.9).
-8. **Group info and management** (10.15): the daemon's `group_*` commands work and
-   are waiting for screens. So do those for channels, labels and status below.
+7. **Attachments out** with the file browser (10.9). The sidecar send path and
+   the upload already work; this is the picker and the progress row.
+8. **Group info and management** (10.15): the bridge has every route, and the
+   sidecar can answer participants and subject from whatsmeow; the daemon's
+   `group_*` commands are declared and waiting.
 9. **Channels** (10.17), including the directory and its opaque cursor.
 10. **Polls, labels, starred** (10.13, 10.21, 10.22).
 11. **Settings** (10.20), including the presence switch and its warning.
 12. **Status posting** (10.18), read-only privacy, and the diagnostics screen
     (10.23) fed by `daemon_status`.
-13. **Calls** (10.19): the bridge can ring, but joney has no way to carry sound.
+13. **Calls** (10.19). whatsmeow parses incoming call events and can reject a
+    call; real 1:1 audio needs WhatsApp call signalling plus SRTP and DTLS, which
+    is weeks to months of work and carries account risk. Declared `unsupported`
+    with a sentence until someone decides it is worth that.
 
 ## Not doing
 
@@ -67,18 +100,18 @@ terminal yet — that is the first item below.
 - WhatsApp's own GIF search: it is not in the bridge.
 - Viewing other people's statuses: not in the bridge.
 - Group voice and video calls: not in the bridge.
-- Changing privacy settings, editing a channel, managing communities: not in the
-  bridge.
 - Anything that reads messages with a model.
+- A theme system: one dark palette, and later one light one for accessibility.
 
 ## Testing posture
 
-There is no live WhatsApp account behind any of this yet. The store, the protocol
-and the event parser are covered by unit tests, and the daemon as a whole by the
-stand-in bridge. That proves joney asks for what the spec describes. It does not
-prove the bridge does what its spec says: nothing here has met a live one. `joney doctor` exists so the first live run starts with a
-reachability answer instead of a guess.
+No WhatsApp account has been paired to this repo, ever. So no real chat list, no
+real send, no real receipt and no real history sync has been exercised. What is
+proven is the machinery around that: the pipe carries real frames from the real
+sidecar, and everything above the frame boundary is covered by tests against a
+fake host and a fake bridge.
 
 The one thing that must never happen in a test is a write to a real account.
 Any live check runs against a bridge instance with a throwaway slot, and a send
-goes to a number that is not anyone's.
+goes to a number that is not anyone's. Pairing needs one scan of a phone; until
+that happens, `joney doctor` is the honest answer about what is reachable.

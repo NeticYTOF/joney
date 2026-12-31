@@ -1,0 +1,26 @@
+[package]
+name = "joney-sidecar"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[dependencies]
+joney-protocol = { workspace = true }
+joney-session = { workspace = true }
+qrcode = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[[bin]]
+name = "joney-sidecar-probe"
+path = "src/probe.rs"
+
+# The fake sidecar is a test fixture, not a product binary: it exists so the
+# link can be tested without a phone or an account.
+[[bin]]
+name = "joney-sidecar-fake"
+path = "src/fake.rs"

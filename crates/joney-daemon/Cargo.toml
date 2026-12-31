@@ -9,6 +9,8 @@ license.workspace = true
 [dependencies]
 joney-protocol.workspace = true
 joney-bridge.workspace = true
+joney-session.workspace = true
+joney-sidecar.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 dirs.workspace = true

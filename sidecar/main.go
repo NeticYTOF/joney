@@ -1,0 +1,193 @@
+// Command joney-sidecar holds the WhatsApp session and nothing else.
+//
+// It owns exactly two things: the whatsmeow client, and the device and key
+// store that client needs. It has no message store, no chat model, no
+// formatting and no opinions. Everything it learns leaves as a frame; everything
+// it is asked to do arrives as a frame.
+//
+// Frames are newline-delimited JSON. They travel over a named pipe when the
+// backend passes -socket, and over stdin/stdout otherwise. docs/sidecar.md
+// lists them.
+package main
+
+import (
+	"bufio"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+	"syscall"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/store/sqlstore"
+	waLog "go.mau.fi/whatsmeow/util/log"
+
+	_ "modernc.org/sqlite"
+)
+
+// writer is the one door frames leave by. One lock, so two goroutines cannot
+// interleave halves of a line.
+type writer struct {
+	mu  sync.Mutex
+	enc *json.Encoder
+}
+
+func newWriter(w io.Writer) *writer { return &writer{enc: json.NewEncoder(w)} }
+
+func (w *writer) send(f Frame) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	_ = w.enc.Encode(f)
+}
+
+func main() {
+	dataDir := flag.String("data", "", "directory holding the session database")
+	socket := flag.String("socket", "", "named pipe to listen on; empty means stdin/stdout")
+	flag.Parse()
+
+	if *dataDir == "" {
+		base := os.Getenv("JONEY_HOME")
+		if base == "" {
+			local := os.Getenv("LOCALAPPDATA")
+			if local == "" {
+				local = os.TempDir()
+			}
+			base = filepath.Join(local, "joney")
+		}
+		*dataDir = filepath.Join(base, "session")
+	}
+	if err := os.MkdirAll(*dataDir, 0o700); err != nil {
+		fmt.Fprintf(os.Stderr, "joney-sidecar: cannot create %s: %v\n", *dataDir, err)
+		os.Exit(2)
+	}
+	dbPath := filepath.Join(*dataDir, "session.db")
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	// The transport is chosen before anything is said, because the first frame
+	// has to go out on the right one.
+	var in io.Reader = os.Stdin
+	var out io.Writer = os.Stdout
+	if *socket != "" {
+		conn, err := listenPipe(*socket)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "joney-sidecar: %v\n", err)
+			os.Exit(1)
+		}
+		defer conn.Close()
+		in, out = conn, conn
+	}
+
+	outw := newWriter(out)
+
+	sess, err := openSession(ctx, dbPath, outw)
+	if err != nil {
+		outw.send(Frame{T: "error", What: "open_store", Why: err.Error()})
+		os.Exit(1)
+	}
+
+	outw.send(Frame{T: "ready", Store: dbPath, Paired: sess.paired(), Me: sess.me()})
+
+	go sess.run(ctx)
+
+	// One JSON frame per line. EOF means the backend went away, and the session
+	// must not outlive it.
+	scanner := bufio.NewScanner(in)
+	scanner.Buffer(make([]byte, 0, 64*1024), 8*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var req struct {
+			T string `json:"t"`
+		}
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			outw.send(Frame{T: "error", What: "bad_frame", Why: err.Error()})
+			continue
+		}
+		switch req.T {
+		case "pair_start":
+			go sess.pair(ctx)
+		case "state":
+			sess.reportState()
+		case "list_chats":
+			sess.listChats()
+		case "send_text":
+			var body struct {
+				To       string `json:"to"`
+				Text     string `json:"text"`
+				ClientID string `json:"client_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "send_text", Why: err.Error()})
+				continue
+			}
+			go sess.sendText(ctx, body.To, body.Text, body.ClientID)
+		case "send_media":
+			var body struct {
+				To       string `json:"to"`
+				Path     string `json:"path"`
+				Kind     string `json:"kind"`
+				Caption  string `json:"caption"`
+				ClientID string `json:"client_id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "send_media", Why: err.Error()})
+				continue
+			}
+			go sess.sendMedia(ctx, body.To, body.Path, body.Kind, body.Caption, body.ClientID)
+		case "download_media":
+			var body struct {
+				Chat string `json:"chat"`
+				ID   string `json:"id"`
+			}
+			if err := json.Unmarshal([]byte(line), &body); err != nil {
+				outw.send(Frame{T: "error", What: "download_media", Why: err.Error()})
+				continue
+			}
+			go sess.downloadMedia(ctx, body.Chat, body.ID)
+		case "logout":
+			sess.logout(ctx)
+		case "shutdown":
+			outw.send(Frame{T: "bye"})
+			sess.close()
+			return
+		default:
+			outw.send(Frame{T: "unsupported", What: req.T, Why: "the sidecar does not know that frame"})
+		}
+	}
+
+	sess.close()
+}
+
+// openSession opens the whatsmeow store and builds the client over it. The
+// store is the sidecar's whole reason to exist: the device, its identity keys
+// and its session keys live here and nowhere else.
+//
+// The driver is modernc.org/sqlite, which is pure Go: there is no C toolchain
+// on this machine, and cgo would make the sidecar a build problem forever.
+func openSession(ctx context.Context, dbPath string, out *writer) (*session, error) {
+	dsn := "file:" + filepath.ToSlash(dbPath) +
+		"?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	container := sqlstore.NewWithDB(db, "sqlite3", waLog.Noop)
+	if err := container.Upgrade(ctx); err != nil {
+		return nil, fmt.Errorf("upgrade store: %w", err)
+	}
+	// NewDevice returns a fresh device on an empty store, and the stored one on
+	// a store that has been paired before.
+	client := whatsmeow.NewClient(container.NewDevice(), waLog.Noop)
+	return newSession(client, out), nil
+}

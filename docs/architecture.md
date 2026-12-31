@@ -1,3 +1,4 @@
+
 # Architecture
 
 Three pieces, and the boundaries between them are the design.
@@ -81,3 +82,42 @@ to the bridge. That is what keeps a slow bridge from freezing the UI.
 
 The UI is one tokio runtime with a crossterm event stream, one socket client, and
 the draw loop. There is no timer: a frame is drawn when something changes.
+
+## The session seam
+
+Two things can hold the WhatsApp session: the GOWA bridge, which joney started
+with, and the Go sidecar over whatsmeow, which it is moving to. The backend must
+not care which, so the session-level surface sits behind one trait in
+`joney-session`:
+
+```rust
+pub trait SessionHost: Send + Sync {
+    fn name(&self) -> &'static str;
+    fn pair_start(&self) -> SessionFuture<'_, Pairing>;
+    fn state(&self) -> SessionFuture<'_, SessionState>;
+    fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>>;
+    fn logout(&self) -> SessionFuture<'_, ()>;
+}
+```
+
+`joney-session` holds the trait and the types and no implementation. The bridge
+implements it in `joney-bridge::host::BridgeHost`; the sidecar implements it in
+`joney-sidecar::host::SidecarHost`. The daemon will hold one
+`Arc<dyn SessionHost>` and be told which by config.
+
+The rule the trait exists to enforce: a host that cannot do something says so.
+There is no default method returning a plausible empty value. `SessionChat`
+carries `unread: Option<u32>` and `last_ts: Option<i64>` for exactly this
+reason: the bridge has no unread count at all, so `None` means "this host does
+not know", which is not the same thing as `Some(0)`.
+
+The daemon holds the handle and uses it for pairing, logout, session state, the
+chat list and a plain text send. History, media, group admin and the rest still
+go through the bridge client directly and move behind the trait as the sidecar
+grows them.
+
+Where the trait is used, it is used for real: with `[session] host = "sidecar"`,
+a plain send leaves through whatsmeow rather than the bridge. A send with a reply
+or with mentions stays on the bridge client, because the seam's shape is one
+text to one chat; the code says so at the arm instead of pretending the two
+paths are the same.
