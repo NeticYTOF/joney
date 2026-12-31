@@ -5,6 +5,7 @@
 //! That is the whole memory story: the process with the budget is the one with
 //! nothing heavy linked into it.
 
+pub mod accounts;
 pub mod app;
 pub mod avatar;
 pub mod color;

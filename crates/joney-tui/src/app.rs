@@ -136,6 +136,9 @@ pub struct App {
     pub typing_sent: bool,
     /// The number being asked about, until WhatsApp answers.
     pub checking: Option<String>,
+    /// The accounts card, when it is open. The accounts themselves are in
+    /// `accounts`, which is what the daemon's own list fills.
+    pub accounts_card: Option<crate::accounts::Accounts>,
     /// The pictures that have been read, by jid. The cache on disk means one
     /// read per chat, not one per frame.
     pub avatars: std::collections::HashMap<String, crate::avatar::Avatar>,
@@ -236,6 +239,7 @@ impl Default for App {
             chat_labels: None,
             typing_sent: false,
             checking: None,
+            accounts_card: None,
             avatars: std::collections::HashMap::new(),
             avatar_for: None,
             poll: None,
@@ -691,6 +695,13 @@ impl App {
                     // number looked at is said rather than left to be guessed
                     self.say(format!("{} messages looked at.", found.searched), Tone::Plain);
                 }
+            }
+            "account_reconnect" => {
+                self.say("Asking the daemon to reconnect.", Tone::Plain);
+            }
+            "account_logout" => {
+                self.say("Logged out.", Tone::Plain);
+                self.out.push(Command::AccountList);
             }
             "contact_check" => {
                 // the bridge hands back the endpoint's own results, which carry
@@ -1376,6 +1387,41 @@ impl App {
         }
         if close {
             self.channels = None;
+        }
+        true
+    }
+
+    /// Send a key to the accounts card: the two things the daemon can be asked
+    /// for, and nothing for the three it cannot.
+    fn accounts_key(&mut self, key: KeyEvent) -> bool {
+        if key.modifiers.contains(KeyModifiers::CONTROL) || matches!(key.code, KeyCode::F(_)) {
+            return false;
+        }
+        let mut send: Option<Command> = None;
+        let mut close = false;
+        if let Some(card) = &mut self.accounts_card {
+            match key.code {
+                KeyCode::Esc => close = true,
+                KeyCode::Up => card.up(),
+                KeyCode::Down => card.down(self.accounts.len()),
+                KeyCode::Char('r') => {
+                    if let Some(device) = card.chosen(&self.accounts).map(|a| a.device_id.clone()) {
+                        send = Some(Command::AccountReconnect { device_id: device });
+                    }
+                }
+                KeyCode::Char('l') => {
+                    if let Some(device) = card.ask_logout(&self.accounts) {
+                        send = Some(Command::AccountLogout { device_id: device });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if close {
+            self.accounts_card = None;
+        }
+        if let Some(command) = send {
+            self.out.push(command);
         }
         true
     }
@@ -2100,6 +2146,10 @@ impl App {
                 self.out.push(Command::BusinessProfile { jid: jid.clone() });
                 self.want_avatar(&jid);
             }
+            Act::Accounts => {
+                self.accounts_card = Some(crate::accounts::Accounts::default());
+                self.out.push(Command::AccountList);
+            }
             Act::Channels => {
                 self.channels = Some(crate::channel::ChannelList::loading());
                 self.out.push(Command::ChannelDirectory { view: None, query: None, cursor: None });
@@ -2437,6 +2487,9 @@ impl App {
         }
         // the group card owns every key while it is open
         if self.group.is_some() && self.group_key(key) {
+            return;
+        }
+        if self.accounts_card.is_some() && self.accounts_key(key) {
             return;
         }
         if self.starred.is_some() && self.starred_key(key) {
@@ -3775,6 +3828,43 @@ mod tests {
         assert!(
             app.out.iter().any(|command| matches!(command, Command::GroupInvite { .. })),
             "and the new one is asked for straight away"
+        );
+    }
+
+    #[test]
+    fn the_accounts_card_reconnects_and_logs_out_and_offers_nothing_else() {
+        let mut app = talking();
+        app.accounts = vec![joney_protocol::Account {
+            device_id: String::from("dev-1"),
+            jid: String::from("919876543210@s.whatsapp.net"),
+            phone: String::from("919876543210"),
+            display_name: String::from("Riya"),
+            state: joney_protocol::AccountState::LoggedIn,
+            is_business: false,
+        }];
+        app.act(Act::Accounts);
+        assert!(
+            matches!(app.out.last(), Some(Command::AccountList)),
+            "opening it asks for the list"
+        );
+        app.out.clear();
+        press(&mut app, KeyCode::Char('r'));
+        assert!(
+            matches!(app.out.last(), Some(Command::AccountReconnect { device_id }) if device_id == "dev-1"),
+            "r reconnects the account under the cursor"
+        );
+        app.out.clear();
+        press(&mut app, KeyCode::Char('l'));
+        assert!(app.out.is_empty(), "logging out asks before it does anything");
+        press(&mut app, KeyCode::Char('l'));
+        assert!(
+            matches!(app.out.last(), Some(Command::AccountLogout { device_id }) if device_id == "dev-1"),
+            "the second press logs it out"
+        );
+        app.on_reply(answer("account_logout", serde_json::json!(null)));
+        assert!(
+            app.out.iter().any(|command| matches!(command, Command::AccountList)),
+            "and the list comes back, because the states have changed"
         );
     }
 

@@ -259,6 +259,8 @@ pub fn paint(app: &App, buf: &mut Buffer, area: Rect, s: &Skin) -> bool {
         c.draw(buf, area, s);
     } else if let Some(c) = &app.channel {
         c.draw(buf, area, s);
+    } else if let Some(c) = &app.accounts_card {
+        c.draw(buf, area, s, &app.accounts);
     } else if let Some(c) = &app.contact {
         let avatar = app.avatars.get(&c.jid);
         c.draw(buf, area, s, avatar);

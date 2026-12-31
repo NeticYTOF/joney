@@ -53,6 +53,8 @@ pub enum Act {
     PollCompose,
     /// What happened to one message: its receipts, its star, its edits.
     MessageInfo(String),
+    /// The accounts joney holds, and the two things it can ask about them.
+    Accounts,
     /// The account's profile and privacy, and the two things this client can change.
     Settings,
     /// What this terminal knows about itself.
@@ -231,6 +233,7 @@ impl Popup {
             Row::new("Themes", "F3", Act::Themes),
             Row::new(if motion { "Turn motion off" } else { "Turn motion on" }, "", Act::ToggleMotion),
             Row::new("Link a phone", "", Act::Link),
+            Row::new("Accounts", "", Act::Accounts),
             Row::new("Unlink this device", "", Act::Unlink),
             Row::new("Starred messages", "", Act::Starred),
             Row::new("Blocked numbers", "", Act::Blocked),
