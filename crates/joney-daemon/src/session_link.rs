@@ -659,6 +659,35 @@ mod stream_tests {
         assert!(theirs.exists(), "a file joney did not write is left where it was");
     }
 
+    /// Pairing is asked of the host that holds the session, not of the bridge.
+    /// The scripted host refuses with its own sentence, and that sentence coming
+    /// back is the proof this arm takes the sidecar route: the bridge route would
+    /// fail with a connection error instead.
+    #[tokio::test]
+    async fn a_pairing_code_is_asked_of_the_session_host_rather_than_the_bridge() {
+        let dir = scratch("pair-route");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(Vec::new());
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+
+        let reply = crate::commands::handle(
+            daemon.clone(),
+            String::from("1"),
+            joney_protocol::Command::AccountLoginQr {
+                device_id: String::from("1"),
+            },
+        )
+        .await;
+        let error = reply.error.expect("the scripted host will not pair");
+        assert!(
+            error.message.contains("the script says no"),
+            "the refusal comes from the session host, which is the route this arm takes: {}",
+            error.message
+        );
+    }
+
     /// A search over every chat answers rather than refusing. The merge that
     /// brought this tree together had a refusal arm for it on one side and the
     /// real arm on the other, and this pins which one won.
