@@ -134,6 +134,8 @@ pub struct App {
     pub chat_labels: Option<String>,
     /// Whether the other side has been told that a message is being written.
     pub typing_sent: bool,
+    /// The number being asked about, until WhatsApp answers.
+    pub checking: Option<String>,
     /// The poll composer, while a poll is being put together.
     pub poll: Option<crate::poll_compose::PollCompose>,
     /// What happened to one message, when that card is open.
@@ -227,6 +229,7 @@ impl Default for App {
             labels: None,
             chat_labels: None,
             typing_sent: false,
+            checking: None,
             poll: None,
             info: None,
             settings: None,
@@ -591,6 +594,23 @@ impl App {
                     // the search only covers what has been synced here, so the
                     // number looked at is said rather than left to be guessed
                     self.say(format!("{} messages looked at.", found.searched), Tone::Plain);
+                }
+            }
+            "contact_check" => {
+                // the bridge hands back the endpoint's own results, which carry
+                // one fact: whether WhatsApp has that number
+                let on = result.get("is_on_whatsapp").and_then(serde_json::Value::as_bool);
+                match (on, self.checking.take()) {
+                    (Some(true), Some(phone)) => {
+                        self.popup = None;
+                        self.open_chat(&format!("{phone}@s.whatsapp.net"), None);
+                    }
+                    (Some(false), _) => {
+                        self.say("That number isn't on WhatsApp.", Tone::Bad);
+                    }
+                    _ => {
+                        self.say("WhatsApp didn't say whether that number is on it.", Tone::Bad);
+                    }
                 }
             }
             "account_login_qr" | "account_login_code" => {
@@ -2011,6 +2031,10 @@ impl App {
                     self.pending_jump = Some(id);
                     self.out.push(Command::LoadAround { chat_jid: jid, ts, limit: 40 });
                 }
+            }
+            Act::CheckNumber(phone) => {
+                self.checking = Some(phone.clone());
+                self.out.push(Command::ContactCheck { phone });
             }
             Act::OpenHit { jid, id, ts } => {
                 self.popup = None;
@@ -3439,6 +3463,45 @@ mod tests {
                 .iter()
                 .any(|command| matches!(command, Command::Typing { state: TypingState::Stop, .. })),
             "sending empties the box, which says it stopped"
+        );
+    }
+
+    #[test]
+    fn a_number_in_the_every_chat_search_offers_to_message_it() {
+        let mut app = talking();
+        app.act(Act::Find);
+        typed(&mut app, "919876543210");
+        press(&mut app, KeyCode::Enter);
+        app.on_reply(answer("search_all", serde_json::json!({ "hits": [], "searched": 412 })));
+        let popup = app.popup.as_ref().expect("the search stays open");
+        assert_eq!(
+            popup.rows[0].label, "Message +919876543210",
+            "a number is offered as a chat rather than searched for"
+        );
+        app.out.clear();
+        press(&mut app, KeyCode::Enter);
+        assert!(
+            matches!(app.out.last(), Some(Command::ContactCheck { phone }) if phone == "919876543210"),
+            "enter asks whether that number is on WhatsApp"
+        );
+        app.on_reply(answer("contact_check", serde_json::json!({ "is_on_whatsapp": true })));
+        assert_eq!(
+            app.open.as_ref().map(|open| open.jid.as_str()),
+            Some("919876543210@s.whatsapp.net"),
+            "and a number that is on WhatsApp opens as a chat"
+        );
+        assert!(app.popup.is_none(), "the search closes behind it");
+    }
+
+    #[test]
+    fn a_number_whatsapp_does_not_have_is_said_so_and_no_chat_opens() {
+        let mut app = talking();
+        app.checking = Some(String::from("919000000000"));
+        app.on_reply(answer("contact_check", serde_json::json!({ "is_on_whatsapp": false })));
+        assert!(app.open.is_none(), "no chat opens for a number that isn't there");
+        assert!(
+            app.toast.as_ref().is_some_and(|(words, _, _)| words.contains("isn't on WhatsApp")),
+            "and it is said plainly"
         );
     }
 

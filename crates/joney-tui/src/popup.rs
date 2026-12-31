@@ -33,6 +33,8 @@ pub enum Act {
     LandOn { id: String, ts: joney_protocol::Timestamp },
     /// Open the chat a search over every chat found, at the message it found.
     OpenHit { jid: String, id: String, ts: joney_protocol::Timestamp },
+    /// Ask WhatsApp whether a number is on it, then open the chat if it is.
+    CheckNumber(String),
     /// The list of starred messages.
     Starred,
     /// The numbers this account has blocked.
@@ -342,10 +344,27 @@ impl Popup {
                 )
             })
             .collect();
+        // a number is not a word to look for: the web offers to message it, and
+        // so does this, above whatever the search found
+        if let Some(phone) = Popup::number_in(&self.asked) {
+            self.rows
+                .insert(0, Row::new(format!("Message +{phone}"), "", Act::CheckNumber(phone)));
+        }
         if self.rows.is_empty() {
             self.rows.push(Row::new("Close", "", Act::Close));
         }
     }
+
+/// The digits of a phone number, when what was typed is one. WhatsApp takes a
+/// number with its country code and no punctuation, so that is what is asked
+/// about; anything else is a word to search for.
+pub fn number_in(asked: &str) -> Option<String> {
+    let digits: String = asked.chars().filter(|c| !matches!(c, ' ' | '-' | '(' | ')' | '+')).collect();
+    let looks = !digits.is_empty()
+        && digits.chars().all(|c| c.is_ascii_digit())
+        && (7..=15).contains(&digits.len());
+    looks.then_some(digits)
+}
 
     pub fn attach() -> Popup {
         Popup::new(Kind::Attach, "Send a file", Vec::new())
