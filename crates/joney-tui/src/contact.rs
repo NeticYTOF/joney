@@ -61,12 +61,11 @@ impl ContactInfo {
         self.answered = true;
     }
 
-    /// The number as this card shows it: what the server sent, or the bare number
-    /// out of the jid when it sent none.
+    /// The number as this card shows it: what the server sent, or the number out
+    /// of the jid when it sent none, in the one shape every card prints.
     pub fn number(&self) -> String {
-        self.phone
-            .clone()
-            .unwrap_or_else(|| crate::ui::bare_jid(&self.jid))
+        let raw = self.phone.clone().unwrap_or_else(|| self.jid.clone());
+        crate::ui::phone(&raw)
     }
 
     fn lines(&self, width: usize, s: &Skin) -> Vec<Line<'static>> {

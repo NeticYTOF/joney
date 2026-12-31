@@ -138,12 +138,7 @@ impl Settings {
         // showing an empty name that looks like an account with no name.
         match &self.profile {
             Some(profile) => {
-                let number = profile
-                    .jid
-                    .split('@')
-                    .next()
-                    .unwrap_or(&profile.jid)
-                    .to_string();
+                let number = crate::ui::phone(&profile.jid);
                 for (label, value) in [
                     ("number", number),
                     ("name", profile.push_name.clone()),
@@ -325,7 +320,7 @@ mod tests {
             devices: 2,
         });
         let after = text_of(&card.lines(50, s), s);
-        assert!(after.contains("919800000001"), "the number: {after}");
+        assert!(after.contains("+91 98000 00001"), "the number: {after}");
         assert!(after.contains("Aarav"), "the name: {after}");
         assert!(after.contains("on the terminal"), "the about text: {after}");
         assert!(after.contains("2 linked"), "the device count: {after}");

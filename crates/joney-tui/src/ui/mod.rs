@@ -430,9 +430,56 @@ fn about(pen: &Pen, open: &crate::app::OpenChat) -> (String, Rgb) {
     }
 }
 
-fn phone(jid: &str) -> String {
-    let number = joney_protocol::ChatKind::phone_of(jid);
-    if number.is_empty() { String::new() } else { format!("+{number}") }
+/// The number as a person reads it: the country code, then the rest in the
+/// groups WhatsApp shows. The two shapes joney's own numbers come in are the
+/// Indian one and the North American one; anything else is grouped in fours,
+/// since this client carries no numbering plan of its own.
+pub(crate) fn phone(number: &str) -> String {
+    let source = match number.split_once('@') {
+        Some((user, host)) => {
+            if host.starts_with("s.whatsapp.net") || host == "c.us" {
+                user
+            } else {
+                return String::new();
+            }
+        }
+        None => number,
+    };
+    let digits: String = source.chars().filter(|c| c.is_ascii_digit()).collect();
+    if digits.len() < 8 {
+        return source.trim().to_string();
+    }
+    let (code, rest) = if digits.len() == 12 && digits.starts_with("91") {
+        ("91", &digits[2..])
+    } else if digits.len() == 11 && digits.starts_with('1') {
+        ("1", &digits[1..])
+    } else if digits.len() > 10 {
+        digits.split_at(digits.len() - 10)
+    } else {
+        ("", digits.as_str())
+    };
+    let grouped = match (code, rest.len()) {
+        ("91", 10) => format!("{} {}", &rest[..5], &rest[5..]),
+        ("1", 10) => format!("{} {} {}", &rest[..3], &rest[3..6], &rest[6..]),
+        _ => {
+            let mut out = String::new();
+            let mut at = 0;
+            while at < rest.len() {
+                if !out.is_empty() {
+                    out.push(' ');
+                }
+                let end = (at + 4).min(rest.len());
+                out.push_str(&rest[at..end]);
+                at = end;
+            }
+            out
+        }
+    };
+    if code.is_empty() {
+        grouped
+    } else {
+        format!("+{code} {grouped}")
+    }
 }
 
 /// What there is to see before a chat is opened.
@@ -659,5 +706,23 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod phone_shapes {
+    use super::phone;
+
+    #[test]
+    fn one_number_reads_the_same_from_a_jid_and_from_a_formatted_string() {
+        assert_eq!(phone("919876543210@s.whatsapp.net"), "+91 98765 43210");
+        assert_eq!(phone("+91 98765 43210"), "+91 98765 43210");
+        assert_eq!(phone("919800000001"), "+91 98000 00001");
+    }
+
+    #[test]
+    fn a_number_that_is_not_a_number_is_left_alone() {
+        assert_eq!(phone("Rachael"), "Rachael");
+        assert_eq!(phone(""), "");
     }
 }
