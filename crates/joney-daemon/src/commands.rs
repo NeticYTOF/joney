@@ -1342,7 +1342,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     match tokio::fs::write(&path, &bytes).await {
                         Ok(()) => Reply::ok(
                             id,
-                            serde_json::json!({ "path": path.to_string_lossy() }),
+                            // the chat comes back with the path: the UI asks for
+                            // several pictures at once, and an answer that named
+                            // only a file could be given to the wrong chat
+                            serde_json::json!({ "path": path.to_string_lossy(), "jid": jid }),
                         ),
                         Err(e) => Reply::err(id, ErrorCode::Io, e.to_string()),
                     }

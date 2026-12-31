@@ -177,6 +177,31 @@ impl Pen<'_> {
 
     /// Four cells by a row and a half: somebody's initials on their own colour.
     pub fn avatar(&mut self, x: u16, y: u16, jid: &str, name: &str) {
+        // a picture that has been fetched is drawn instead of the letters; the
+        // letters are what is shown when there is none, which is most of the time
+        let mut cells = None;
+        if let Some(picture) = self.app.avatars.get(jid) {
+            let mut grid = [([0u8; 3], [0u8; 3]); 8];
+            for row in 0..2u16 {
+                for col in 0..4u16 {
+                    grid[(row * 4 + col) as usize] = picture.cell_in(col, row, 4, 2);
+                }
+            }
+            cells = Some(grid);
+        }
+        if let Some(grid) = cells {
+            for row in 0..2u16 {
+                for col in 0..4u16 {
+                    let (top, bottom) = grid[(row * 4 + col) as usize];
+                    if let Some(cell) = self.buf.cell_mut((x + col, y + row)) {
+                        cell.set_symbol("\u{2580}");
+                        cell.set_fg(ratatui::style::Color::Rgb(top[0], top[1], top[2]));
+                        cell.set_bg(ratatui::style::Color::Rgb(bottom[0], bottom[1], bottom[2]));
+                    }
+                }
+            }
+            return;
+        }
         let color = self.s.person(jid);
         let letters = initials(name);
         self.fill(Rect::new(x, y, 4, 1), color);

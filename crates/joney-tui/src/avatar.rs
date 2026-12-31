@@ -32,8 +32,20 @@ impl Avatar {
     /// to a cell is twice the detail a solid block would give, and it is how the
     /// rest of this client draws a picture.
     pub fn cell(&self, across: u16, down: u16) -> ([u8; 3], [u8; 3]) {
-        let wide = SIDE / CELLS_ACROSS as u32;
-        let tall = SIDE / CELLS_DOWN as u32;
+        self.cell_in(across, down, CELLS_ACROSS, CELLS_DOWN)
+    }
+
+    /// The same for a grid of any size, so a picture fits a smaller tile rather
+    /// than being cropped by it.
+    pub fn cell_in(
+        &self,
+        across: u16,
+        down: u16,
+        of_across: u16,
+        of_down: u16,
+    ) -> ([u8; 3], [u8; 3]) {
+        let wide = (SIDE / of_across.max(1) as u32).max(1);
+        let tall = (SIDE / of_down.max(1) as u32).max(1);
         let (x0, y0) = (across as u32 * wide, down as u32 * tall);
         let half = tall / 2;
         let average = |from: u32, to: u32| -> [u8; 3] {
@@ -145,6 +157,22 @@ pub fn draw(buf: &mut Buffer, area: Rect, avatar: &Avatar, _s: &Skin) {
         for across_at in 0..across {
             if let Some(cell) = buf.cell_mut((area.x + across_at, area.y + down_at)) {
                 let (top, bottom) = avatar.cell(across_at, down_at);
+                cell.set_symbol("▀");
+                cell.set_fg(Color::Rgb(top[0], top[1], top[2]));
+                cell.set_bg(Color::Rgb(bottom[0], bottom[1], bottom[2]));
+            }
+        }
+    }
+}
+
+/// The picture fitted into whatever cells it is given, so a four by two tile in
+/// the chat list shows the whole face rather than its corner.
+pub fn draw_fitted(buf: &mut Buffer, area: Rect, avatar: &Avatar, _s: &Skin) {
+    let (across, down) = (area.width.max(1), area.height.max(1));
+    for down_at in 0..down {
+        for across_at in 0..across {
+            if let Some(cell) = buf.cell_mut((area.x + across_at, area.y + down_at)) {
+                let (top, bottom) = avatar.cell_in(across_at, down_at, across, down);
                 cell.set_symbol("▀");
                 cell.set_fg(Color::Rgb(top[0], top[1], top[2]));
                 cell.set_bg(Color::Rgb(bottom[0], bottom[1], bottom[2]));

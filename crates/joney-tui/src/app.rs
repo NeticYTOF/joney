@@ -175,9 +175,8 @@ pub struct App {
     /// The pictures that have been read, by jid. The cache on disk means one
     /// read per chat, not one per frame.
     pub avatars: std::collections::HashMap<String, crate::avatar::Avatar>,
-    /// The chat whose picture is being fetched, so an answer is never given to
-    /// the wrong chat. One at a time, because the answer does not name it.
-    pub avatar_for: Option<String>,
+    /// The chats whose picture has been asked for, so it is asked once.
+    pub avatar_asked: std::collections::HashSet<String>,
     /// The poll composer, while a poll is being put together.
     pub poll: Option<crate::poll_compose::PollCompose>,
     /// What happened to one message, when that card is open.
@@ -275,7 +274,7 @@ impl Default for App {
             accounts_card: None,
             find: None,
             avatars: std::collections::HashMap::new(),
-            avatar_for: None,
+            avatar_asked: std::collections::HashSet::new(),
             poll: None,
             info: None,
             settings: None,
@@ -451,9 +450,8 @@ impl App {
                 // is the 32 by 32 blob, not the picture (spec 5.9). The answer
                 // does not say which chat it is for, so only one is asked at a
                 // time and this is that one.
-                let jid = self.avatar_for.take();
                 if let (Some(jid), Some(path)) = (
-                    jid,
+                    result.get("jid").and_then(serde_json::Value::as_str),
                     result.get("path").and_then(serde_json::Value::as_str),
                 ) && let Ok(bytes) = std::fs::read(path)
                     && let Ok(avatar) = crate::avatar::decode(&bytes)
@@ -856,14 +854,13 @@ impl App {
     /// The cache on disk is read first, so a picture fetched once is not fetched
     /// again on the next run.
     fn want_avatar(&mut self, jid: &str) {
-        if self.avatars.contains_key(jid) || self.avatar_for.is_some() {
+        if self.avatars.contains_key(jid) || !self.avatar_asked.insert(jid.to_string()) {
             return;
         }
         if let Some(avatar) = crate::avatar::read_cached(jid) {
             self.avatars.insert(jid.to_string(), avatar);
             return;
         }
-        self.avatar_for = Some(jid.to_string());
         self.out.push(Command::Avatar { jid: jid.to_string() });
     }
 
@@ -1224,6 +1221,9 @@ impl App {
         if known.is_some_and(|c| c.unread || c.unread_count.unwrap_or(0) > 0) {
             self.out.push(Command::MarkRead { chat_jid: jid.to_owned(), up_to_message_id: None });
         }
+        // the header carries this chat's picture, so it is asked for as the chat
+        // opens rather than when somebody goes looking for the contact card
+        self.want_avatar(jid);
         match kind {
             ChatKind::Dm => self.out.push(Command::PresenceSubscribe { jid: jid.to_owned() }),
             ChatKind::Group if !self.members.contains_key(jid) => self.out.push(Command::GroupInfo { jid: jid.to_owned() }),
@@ -4129,10 +4129,9 @@ mod tests {
             .filter(|command| matches!(command, Command::Avatar { .. }))
             .count();
         assert_eq!(asked, 1, "the card asks for the picture as it opens");
-        assert_eq!(
-            app.avatar_for.as_deref(),
-            Some(DM),
-            "and remembers which chat it asked about, because the answer does not say"
+        assert!(
+            app.avatar_asked.contains(DM),
+            "and remembers which chat it asked about, so it is asked once"
         );
         // asking again while an answer is outstanding does not ask twice
         app.act(Act::ContactInfo(DM.to_string()));
@@ -4141,7 +4140,7 @@ mod tests {
             .iter()
             .filter(|command| matches!(command, Command::Avatar { .. }))
             .count();
-        assert_eq!(asked, 1, "one picture at a time");
+        assert_eq!(asked, 1, "and not asked for again while the first is on its way");
     }
 
     #[test]
