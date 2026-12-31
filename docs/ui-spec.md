@@ -1518,6 +1518,10 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **Data.** `metrics`, the backend's own counters, the UI's counters.
 
+### 10.28 Keyboard help
+
+`?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, current pane's group first. `Esc` closes.
+
 ### 10.29 New group (built)
 
 `groupcreate.rs`. A card titled `new group` with two fields and nothing else: `name`, and `people`, where the numbers are typed separated by commas. Under the fields the card shows the count it read (`8 people`), and the key line is `tab next field · enter create · esc cancel`. A create is refused before it is sent with `a group needs a name and at least one person`, and the count is shown as `{count} people`. The bridge takes numbers rather than a contact picker, so this card asks for numbers: a contact picker here would be a promise the route cannot keep.
@@ -1618,15 +1622,21 @@ The example prints text only, so a frame proves layout, borders, glyphs and
 wrapping; the inks are proved by the test, which reads the styles in the buffer.
 
 **The declarations that were missing.** Thirteen modules the tree referenced were
-declared nowhere in lib.rs - locked, channel, contact, diagnostics,
-disappearing, group, groupcreate, info, labels, overlay,
-poll_compose, settings, starred, status, 	ile. Nothing that used them
-could compile before they were declared on 31 December. orward, jump,
-search, eact, poll, picker, pairing, status's older duplicate,
-index and ctions stay undeclared until they are either mounted or deleted.
-### 10.28 Keyboard help
+declared nowhere in `lib.rs`: `blocked`, `channel`, `diagnostics`, `disappearing`,
+`group`, `groupcreate`, `info`, `labels`, `overlay`, `poll_compose`, `settings`,
+`starred` and `tile`. Nothing that used them could compile before they were
+declared on 31 December, which is why the first commit of that night adds thirteen
+lines to `lib.rs` and nothing else.
 
-`?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, current pane's group first. `Esc` closes.
+Three modules were written and referenced by nothing at all, and were deleted:
+`actions`, `forward` and `pairing`, 1412 lines between them, each proved
+unreferenced by grep before it went. `overlay.rs` lost the half nothing drew and
+kept the wrap that three cards call.
+
+Eight files are still neither declared nor deleted: `index`, `jump`, `pace`,
+`picker`, `poll`, `qr`, `react` and `search`. They stay until each is either
+mounted or removed, and that list is checked against `lib.rs` rather than
+remembered.
 
 ---
 
