@@ -157,6 +157,17 @@ pub fn popup(pen: &mut Pen, body: Rect) {
             continue;
         }
         let spot = Rect::new(inner.x, down, inner.width, 1);
+        if row.heading {
+            // a heading names the rows under it: it takes no hover, no cursor
+            // and no click, because there is nothing to choose
+            let aside = width(&row.detail).min(room / 2);
+            let left = room - aside - usize::from(aside > 0) * 2;
+            pen.put(x, down, left, &clip(&row.label, left), s.accent, BOLD);
+            if aside > 0 {
+                pen.put(x + (room - aside) as u16, down, aside, &clip(&row.detail, aside), s.dim, PLAIN);
+            }
+            continue;
+        }
         let chosen = popup.at == i && popup.kind != Kind::Help;
         if chosen || (pen.over(spot) && popup.kind != Kind::Help) {
             pen.fill(spot, if chosen { s.select } else { s.hover });

@@ -150,11 +150,21 @@ pub struct Row {
     pub act: Act,
     /// It takes something away.
     pub grave: bool,
+    /// It names a group of rows rather than being one: a chat in a search over
+    /// every chat. It is drawn as a heading and cannot be chosen, so the cursor
+    /// steps over it.
+    pub heading: bool,
 }
 
 impl Row {
     fn new(label: impl Into<String>, detail: impl Into<String>, act: Act) -> Row {
-        Row { label: label.into(), detail: detail.into(), act, grave: false }
+        Row { label: label.into(), detail: detail.into(), act, grave: false, heading: false }
+    }
+
+    /// A row that names a group of the rows under it. Its act is never taken:
+    /// nothing can choose it, and a click on it lands on the row below.
+    fn head(label: impl Into<String>, detail: impl Into<String>) -> Row {
+        Row { heading: true, ..Row::new(label, detail, Act::Close) }
     }
 
     fn grave(label: &str, act: Act) -> Row {
@@ -215,12 +225,35 @@ impl Popup {
     }
 
     pub fn chosen(&self) -> Option<&Row> {
-        self.showing().get(self.at).copied()
+        let rows = self.showing();
+        // a heading is a name, not something to choose: the cursor steps over it
+        let at = rows
+            .iter()
+            .enumerate()
+            .skip(self.at)
+            .find(|(_, row)| !row.heading)
+            .map(|(i, _)| i)?;
+        rows.get(at).copied()
     }
 
     pub fn step(&mut self, by: isize) {
-        let last = self.showing().len().saturating_sub(1);
-        self.at = self.at.saturating_add_signed(by).min(last);
+        let rows = self.showing();
+        let order: Vec<usize> = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| !row.heading)
+            .map(|(i, _)| i)
+            .collect();
+        if order.is_empty() {
+            return;
+        }
+        // from a heading the step lands on the first row under it, not past it
+        let here = order
+            .iter()
+            .position(|i| *i >= self.at)
+            .unwrap_or(order.len() - 1);
+        let next = here.saturating_add_signed(by).min(order.len() - 1);
+        self.at = order[next];
     }
 
     // -- the ones there are ----------------------------------------------------
@@ -338,23 +371,34 @@ impl Popup {
             n => format!("{n} messages"),
         };
         self.at = 0;
-        self.rows = found
-            .iter()
-            .map(|hit| {
+        // Grouped by chat, the way the web does it: the chat's name and how many
+        // of its messages matched, then those messages. The daemon's order is
+        // kept, so each chat's hits stay newest first.
+        let mut rows: Vec<Row> = Vec::new();
+        for (jid, name, hits) in groups(found.iter().map(|hit| (hit.chat_jid.as_str(), hit.chat_name.as_str()))) {
+            rows.push(Row::head(
+                name,
+                match hits {
+                    1 => String::from("1 hit"),
+                    n => format!("{n} hits"),
+                },
+            ));
+            for hit in found.iter().filter(|hit| hit.chat_jid == jid) {
                 let m = &hit.message;
                 let said = gist(m);
-                Row::new(
+                rows.push(Row::new(
                     joney_protocol::one_line(&said, 60),
-                    format!("{}, {}", hit.chat_name, clock(m.ts)),
+                    format!("{}, {}", said_by(m), clock(m.ts)),
                     Act::OpenHit {
                         jid: hit.chat_jid.clone(),
                         name: hit.chat_name.clone(),
                         id: m.id.clone(),
                         ts: m.ts,
                     },
-                )
-            })
-            .collect();
+                ));
+            }
+        }
+        self.rows = rows;
         // a number is not a word to look for: the web offers to message it, and
         // so does this, above whatever the search found
         if let Some(phone) = Popup::number_in(&self.asked) {
@@ -365,6 +409,35 @@ impl Popup {
             self.rows.push(Row::new("Close", "", Act::Close));
         }
     }
+
+/// Who said it, in the words a row uses: "me" for the account's own messages,
+/// the name the daemon sent, or the number when it sent none.
+fn said_by(m: &joney_protocol::Message) -> String {
+    if m.from_me {
+        return String::from("me");
+    }
+    if m.sender_name.trim().is_empty() {
+        return format!("+{}", joney_protocol::phone_of(&m.sender_jid));
+    }
+    m.sender_name.clone()
+}
+
+/// The chats a search over every chat answered from, in the order they first
+/// answered, each with how many of its messages matched. Pure, so the grouping
+/// can be tested without a whole message behind it.
+fn groups<'a, I>(found: I) -> Vec<(&'a str, &'a str, usize)>
+where
+    I: IntoIterator<Item = (&'a str, &'a str)>,
+{
+    let mut out: Vec<(&str, &str, usize)> = Vec::new();
+    for (jid, name) in found {
+        match out.iter_mut().find(|(known, _, _)| *known == jid) {
+            Some((_, _, count)) => *count += 1,
+            None => out.push((jid, name, 1)),
+        }
+    }
+    out
+}
 
 /// The digits of a phone number, when what was typed is one. WhatsApp takes a
 /// number with its country code and no punctuation, so that is what is asked
@@ -653,6 +726,57 @@ const EMOJI: &[(&str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_over_every_chat_names_each_chat_once_and_counts_its_hits() {
+        let found = groups([
+            ("design", "Design crew"),
+            ("accounts", "Accounts"),
+            ("design", "Design crew"),
+        ]);
+        assert_eq!(
+            found,
+            vec![("design", "Design crew", 2), ("accounts", "Accounts", 1)],
+            "a chat appears once, where it first answered, with every hit counted"
+        );
+    }
+
+    #[test]
+    fn the_cursor_steps_over_a_heading_rather_than_choosing_it() {
+        let mut popup = Popup::new(
+            Kind::Find,
+            "Search every chat",
+            vec![
+                Row::head("Design crew", "2 hits"),
+                Row::new("the invoice is attached", "rahul, 12:01", Act::Close),
+                Row::new("sent the invoice on", "me, 12:04", Act::Close),
+                Row::head("Accounts", "1 hit"),
+                Row::new("invoice paid, thanks", "priya, 09:12", Act::Close),
+            ],
+        );
+        // it opens on the first row that can be chosen, not on the heading
+        assert_eq!(
+            popup.chosen().map(|row| row.label.as_str()),
+            Some("the invoice is attached")
+        );
+        popup.step(1);
+        assert_eq!(
+            popup.chosen().map(|row| row.label.as_str()),
+            Some("sent the invoice on")
+        );
+        // and the next step lands under the second heading rather than on it
+        popup.step(1);
+        assert_eq!(
+            popup.chosen().map(|row| row.label.as_str()),
+            Some("invoice paid, thanks")
+        );
+        popup.step(1);
+        assert_eq!(
+            popup.chosen().map(|row| row.label.as_str()),
+            Some("invoice paid, thanks"),
+            "the last row is the end of the list"
+        );
+    }
 
     #[test]
     fn a_number_is_read_out_of_what_was_typed() {
