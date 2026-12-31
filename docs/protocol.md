@@ -104,6 +104,16 @@ daemon picks a route by the host's name, so a command built for one host answers
 for that host and says why for the other, rather than pretending or failing
 silently.
 
+**One command changes route by its arguments, not by the host.** `send_text`
+goes through whichever host holds the session, except when it carries a
+non-empty `mentions[]`: the sidecar's `send_text` has no field for them, so a
+message with a mention is sent over the bridge instead, with the mention jids
+attached. If no bridge answers, that send fails where it is rather than falling
+back to the session host, because a mention that quietly became plain text is
+worse than a message that did not go. A message with no mention never leaves the
+session host. Both directions are pinned by
+`crates/joney-daemon/src/session_link.rs`.
+
 Declared, answering `unsupported` with a sentence:
 
 `channel_update`, `delete_status`, `label_create`, `label_rename`,
