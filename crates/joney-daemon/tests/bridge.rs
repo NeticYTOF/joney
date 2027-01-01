@@ -28,6 +28,8 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /devices", "", "device_id"),
     ("GET /devices/*/status", "", ""),
     ("POST /devices/*/logout", "", ""),
+    ("GET /devices/*/login", "", ""),
+    ("POST /devices/*/login/code", "phone", ""),
     ("DELETE /devices/*", "", ""),
     ("POST /devices/*/reconnect", "", ""),
     ("GET /chats", "", "limit offset search has_media archived label_id include_labels"),
@@ -353,6 +355,8 @@ impl Fake {
             "POST /group/member-add-mode" => "Group member add mode updated",
             "POST /group/join-approval" => "Group join approval updated",
             "POST /devices/*/logout" => "Logout requested",
+            "GET /devices/*/login" => "Login success",
+            "POST /devices/*/login/code" => "Login with code started",
             "POST /devices/*/reconnect" => "Reconnect requested",
             "DELETE /devices/*" => "Device removed",
             _ => "done",
@@ -386,6 +390,12 @@ impl Fake {
                 self.slots.lock().unwrap().push((id, false));
                 answer
             }
+            // `LoginDevice` answers a link to the QR image, not the image; the client fetches it
+            // from that link (`ui/rest/device.go`).
+            "GET /devices/*/login" => json!({"device_id": id,
+                "qr_link": format!("{}/statics/qr.png", self.url), "qr_duration": 60}),
+            // `LoginDeviceWithCode` answers the code to type on the phone.
+            "POST /devices/*/login/code" => json!({"device_id": id, "pair_code": "ABCD-1234"}),
             "GET /devices/*/status" => {
                 let linked = self.slots.lock().unwrap().iter().any(|s| s.0 == id && s.1);
                 json!({"device_id": id, "is_logged_in": linked, "jid": if linked { "10:3@s.whatsapp.net" } else { "" }})
@@ -1065,6 +1075,32 @@ async fn media_is_known_from_the_mime_type_the_bridge_actually_sends() {
     let Event::MessageNew { message } = joney.until(new).await else { panic!() };
     assert_eq!(message.kind, MessageKind::Text);
     assert!(message.media.is_none(), "no mime type is no media row, not an empty one");
+
+    joney.end();
+}
+
+/// The pairing path, which had no fixture at all: the daemon asks the bridge for a QR, fetches the
+/// image the link points at, and hands the interface the bytes and the life of them.
+#[tokio::test]
+async fn pairing_fetches_the_qr_the_bridge_links_to() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "pair").await;
+
+    let qr = joney.get(Command::AccountLoginQr { device_id: s("one") }).await;
+    assert_eq!(qr["kind"], "qr", "a QR, not a code");
+    assert_eq!(qr["expires_in"], 60, "the bridge's own duration");
+    assert!(
+        qr["source"].as_str().is_some_and(|l| l.ends_with("/statics/qr.png")),
+        "the link the bridge gave: {}",
+        qr["source"]
+    );
+    assert!(!qr["png"].as_array().unwrap().is_empty(), "the image, fetched from that link");
+
+    // The other half of the same screen: a code to type on the phone.
+    let code = joney.get(Command::AccountLoginCode { device_id: s("one"), phone: s("20") }).await;
+    assert_eq!(code["kind"], "code");
+    assert_eq!(code["code"], "ABCD-1234");
+    assert_eq!(fake.asked("POST /devices/*/login/code")[0]["phone"], "20");
 
     joney.end();
 }
