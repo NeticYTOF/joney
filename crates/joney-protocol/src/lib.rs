@@ -1440,6 +1440,19 @@ pub struct GroupSummary {
     pub participant_count: u32,
 }
 
+/// What the daemon can say about one person.
+///
+/// Only the jid is a promise. An address book knows a name, the bridge knows a name, and neither
+/// has an about or a business badge for everybody, so those are absent rather than empty.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ContactInfo {
+    pub jid: String,
+    pub name: Option<String>,
+    pub phone: Option<String>,
+    pub about: Option<String>,
+    pub is_business: Option<bool>,
+}
+
 /// The daemon's answer to one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {

@@ -982,11 +982,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 return match name {
                     Some(name) => Reply::ok(
                         id,
-                        serde_json::json!({
-                            "jid": jid,
-                            "name": name,
-                            "phone": joney_bridge::phone_of(&jid),
-                        }),
+                        joney_protocol::ContactInfo {
+                            jid,
+                            name: Some(name),
+                            phone: Some(joney_bridge::phone_of(&jid)).filter(|p| !p.is_empty()),
+                            about: None,
+                            is_business: None,
+                        },
                     ),
                     None => Reply::err(
                         id,
@@ -1000,19 +1002,20 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             match client.user_info(phone).await {
                 Ok(info) => Reply::ok(
                     id,
-                    serde_json::json!({
-                        "jid": jid,
-                        "name": info.name,
+                    joney_protocol::ContactInfo {
+                        jid,
+                        name: Some(info.name).filter(|n| !n.is_empty()),
                         // An LID hides the number: `phone_of` is empty for one, and the bridge's
                         // `resolved_phone` is the only place the real number appears.
-                        "phone": if joney_bridge::phone_of(&jid).is_empty() {
+                        phone: Some(if joney_bridge::phone_of(&jid).is_empty() {
                             info.resolved_phone.clone()
                         } else {
                             joney_bridge::phone_of(&jid).to_string()
-                        },
-                        "about": info.status,
-                        "is_business": !info.verified_name.is_empty(),
-                    }),
+                        })
+                        .filter(|p| !p.is_empty()),
+                        about: Some(info.status).filter(|a| !a.is_empty()),
+                        is_business: Some(!info.verified_name.is_empty()),
+                    },
                 ),
                 Err(e) => refuse(id, e),
             }
