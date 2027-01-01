@@ -693,11 +693,8 @@ mod stream_tests {
         )
         .await;
         assert!(reply.ok, "clearing a chat is answered: {:?}", reply.error);
-        assert_eq!(
-            reply.result["cleared"], 1,
-            "the answer counts the row that was there: {}",
-            reply.result
-        );
+        let answer = reply.result.clone().expect("clearing a chat answers with a count");
+        assert_eq!(answer["cleared"], 1, "the answer counts the row that was there: {answer}");
 
         let (rows, _more) = daemon.store.messages(&jid, None, 10).expect("messages");
         assert!(
