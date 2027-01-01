@@ -91,10 +91,11 @@ fn sweep(daemon: &Daemon) -> (u64, usize) {
     let mut freed = 0;
     let mut count = 0;
     for path in doomed {
-        if let Ok(meta) = std::fs::metadata(&path) {
-            freed += meta.len();
-        }
+        // Only a file that actually went frees anything: the log line says how much came back, and
+        // a delete that failed while the bytes stayed on disk would make it a lie.
+        let size = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         if std::fs::remove_file(&path).is_ok() {
+            freed += size;
             count += 1;
         }
     }
