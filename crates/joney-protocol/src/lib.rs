@@ -660,6 +660,14 @@ impl ScheduleAction {
     GroupsList,
     /// The channels this account follows.
     NewslettersList,
+    /// The channel live-update subscriptions this device has.
+    ChannelLiveUpdates,
+    /// Ask to be told about a channel's counters.
+    ChannelSubscribeLiveUpdates { id: String },
+    /// Stop being told.
+    ChannelUnsubscribeLiveUpdates { id: String },
+    /// The posts of a channel whose counters moved after a given server id.
+    ChannelMessageUpdates { id: String, after: u64, count: Option<u32> },
     GroupLeave { jid: String },
     GroupRequests { jid: String },
     GroupRequest { jid: String, participant: String, approve: bool },
@@ -824,6 +832,10 @@ impl Command {
             Command::GroupInfoFromLink { .. } => "group_info_from_link",
             Command::GroupsList => "groups_list",
             Command::NewslettersList => "newsletters_list",
+            Command::ChannelLiveUpdates => "channel_live_updates",
+            Command::ChannelSubscribeLiveUpdates { .. } => "channel_subscribe_live_updates",
+            Command::ChannelUnsubscribeLiveUpdates { .. } => "channel_unsubscribe_live_updates",
+            Command::ChannelMessageUpdates { .. } => "channel_message_updates",
             Command::GroupLeave { .. } => "group_leave",
             Command::GroupRequests { .. } => "group_requests",
             Command::GroupRequest { .. } => "group_request",
@@ -1755,7 +1767,9 @@ mod tests {
     fn every_command_name_this_crate_knows_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
             "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
-            "schedule_change", "group_info_from_link", "groups_list", "newsletters_list", "send_text", "send_media", "send_link", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
+            "schedule_change", "group_info_from_link", "channel_live_updates",
+            "channel_subscribe_live_updates", "channel_unsubscribe_live_updates",
+            "channel_message_updates", "groups_list", "newsletters_list", "send_text", "send_media", "send_link", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
             "revoke", "delete_local", "forward", "star", "message_pin", "schedule_send", "schedules_list", "mark_read", "mark_unread",
             "mark_played", "typing", "pin", "mute", "archive", "disappearing",
             "label_add", "label_remove", "labels_list", "poll_vote", "download_media", "presence_subscribe",
@@ -1773,8 +1787,8 @@ mod tests {
         ];
         assert_eq!(
             NAMES.len(),
-            105,
-            "the document lists 95; the ten added since are named in the changelog"
+            109,
+            "the document lists 95; the fourteen added since are named in the changelog"
         );
         for name in NAMES {
             let wire = format!(r#"{{"cmd":"{name}"}}"#);

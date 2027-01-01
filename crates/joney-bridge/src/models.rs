@@ -219,6 +219,30 @@ pub struct SendResult {
     pub next_run_at: String,
 }
 
+/// One live-updates subscription (`newsletter.LiveUpdatesSubscription`): a channel whose counters
+/// this device is told about, until it expires.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct LiveUpdates {
+    pub newsletter_id: String,
+    pub duration_seconds: u32,
+    pub expires_at: String,
+    pub renewed_at: String,
+    pub last_error: String,
+}
+
+/// `GET /newsletter/live-updates` is `pagination.Page[LiveUpdatesSubscription]`.
+pub type LiveUpdatesPage = Rows<LiveUpdates>;
+
+/// `GET /newsletter/message-updates`: the posts whose counters moved, and where to ask from next.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct MessageUpdates {
+    #[serde(deserialize_with = "rows")]
+    pub data: Vec<ChannelPost>,
+    pub next_after: Option<u64>,
+}
+
 /// `GET /user/my/newsletters` answers a page of `Newsletter`.
 pub type NewsletterPage = Rows<Newsletter>;
 

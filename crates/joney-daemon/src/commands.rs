@@ -1170,6 +1170,29 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::ChannelLiveUpdates => match daemon.bridge_client().channel_live_updates().await {
+            Ok(rows) => Reply::ok(id, rows),
+            Err(e) => refuse(id, e),
+        },
+
+        Command::ChannelSubscribeLiveUpdates { id: channel } => {
+            match daemon.bridge_client().channel_subscribe_live_updates(&channel).await {
+                Ok(rows) => Reply::ok(id, rows),
+                Err(e) => refuse(id, e),
+            }
+        }
+
+        Command::ChannelUnsubscribeLiveUpdates { id: channel } => {
+            done(id, daemon.bridge_client().channel_unsubscribe_live_updates(&channel).await)
+        }
+
+        Command::ChannelMessageUpdates { id: channel, after, count } => {
+            match daemon.bridge_client().channel_message_updates(&channel, after, count).await {
+                Ok(updates) => Reply::ok(id, updates),
+                Err(e) => refuse(id, e),
+            }
+        }
+
         Command::GroupsList => match daemon.bridge_client().groups_list().await {
             Ok(rows) => Reply::ok(id, rows),
             Err(e) => refuse(id, e),

@@ -1185,6 +1185,52 @@ impl Client {
     }
 
     /// The invite link, or a fresh one when `reset` is set.
+    /// `GET /newsletter/live-updates`: which channels this device is being told about, and until when.
+    pub async fn channel_live_updates(&self) -> Result<Vec<LiveUpdates>, BridgeError> {
+        let page: LiveUpdatesPage = self.get("/newsletter/live-updates", &[]).await?;
+        Ok(page.data)
+    }
+
+    /// `POST /newsletter/live-updates`: ask to be told about a channel's counters.
+    pub async fn channel_subscribe_live_updates(
+        &self,
+        newsletter_id: &str,
+    ) -> Result<LiveUpdates, BridgeError> {
+        self.post_json(
+            "/newsletter/live-updates",
+            &serde_json::json!({ "newsletter_id": newsletter_id }),
+        )
+        .await
+    }
+
+    /// `DELETE /newsletter/live-updates?newsletter_id=`: stop being told.
+    pub async fn channel_unsubscribe_live_updates(
+        &self,
+        newsletter_id: &str,
+    ) -> Result<(), BridgeError> {
+        let req = self
+            .request(reqwest::Method::DELETE, "/newsletter/live-updates")?
+            .query(&[("newsletter_id", newsletter_id.to_string())]);
+        self.send_ok(req).await
+    }
+
+    /// `GET /newsletter/message-updates`: the posts whose counters moved since `after`.
+    pub async fn channel_message_updates(
+        &self,
+        newsletter_id: &str,
+        after: u64,
+        count: Option<u32>,
+    ) -> Result<MessageUpdates, BridgeError> {
+        let mut query = vec![
+            ("newsletter_id", newsletter_id.to_string()),
+            ("after", after.to_string()),
+        ];
+        if let Some(count) = count {
+            query.push(("count", count.to_string()));
+        }
+        self.get("/newsletter/message-updates", &query).await
+    }
+
     /// `GET /user/my/groups`: every group this account is in, from the bridge's own list rather than
     /// from the chats this side happens to have seen.
     pub async fn groups_list(&self) -> Result<Vec<GroupSummary>, BridgeError> {

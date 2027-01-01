@@ -2037,3 +2037,35 @@ async fn the_group_and_channel_lists_are_read_from_the_bridge() {
     );
     joney.end();
 }
+
+/// A channel's live updates are a subscription with an expiry, and the counters come from it.
+#[tokio::test]
+async fn channel_live_updates_can_be_listed_taken_and_dropped() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "live-updates").await;
+
+    let held = joney.get(Command::ChannelLiveUpdates).await;
+    assert_eq!(held[0]["newsletter_id"], "5@newsletter", "the subscription row: {held}");
+    assert_eq!(held[0]["duration_seconds"], 60);
+
+    let taken = joney
+        .get(Command::ChannelSubscribeLiveUpdates { id: s("5@newsletter") })
+        .await;
+    assert_eq!(taken["renewed_at"], "2026-12-24T10:00:00Z", "the subscription it made");
+    assert_eq!(
+        fake.asked("POST /newsletter/live-updates")[0]["newsletter_id"], "5@newsletter",
+        "asked about the channel it was given"
+    );
+
+    joney
+        .get(Command::ChannelUnsubscribeLiveUpdates { id: s("5@newsletter") })
+        .await;
+    assert_eq!(fake.asked("DELETE /newsletter/live-updates").len(), 1, "the delete route");
+
+    let updates = joney
+        .get(Command::ChannelMessageUpdates { id: s("5@newsletter"), after: 7, count: None })
+        .await;
+    assert_eq!(updates["next_after"], 8, "where to ask from next: {updates}");
+    assert_eq!(updates["data"][0]["views_count"], 9, "and the counters that moved");
+    joney.end();
+}
