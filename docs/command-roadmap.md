@@ -61,3 +61,61 @@ two things worth knowing before the next slice:
    hits that wall late.
 2. The interface already sends `SearchInChat` and already reads `Event::Backlog`, which is the shape of
    a finished jump-to-hit with `LoadAround` missing in the middle.
+
+## The routes with no client method, late on 1 January
+
+Computed by diffing the bridge's route table against the fake's. 45 routes, and the
+groups say what each one is for. Every one of them also has no client method, so this is the same
+list as the commands this side has never sent, in the order the bridge offers them.
+
+- `DELETE /user/avatar`
+- `GET /app/metrics`
+- `GET /call/logs`
+- `GET /call/recording`
+- `GET /call/status`
+- `GET /devices/*`
+- `GET /devices/*/passkey`
+- `GET /devices/*/proxy`
+- `GET /devices/*/webhook`
+- `GET /group/info-from-link`
+- `GET /group/participant-requests`
+- `GET /group/participants/export`
+- `GET /metrics`
+- `GET /send/schedules`
+- `GET /send/schedules/*`
+- `POST /call/answer`
+- `POST /call/hangup`
+- `POST /call/media`
+- `POST /call/reject`
+- `POST /call/start`
+- `POST /devices/*/passkey/confirm`
+- `POST /devices/*/passkey/response`
+- `POST /devices/*/proxy/check`
+- `POST /group/announce`
+- `POST /group/join-with-link`
+- `POST /group/leave`
+- `POST /group/locked`
+- `POST /group/name`
+- `POST /group/participant-requests/approve`
+- `POST /group/participant-requests/reject`
+- `POST /group/participants/demote`
+- `POST /group/participants/promote`
+- `POST /group/participants/remove`
+- `POST /group/topic`
+- `POST /message/*/pin`
+- `POST /message/*/unpin`
+- `POST /send/contact`
+- `POST /send/interactive`
+- `POST /send/link`
+- `POST /send/location`
+- `POST /send/schedules/*/cancel`
+- `POST /send/schedules/*/pause`
+- `POST /send/schedules/*/resume`
+- `POST /user/avatar`
+- `PUT /devices/*/proxy`
+
+Two things to read before picking from it. `/call/*` exists in the bridge, and the VoIP build flag is
+what decides whether a running instance has it (`app/info`'s `voip`), so `CallState` and
+`CallHangup` are capability-gated rather than missing: refusing them outright is the wrong answer for
+a bridge built with calls on. And `/send/schedules/*` is a scheduler this side has no concept of,
+which is a design question before it is a command.
