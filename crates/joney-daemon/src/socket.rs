@@ -122,6 +122,12 @@ where
     // killed under it, and a call that kills a working connection is worse than one that takes
     // half a minute to kill a dead one. Do not lower this to make a test's deadline shorter.
     const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+    // The writer giving up ends the connection, and the reader has to hear it: it holds the other
+    // half of the same handle, so a read that waits for a line the client will never send keeps the
+    // pipe open and leaves the client waiting for an end that never comes. `notify_one` leaves a
+    // permit, so a wake that lands between two reads is not lost.
+    let closed = Arc::new(tokio::sync::Notify::new());
+    let closed_writer = closed.clone();
     let writer = tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
             let mut bytes = line.into_bytes();
@@ -137,6 +143,7 @@ where
             let _ = wr.flush().await;
         }
         let _ = wr.shutdown().await;
+        closed_writer.notify_one();
     });
 
     // Pushes. The UI gets events only after it says `subscribe`, so a client
@@ -188,11 +195,17 @@ where
 
     let mut lines = BufReader::new(rd).lines();
     loop {
+        // A writer that gave up is the end of the connection, not a pause in it.
+        let next = tokio::select! {
+            biased;
+            _ = closed.notified() => break,
+            next = lines.next_line() => next,
+        };
         // End of file and a read that failed are not the same thing. The first is
         // the client going away, which is ordinary and silent. The second is the
         // connection breaking under it, and the client cannot tell the difference:
         // it will simply look hung, so the reason goes in the log here.
-        let line = match lines.next_line().await {
+        let line = match next {
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(err) => {

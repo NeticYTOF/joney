@@ -2347,10 +2347,16 @@ fn number(jid: &str) -> &str {
 /// WhatsApp mutes for eight hours, a week, or for good, which is 0. A little
 /// over is still that length: the clock moved while the question was asked.
 fn mute_length(seconds: i64) -> i64 {
-    const SLACK: i64 = 60;
+    // WhatsApp snaps to the nearest of its three lengths, so the boundary between two of them is
+    // the midpoint, not the top of the shorter one. Fourteen hours is nearer eight hours than a
+    // week, and a row that says "a week" about an eight-hour mute claims a silence that ends six
+    // days after the phone's.
+    const EIGHT_HOURS: i64 = 28_800;
+    const WEEK: i64 = 604_800;
+    const YEAR: i64 = 31_536_000;
     match seconds {
-        s if s <= 28_800 + SLACK => 28_800,
-        s if s <= 604_800 + SLACK => 604_800,
+        s if s <= (EIGHT_HOURS + WEEK) / 2 => EIGHT_HOURS,
+        s if s <= (WEEK + YEAR) / 2 => WEEK,
         _ => 0,
     }
 }

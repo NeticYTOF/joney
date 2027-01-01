@@ -192,12 +192,41 @@ async fn a_client_that_stops_reading_does_not_stall_its_own_lanes() {
         };
         daemon.store.upsert_chat(&chat).unwrap();
     }
-    let path = dir.join("sock").to_string_lossy().into_owned();
+    // A Windows pipe name is `\\.\pipe\...` and tokio's `create` refuses anything else with
+    // OS 123, while a Unix socket wants a filesystem path. The daemon's own config builds a pipe
+    // name on Windows (`config::default_socket`); this is the same shape, unique per test run.
+    let path = if cfg!(windows) {
+        format!(r"\\.\pipe\joney-test-{}-stops-reading", std::process::id())
+    } else {
+        dir.join("sock").to_string_lossy().into_owned()
+    };
     let serving_path = path.clone();
-    tokio::spawn(async move { socket::serve(daemon, &serving_path).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let serving = tokio::spawn(async move { socket::serve(daemon, &serving_path).await });
 
-    let mut client = socket::Conn::connect(&path).await.expect("a client");
+    // The pipe exists a moment after `serve` is spawned, so one attempt a hundred milliseconds
+    // later is a race, not an invariant: on a loaded machine it fails with NotFound and the test
+    // reports a missing client as if the daemon had never listened. Retry, and if it never appears
+    // say whether the server gave up, which is the difference between a slow start and a broken one.
+    let mut client = {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match socket::Conn::connect(&path).await {
+                Ok(client) => break client,
+                Err(e) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let _ = e;
+                }
+                Err(e) => {
+                    let why = match serving.await {
+                        Ok(Ok(())) => String::from("returned with no error"),
+                        Ok(Err(err)) => format!("failed: {err}"),
+                        Err(err) => format!("panicked: {err}"),
+                    };
+                    panic!("a client: {e} - the server {why}");
+                }
+            }
+        }
+    };
     // Ask for the whole chat list again and again and never read one answer.
     for n in 0..40 {
         let line = serde_json::to_string(&Request {
@@ -208,11 +237,26 @@ async fn a_client_that_stops_reading_does_not_stall_its_own_lanes() {
         let _ = client.write_all(format!("{line}\n").as_bytes()).await;
     }
 
-    // The daemon must decide the client is gone: the next read sees end of file.
-    let mut buf = [0u8; 64];
-    let closed = tokio::time::timeout(Duration::from_secs(40), tokio::io::AsyncReadExt::read(&mut client, &mut buf)).await;
-    assert!(
-        matches!(closed, Ok(Ok(0)) | Ok(Err(_))),
+    // The daemon must decide the client is gone within its write timeout, which is thirty seconds.
+    // Reading once is not that: the pipe holds the answers that did fit before the writer blocked,
+    // so the first read returns data and says nothing about whether the daemon gave up. Wait the
+    // timeout out without reading anything, then drain - the buffered answers come first and the
+    // end comes after them. A daemon that never gave up would keep the connection open and this
+    // would sit until its own deadline.
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    let closed = tokio::time::timeout(Duration::from_secs(10), async {
+        let mut buf = [0u8; 64 * 1024];
+        loop {
+            match tokio::io::AsyncReadExt::read(&mut client, &mut buf).await {
+                Ok(0) | Err(_) => return true,
+                Ok(_) => continue,
+            }
+        }
+    })
+    .await;
+    assert_eq!(
+        closed.ok(),
+        Some(true),
         "the daemon kept queueing for a client that stopped reading, so its lanes grow without bound"
     );
 }
