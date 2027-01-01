@@ -929,9 +929,34 @@ impl Client {
         self.get("/user/check", &[("phone", phone.to_string())]).await
     }
 
+    /// The address book, from the detailed route when the bridge has it.
+    ///
+    /// The detailed rows carry the name saved in the phone (`full_name`), which is the one a person
+    /// recognises; the thin route only has whatever WhatsApp calls them, so a contact saved as
+    /// "Amma" arrives as their push name. A bridge without the detailed route answers 404, and that
+    /// is the only case that falls back: any other failure is a failure, and answering it with a
+    /// thinner list would hide it behind a list that looks fine.
     pub async fn contacts(&self) -> Result<Vec<WireContact>, BridgeError> {
-        let list: ContactList = self.get("/user/my/contacts", &[]).await?;
-        Ok(list.data)
+        match self.contacts_detailed().await {
+            Ok(rows) => Ok(rows),
+            Err(BridgeError::Status { status: 404, .. }) => {
+                let list: ContactList = self.get("/user/my/contacts", &[]).await?;
+                Ok(list.data)
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn contacts_detailed(&self) -> Result<Vec<WireContact>, BridgeError> {
+        let list: ContactDetailedList = self.get("/user/my/contacts/detailed", &[]).await?;
+        Ok(list
+            .data
+            .into_iter()
+            .map(|c| WireContact {
+                jid: c.jid,
+                name: c.best_name(),
+            })
+            .collect())
     }
 
     pub async fn block(&self, phone: &str) -> Result<(), BridgeError> {

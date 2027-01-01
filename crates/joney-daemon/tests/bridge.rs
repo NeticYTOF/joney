@@ -72,6 +72,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /user/info", "phone", ""),
     ("GET /user/avatar", "phone", "is_preview is_community"),
     ("GET /user/my/contacts", "", ""),
+    ("GET /user/my/contacts/detailed", "", ""),
     ("GET /user/my/privacy", "", ""),
     ("GET /user/my/blocklist", "", ""),
     ("GET /user/business-profile", "phone", ""),
@@ -485,6 +486,12 @@ impl Fake {
             // (`domains/user/account.go`), so every answer carries `pagination` beside the rows.
             // The fake used to leave it out, which is a shape the real bridge cannot produce.
             "GET /user/my/contacts" => json!({"data": [{"jid": ANA, "name": "Ana"}],
+                "pagination": {"limit": 0, "offset": 0, "total": 1}}),
+            // `MyListContactsDetailedData`: the address-book name in its own field, which is what a
+            // person expects to see, and the push name beside it rather than instead of it.
+            "GET /user/my/contacts/detailed" => json!({"data": [
+                {"jid": ANA, "lid": "9@lid", "full_name": "Amma", "first_name": "Amma",
+                 "push_name": "Ana", "business_name": ""}],
                 "pagination": {"limit": 0, "offset": 0, "total": 1}}),
             "GET /user/my/privacy" => json!({"group_add": "all", "last_seen": "none", "status": "contacts", "profile": "all", "read_receipts": "all"}),
             "GET /user/my/blocklist" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net", "active": true}, {"lid": "8@lid", "active": false}],
@@ -1407,5 +1414,47 @@ async fn a_timeout_is_the_timeout_code_and_not_a_send_warning() {
         err.message
     );
     assert!(!err.message.contains("not reachable"), "the bridge answered: {}", err.message);
+    joney.end();
+}
+
+/// The contact list shows the name saved in the phone, not the one WhatsApp uses.
+///
+/// The thin route's row is `{jid, name}`, and `name` is the push name: a contact saved as "Amma"
+/// arrives as "Ana" and the list reads as if the app had never met the address book. The detailed
+/// route (`domains/user/account.go`, `MyListContactsDetailedData`) carries both.
+#[tokio::test]
+async fn the_contact_list_uses_the_name_saved_in_the_phone() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "detailed-contacts").await;
+
+    let list = joney.get(Command::ContactList).await;
+    assert_eq!(
+        list[0]["name"], "Amma",
+        "the address-book name, not the push name: {list}"
+    );
+    assert_eq!(list[0]["phone"], "20", "and the phone, as before");
+    joney.end();
+}
+
+/// A bridge without the detailed route still lists contacts.
+///
+/// The route is newer than the thin one, so a bridge that predates it answers 404. That is the one
+/// failure that falls back to the thin list; anything else is a failure, and a thinner list would
+/// hide it.
+#[tokio::test]
+async fn a_bridge_without_the_detailed_route_falls_back_to_the_thin_list() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "thin-contacts").await;
+    fake.refuses(
+        "GET /user/my/contacts/detailed",
+        404,
+        json!({"code": "NOT_FOUND", "message": "no such route"}),
+    );
+
+    let list = joney.get(Command::ContactList).await;
+    assert_eq!(
+        list[0]["name"], "Ana",
+        "the thin route's name when the detailed one is not there: {list}"
+    );
     joney.end();
 }

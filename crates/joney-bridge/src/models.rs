@@ -282,6 +282,35 @@ pub struct WireContact {
     pub name: String,
 }
 
+/// `GET /user/my/contacts/detailed`: the same rows with the contact-store names in fields of
+/// their own (`domains/user/account.go`, `MyListContactsDetailedData`), so a client can tell the
+/// name saved in the phone from the contact's own push name. Every one of them is `omitempty` on
+/// the bridge, so a row can carry none of them.
+pub type ContactDetailedList = Rows<WireContactDetailed>;
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct WireContactDetailed {
+    pub jid: String,
+    pub lid: String,
+    pub full_name: String,
+    pub first_name: String,
+    pub push_name: String,
+    pub business_name: String,
+}
+
+impl WireContactDetailed {
+    /// The name a person would recognise: the one saved in their phone first, then the first name
+    /// from the same place, and only then what WhatsApp itself calls the contact.
+    pub fn best_name(&self) -> String {
+        [&self.full_name, &self.first_name, &self.push_name, &self.business_name]
+            .into_iter()
+            .find(|name| !name.trim().is_empty())
+            .cloned()
+            .unwrap_or_default()
+    }
+}
+
 /// `GET /group/info`. Who is in the group is a question of its own.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
