@@ -66,10 +66,19 @@ pub fn cap_bytes(daemon: &Daemon) -> u64 {
 
 /// Walk the media directory, then delete what the plan says.
 ///
-/// Synchronous, like the store it asks: this runs right after a download lands, the directory holds
-/// files rather than anything large, and a cache sweep that queued behind an async task would let the
-/// cache grow for as long as the task waited.
-pub fn prune(daemon: &Arc<Daemon>) -> (u64, usize) {
+/// Off the runtime on purpose. This reads sqlite and walks a directory, and both block: a few
+/// thousand files is nothing to a background thread and is a stall to whatever else the runtime is
+/// doing - and the caller is a download path, where a stall shows up as a slow download and nobody
+/// would think to look in the cache sweep for it.
+pub async fn prune(daemon: &Arc<Daemon>) -> (u64, usize) {
+    let daemon = daemon.clone();
+    tokio::task::spawn_blocking(move || sweep(&daemon))
+        .await
+        .unwrap_or((0, 0))
+}
+
+/// The blocking half, called from `spawn_blocking`.
+fn sweep(daemon: &Daemon) -> (u64, usize) {
     let dir = daemon
         .config
         .read()

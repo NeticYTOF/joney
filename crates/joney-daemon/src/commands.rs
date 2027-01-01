@@ -1198,7 +1198,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
             match client.fetch_to_file(&row.file_url, &path).await {
                 Ok(size) => {
-                    crate::cache::prune(&daemon);
+                    crate::cache::prune(&daemon).await;
                     Reply::ok(
                         id,
                         serde_json::json!({
@@ -2570,7 +2570,7 @@ async fn download_media(
     // The cache has a cap, and this is the moment it can have grown past it. The row is written
     // first: a file with no row is the one case the sweep could delete too eagerly, so it never
     // exists for longer than this line.
-    crate::cache::prune(daemon);
+    crate::cache::prune(daemon).await;
     daemon.emit(Event::MediaReady {
         message_id: message_id.to_string(),
         chat_jid: chat_jid.to_string(),
