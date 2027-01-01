@@ -399,3 +399,21 @@ why the stored end is this side's to compute and not a number to read back.
 every client method over them is a `post_ok`, which is right for both. The fake's envelope always
 carries `results`, which the real one omits for those three, so the fixture would pass a method that
 read a body the bridge never sends. Noted in the fixture itself.
+## Scheduling, late on 1 January
+
+**"Send later" is one optional field on every send, not a separate API.** Every send request embeds
+`ScheduleOptions` (`domains/send/schedule.go`): `scheduled_at`, `timezone`, `recurrence`, `weekdays`,
+`day_of_month`, `end_at`, `occurrence_limit`. An empty `scheduled_at` is the immediate send this side
+already does, so the `/send/schedules` block is smaller than it looked: the client never sends that
+field, and it is the one a "send at nine" needs.
+
+**The answer says it was scheduled, and this side drops the part that says when.** `send.GenericResponse`
+carries `schedule_id`, `scheduled_at` and `next_run_at`. The client's `SendResult` keeps `schedule_id`
+and drops the other two, and `finish_send` records `message_id`, which a scheduled send does not have.
+A scheduled send would therefore be stored here as a send with no id. Nothing sends one today, so
+nothing is broken yet, and the field is the first thing to add when something does.
+
+**The repeating part is the design question.** `Schedule` has `recurrence`, `weekdays`,
+`day_of_month`, `end_at`, `occurrence_limit`, `occurrence_count`, `next_run_at`, `attempts` and
+`last_error`: the bridge will repeat a message on a calendar. A chat client that offers that has to
+answer what a repeating message is in the transcript, and that is the question before the command.

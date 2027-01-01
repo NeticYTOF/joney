@@ -119,3 +119,21 @@ what decides whether a running instance has it (`app/info`'s `voip`), so `CallSt
 `CallHangup` are capability-gated rather than missing: refusing them outright is the wrong answer for
 a bridge built with calls on. And `/send/schedules/*` is a scheduler this side has no concept of,
 which is a design question before it is a command.
+
+## Scheduling, the two sizes, late on 1 January
+
+The `/send/schedules/*` routes are the last block with no client method, and reading them splits the
+job in two.
+
+**Small: one field on every send.** `ScheduleOptions` is embedded in every send request, so
+`scheduled_at` (with `timezone`, and optionally `recurrence` and its friends) is all a "send at nine"
+needs on top of the send this side already does. The answer carries `schedule_id`, `scheduled_at` and
+`next_run_at`; the client keeps the first and drops the other two, and `finish_send` records a
+`message_id` a scheduled send does not have. That is the cheap half, and it is one field plus the
+record of what was scheduled.
+
+**Big: a repeating send, and a list of them.** `Schedule` repeats on a calendar and reports
+`occurrence_count`, `next_run_at`, `attempts` and `last_error`, and `GET /send/schedules` pages the
+lot with `pause`, `resume` and `cancel` on each. The question to answer first is what a repeating
+message is in a chat transcript, and what the interface shows when a scheduled send fails at 9am while
+nobody is looking. `docs/open-findings.md` has the shapes.
