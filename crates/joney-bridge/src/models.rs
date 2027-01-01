@@ -250,6 +250,9 @@ pub struct UserInfo {
     /// The "about" line, not a status post.
     pub status: String,
     pub picture_id: String,
+    /// The number the bridge resolved, which is the only place it appears when the chat is
+    /// addressed by an LID (`InfoResponse` in `domains/user/account.go`).
+    pub resolved_phone: String,
 }
 
 /// `GET /user/my/privacy`. There is no route that writes any of it.

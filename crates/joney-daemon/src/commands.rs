@@ -870,7 +870,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     serde_json::json!({
                         "jid": jid,
                         "name": info.name,
-                        "phone": joney_bridge::phone_of(&jid),
+                        // An LID hides the number: `phone_of` is empty for one, and the bridge's
+                        // `resolved_phone` is the only place the real number appears.
+                        "phone": if joney_bridge::phone_of(&jid).is_empty() {
+                            info.resolved_phone.clone()
+                        } else {
+                            joney_bridge::phone_of(&jid).to_string()
+                        },
                         "about": info.status,
                         "is_business": !info.verified_name.is_empty(),
                     }),
