@@ -338,7 +338,12 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Behind>> 
     let gone: Vec<&Chat> = stored.iter().filter(|c| !seen.contains(&c.jid)).collect();
     if !seen.is_empty() && gone.len() <= 5 {
         for chat in gone {
-            let _ = daemon.store.remove_chat(&chat.jid);
+            if let Err(err) = daemon.store.remove_chat(&chat.jid) {
+                // The row is still on disk, so the next ChatsList brings it back
+                // after the interface has removed it. Said rather than left to be
+                // discovered as a chat that will not stay gone.
+                tracing::warn!(error = %err, chat = %chat.jid, "a removed chat could not be removed from the store");
+            }
             daemon.emit(Event::ChatRemoved { jid: chat.jid.clone() });
         }
     } else if !gone.is_empty() {
@@ -529,7 +534,9 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
         BridgeEvent::GroupInfo(g) => {
             if let (Some(name), Ok(Some(mut chat))) = (g.name, daemon.store.chat(&g.chat_id)) {
                 chat.name = name;
-                let _ = daemon.store.upsert_chat(&chat);
+                if let Err(err) = daemon.store.upsert_chat(&chat) {
+                    tracing::warn!(error = %err, chat = %chat.jid, "a renamed group could not be stored");
+                }
                 daemon.emit(Event::ChatUpsert { chat });
             }
             daemon.emit(Event::GroupInfoChanged {
@@ -544,7 +551,9 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
                 if on {
                     chat.labels.push(label_id);
                 }
-                let _ = daemon.store.upsert_chat(&chat);
+                if let Err(err) = daemon.store.upsert_chat(&chat) {
+                    tracing::warn!(error = %err, chat = %chat.jid, "a label change could not be stored");
+                }
                 daemon.emit(Event::ChatUpsert { chat });
             }
         }
@@ -764,13 +773,26 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
             last_message_at: ts,
             ..Default::default()
         };
-        let _ = daemon.store.upsert_chat(&chat);
+        if let Err(err) = daemon.store.upsert_chat(&chat) {
+            tracing::warn!(error = %err, chat = %chat.jid, "a chat row could not be stored");
+        }
         daemon.emit(Event::ChatUpsert { chat });
     }
 
-    // `false` is a message that is here already, from the list or from sending it
-    if !daemon.store.upsert_message(&message).unwrap_or(false) {
-        return;
+    // `false` is a message that is here already, from the list or from sending it.
+    // An error is not that: the message is here, the store would not take it, and
+    // nothing else will ever say so. It is still shown, because showing it is the
+    // half that works.
+    match daemon.store.upsert_message(&message) {
+        Ok(true) => {}
+        Ok(false) => return,
+        Err(err) => {
+            tracing::warn!(error = %err, chat = %message.chat_jid, "an incoming message could not be stored");
+            daemon.emit(Event::Notice {
+                level: NoticeLevel::Warn,
+                text: format!("a message could not be stored · {err}"),
+            });
+        }
     }
 
     // Preview and unread: the two things the bridge will not compute for us.
