@@ -233,9 +233,8 @@ does not know"; the bool cannot, so a session that reports no count arrives at t
 in `session_link.rs` is where it happens, and the comment above it said the opposite until
 1 January, when the sweep for dropped results found it.
 
-Not urgent, because the count is there and an interface that prefers it is right. The fix is to
-drop the bool when the interface next changes, or make it `Option<bool>`; either is a protocol
-change and neither is worth doing tonight.
+Planned: `docs/plan-zero-means-unknown.md` collects this with the other fields that cannot say
+"unknown". The fix is to drop the bool - the count beside it already carries the answer.
 
 ## `ChatsList` throws away the chats that are behind
 
@@ -261,6 +260,6 @@ warn, but a diagnostics screen reading it still shows a daemon with no messages 
 the one thing that would make somebody think their history was gone.
 
 Same shape as `Chat.unread` above: the type cannot carry "unknown", so the value silently becomes
-the most alarming possible number. The fix is `Option<u64>` on those two fields, and it is a
-protocol change.
+the most alarming possible number. Planned with it in `docs/plan-zero-means-unknown.md`; the fix is
+`Option<u64>` on both fields.
 

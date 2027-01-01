@@ -168,7 +168,7 @@ real data; **partly** and **missing** name what is not there.
 | Blocklist, block and unblock | yes | built | `Command::BlocklistList` reads `GET /blocklist` and keeps only the entries still `active`; `Command::Block { jid, on }` blocks or unblocks through the same arm. **Corrected on 1 January:** the row named a `Block` that was not on the line it cited and did not say where unblock lives. | code |
 | Business profile | yes | built | `BusinessProfile`, `Command::BusinessProfile` | code |
 | Catalog, products, orders | yes (Business) | **missing, no bridge route** | no catalog or product route in the list | code |
-| Contacts: list, info, check a number | yes | built | `Command::ContactList`, `Command::ContactInfo`, `Command::ContactCheck` | code |
+| Contacts: list, info, check a number | yes | built, with one default to fix | `Command::ContactCheck` asks the bridge; `ContactList` and `ContactInfo` answer from the address book on a sidecar session, and `ContactList` turns a failed read into an empty list - see `docs/plan-zero-means-unknown.md` | code |
 | Profile photos | yes | built | `Avatar`, `Command::Avatar`, cached | code |
 | Linked devices other than joney | yes | **bridge limitation** | `/devices` is the bridge's own slots (`client.rs:277`), not the phone's linked devices; there is no route for those | code |
 
@@ -176,7 +176,7 @@ real data; **partly** and **missing** name what is not there.
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Start, answer, reject, hang up | yes | **unsupported, declared** | `Command::StorageInfo`, `CALLS_NOT_BUILT` | code |
+| Start, answer, reject, hang up | yes | **unsupported, declared** | `Command::CallStart` answers `ErrorCode::Unsupported` with `CALLS_NOT_BUILT`: a real call needs the call signalling and an SRTP/DTLS media path, neither of which the bridge has. **Corrected on 1 January:** this row cited `Command::StorageInfo`. | code |
 | Call state for a call screen | yes | **unsupported, declared** | `Command::CallState` | code |
 | Receive an incoming call event | yes | built, when the bridge sends them | the webhook carries `call.offer`, `call.accept`, `call.reject` and `call.terminate` (the bridge's own `docs/webhook-payload.md:34-37`), `joney-bridge/src/events.rs:264-267` maps all four, and `link.rs:633-644` turns them into `CallOffer` and `CallState`. They arrive only if the bridge was started with those events in `WHATSAPP_WEBHOOK_EVENTS`, which is the operator's setting rather than joney's | code |
 
@@ -187,7 +187,7 @@ real data; **partly** and **missing** name what is not there.
 | Protocol handshake | built | `Hello`, `Command::Hello` |
 | Event subscription | built | `Subscribe`, `Command::Subscribe` |
 | Daemon health and diagnostics | yes | built | `Command::DaemonStatus`: version, bridge url and whether it is reachable and its version, the socket path, accounts, stored message and chat counts, websocket state with reconnects, the last frame and events since start. Not the log path and not the session name - an earlier draft of this row claimed both without opening the arm. | code |
-| Storage figures and cache clearing | built | `Command::StorageInfo`, `Command::ClearCache` |
+| Storage figures and cache clearing | yes | built | `Command::StorageInfo` refuses when the store will not answer rather than reporting two zeros - the precedent the rest of `docs/plan-zero-means-unknown.md` follows; `Command::ClearCache` deletes only files joney wrote itself | code |
 
 ## What this table says about what is next
 
