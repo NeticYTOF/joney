@@ -188,3 +188,57 @@ string that is not `#rrggbb` should be refused by the daemon, because the bridge
 
 **On the webhook forwarder** - next pass. `ForwardSentMessage` failing is a log line here; what our
 daemon does when a webhook is dropped is the other half of that.
+
+## Third pass: the webhook forwarder
+
+`infrastructure/whatsapp/webhook_forward.go`, 2,102 lines. This is the path an event takes from
+whatsmeow to our daemon. Two functions carry it: `forwardPayload` (`:111`) decides whether and where,
+`forwardToWebhooks` (`:485`) delivers.
+
+**10. There is no retry for a webhook.** Delivery is one pass: a context with `WithoutCancel` and a
+budget, one goroutine per URL, `wg.Wait()`, and the result logged. The retry queue in this file
+(`enqueueChatwootForwardRetry`, `RunChatwootForwardRetryWorker`) is for Chatwoot only - the CRM
+integration joney does not use. A webhook that fails is gone; nothing re-sends it.
+
+**11. Partial delivery is reported as success.**
+
+```go
+if successes < total {
+    logrus.Warnf("Webhook deliveries for %s succeeded: %d/%d", eventName, successes, total)
+    // Return error only if ALL webhooks failed
+    if successes == 0 { return fmt.Errorf("all %d webhook(s) failed for %s", total, eventName) }
+}
+```
+
+With two URLs configured and one down, the caller gets `nil`. Nothing above can distinguish that
+from full delivery, so there is no layer that could decide to retry the one that failed.
+
+**12. Three ways an event is dropped without anyone being told.** `forwardPayload` returns `nil`
+- when an outgoing webhook has no policy (`:129-131`), silently;
+- when the device lookup is ambiguous, i.e. two slots on one number (`:158-161`), with a warn;
+- when a policy changed between deciding to send and sending (`:170-174`), with an error that the
+  caller logs.
+
+The first is the one to know about: it is a send that returns `nil` without a log line at all.
+
+### What this means for joney, and how it ties back
+
+The webhook is lossy in four ways now counted - no retry, partial success reported as success, the
+ambiguous-device skip, and the outgoing-no-policy skip - on top of the send path's finding that the
+forward runs after the response and only logs its failure.
+
+So our daemon cannot treat the webhook as a reliable feed, and it does not: it refreshes chats on
+connect and computes which chats are *behind* by comparing what the phone has against the store.
+That mechanism is the recovery path for every drop above - which makes tonight's other finding more
+important than it looked. `Command::ChatsList` computes `Vec<Behind>` and throws it away
+(`docs/open-findings.md`), so the one command a person is most likely to run after a reconnect is
+the one that finds the missing chats and does not ask for them.
+
+The two findings belong together: the bridge drops events, and our list command discards the answer
+to "what did I miss". The fix for the second is one line, and it is already queued.
+
+### Not read in this file
+
+`syncPayloadToChatwoot` (176 lines), the auth-note machinery (`NoteMessageRevokeAuthorization` and
+friends), and the poll/location/contact content builders - all of them Chatwoot or display shaping
+rather than delivery. The delivery path above is the whole of what reaches joney.
