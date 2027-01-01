@@ -1409,6 +1409,23 @@ pub fn kind_from_media_type(media_type: Option<&str>) -> MessageKind {
 mod tests {
     use super::*;
 
+    /// The variant's own name, for a message that says which one failed.
+    fn code_as_name(code: ErrorCode) -> &'static str {
+        match code {
+            ErrorCode::BadRequest => "BadRequest",
+            ErrorCode::Unsupported => "Unsupported",
+            ErrorCode::NotFound => "NotFound",
+            ErrorCode::BridgeUnavailable => "BridgeUnavailable",
+            ErrorCode::BridgeError => "BridgeError",
+            ErrorCode::NotPaired => "NotPaired",
+            ErrorCode::RateLimited => "RateLimited",
+            ErrorCode::Store => "Store",
+            ErrorCode::Io => "Io",
+            ErrorCode::Timeout => "Timeout",
+            ErrorCode::WrongChatKind => "WrongChatKind",
+        }
+    }
+
     #[test]
     fn jid_kinds() {
         assert_eq!(ChatKind::of_jid("919812345678@s.whatsapp.net"), ChatKind::Dm);
@@ -1471,6 +1488,68 @@ mod tests {
     /// enum flattened into `Request`, and serde does not promise `deny_unknown_fields` works
     /// through that. This test is what settles it; if it fails in the window, the check moves
     /// into the daemon's request parsing rather than the attribute staying in and doing nothing.
+    /// The interface branches on these strings to decide between showing a message and showing a
+    /// failure, and until now not one of them was checked. A rename would move a case from "tell
+    /// them what happened" to "something else went wrong", which nobody would trace back here.
+    #[test]
+    fn every_error_code_has_the_string_the_interface_branches_on() {
+        const CODES: &[(&str, ErrorCode)] = &[
+            ("bad_request", ErrorCode::BadRequest),
+            ("unsupported", ErrorCode::Unsupported),
+            ("not_found", ErrorCode::NotFound),
+            ("bridge_unavailable", ErrorCode::BridgeUnavailable),
+            ("bridge_error", ErrorCode::BridgeError),
+            ("not_paired", ErrorCode::NotPaired),
+            ("rate_limited", ErrorCode::RateLimited),
+            ("store", ErrorCode::Store),
+            ("io", ErrorCode::Io),
+            ("timeout", ErrorCode::Timeout),
+            ("wrong_chat_kind", ErrorCode::WrongChatKind),
+        ];
+        assert_eq!(CODES.len(), 11, "every variant is listed here");
+        for (wire, code) in CODES {
+            let said = serde_json::to_value(code).expect("an error code serialises");
+            assert_eq!(said.as_str(), Some(*wire), "{} travels as {said}", code_as_name(*code));
+            let back: ErrorCode = serde_json::from_value(said).expect("and reads back");
+            assert_eq!(back, *code);
+        }
+    }
+
+    /// `name()` and the serde tag are two separate lists of the same strings: the daemon answers
+    /// with `name()`, and a client matches that reply to the request it sent by the tag. A typo
+    /// in either is a reply the client cannot match to anything.
+    ///
+    /// These are the variants that need no payload to build. The rest cannot be built here
+    /// without inventing their fields, and the match in `name()` is exhaustive, so a variant
+    /// cannot be forgotten - only misspelled, which this catches for the ones it can reach.
+    #[test]
+    fn a_commands_name_matches_the_tag_it_travels_under() {
+        let commands = [
+            Command::ContactList,
+            Command::LabelsList,
+            Command::AccountList,
+            Command::ProfileGet,
+            Command::PrivacyGet,
+            Command::BlocklistList,
+            Command::CallState,
+            Command::StorageInfo,
+            Command::StatusList,
+            Command::StatusPrivacy,
+            Command::DaemonStatus,
+            Command::Subscribe,
+        ];
+        assert_eq!(commands.len(), 12, "the variants that need no payload");
+        for command in commands {
+            let wire = serde_json::to_value(&command).expect("a command serialises");
+            assert_eq!(
+                wire["cmd"].as_str(),
+                Some(command.name()),
+                "{} travels under a different name than it calls itself",
+                command.name()
+            );
+        }
+    }
+
     #[test]
     fn a_command_with_a_field_nobody_knows_is_refused() {
         let bad = r#"{"id":"1","cmd":"subscribe","typo":true}"#;
