@@ -49,7 +49,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 if chats.is_empty() {
                     let d = daemon.clone();
                     tokio::spawn(async move {
-                        let _ = link::refresh_chats(&d).await;
+                        // The store is the answer either way, but a list that did not pick up what the
+                        // phone has should not arrive looking freshly synced.
+                        if let Err(err) = link::refresh_chats(&d).await {
+                            tracing::warn!(error = %err, "the chat list could not be refreshed from the phone");
+                        }
                     });
                 }
                 Reply::ok(id, ChatList { chats })
@@ -1048,7 +1052,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::PresenceSubscribe { jid } => {
             let client = daemon.bridge_client();
             let phone = number(&jid);
-            let _ = client.presence_subscribe(phone).await;
+            // A subscription that did not happen means presence never arrives, and the
+            // interface would go on showing whatever it last heard.
+            if let Err(err) = client.presence_subscribe(phone).await {
+                tracing::warn!(error = %err, "presence could not be subscribed to");
+            }
             Reply::ok_empty(id)
         }
 
@@ -1465,7 +1473,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if accounts.is_empty() {
                 let d = daemon.clone();
                 tokio::spawn(async move {
-                    let _ = link::refresh_accounts(&d).await;
+                    // Same as the chat list: the slots are answered from the store, and a failed
+                    // refresh means they are the ones from last time.
+                    if let Err(err) = link::refresh_accounts(&d).await {
+                        tracing::warn!(error = %err, "the device slots could not be refreshed");
+                    }
                 });
             }
             Reply::ok(id, accounts)
