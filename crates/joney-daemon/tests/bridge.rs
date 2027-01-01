@@ -28,8 +28,8 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /devices", "", "device_id"),
     ("GET /devices/*/status", "", ""),
     ("POST /devices/*/logout", "", ""),
-    ("GET /chats", "", "limit offset search archived label_id include_labels"),
-    ("GET /chat/*/messages", "", "limit offset start_time end_time search"),
+    ("GET /chats", "", "limit offset search has_media archived label_id include_labels"),
+    ("GET /chat/*/messages", "", "limit offset start_time end_time search media_only is_from_me include_labels"),
     ("POST /chat/*/history", "", "count"),
     ("POST /chat/*/read", "read", ""),
     ("POST /chat/*/pin", "pinned", ""),
@@ -79,6 +79,41 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /newsletter/directory", "search_text", "cursor"),
 ];
 
+// What this fake knows, and what it believes.
+//
+// Evidence - read in the bridge's own Go source under `.bridge/src/src`:
+//
+// - the envelope: `utils.ResponseData{code, message, results}`, with `results` left out when it is
+//   empty (`pkg/utils/response.go`), and a validation failure as 400 + `VALIDATION_ERROR`
+//   (`pkg/error/validation_error.go`);
+// - the websocket frame: `BroadcastMessage{code, message, result}`, the device id kept server-side
+//   (`ui/websocket/websocket.go`);
+// - pagination: `{data, pagination: {limit, offset, total}}`, where a zero limit means every row
+//   from the offset on (`domains/pagination/page.go`); `limit` or `count` of zero is a validation
+//   error and there is no upper bound, the store caps a page at 1000 in silence
+//   (`ui/rest/params.go`, `sqlite_repository_chats.go`);
+// - the fields of chats, messages, labels, groups, participants, user info, avatar, business
+//   profile, blocklist, privacy, devices, status, download and newsletter, from the structs in
+//   `domains/*/*.go` - including the keys Go marshals as a zero value rather than omitting;
+// - which request fields are required: `read` and `muted` are pointers, so a body without them is
+//   rejected instead of meaning "false" (`domains/chat/chat.go`), and which parameters each
+//   handler reads.
+//
+// Guesses - the bridge does not settle these, so do not read them as evidence:
+//
+// - the 500 code `INTERNAL`. The real codes are typed and named (`QR_CHANNEL_ERROR`,
+//   `SESSION_SAVED_ERROR`, `DEVICE_NOT_READY`, `ALREADY_LOGGED_IN`, ...) and the code a recovered
+//   panic carries was not traced;
+// - the 404 body. Fiber's default is a plain-text `Cannot GET /path`, not JSON;
+// - the `status` strings on a send and a download. A send's real value is a sentence built as
+//   `"<action> <phone> (server timestamp: <ts>)"` (`usecase/send.go`); nothing here reads either
+//   one, so neither was reproduced;
+// - the per-participant array from `POST /group/participants`, and the mute-duration rule
+//   (0, 28800, 604800): the request struct documents those three values, but the handler's
+//   enforcement of them was not read;
+// - refusing an unknown query parameter at all. Fiber ignores one it does not read, so that check
+//   is this fake being stricter than the bridge on purpose, to catch a typo the real one would
+//   swallow.
 struct Fake {
     url: String,
     /// Slots, and whether each has a phone.
@@ -226,9 +261,16 @@ impl Fake {
         let keys = given.as_object().unwrap();
         let missing = must.split_whitespace().find(|m| !keys.contains_key(*m));
         let extra = keys.keys().find(|k| !must.split(' ').chain(may.split(' ')).any(|m| m == *k));
-        let too_many = given["limit"].as_str().is_some_and(|l| l.parse::<u32>().unwrap() > 100);
+        // `limit` and `count` follow the real rule: present but zero is a validation error
+        // (`pageQueryInt` in `ui/rest/params.go`), and there is no upper bound - the store caps a
+        // page at 1000 in silence (`sqlite_repository_chats.go`). The rest of this check is not the
+        // API's: Fiber ignores a query parameter it does not read, so refusing an unknown one is
+        // this fake being stricter than the bridge, on purpose, to catch a typo the real one
+        // would swallow. See the notes at the top of `ROUTES`.
+        let zero_page = given["limit"].as_str().or(given["count"].as_str())
+            .is_some_and(|l| l.parse::<u32>().unwrap_or(1) == 0);
         let length = given["duration_seconds"].as_i64().is_some_and(|d| ![0, 28800, 604800].contains(&d));
-        if missing.is_some() || extra.is_some() || too_many || length {
+        if missing.is_some() || extra.is_some() || zero_page || length {
             self.wrong.lock().unwrap().push(format!("{route} {given}: missing {missing:?}, unknown {extra:?}"));
             return (400, json!({"code": "VALIDATION_ERROR", "message": "that is not in the spec"}));
         }
@@ -262,45 +304,90 @@ impl Fake {
                     *left -= 1;
                     return (500, json!({"code": "INTERNAL", "message": "not ready"}));
                 }
+                // `pagination.Slice` in the real bridge: a zero limit takes every row from the
+                // offset on, and the metadata carries the limit and offset that were asked for.
                 let chats = self.chats.lock().unwrap();
-                let skip = given["offset"].as_str().unwrap().parse().unwrap();
-                json!({"data": chats.iter().skip(skip).take(100).collect::<Vec<_>>(), "pagination": {"total": chats.len()}})
+                let skip = given["offset"].as_str().unwrap().parse::<usize>().unwrap();
+                let limit = given["limit"].as_str().unwrap().parse::<usize>().unwrap();
+                let take = if limit == 0 { usize::MAX } else { limit };
+                let page: Vec<Value> = chats.iter().skip(skip).take(take).cloned().collect();
+                json!({"data": page,
+                       "pagination": {"limit": limit, "offset": skip, "total": chats.len()}})
             }
             "GET /chat/*/messages" => {
                 let number = |k: &str| given[k].as_str().unwrap().parse::<usize>().unwrap();
                 let until = given["end_time"].as_str().unwrap_or("9999").to_string();
                 let word = given["search"].as_str().unwrap_or("").to_string();
                 let all = self.messages.lock().unwrap();
+                let total = all.iter().filter(|m| m["chat_jid"] == id.as_str()).count();
                 let found = all.iter().filter(|m| m["chat_jid"] == id.as_str());
                 let found = found.filter(|m| *m["timestamp"].as_str().unwrap() <= *until);
                 let found = found.filter(|m| m["content"].as_str().unwrap().contains(&word));
-                json!({"data": found.skip(number("offset")).take(number("limit")).collect::<Vec<_>>()})
+                // The real reply carries the page metadata and the chat row with it
+                // (`GetChatMessagesResponse`), not only the messages.
+                let (skip, limit) = (number("offset"), number("limit"));
+                let take = if limit == 0 { usize::MAX } else { limit };
+                let page: Vec<Value> = found.skip(skip).take(take).cloned().collect();
+                let chat = self.chats.lock().unwrap().iter()
+                    .find(|c| c["jid"] == id.as_str()).cloned()
+                    .unwrap_or_else(|| json!({"jid": id, "name": "", "last_message_time": "",
+                                              "ephemeral_expiration": 0, "created_at": "",
+                                              "updated_at": "", "archived": false}));
+                json!({"data": page,
+                       "pagination": {"limit": limit, "offset": skip, "total": total},
+                       "chat_info": chat})
             }
             "POST /chat/*/history" => {
                 let mut older = std::mem::take(&mut *self.phone.lock().unwrap());
+                let asked = older.len();
                 self.messages.lock().unwrap().append(&mut older);
-                json!({"status": "requested"})
+                json!({"status": "requested", "chat_jid": id, "requested_count": asked,
+                       "anchor_message_id": "", "anchor_timestamp": ""})
             }
             "GET /labels" => json!({"data": [
                 {"id": "1", "name": "Unread", "color": 0, "type": "UNREAD"},
                 {"id": "5", "name": "VIP", "color": 1, "type": "CUSTOM"}]}),
             "POST /labels" => json!({"id": "6", "name": given["name"], "color": 2, "type": "CUSTOM"}),
             r if r.starts_with("POST /send/") || r.ends_with("/forward") => sent,
-            "GET /message/*/download" => json!({"filename": "a.jpg", "media_type": "image",
-                "file_url": format!("{}/statics/media/a.jpg", self.url)}),
-            "GET /user/info" => json!({"data": [{"name": "Ana", "verified_name": "", "status": "hi there"}]}),
-            "GET /user/avatar" => json!({"url": format!("{}/statics/face.jpg", self.url)}),
+            "GET /message/*/download" => json!({"message_id": id, "status": "downloaded",
+                "media_type": "image", "filename": "a.jpg", "file_path": "statics/media/a.jpg",
+                "file_url": format!("{}/statics/media/a.jpg", self.url), "file_size": 10}),
+            "GET /user/info" => json!({"data": [{"name": "Ana", "verified_name": "",
+                "status": "hi there", "picture_id": "", "devices": []}]}),
+            "GET /user/avatar" => json!({"url": format!("{}/statics/face.jpg", self.url),
+                "id": "100", "type": "image"}),
             "GET /user/my/contacts" => json!({"data": [{"jid": ANA, "name": "Ana"}]}),
             "GET /user/my/privacy" => json!({"group_add": "all", "last_seen": "none", "status": "contacts", "profile": "all", "read_receipts": "all"}),
             "GET /user/my/blocklist" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net", "active": true}, {"lid": "8@lid", "active": false}]}),
-            "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c"}),
-            "GET /group/info" => json!({"jid": GROUP, "name": "Trip", "participant_count": 2, "admin_count": 1}),
+            "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c", "address": "",
+                "categories": [], "profile_options": {}, "business_hours_timezone": "",
+                "business_hours": []}),
+            // Every field below is one the real `GroupInfoResponse` always sends: Go marshals a
+            // zero value rather than omitting the key, so a client that reads one of these and
+            // finds it absent is reading a response the bridge cannot produce. The empty strings
+            // and zero times are the Go zero values, not measurements of a real group.
+            "GET /group/info" => json!({"jid": GROUP, "name": "Trip",
+                "name_set_at": "0001-01-01T00:00:00Z", "topic": "",
+                "topic_set_at": "0001-01-01T00:00:00Z", "topic_deleted": false,
+                "owner_jid": ME, "created_at": "0001-01-01T00:00:00Z",
+                "participant_count": 2, "admin_count": 1, "is_locked": false,
+                "is_announce": false, "is_ephemeral": false, "disappearing_timer": 0,
+                "is_incognito": false, "is_join_approval_required": false,
+                "member_add_mode": "", "addressing_mode": "", "is_parent": false,
+                "is_default_sub_group": false, "is_suspended": false}),
             "POST /group" => json!({"group_id": "88@g.us"}),
-            "GET /group/participants" => json!({"group_id": GROUP, "data": [
-                {"jid": ME, "phone_number": "10", "display_name": "Me", "is_admin": true},
-                {"jid": ANA, "phone_number": "20", "display_name": "Ana"}]}),
+            // `GetGroupParticipantsResponse` embeds `pagination.Page`, so the reply carries the page
+            // metadata and the group's name beside the rows.
+            "GET /group/participants" => json!({"group_id": GROUP, "name": "Trip",
+                "pagination": {"limit": 0, "offset": 0, "total": 2},
+                "data": [
+                {"jid": ME, "phone_number": "10", "display_name": "Me", "is_admin": true,
+                 "is_super_admin": false},
+                {"jid": ANA, "phone_number": "20", "display_name": "Ana", "is_admin": false,
+                 "is_super_admin": false}]}),
             "POST /group/participants" => json!([{"participant": ANA, "status": "error", "message": "not allowed"}]),
-            "GET /group/invite-link" => json!({"invite_link": "https://chat.whatsapp.com/X"}),
+            "GET /group/invite-link" => json!({"invite_link": "https://chat.whatsapp.com/X",
+                "group_id": GROUP}),
             "GET /newsletter/info" => json!({"id": "5@newsletter", "thread_metadata": {
                 "name": {"text": "News"}, "subscribers_count": "1200", "verification": "verified"}, "viewer_metadata": null}),
             "GET /newsletter/messages" => json!({"data": [{"server_id": 7, "message_id": "N", "type": "text",
