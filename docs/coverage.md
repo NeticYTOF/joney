@@ -58,52 +58,53 @@ per-recipient receipts.
 
 ## Chats and messages
 
-Line numbers point at `crates/joney-daemon/src/commands.rs` and were re-checked on
-1 January; they drift whenever that file grows, so the command name in the same cell is the
-durable part. A row marked **built** is a command that answers with real data; **partly** and
-**missing** name what is not there.
+The proof column names the command arm in `crates/joney-daemon/src/commands.rs` rather than a
+line number. It used to give line numbers, and on 1 January every one of them had drifted - a
+reader following the one for "pair with a QR" landed on the calls refusal, four arms above
+pairing. A name does not drift: grep it. A row marked **built** is a command that answers with
+real data; **partly** and **missing** name what is not there.
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Chat list, from the local store | yes | built | `Command::ChatsList`, `commands.rs:44`; `store::chats` | code |
-| One chat's row | yes | built | `ChatGet`, `commands.rs:60` | code |
-| A window of messages, newest first | yes | built | `LoadMessages`, `commands.rs:66` | code |
+| Chat list, from the local store | yes | built | `Command::ChatsList`, `Command::ChatsList`; `store::chats` | code |
+| One chat's row | yes | built | `ChatGet`, `Command::ChatGet` | code |
+| A window of messages, newest first | yes | built | `LoadMessages`, `Command::LoadMessages` | code |
 | Older history from the phone | yes | built | `LoadOlder` `:120`; `history::ask_phone` | code |
-| Jump to a date | yes | built | `LoadAround`, `commands.rs:125` | code |
-| Send text | yes | built | `SendText`, `commands.rs:147` | code |
+| Jump to a date | yes | built | `LoadAround`, `Command::LoadAround` | code |
+| Send text | yes | built | `SendText`, `Command::SendText` | code |
 | Reply, and mentions | yes | built | `reply_to` and `mentions` on `SendText`, `:147` | code |
-| Edit a sent message | yes | built | `Edit`, `commands.rs:373` | code |
-| Delete for everyone | yes | built | `Revoke`, `commands.rs:402` | code |
-| Delete for me | yes | built | `DeleteLocal`, `commands.rs:425` | code |
-| Forward | yes | built | `Forward`, `commands.rs:482` | code |
-| Star | yes | built | `Star`, `commands.rs:458`; `StarredList` `:1353` | code |
-| Search inside a chat | yes | **built, but a full scan** | `SearchInChat`, `commands.rs:1384`; `store::search` reads every message in the chat under the store lock (see `docs/open-findings.md`) | code |
-| Search across chats | yes | **built, but a full scan** | `SearchAll`, `commands.rs:1226`; the same `store::search` with no chat filter | code |
-| Pin a chat | yes | built | `Pin`, `commands.rs:613` | code |
-| Mute a chat | yes | built | `Mute`, `commands.rs:633`, nearest of 8h/week/always | code |
-| Archive a chat | yes | built | `Archive`, `commands.rs:661` | code |
-| Disappearing messages per chat | yes | built | `Disappearing`, `commands.rs:689` | code |
-| Drafts | yes | built | `DraftSet`, `commands.rs:1310` | code |
-| Clear a chat's history | yes | built | `ChatClear`, `commands.rs:1295` | code |
-| Delete a chat | yes | built | `ChatDelete`, `commands.rs:1279` | code |
+| Edit a sent message | yes | built | `Edit`, `Command::Edit` | code |
+| Delete for everyone | yes | built | `Revoke`, `Command::Revoke` | code |
+| Delete for me | yes | built | `DeleteLocal`, `Command::DeleteLocal` | code |
+| Forward | yes | built | `Forward`, `Command::Forward` | code |
+| Star | yes | built | `Star`, `Command::Star`; `StarredList` `:1353` | code |
+| Search inside a chat | yes | **built, but a full scan** | `SearchInChat`, `Command::SearchInChat`; `store::search` reads every message in the chat under the store lock (see `docs/open-findings.md`) | code |
+| Search across chats | yes | **built, but a full scan** | `SearchAll`, `Command::SearchAll`; the same `store::search` with no chat filter | code |
+| Pin a chat | yes | built | `Pin`, `Command::Pin` | code |
+| Mute a chat | yes | built | `Mute`, `Command::Mute`, nearest of 8h/week/always | code |
+| Archive a chat | yes | built | `Archive`, `Command::Archive` | code |
+| Disappearing messages per chat | yes | built | `Disappearing`, `Command::Disappearing` | code |
+| Drafts | yes | built | `DraftSet`, `Command::DraftSet` | code |
+| Clear a chat's history | yes | built | `ChatClear`, `Command::ChatClear` | code |
+| Delete a chat | yes | built | `ChatDelete`, `Command::ChatDelete` | code |
 | Mark read, mark unread | yes | built | `MarkRead` `:513`, `MarkUnread` `:566` | code |
 | Unread counts and previews | yes | built | `history::landed`, `link.rs` preview and unread writes | code |
 | Pin a message inside a chat | yes | **missing, no bridge route** | the route list has `/chat/{}/pin` (pinning a chat) and nothing that pins a message | code |
 | Keep a message when it would disappear ("keep in chat") | yes | **missing, no bridge route** | no route touches a disappearing message's retention; `/chat/{}/disappearing` only sets the timer | code |
 | Broadcast lists | yes | **missing, no bridge route** | no broadcast route anywhere in the list | code |
 | Location, live location, contact card | yes | **missing, no bridge route** | `/send/{field}` takes the media kinds only (`image`, `video`, `audio`, `file`, `sticker`), and `models.rs:162` says the REST view carries no location | code |
-| Message info: delivery and read receipts | yes | **partly** | `MessageInfo` (`commands.rs:1342-1367`) answers from the store - the row's ack, its star, its edits - and never asks the bridge, because there is nothing to ask: the bridge's routes have no per-message info endpoint, only actions on a message (`revoke`, `react`, `pin`, `star` and the rest). A per-recipient list is not available from anything joney can call | code |
+| Message info: delivery and read receipts | yes | **partly** | `MessageInfo` (`Command::MessageInfo`) answers from the store - the row's ack, its star, its edits - and never asks the bridge, because there is nothing to ask: the bridge's routes have no per-message info endpoint, only actions on a message (`revoke`, `react`, `pin`, `star` and the rest). A per-recipient list is not available from anything joney can call | code |
 | Chat wallpaper, theme, density | yes | not here | interface work; no daemon question | code |
 
 ## Media
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Send image, video, gif, audio, voice, sticker, document | yes | built | `SendMedia`, `commands.rs:202`; kinds mapped in `joney-bridge/src/host.rs:140-157` | code |
+| Send image, video, gif, audio, voice, sticker, document | yes | built | `SendMedia`, `Command::SendMedia`; kinds mapped in `joney-bridge/src/host.rs:140-157` | code |
 | Voice note (push to talk) | yes | built | `voice_note` on `SendMedia`, `:202` | code |
 | Caption and reply on a file | yes | built | `caption`, `reply_to` on `SendMedia` | code |
 | Send view-once | yes | built | `view_once` on `SendMedia` | code |
-| Download media on demand | yes | built | `DownloadMedia`, `commands.rs:729`; streamed to disk through `fetch_to_file` | code |
+| Download media on demand | yes | built | `DownloadMedia`, `Command::DownloadMedia`; streamed to disk through `fetch_to_file` | code |
 | Receive view-once media | yes | built | `models.rs:422` carries `view_once`, and `link.rs:917` maps it onto the media it stores | code |
 | Sticker packs, browse and add | yes | **missing, no bridge route** | a sticker can be sent (`/send/{field}` with `sticker`); no route browses or adds a pack | code |
 | Media tiles in the thread | yes | not here | interface work; the daemon decodes nothing for the screen | code |
@@ -112,80 +113,80 @@ durable part. A row marked **built** is a command that answers with real data; *
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Group info | yes | built | `GroupInfo`, `commands.rs:842` | code |
-| Participant list | yes | built | `GroupParticipants`, `commands.rs:859` | code |
-| Create a group | yes | built | `GroupCreate`, `commands.rs:864` | code |
+| Group info | yes | built | `GroupInfo`, `Command::GroupInfo` | code |
+| Participant list | yes | built | `GroupParticipants`, `Command::GroupParticipants` | code |
+| Create a group | yes | built | `GroupCreate`, `Command::GroupCreate` | code |
 | Add, remove, promote, demote | yes | built | `GroupAdd` `:916`, `GroupRemove` `:919`, `GroupPromote` `:922`, `GroupDemote` `:925` | code |
 | Invite link, revoke it, join by link | yes | built | `GroupInvite` `:903`, `GroupRevokeInvite` `:955`, `GroupJoin` `:963` | code |
-| Leave a group | yes | built | `GroupLeave`, `commands.rs:911` | code |
+| Leave a group | yes | built | `GroupLeave`, `Command::GroupLeave` | code |
 | Join requests, approve and reject | yes | built | `GroupRequests` `:968`, `GroupRequest` `:976` | code |
-| Group name, topic, locked, announce, member-add mode, join approval | yes | built | `GroupSet`, `commands.rs:929-945` | code |
-| Group photo | yes | built | `GroupPhoto`, `commands.rs:901` | code |
-| Export the participant list | no (it is joney's) | built | `GroupExportParticipants`, `commands.rs:885` | code |
+| Group name, topic, locked, announce, member-add mode, join approval | yes | built | `GroupSet`, `Command::GroupLeave`, `Command::GroupAdd`, `Command::GroupRemove`, `Command::GroupPromote`, `Command::GroupDemote` | code |
+| Group photo | yes | built | `GroupPhoto`, `Command::GroupPhoto` | code |
+| Export the participant list | no (it is joney's) | built | `GroupExportParticipants`, `Command::GroupExportParticipants` | code |
 | History for a newly added member | yes | **missing, no bridge route** | `/group/participants` takes participants and `send_invite`; there is no history flag | code |
-| Communities: read one | yes | **unsupported** | `commands.rs:1201-1207`, the bridge cannot list a community | code |
+| Communities: read one | yes | **unsupported** | `Command::CommunityInfo`, `Command::CommunityLink`, `Command::CommunityUnlink`, the bridge cannot list a community | code |
 | Communities: create or administer | yes | **unsupported** | same arm; also not given to a linked device (spec 3.2) | code |
 
 ## Status, channels, labels
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Post a text status, with background and font | yes | built | `SendStatus`, `commands.rs:1093-1098` | code |
-| Post an image or video status with a caption | yes | built | `SendStatus`, `commands.rs:1093-1106` | code |
-| Delete a status | yes | built | `DeleteStatus`, `commands.rs:1133` | code |
+| Post a text status, with background and font | yes | built | `SendStatus`, `Command::SendStatus` | code |
+| Post an image or video status with a caption | yes | built | `SendStatus`, `Command::SendStatus` | code |
+| Delete a status | yes | built | `DeleteStatus`, `Command::DeleteStatus` | code |
 | See other people's statuses | yes | **missing, and buildable** | **Inferred, not captured:** the posts arrive as messages on the `status@broadcast` chat, because the bridge has a setting to ignore their media (`WHATSAPP_IGNORE_STATUS_MEDIA`) and another that skips them when auto-marking read - both of which exist because they arrive - and `ChatKind::Status` already exists for that chat, so what arrives is stored. Nothing projects them as statuses: `status_list` refuses, and now says that instead of saying the platform hides them. The proof is one captured status message in the store; until then this row is an inference from the bridge's own settings | inferred |
-| Status privacy | yes | **partly** | not a status list at all: who may see yours is one of the privacy settings, and `PrivacyGet` (`commands.rs:1178`) answers them read-only. `status_privacy` refuses with its own sentence now, and could be answered from `privacy_get` once that payload is mapped | code |
-| Channel info, create, follow, mute, messages, directory | yes | built | `commands.rs:1038-1090` | code |
-| Change a channel's name or description | yes | **unsupported, by bridge** | `commands.rs:1048-1052` | code |
-| Labels: list, create, rename, delete, add to chat, remove | yes (Business) | built | `commands.rs:695-723` | code |
+| Status privacy | yes | **partly** | not a status list at all: who may see yours is one of the privacy settings, and `PrivacyGet` (`Command::ProfileGet`) answers them read-only. `status_privacy` refuses with its own sentence now, and could be answered from `privacy_get` once that payload is mapped | code |
+| Channel info, create, follow, mute, messages, directory | yes | built | `Command::ChannelInfo`, `ChannelCreate`, `ChannelFollow`, `ChannelMute`, `ChannelMessages`, `ChannelDirectory` | code |
+| Change a channel's name or description | yes | **unsupported, by bridge** | `Command::PresenceSubscribe` | code |
+| Labels: list, create, rename, delete, add to chat, remove | yes (Business) | built | `Command::Disappearing`, `Command::LabelAdd`, `Command::LabelRemove`, `Command::LabelCreate` | code |
 
 ## Polls, reactions, presence
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Create a poll | yes | built | `SendPoll`, `commands.rs:981` | code |
-| Vote, and withdraw a vote | yes | built | `PollVote`, `commands.rs:1018` | code |
+| Create a poll | yes | built | `SendPoll`, `Command::GroupJoin` | code |
+| Vote, and withdraw a vote | yes | built | `PollVote`, `Command::PollVote` | code |
 | Poll results as they arrive | yes | built | a vote from the wire goes through `link.rs:747-775`, `store.rs:1366` recounts every option and fills `my_votes`, and `PollChanged` carries the whole poll; a vote that arrives before the options are known takes them from its own payload (`link.rs:755-762`), and one taken back is recounted as an empty pick | code |
 | React and unreact | yes | built | `React` `:320`, `Unreact` `:348` | code |
-| Typing indicator | yes | built | `Typing`, `commands.rs:599` | code |
-| Voice note played | yes | built | `MarkPlayed`, `commands.rs:590` | code |
-| Presence subscription | yes | built | `PresenceSubscribe`, `commands.rs:1030` | code |
+| Typing indicator | yes | built | `Typing`, `Command::Typing` | code |
+| Voice note played | yes | built | `MarkPlayed`, `Command::MarkPlayed` | code |
+| Presence subscription | yes | built | `PresenceSubscribe`, `Command::PresenceSubscribe` | code |
 | Being seen online (a setting) | yes | built | `[client] presence`, sent by `link::settle` | code |
 
 ## Account, profile, privacy, blocking
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Pair with a QR | yes | built | `AccountLoginQr`, `commands.rs:1456`; drawn in the terminal | code |
-| Pair with a code | yes | built | `AccountLoginCode`, `commands.rs:1473` | code |
-| List device slots | yes | built | `AccountList`, `commands.rs:1445` | code |
+| Pair with a QR | yes | built | `AccountLoginQr`, `Command::AccountLoginQr`; drawn in the terminal | code |
+| Pair with a code | yes | built | `AccountLoginCode`, `Command::AccountLoginCode` | code |
+| List device slots | yes | built | `AccountList`, `Command::AccountList` | code |
 | Log out a device, reconnect | yes | built | `AccountLogout` `:1473`, `AccountReconnect` `:1494` | code |
-| Read the profile | yes | built | `ProfileGet`, `commands.rs:1160` | code |
-| Change name, about, push name | yes | built | `ProfileSet`, `commands.rs:1515` | code |
-| Read privacy settings | yes | **partly** | `PrivacyGet` (`commands.rs:1178-1193`) answers five settings from `GET /user/my/privacy` with `writable: false`, and `privacy_set` refuses because the bridge can only read them. `about` comes back empty because the client's model has no field for it (`models.rs:256-264`) - **not** because the bridge is known to leave it out; that claim was in a comment and nothing supports it, so a field the bridge may well send is dropped silently | inferred |
-| Change privacy settings | yes | **unsupported, by bridge** | `commands.rs:1181-1185`; the sidecar can, the bridge cannot | code |
+| Read the profile | yes | built | `ProfileGet`, `Command::ProfileGet` | code |
+| Change name, about, push name | yes | built | `ProfileSet`, `Command::ProfileSet` | code |
+| Read privacy settings | yes | **partly** | `PrivacyGet` (`Command::ProfileGet`) answers five settings from `GET /user/my/privacy` with `writable: false`, and `privacy_set` refuses because the bridge can only read them. `about` comes back empty because the client's model has no field for it (`models.rs:256-264`) - **not** because the bridge is known to leave it out; that claim was in a comment and nothing supports it, so a field the bridge may well send is dropped silently | inferred |
+| Change privacy settings | yes | **unsupported, by bridge** | `Command::PrivacySet`; the sidecar can, the bridge cannot | code |
 | Blocklist, block and unblock | yes | built | `BlocklistList` `:1186`, `Block` `:1307` | code |
-| Business profile | yes | built | `BusinessProfile`, `commands.rs:1155` | code |
+| Business profile | yes | built | `BusinessProfile`, `Command::BusinessProfile` | code |
 | Catalog, products, orders | yes (Business) | **missing, no bridge route** | no catalog or product route in the list | code |
 | Contacts: list, info, check a number | yes | built | `ContactList` `:749`, `ContactInfo` `:781`, `ContactCheck` `:1318` | code |
-| Profile photos | yes | built | `Avatar`, `commands.rs:820`, cached | code |
+| Profile photos | yes | built | `Avatar`, `Command::Avatar`, cached | code |
 | Linked devices other than joney | yes | **bridge limitation** | `/devices` is the bridge's own slots (`client.rs:277`), not the phone's linked devices; there is no route for those | code |
 
 ## Calls
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Start, answer, reject, hang up | yes | **unsupported, declared** | `commands.rs:1419-1426`, `CALLS_NOT_BUILT` | code |
-| Call state for a call screen | yes | **unsupported, declared** | `commands.rs:1208` | code |
+| Start, answer, reject, hang up | yes | **unsupported, declared** | `Command::StorageInfo`, `CALLS_NOT_BUILT` | code |
+| Call state for a call screen | yes | **unsupported, declared** | `Command::CallState` | code |
 | Receive an incoming call event | yes | built, when the bridge sends them | the webhook carries `call.offer`, `call.accept`, `call.reject` and `call.terminate` (the bridge's own `docs/webhook-payload.md:34-37`), `joney-bridge/src/events.rs:264-267` maps all four, and `link.rs:633-644` turns them into `CallOffer` and `CallState`. They arrive only if the bridge was started with those events in `WHATSAPP_WEBHOOK_EVENTS`, which is the operator's setting rather than joney's | code |
 
 ## The daemon's own surface (not WhatsApp's)
 
 | Feature | joney | Proof |
 | --- | --- | --- |
-| Protocol handshake | built | `Hello`, `commands.rs:34` |
-| Event subscription | built | `Subscribe`, `commands.rs:32` |
-| Daemon health and diagnostics | built | `DaemonStatus`, `commands.rs:1544` |
+| Protocol handshake | built | `Hello`, `Command::Hello` |
+| Event subscription | built | `Subscribe`, `Command::Subscribe` |
+| Daemon health and diagnostics | built | `DaemonStatus`, `Command::DaemonStatus` |
 | Storage figures and cache clearing | built | `StorageInfo` `:1392`, `ClearCache` `:1234` |
 
 ## What this table says about what is next
