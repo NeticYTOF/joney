@@ -122,6 +122,11 @@ const ROUTES: &[(&str, &str, &str)] = &[
 // - refusing an unknown query parameter at all. Fiber ignores one it does not read, so that check
 //   is this fake being stricter than the bridge on purpose, to catch a typo the real one would
 //   swallow.
+//
+// A limit worth knowing about: the checks above are by name, never by type. `c.Bind().Body` fails on
+// a field of the wrong type and the recovery middleware turns that into 400 "Invalid request body",
+// so a client that sends `mentions` as a string where the struct wants a slice is refused by the
+// real bridge and accepted here. Nothing in this fake looks at a value's shape.
 struct Fake {
     url: String,
     /// Slots, and whether each has a phone.
