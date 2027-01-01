@@ -306,6 +306,17 @@ impl Client {
         .await
     }
 
+    /// A JSON body on a method other than POST: `PATCH` and `PUT` both appear on the device admin
+    /// routes, and their answers carry `results` like every other read.
+    async fn send_json<B: serde::Serialize, T: DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: &B,
+    ) -> Result<T, BridgeError> {
+        self.send(self.request(method, path)?.json(body)).await
+    }
+
     async fn get<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -367,6 +378,100 @@ impl Client {
     /// `GET /app/metrics`, the same counters at the app level.
     pub async fn app_metrics(&self) -> Result<serde_json::Value, BridgeError> {
         self.get("/app/metrics", &[]).await
+    }
+
+    // -- device admin ---------------------------------------------------
+    //
+    // Eight routes a person reaches through a settings screen: pairing a passkey, the webhook the
+    // bridge posts events to, and the proxy one device goes out through. Each answers `results` as
+    // an object whose shape belongs to the bridge, so they come back as JSON rather than as a struct
+    // this side would have to keep in step with a bridge version.
+
+    /// `GET /devices/{id}/passkey`: the pairing challenge and where the handoff got to.
+    pub async fn device_passkey(&self, device_id: &str) -> Result<serde_json::Value, BridgeError> {
+        self.get(&format!("/devices/{}/passkey", escape(device_id, "@")), &[]).await
+    }
+
+    /// `POST /devices/{id}/passkey/response`: the assertion the passkey produced.
+    pub async fn device_passkey_response(
+        &self,
+        device_id: &str,
+        assertion: &serde_json::Value,
+    ) -> Result<serde_json::Value, BridgeError> {
+        self.post_json(
+            &format!("/devices/{}/passkey/response", escape(device_id, "@")),
+            assertion,
+        )
+        .await
+    }
+
+    /// `POST /devices/{id}/passkey/confirm`: the pairing is done on the phone.
+    pub async fn device_passkey_confirm(
+        &self,
+        device_id: &str,
+    ) -> Result<serde_json::Value, BridgeError> {
+        self.post_json(
+            &format!("/devices/{}/passkey/confirm", escape(device_id, "@")),
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
+    /// `GET /devices/{id}/webhook`: the url, whether a secret is set, and the subscribed events.
+    pub async fn device_webhook(&self, device_id: &str) -> Result<serde_json::Value, BridgeError> {
+        self.get(&format!("/devices/{}/webhook", escape(device_id, "@")), &[]).await
+    }
+
+    /// `PATCH /devices/{id}/webhook`: only the fields present in the patch are changed.
+    pub async fn device_webhook_patch(
+        &self,
+        device_id: &str,
+        patch: &serde_json::Value,
+    ) -> Result<serde_json::Value, BridgeError> {
+        self.send_json(
+            reqwest::Method::PATCH,
+            &format!("/devices/{}/webhook", escape(device_id, "@")),
+            patch,
+        )
+        .await
+    }
+
+    /// `GET /devices/{id}/proxy`: the proxy this one device goes out through.
+    pub async fn device_proxy(&self, device_id: &str) -> Result<serde_json::Value, BridgeError> {
+        self.get(&format!("/devices/{}/proxy", escape(device_id, "@")), &[]).await
+    }
+
+    /// `PUT /devices/{id}/proxy`. An empty url puts the device back on the bridge's own proxy, which
+    /// is why the argument is a string rather than an `Option`: empty is the meaningful value.
+    pub async fn device_proxy_set(
+        &self,
+        device_id: &str,
+        proxy_url: &str,
+    ) -> Result<serde_json::Value, BridgeError> {
+        self.send_json(
+            reqwest::Method::PUT,
+            &format!("/devices/{}/proxy", escape(device_id, "@")),
+            &serde_json::json!({ "proxy_url": proxy_url }),
+        )
+        .await
+    }
+
+    /// `POST /devices/{id}/proxy/check`. Without a url it checks the device's current proxy.
+    pub async fn device_proxy_check(
+        &self,
+        device_id: &str,
+        proxy_url: Option<&str>,
+    ) -> Result<serde_json::Value, BridgeError> {
+        let body = match proxy_url {
+            Some(url) => serde_json::json!({ "proxy_url": url }),
+            None => serde_json::json!({}),
+        };
+        self.send_json(
+            reqwest::Method::POST,
+            &format!("/devices/{}/proxy/check", escape(device_id, "@")),
+            &body,
+        )
+        .await
     }
 
     pub async fn device_delete(&self, device_id: &str) -> Result<(), BridgeError> {

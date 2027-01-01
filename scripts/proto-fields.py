@@ -37,7 +37,7 @@ def variants(path, enum):
                 if body[j] == '{': d += 1
                 elif body[j] == '}': d -= 1
                 j += 1
-            fields = set(re.findall(r'(?<![\w:])(\w+)\s*:', body[m.end():j-1]))
+            fields = fields_of(body[m.end():j-1])
             out[name] = ('struct', fields)
         elif kind == '(':
             j = body.index(')', m.end())
@@ -51,6 +51,38 @@ def strip_comments(s):
     # and the field after it read as missing.
     return re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*',
                   lambda m: '' if m.group(0).startswith('//') else m.group(0), s)
+
+def fields_of(span):
+    """The field names of a struct literal or a struct-variant body.
+
+    Split on the commas that belong to the literal, then take the word before the first `:` of each
+    segment. A regex over the whole span read `assertion: serde_json::Value` as two fields, because
+    the `::` in the type looked like a separator: the type's own colons are not field separators.
+    """
+    # A field can carry an attribute and a doc comment above it: `#[serde(default)]` in front of
+    # `voice_note: bool` made the segment start with `#` and the field disappeared, which read as a
+    # literal naming a field the protocol does not have. Strip both before splitting.
+    span = re.sub(r'#\[[^\]]*\]', '', span)
+    span = re.sub(r'(?m)^\s*//[/!]?[^\n]*$', '', span)
+    segs, depth, cur = [], 0, ''
+    for ch in span:
+        if ch in '([{<':
+            depth += 1
+        elif ch in ')]}>':
+            depth -= 1
+        if ch == ',' and depth == 0:
+            segs.append(cur)
+            cur = ''
+        else:
+            cur += ch
+    segs.append(cur)
+    out = set()
+    for seg in segs:
+        m = re.match(r'^\s*(\w+)\s*:', seg)
+        if m:
+            out.add(m.group(1))
+    return out
+
 
 V = variants(proto, 'Command')
 

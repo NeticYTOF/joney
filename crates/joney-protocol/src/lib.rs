@@ -692,6 +692,23 @@ impl ScheduleAction {
     /// Remove a device slot. `DELETE /devices/{id}`: the slot goes, the phone it was paired to is
     /// unlinked by the bridge. Nothing about the account changes on this side.
     DeviceRemove { device_id: String },
+    /// The passkey challenge for a device slot, and where the pairing got to.
+    DevicePasskey { device_id: String },
+    /// The WebAuthn assertion the phone's passkey produced. The body is the browser's own shape, so
+    /// it travels as JSON rather than as a struct this side would have to keep in step with.
+    DevicePasskeyResponse { device_id: String, assertion: serde_json::Value },
+    /// The pairing was confirmed on the phone.
+    DevicePasskeyConfirm { device_id: String },
+    /// The webhook this device's events are posted to.
+    DeviceWebhook { device_id: String },
+    /// A partial webhook update: only the fields present change, which is why this is JSON.
+    DeviceWebhookPatch { device_id: String, patch: serde_json::Value },
+    /// The proxy one device goes out through.
+    DeviceProxy { device_id: String },
+    /// Set it. An empty `proxy_url` puts the device back on the bridge's own proxy.
+    DeviceProxySet { device_id: String, proxy_url: String },
+    /// Check a proxy without saving it; with no url, check the one the device has.
+    DeviceProxyCheck { device_id: String, proxy_url: Option<String> },
     /// The bridge's own counters. Never fails: see `Diagnostics`.
     Diagnostics,
     /// The account-wide online state. `POST /send/presence` with `available` or `unavailable`.
@@ -875,6 +892,14 @@ impl Command {
             Command::AccountReconnect { .. } => "account_reconnect",
             Command::DeviceRemove { .. } => "device_remove",
             Command::Diagnostics => "diagnostics",
+            Command::DevicePasskey { .. } => "device_passkey",
+            Command::DevicePasskeyResponse { .. } => "device_passkey_response",
+            Command::DevicePasskeyConfirm { .. } => "device_passkey_confirm",
+            Command::DeviceWebhook { .. } => "device_webhook",
+            Command::DeviceWebhookPatch { .. } => "device_webhook_patch",
+            Command::DeviceProxy { .. } => "device_proxy",
+            Command::DeviceProxySet { .. } => "device_proxy_set",
+            Command::DeviceProxyCheck { .. } => "device_proxy_check",
             Command::PresenceSet { .. } => "presence_set",
             Command::ProfileSet { .. } => "profile_set",
             Command::SendStatus { .. } => "send_status",
@@ -1749,6 +1774,14 @@ mod tests {
             Command::AccountList,
             Command::DeviceRemove { device_id: String::new() },
             Command::Diagnostics,
+            Command::DevicePasskey { device_id: String::new() },
+            Command::DevicePasskeyResponse { device_id: String::new(), assertion: serde_json::Value::Null },
+            Command::DevicePasskeyConfirm { device_id: String::new() },
+            Command::DeviceWebhook { device_id: String::new() },
+            Command::DeviceWebhookPatch { device_id: String::new(), patch: serde_json::Value::Null },
+            Command::DeviceProxy { device_id: String::new() },
+            Command::DeviceProxySet { device_id: String::new(), proxy_url: String::new() },
+            Command::DeviceProxyCheck { device_id: String::new(), proxy_url: None },
             Command::PresenceSet { available: true },
             Command::ProfileGet,
             Command::PrivacyGet,

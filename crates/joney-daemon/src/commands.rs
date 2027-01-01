@@ -1765,6 +1765,62 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
             Reply::ok(id, Diagnostics { metrics, app_metrics, missing })
         }
+        Command::DevicePasskey { device_id } => {
+            let client = daemon.bridge_client();
+            match client.device_passkey(&device_id).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DevicePasskeyResponse { device_id, assertion } => {
+            let client = daemon.bridge_client();
+            match client.device_passkey_response(&device_id, &assertion).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DevicePasskeyConfirm { device_id } => {
+            let client = daemon.bridge_client();
+            match client.device_passkey_confirm(&device_id).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DeviceWebhook { device_id } => {
+            let client = daemon.bridge_client();
+            match client.device_webhook(&device_id).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DeviceWebhookPatch { device_id, patch } => {
+            let client = daemon.bridge_client();
+            match client.device_webhook_patch(&device_id, &patch).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DeviceProxy { device_id } => {
+            let client = daemon.bridge_client();
+            match client.device_proxy(&device_id).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DeviceProxySet { device_id, proxy_url } => {
+            let client = daemon.bridge_client();
+            match client.device_proxy_set(&device_id, &proxy_url).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::DeviceProxyCheck { device_id, proxy_url } => {
+            let client = daemon.bridge_client();
+            match client.device_proxy_check(&device_id, proxy_url.as_deref()).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
         Command::DeviceRemove { device_id } => {
             let client = daemon.bridge_client();
             done(id, client.device_delete(&device_id).await)

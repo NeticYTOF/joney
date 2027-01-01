@@ -31,6 +31,14 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /devices", "", "limit offset"),
     ("POST /devices", "", "device_id"),
     ("GET /devices/*/status", "", ""),
+    ("GET /devices/*/passkey", "", ""),
+    ("POST /devices/*/passkey/response", "", ""),
+    ("POST /devices/*/passkey/confirm", "", ""),
+    ("GET /devices/*/webhook", "", ""),
+    ("PATCH /devices/*/webhook", "", "webhook_url webhook_secret webhook_headers webhook_events webhook_insecure_skip_verify"),
+    ("GET /devices/*/proxy", "", ""),
+    ("PUT /devices/*/proxy", "proxy_url", ""),
+    ("POST /devices/*/proxy/check", "", "proxy_url"),
     ("POST /devices/*/logout", "", ""),
     ("GET /devices/*/login", "", ""),
     ("POST /devices/*/login/code", "phone", ""),
@@ -481,6 +489,17 @@ impl Fake {
                 "device_proxy": true, "webhook_headers": true, "login_code_body": true,
                 "labels": true, "ws_events": true,
                 "voip": false, "voice_calls": false, "video_calls": false, "call_media": false}),
+            // The device admin answers: each carries `results`, because the client treats a missing
+            // one as a decode error rather than an empty answer.
+            "GET /devices/*/passkey" => json!({"device_id": "sales", "status": "pending",
+                "challenge": "", "code": "", "skip_handoff_ux": false}),
+            "POST /devices/*/passkey/response" | "POST /devices/*/passkey/confirm" =>
+                json!({"device_id": "sales"}),
+            "GET /devices/*/webhook" | "PATCH /devices/*/webhook" => json!({
+                "webhook_url": "", "webhook_secret_set": false, "webhook_headers_set": false,
+                "webhook_events": [], "webhook_insecure_skip_verify": false}),
+            "GET /devices/*/proxy" | "PUT /devices/*/proxy" | "POST /devices/*/proxy/check" =>
+                json!({"proxy_url": ""}),
             "GET /devices" => {
                 // `ListDevices` answers a `pagination.Page`, so the rows come with the metadata.
                 let rows: Vec<Value> = self.slots.lock().unwrap().iter().map(slot).collect();
@@ -2366,5 +2385,50 @@ async fn diagnostics_answers_what_it_has() {
     assert_eq!(value["missing"], json!([]), "nothing is missing from this bridge: {value}");
     assert_eq!(fake.asked("GET /metrics").len(), 1, "one call for the metrics");
     assert_eq!(fake.asked("GET /app/metrics").len(), 1, "one for the app metrics");
+    joney.end();
+}
+
+/// The eight device admin routes are reachable, and each answers with the bridge's own object.
+///
+/// These are the routes a settings screen needs: pairing a passkey, the webhook events are posted
+/// to, and the proxy one device goes out through. The daemon answers all of them so a screen can be
+/// put on them later; nothing here is drawn.
+#[tokio::test]
+async fn the_device_admin_routes_are_reachable() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "device-admin").await;
+
+    joney.get(Command::DevicePasskey { device_id: s("sales") }).await;
+    assert_eq!(fake.asked("GET /devices/sales/passkey").len(), 1, "the challenge");
+
+    joney.get(Command::DevicePasskeyResponse {
+        device_id: s("sales"),
+        assertion: json!({"id": "assertion-1", "type": "public-key"}),
+    }).await;
+    assert_eq!(fake.asked("POST /devices/sales/passkey/response").len(), 1, "the assertion");
+
+    joney.get(Command::DevicePasskeyConfirm { device_id: s("sales") }).await;
+    assert_eq!(fake.asked("POST /devices/sales/passkey/confirm").len(), 1, "the confirmation");
+
+    joney.get(Command::DeviceWebhook { device_id: s("sales") }).await;
+    assert_eq!(fake.asked("GET /devices/sales/webhook").len(), 1, "the webhook as it stands");
+
+    joney.get(Command::DeviceWebhookPatch {
+        device_id: s("sales"),
+        patch: json!({"webhook_url": "https://example.com/hook"}),
+    }).await;
+    assert_eq!(fake.asked("PATCH /devices/sales/webhook").len(), 1, "and the patch");
+
+    joney.get(Command::DeviceProxy { device_id: s("sales") }).await;
+    assert_eq!(fake.asked("GET /devices/sales/proxy").len(), 1, "the proxy as it stands");
+
+    joney.get(Command::DeviceProxySet {
+        device_id: s("sales"),
+        proxy_url: String::new(),
+    }).await;
+    assert_eq!(fake.asked("PUT /devices/sales/proxy").len(), 1, "setting it, empty meaning the global one");
+
+    joney.get(Command::DeviceProxyCheck { device_id: s("sales"), proxy_url: None }).await;
+    assert_eq!(fake.asked("POST /devices/sales/proxy/check").len(), 1, "and checking it");
     joney.end();
 }
