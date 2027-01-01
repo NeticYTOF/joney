@@ -213,3 +213,15 @@ Three kinds of row are left, and they need different answers.
 
 What is left for joney itself, rather than for the bridge, is small: nothing in this
 table is missing from the daemon that the bridge can already answer.
+
+## Since this table was written
+
+The rows below cover what changed on 1 January, so the table above keeps the shape it had when
+it was made and the changes are visible as changes.
+
+| Feature | WhatsApp Web | joney | Proof | Confidence |
+| --- | --- | --- | --- | --- |
+| Channel events: a post, a join, a leave, a mute | yes | **partly** | `Event::NewsletterUpdate { jid, kind }`, with `NewsletterKind` in the protocol crate, emitted from `link.rs:613-616`. The bridge forwards only `newsletter_id` (`joney-bridge/src/events.rs:252-262`), so the name and description on a join, the role on a leave, the mute state on a mute change and the posts on a message are dropped before joney sees them | code |
+| A message that could not be decrypted | yes | **built, sidecar only** | `sidecar/session.go` `emitUndecryptable` sends an `undecryptable` frame with whatsmeow's `IsUnavailable`, `Frame::Undecryptable` parses it, `SessionEvent::Unreadable` carries it and `session_link.rs` turns it into a warning notice naming the chat. The bridge path has no equivalent: GOWA's webhook has no such event | code |
+| Revoke and edit on the sidecar path | yes | **missing** | a revoke or an edit arrives as an `events.Message` carrying a `ProtocolMessage` or an `EditedMessage`, and becomes a blank message frame today. Planned in `docs/plan-revoke-and-signals.md`, with the checks to make in the pinned whatsmeow first | code |
+| The daemon's own log | n/a | **built** | `<config home>/joney.log` at `info` (the terminal keeps `warn`), rotated at a megabyte to `joney.log.1`, `joney doctor` prints the path and the last twenty lines; the sidecar's stderr is forwarded into the same file. Written and tested, not run | code |
