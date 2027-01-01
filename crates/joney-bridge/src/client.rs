@@ -673,6 +673,24 @@ impl Client {
         Ok(page.data)
     }
 
+    /// `POST /send/contact`: one contact card, with the number when there is one.
+    pub async fn send_contact(
+        &self,
+        phone: &str,
+        name: &str,
+        contact_phone: Option<&str>,
+    ) -> Result<SendResult, BridgeError> {
+        self.post_json_send(
+            "/send/contact",
+            &SendContactBody {
+                phone,
+                contact_name: name,
+                contact_phone,
+            },
+        )
+        .await
+    }
+
     /// `POST /send/location`: a pin. The bridge wants the coordinates as strings and takes a name and
     /// an address beside them, both optional.
     pub async fn send_location(

@@ -542,6 +542,8 @@ pub enum Command {
     },
     /// Create a poll. The spec's screen 10.13 needs this and section 2.2 of the
     /// spec forgot it, so it is added here rather than left to be invented.
+    /// A contact card: a name, and the number if there is one.
+    SendContact { chat_jid: String, name: String, phone: Option<String> },
     /// A pin in the chat: a place, with the name and address it was known by if there were any.
     SendLocation {
         chat_jid: String,
@@ -745,6 +747,7 @@ impl Command {
             Command::ChatGet { .. } => "chat_get",
             Command::SendText { .. } => "send_text",
             Command::SendMedia { .. } => "send_media",
+            Command::SendContact { .. } => "send_contact",
             Command::SendLocation { .. } => "send_location",
             Command::SendPoll { .. } => "send_poll",
             Command::React { .. } => "react",
@@ -1714,7 +1717,7 @@ mod tests {
     fn every_command_name_this_crate_knows_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
             "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
-            "send_text", "send_media", "send_location", "send_poll", "react", "unreact", "edit",
+            "send_text", "send_media", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
             "revoke", "delete_local", "forward", "star", "message_pin", "schedule_send", "schedules_list", "mark_read", "mark_unread",
             "mark_played", "typing", "pin", "mute", "archive", "disappearing",
             "label_add", "label_remove", "labels_list", "poll_vote", "download_media", "presence_subscribe",
@@ -1732,8 +1735,8 @@ mod tests {
         ];
         assert_eq!(
             NAMES.len(),
-            99,
-            "the document lists 95; the four added since are named in the changelog"
+            100,
+            "the document lists 95; the five added since are named in the changelog"
         );
         for name in NAMES {
             let wire = format!(r#"{{"cmd":"{name}"}}"#);

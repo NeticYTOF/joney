@@ -642,6 +642,15 @@ pub struct SendTextBody<'a> {
     pub font: Option<&'a str>,
 }
 
+/// `POST /send/contact`: one contact card (`send.ContactRequest`).
+#[derive(Debug, Clone, Serialize)]
+pub struct SendContactBody<'a> {
+    pub phone: &'a str,
+    pub contact_name: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contact_phone: Option<&'a str>,
+}
+
 /// `POST /send/location`. The bridge takes the coordinates as strings, not numbers.
 #[derive(Debug, Clone, Serialize)]
 pub struct SendLocationBody<'a> {

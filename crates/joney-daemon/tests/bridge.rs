@@ -54,6 +54,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
      "caption reply_message_id view_once gif_playback mentions video_url compress hd allow_reshare"),
     ("POST /send/audio", "phone audio", "ptt reply_message_id audio_url mime_type"),
     ("POST /send/file", "phone file", "caption reply_message_id file_url mime_type mentions"),
+    ("POST /send/contact", "phone contact_name", "contact_phone"),
     ("POST /send/location", "phone latitude longitude", "name address"),
     ("POST /send/poll", "phone question options max_answer", ""),
     ("POST /send/sticker", "phone sticker", "reply_message_id sticker_url"),
@@ -1902,5 +1903,26 @@ async fn a_location_is_sent_with_its_coordinates_as_strings() {
     assert_eq!(asked[0]["latitude"], "12.9716", "a string, not a number");
     assert_eq!(asked[0]["longitude"], "77.5946");
     assert_eq!(asked[0]["name"], "Cubbon Park");
+    joney.end();
+}
+
+/// A contact card goes to its own route with the bridge's field names.
+#[tokio::test]
+async fn a_contact_card_is_sent_with_the_bridges_field_names() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "contact-card").await;
+
+    joney
+        .get(Command::SendContact {
+            chat_jid: ana(),
+            name: s("Ana"),
+            phone: Some(s("20")),
+        })
+        .await;
+    let asked = fake.asked("POST /send/contact");
+    assert_eq!(asked.len(), 1, "one request");
+    assert_eq!(asked[0]["contact_name"], "Ana", "`contact_name`, not `name`");
+    assert_eq!(asked[0]["contact_phone"], "20", "and the number beside it");
     joney.end();
 }
