@@ -191,6 +191,20 @@ fn landed(daemon: &Daemon, jid: &str, fresh: &[Message], since: Option<Timestamp
     });
 }
 
+/// Re-read the chats whose local copy is behind the phone, one page each.
+///
+/// This is the other half of every "could not be saved here" notice: the write failed, the phone
+/// has the truth, and this asks the bridge for it again. A chat that cannot be read is logged and
+/// dropped from the set rather than retried in a loop - the next failed write marks it again, and a
+/// bridge that is down should not become a spin.
+pub async fn reconcile(daemon: &Arc<Daemon>) {
+    for jid in daemon.take_refetch() {
+        if let Err(err) = open(daemon, &jid, PAGE).await {
+            tracing::warn!(error = %err, chat = %jid, "a chat could not be re-read after a failed write");
+        }
+    }
+}
+
 /// The newest page of a chat somebody just opened.
 pub async fn open(daemon: &Daemon, jid: &str, limit: u32) -> Result<(), BridgeError> {
     let (fresh, outcome) = newest(daemon, jid, None, limit).await;

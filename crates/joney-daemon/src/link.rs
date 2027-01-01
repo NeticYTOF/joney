@@ -43,6 +43,9 @@ pub async fn run(daemon: Arc<Daemon>) {
     // Before the first connection, and beside it: index what was in the store before
     // the search index existed. One batch at a time, so the client keeps answering.
     tokio::spawn(backfill_search(daemon.clone()));
+    // The other half of every "could not be saved here" notice: the write failed, the phone
+    // has the truth, and this asks the bridge for it again.
+    tokio::spawn(reconcile_loop(daemon.clone()));
     let mut backoff = 1u64;
     let mut refused = 0u32;
     loop {
@@ -100,6 +103,14 @@ pub async fn run(daemon: Arc<Daemon>) {
 /// that is killed mid-backfill resumes from where it stopped rather than starting
 /// over. The person is told once when it starts and once when it finishes, because a
 /// search that finds less than it should for a few minutes is worth one sentence.
+/// Every twenty seconds, re-read the chats whose local copy is behind the phone.
+async fn reconcile_loop(daemon: Arc<Daemon>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(20)).await;
+        history::reconcile(&daemon).await;
+    }
+}
+
 async fn backfill_search(daemon: Arc<Daemon>) {
     let Ok(Some(state)) = daemon.store.fts_state() else {
         return;

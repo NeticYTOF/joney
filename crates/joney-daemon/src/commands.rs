@@ -337,6 +337,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         .store
                         .set_reaction(&message_id, &me, "you", &emoji, now_ms()) {
                         tracing::warn!(error = %err, "a reaction could not be stored");
+                        // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                        daemon.mark_refetch(&chat_jid);
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
                             text: "your reaction reached your phone but could not be saved here · it will be gone from this window after a refresh".into(),
@@ -368,6 +370,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         .store
                         .set_reaction(&message_id, &me, "you", "", now_ms()) {
                         tracing::warn!(error = %err, "a reaction could not be stored");
+                        // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                        daemon.mark_refetch(&chat_jid);
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
                             text: "your reaction reached your phone but could not be saved here · it will be gone from this window after a refresh".into(),
@@ -404,6 +408,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     let at = now_ms();
                     if let Err(err) = daemon.store.edit_text(&message_id, &text, at) {
                         tracing::warn!(error = %err, "an edit could not be stored");
+                        // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                        daemon.mark_refetch(&chat_jid);
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
                             text: "the edit reached your phone but this copy still has the old text · it will read unedited here until joney restarts".into(),
@@ -434,6 +440,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         // back. Said, not pretended - and said to the screen, not only to the log, because the
                         // screen is showing a deleted message that is still here.
                         tracing::warn!(error = %err, message = %message_id, "the revoked mark could not be stored");
+                        // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                        daemon.mark_refetch(&chat_jid);
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
                             text: "the message was deleted on your phone but this copy still has it · it will go when joney next reads the chat".into(),
@@ -700,6 +708,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     // The receipts went to the phone; this copy did not change. Said, because the badge
                     // comes back on the next start otherwise and looks like a bug.
                     tracing::warn!(error = %err, "a chat flag could not be stored");
+                    // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                    daemon.mark_refetch(&chat_jid);
                     daemon.emit(Event::Notice {
                         level: NoticeLevel::Warn,
                         text: "your phone has this as read, but this copy could not be updated".into(),
@@ -730,6 +740,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 None,
             ) {
                 tracing::warn!(error = %err, "a chat flag could not be stored");
+                // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                daemon.mark_refetch(&chat_jid);
             }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
@@ -775,6 +787,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 .store
                 .set_chat_flags(&chat_jid, None, Some(on), None, None, None, None) {
                 tracing::warn!(error = %err, "a chat flag could not be stored");
+                // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                daemon.mark_refetch(&chat_jid);
                 daemon.emit(Event::Notice {
                     level: NoticeLevel::Warn,
                     text: "that change reached your phone but could not be saved here · it will be undone in this window after a refresh".into(),
@@ -820,6 +834,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 None,
             ) {
                 tracing::warn!(error = %err, "a chat flag could not be stored");
+                // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                daemon.mark_refetch(&chat_jid);
             }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
@@ -847,6 +863,8 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         None,
                     ) {
                         tracing::warn!(error = %err, "a chat flag could not be stored");
+                        // The copy is behind the phone now; the reconciling pass re-reads this chat.
+                        daemon.mark_refetch(&chat_jid);
                     }
                     daemon.emit(Event::ChatFlagChanged {
                         jid: chat_jid,

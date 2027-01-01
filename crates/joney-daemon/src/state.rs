@@ -57,6 +57,9 @@ pub struct Daemon {
 struct History {
     /// Chats whose newest page has been checked against the bridge.
     opened: HashSet<String>,
+    /// Chats whose local copy is behind the phone, because a write to it failed. The reconciling
+    /// pass re-reads these; without it a failed write was a notice and nothing more.
+    needs_refetch: HashSet<String>,
     /// Chats the bridge has nothing older for.
     exhausted: HashSet<String>,
 }
@@ -321,6 +324,20 @@ impl Daemon {
         } else {
             history.exhausted.remove(jid);
         }
+    }
+
+    /// A write to this chat's copy failed, so the copy is behind the phone.
+    ///
+    /// Nothing else would fix it: the row stays wrong until somebody opens the chat, and for a
+    /// chat nobody opens that is forever. The reconciling pass in `history` takes this set.
+    pub fn mark_refetch(&self, jid: &str) {
+        self.history().needs_refetch.insert(jid.to_string());
+    }
+
+    /// The chats waiting to be reconciled, which stop waiting now.
+    pub fn take_refetch(&self) -> Vec<String> {
+        let mut history = self.history();
+        history.needs_refetch.drain().collect()
     }
 
     /// The line was down, so nothing learnt about the bridge's store still holds.
