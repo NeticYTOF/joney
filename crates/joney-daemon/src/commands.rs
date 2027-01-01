@@ -511,6 +511,21 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::SendLink { chat_jid, url, caption } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let client_id = format!("link-{}", now_ms());
+            let result = client.send_link(&target, &url, &caption).await;
+            let result = from_bridge_send(result);
+            finish_send(&daemon, &client_id, &chat_jid, result, |sent, ts| {
+                let mut m = Message::new(sent.id.clone(), chat_jid.clone(), ts);
+                m.from_me = true;
+                m.text = Some(if caption.is_empty() { url.clone() } else { caption.clone() });
+                m.ack = joney_protocol::Ack::Sent;
+                m
+            });
+        }
+
         Command::SendContact { chat_jid, name, phone } => {
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);

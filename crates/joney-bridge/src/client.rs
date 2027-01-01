@@ -673,6 +673,18 @@ impl Client {
         Ok(page.data)
     }
 
+    /// `POST /send/link`: a link with a caption. The bridge's own preview is what a person sees,
+    /// because nothing here knows the page.
+    pub async fn send_link(
+        &self,
+        phone: &str,
+        url: &str,
+        caption: &str,
+    ) -> Result<SendResult, BridgeError> {
+        self.post_json_send("/send/link", &SendLinkBody { phone, link: url, caption })
+            .await
+    }
+
     /// `POST /send/contact`: one contact card, with the number when there is one.
     pub async fn send_contact(
         &self,

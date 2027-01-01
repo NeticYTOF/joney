@@ -642,6 +642,15 @@ pub struct SendTextBody<'a> {
     pub font: Option<&'a str>,
 }
 
+/// `POST /send/link`: a link and its caption (`send.LinkRequest`). The preview fields are left out
+/// rather than sent empty: the bridge builds its own when it is not told what to show.
+#[derive(Debug, Clone, Serialize)]
+pub struct SendLinkBody<'a> {
+    pub phone: &'a str,
+    pub link: &'a str,
+    pub caption: &'a str,
+}
+
 /// `POST /send/contact`: one contact card (`send.ContactRequest`).
 #[derive(Debug, Clone, Serialize)]
 pub struct SendContactBody<'a> {

@@ -54,6 +54,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
      "caption reply_message_id view_once gif_playback mentions video_url compress hd allow_reshare"),
     ("POST /send/audio", "phone audio", "ptt reply_message_id audio_url mime_type"),
     ("POST /send/file", "phone file", "caption reply_message_id file_url mime_type mentions"),
+    ("POST /send/link", "phone link caption", "preview_title preview_description preview_thumbnail_url"),
     ("POST /send/contact", "phone contact_name", "contact_phone"),
     ("POST /send/location", "phone latitude longitude", "name address"),
     ("POST /send/poll", "phone question options max_answer", ""),
@@ -1924,5 +1925,31 @@ async fn a_contact_card_is_sent_with_the_bridges_field_names() {
     assert_eq!(asked.len(), 1, "one request");
     assert_eq!(asked[0]["contact_name"], "Ana", "`contact_name`, not `name`");
     assert_eq!(asked[0]["contact_phone"], "20", "and the number beside it");
+    joney.end();
+}
+
+/// A link goes out as the link and its caption, with no preview guessed here.
+#[tokio::test]
+async fn a_link_is_sent_without_a_guessed_preview() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "link").await;
+
+    joney
+        .get(Command::SendLink {
+            chat_jid: ana(),
+            url: s("https://example.com/a"),
+            caption: s("look"),
+        })
+        .await;
+    let asked = fake.asked("POST /send/link");
+    assert_eq!(asked.len(), 1, "one request");
+    assert_eq!(asked[0]["link"], "https://example.com/a");
+    assert_eq!(asked[0]["caption"], "look");
+    assert!(
+        asked[0].get("preview_title").is_none(),
+        "no preview fields: the bridge builds its own: {:?}",
+        asked[0]
+    );
     joney.end();
 }
