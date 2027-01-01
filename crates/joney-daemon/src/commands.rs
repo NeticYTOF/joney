@@ -1181,7 +1181,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 joney_protocol::PrivacySettings {
                     last_seen: p.last_seen,
                     profile_photo: p.profile,
-                    // the bridge leaves this one out
+                    // The client's model has five fields and `about` is not one of them. Whether
+                    // the bridge sends one is unverified - an earlier comment here said it leaves
+                    // it out, which the model cannot support: a field it does not name is simply
+                    // dropped, silently, the same way the newsletter payload's fields were.
                     about: String::new(),
                     status: p.status,
                     read_receipts: p.read_receipts,
