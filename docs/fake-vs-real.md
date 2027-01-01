@@ -263,9 +263,10 @@ answer is the struct the handler returns: the fields, the `omitempty`s, the `,st
 `pagination` blocks and the `Results: nil` cases. That took a night of reading the Go source, and it
 does not need repeating: start from the table, not from a fresh audit.
 
-The bridge serves 123 routes and 45 of them have no entry in the fake. Every one of those has no
-client method either, so no test could reach it; they are listed at the end of
-`docs/command-roadmap.md`, which is the same list as the commands this side has never sent. Adding
+The bridge serves 125 routes. 26 of them have no entry in the fake, and every one of those has no
+client method either, so no test could reach it. `scripts/route-diff.py` prints both numbers from the
+sources rather than from memory, and `docs/command-roadmap.md` carries the list and what each group is
+for. Adding
 one to the fixture before adding its client method would be a guess with a test around it.
 
 What is *not* covered is named where it lives: the fake checks parameter names and never types, it

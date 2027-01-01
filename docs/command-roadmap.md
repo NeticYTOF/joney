@@ -62,63 +62,32 @@ two things worth knowing before the next slice:
 2. The interface already sends `SearchInChat` and already reads `Event::Backlog`, which is the shape of
    a finished jump-to-hit with `LoadAround` missing in the middle.
 
-## The routes with no client method, late on 1 January
+## The routes with no client method, re-counted late on 1 January
 
-Computed by diffing the bridge's route table against the fake's. 45 routes, and the
-groups say what each one is for. Every one of them also has no client method, so this is the same
-list as the commands this side has never sent, in the order the bridge offers them.
+Re-run, not remembered: `python3 scripts/route-diff.py` prints this list from the bridge's route table,
+the client's request paths and the fake's route table. It was 45 at the first pass and 31 at this one,
+because fourteen routes gained a client method tonight. Run it again before the window rather than
+trusting these numbers.
 
-- `DELETE /user/avatar`
-- `GET /app/metrics`
-- `GET /call/logs`
-- `GET /call/recording`
-- `GET /call/status`
-- `GET /devices/*`
-- `GET /devices/*/passkey`
-- `GET /devices/*/proxy`
-- `GET /devices/*/webhook`
-- `GET /group/info-from-link`
-- `GET /group/participant-requests`
-- `GET /group/participants/export`
-- `GET /metrics`
-- `GET /send/schedules`
-- `GET /send/schedules/*`
-- `POST /call/answer`
-- `POST /call/hangup`
-- `POST /call/media`
-- `POST /call/reject`
-- `POST /call/start`
-- `POST /devices/*/passkey/confirm`
-- `POST /devices/*/passkey/response`
-- `POST /devices/*/proxy/check`
-- `POST /group/announce`
-- `POST /group/join-with-link`
-- `POST /group/leave`
-- `POST /group/locked`
-- `POST /group/name`
-- `POST /group/participant-requests/approve`
-- `POST /group/participant-requests/reject`
-- `POST /group/participants/demote`
-- `POST /group/participants/promote`
-- `POST /group/participants/remove`
-- `POST /group/topic`
-- `POST /message/*/pin`
-- `POST /message/*/unpin`
-- `POST /send/contact`
-- `POST /send/interactive`
-- `POST /send/link`
-- `POST /send/location`
-- `POST /send/schedules/*/cancel`
-- `POST /send/schedules/*/pause`
-- `POST /send/schedules/*/resume`
-- `POST /user/avatar`
-- `PUT /devices/*/proxy`
+125 bridge routes, 31 with no client method, 26 with no entry in the fake. The groups:
 
-Two things to read before picking from it. `/call/*` exists in the bridge, and the VoIP build flag is
-what decides whether a running instance has it (`app/info`'s `voip`), so `CallState` and
-`CallHangup` are capability-gated rather than missing: refusing them outright is the wrong answer for
-a bridge built with calls on. And `/send/schedules/*` is a scheduler this side has no concept of,
-which is a design question before it is a command.
+- **`/call/*` (6 routes).** Deliberate, and the one refusal that says why: the bridge serves them when
+  it was built with VoIP on, which `app/info` reports as `voip`, and this side has no call plumbing.
+- **`/devices/*/proxy`, `/devices/*/passkey`, `/devices/*/webhook` (8).** Device administration: a proxy
+  per device, passkeys, and the webhook a device posts to. None of it is a chat feature, and all of it
+  would need settings screens that do not exist.
+- **`/metrics`, `/app/metrics`.** Operations, not a person.
+- **`/group/info-from-link` and `/group/participants/export`.** Real gaps and small: the first is what a
+  group link shows before anyone joins, the second is the member list as a file. `GroupExportParticipants`
+  exists as a command and answers from the local store, so the route is the bridge's version of
+  something this side already does differently.
+- **`/newsletter/live-updates` (3), `/newsletter/message-updates`, `/newsletter/messages/*/download`.**
+  Live updates are a subscription with an expiry; the message updates are the counters on posts this
+  side already lists. Both are channel features the interface has not asked for.
+- **`/send/schedules/*` (4).** Pause, resume, cancel and one schedule. The list and the send are built;
+  these four are the rest of the same feature, and `docs/open-findings.md` has the design decision.
+- **`/user/my/groups` and `/user/my/newsletters`.** Two lists the bridge serves and nothing asks for.
+  The group list is the interesting one: the interface builds its group list from chats.
 
 ## Scheduling, the two sizes, late on 1 January
 
