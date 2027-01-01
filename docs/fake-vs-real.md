@@ -74,3 +74,36 @@ Nothing in the daemon's parsing should move: no response model in `joney-bridge`
 sends. The one behaviour that could: the fake no longer refuses a large `limit`, so the chat-list
 paging test now proves the daemon's own clamp rather than the fake's refusal. That was always the
 weaker of the two, and it is the honest one.
+
+## Second pass: the catch-all routes
+
+Every route that was falling through to the fake's `{code, message}` arm has now been read in its
+handler and answered with what the handler sends.
+
+- **Message actions.** Revoke, read, update, poll-vote and reaction answer with
+  `GenericResponse{message_id, status}`. Star, unstar and delete answer with **no results at all** -
+  the catch-all was already right for those three.
+- **Group writes.** Group photo answers with `SetGroupPhotoResponse{picture_id, message}`.
+  member-add-mode and join-approval answer with a message and no results.
+- **A device logout** answers with `{"device_id": ...}` and the message "Logout requested".
+- **User writes and newsletter.** pushname, about, follow and unmute answer with a message and no
+  results, which the catch-all already did.
+- **A 500 says `INTERNAL_SERVER_ERROR`**, the code `pkg/error/generic_error.go` gives the generic
+  server error. The fake said `INTERNAL`, which the bridge never sends.
+- **`duration_seconds` is not validated.** The fake refused anything but 0, 28800 or 604800. Those
+  three values are documented on the request struct and enforced nowhere: the field is only read and
+  passed on. The fake accepts what the bridge accepts now.
+- **`POST /group/participants`** answers `[]ParticipantStatus{participant, status, message}` - the
+  array shape is the real one, and only the words inside it are unread.
+- **`GET /app/info`** sends a map of 29 keys, not a version. The fake now sends all of them.
+
+### What is still a guess
+
+- the `message` of an envelope where the handler passes a service's `response.Status` through, and the
+  `status` inside a `GenericResponse` - both are sentences built in the usecase, and only some were
+  read;
+- the body a recovered panic carries: the generic 500 code is real, but the middleware that turns a
+  panic into a response was not read;
+- the 404 body: Fiber's default is plain text;
+- the capability values in `/app/info`, which are a bridge with VoIP off;
+- refusing an unknown query parameter, which the real API does not do.
