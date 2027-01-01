@@ -253,3 +253,14 @@ The fix is one line at the `ChatsList` arm: spawn `history::catch_up` with what 
 returned, the way the connect path does. Not done tonight because it changes what a list command
 starts in the background, and nothing has been compiled to see it work.
 
+## A status reply that reports zero when it means "could not read"
+
+`Command::DaemonStatus` fills `messages_stored` and `chats_stored` from `store.counts()`, and the
+fields are `u64`, so a store error has nowhere to go but zero. The reply now logs the failure at
+warn, but a diagnostics screen reading it still shows a daemon with no messages in it, which is
+the one thing that would make somebody think their history was gone.
+
+Same shape as `Chat.unread` above: the type cannot carry "unknown", so the value silently becomes
+the most alarming possible number. The fix is `Option<u64>` on those two fields, and it is a
+protocol change.
+

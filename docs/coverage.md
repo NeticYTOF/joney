@@ -186,7 +186,7 @@ real data; **partly** and **missing** name what is not there.
 | --- | --- | --- |
 | Protocol handshake | built | `Hello`, `Command::Hello` |
 | Event subscription | built | `Subscribe`, `Command::Subscribe` |
-| Daemon health and diagnostics | yes | built | `Command::DaemonStatus`: store counts, bridge status, session name and the log path, in one reply | code |
+| Daemon health and diagnostics | yes | built | `Command::DaemonStatus`: version, bridge url and whether it is reachable and its version, the socket path, accounts, stored message and chat counts, websocket state with reconnects, the last frame and events since start. Not the log path and not the session name - an earlier draft of this row claimed both without opening the arm. | code |
 | Storage figures and cache clearing | built | `Command::StorageInfo`, `Command::ClearCache` |
 
 ## What this table says about what is next

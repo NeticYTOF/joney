@@ -1572,7 +1572,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         // -- daemon -----------------------------------------------------
         Command::DaemonStatus => {
-            let (messages, chats) = daemon.store.counts().unwrap_or((0, 0));
+            // A store that will not answer is not a store with nothing in it, and this reply
+    // goes straight to a diagnostics screen. The count cannot say unknown, so it says so
+    // in the log at least; open-findings.md has the rest.
+    let (messages, chats) = match daemon.store.counts() {
+        Ok(counts) => counts,
+        Err(err) => {
+            tracing::warn!(error = %err, "the store counts could not be read for a status reply");
+            (0, 0)
+        }
+    };
             let status = daemon.bridge_status();
             let config = daemon.config.read().map(|c| c.clone()).unwrap_or_default();
             Reply::ok(
