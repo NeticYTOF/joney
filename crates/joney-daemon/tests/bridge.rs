@@ -1508,7 +1508,13 @@ async fn a_mute_is_stored_for_the_length_it_actually_has() {
     fake.chat(ANA, 0);
     let mut joney = Joney::start(&fake, "mute-snap").await;
 
-    let asked = joney_protocol::now_ms() + 14 * 3_600_000;
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("this machine's clock is after 1970")
+            .as_millis() as i64
+    };
+    let asked = now() + 14 * 3_600_000;
     joney
         .get(Command::Mute { chat_jid: ana(), until: Some(asked) })
         .await;
@@ -1523,7 +1529,7 @@ async fn a_mute_is_stored_for_the_length_it_actually_has() {
         panic!("a mute always says what became of the chat")
     };
     let said = muted_until.flatten().expect("a timed mute has an end");
-    let eight_hours = joney_protocol::now_ms() + 28_800_000;
+    let eight_hours = now() + 28_800_000;
     assert!(
         (said - eight_hours).abs() < 60_000,
         "eight hours from now, not the fourteen that were asked for: {said} vs {eight_hours}"
