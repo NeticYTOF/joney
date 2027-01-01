@@ -67,6 +67,50 @@ from the sidecar) and pairing code, through `account_login_qr` /
 dark on light, with the margin a camera needs (`crates/joney-tui/src/ui/login.rs`,
 `squares_of`).
 
+## Fixed after a line-by-line review (written, not yet built)
+
+Two reviews read the daemon's socket, link, session, store, history and download
+paths line by line against three fault classes: a failure that is silent, a retry
+with no bound, and state said before it is true. The findings are in
+`socket-review.md` and `store-review.md`; what follows is what changed.
+
+None of it has been compiled. It was written in a window that allows no builds, so
+the next window compiles it and runs the suites before any of it counts, and the
+test figures above predate these commits.
+
+- **socket.** A dead session ends in "pair again" instead of reconnecting once a
+  second for ever (`4828388`); one accept error no longer ends the daemon, and the
+  next Windows pipe instance exists before the handoff, which is how the second bug
+  was found (`300d281`); a client that stops reading loses its own connection
+  instead of holding the daemon's memory (`c5b1b99`); a socket somebody is serving
+  is not deleted out from under them, and a `0o600` that fails is said out loud
+  (`312d327`); a read error says so instead of looking like a client leaving
+  (`3997ee8`).
+- **session and link.** The session's own state reaches the account row, and the
+  same state twice is said once (`3f7d7e8`); the sidecar retry backs off from one
+  second to thirty and a second death is said again (`c5bbab8`); connected is said
+  only once the chat list it draws has landed, and a list that will not come fails
+  the cycle rather than showing a connected empty screen (`5a00c83`).
+- **store.** A schema change keeps the old store as `<store>.before-accounts`
+  instead of dropping its tables (`b8c2e3f`); an unopenable store names its path and
+  says to move it aside (`0db9800`); `busy_timeout` (`09daab2`); media is written
+  beside its name and renamed onto it (`c545d75`, and the bridge download path that
+  had been missed, `b100583`); a store call from inside another one panics with the
+  reason instead of hanging the daemon (`cad2780`); the store records when it was
+  last current, and nothing surfaces it (`aceaa20`).
+- **history.** A message that will not store is said rather than dropped
+  (`919171c`); what was stored is said even when a later page failed (`ece13bb`);
+  an empty page is not the end of a chat (`01fcca8`).
+- **state.** A client that could not be pointed at a slot, and an account row that
+  would not store, are both said (`99ca00a`).
+
+Still open, written down rather than changed, each needing a decision or a fact
+that a window has: `me()` falls back to another account's row when the configured
+device is not in the list (`state-review.md`); `MediaWant` is discarded, so a
+thumbnail request fetches the whole file; the sidecar writes its own media inside
+`joney-session`, so the temp-and-rename rule is not proven there; and
+`MediaProgress` claims 5% and never moves.
+
 ## Next, in order
 
 1. ~~**Pairing screen** (10.2)~~ done: the code is drawn two squares to a cell
