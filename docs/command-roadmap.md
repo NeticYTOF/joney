@@ -1,8 +1,9 @@
 # The commands nothing sends, and the routes nothing calls
 
-**Re-run at the end of 1 January, after the last of the night's commits.** Two of the verdicts below
-have moved since they were written and the figures are the ones the scripts print now, not the ones
-they printed two hours ago:
+**Re-run at the end of 1 January, after the last of the night's commits.** The figures here are the
+ones the scripts print now, not the ones they printed two hours ago, and two of the verdicts below
+have moved since they were written: the routes section is re-counted, and the `spec gap` verdict is
+resolved.
 
 The mirror of `docs/ui-handover.md`: commands the daemon answers that no screen asks for. Sorted
 against `docs/ui-spec.md`, which owns the screens.
