@@ -101,9 +101,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
 //
 // Guesses - the bridge does not settle these, so do not read them as evidence:
 //
-// - the 500 code `INTERNAL`. The real codes are typed and named (`QR_CHANNEL_ERROR`,
-//   `SESSION_SAVED_ERROR`, `DEVICE_NOT_READY`, `ALREADY_LOGGED_IN`, ...) and the code a recovered
-//   panic carries was not traced;
+// - the body a recovered panic carries. The generic 500 code is `INTERNAL_SERVER_ERROR`
+//   (`pkg/error/generic_error.go`), which is what a 500 here says, but the middleware that turns a
+//   panic into a response was not read, so whether a panic arrives as that code is unverified;
 // - the 404 body. Fiber's default is a plain-text `Cannot GET /path`, not JSON;
 // - the `status` and `message` sentences that are not quoted from a handler: on a send, a download,
 //   each chat mutation, and the message actions' `GenericResponse`. A send's real value is built as
@@ -326,7 +326,8 @@ impl Fake {
                 if *self.chats_fail.lock().unwrap() > 0 {
                     let mut left = self.chats_fail.lock().unwrap();
                     *left -= 1;
-                    return (500, json!({"code": "INTERNAL", "message": "not ready"}));
+                    // `InternalServerError` in `pkg/error/generic_error.go`.
+                    return (500, json!({"code": "INTERNAL_SERVER_ERROR", "message": "not ready"}));
                 }
                 // `pagination.Slice` in the real bridge: a zero limit takes every row from the
                 // offset on, and the metadata carries the limit and offset that were asked for.
