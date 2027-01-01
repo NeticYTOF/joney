@@ -928,9 +928,56 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
     });
 }
 
+/// The kind of a piece of media, from the only field that says anything about it.
+///
+/// The bridge sends `media_info` with a mime type and nothing that names the kind
+/// (`docs/bridge-review.md`, chunk 4), so this is what decides whether an incoming picture is
+/// drawn as a picture. A mime type is a weak signal - `image/webp` is how WhatsApp sends a
+/// sticker and also how it sends a webp photo - and it is still better than the text message
+/// that arrives without it. `None` when there is no mime type at all, which is the honest
+/// answer: nothing said what this is.
+fn media_kind_from_mime(
+    mime: Option<&str>,
+    ptt: Option<bool>,
+    gif_playback: Option<bool>,
+) -> Option<MediaKind> {
+    let mime = mime?.trim().to_ascii_lowercase();
+    if mime.is_empty() {
+        return None;
+    }
+    if mime == "image/webp" {
+        return Some(MediaKind::Sticker);
+    }
+    if mime.starts_with("image/") {
+        return Some(MediaKind::Image);
+    }
+    if mime.starts_with("video/") {
+        return Some(if gif_playback == Some(true) {
+            MediaKind::Gif
+        } else {
+            MediaKind::Video
+        });
+    }
+    if mime.starts_with("audio/") {
+        return Some(if ptt == Some(true) {
+            MediaKind::Voice
+        } else {
+            MediaKind::Audio
+        });
+    }
+    // Anything else with a mime type and a file is a file: WhatsApp documents carry
+    // application/pdf, text/csv, application/zip and so on.
+    Some(MediaKind::Document)
+}
+
 /// A bridge message payload, as the daemon's row.
 pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timestamp) -> Message {
     let info = p.media_info.clone().unwrap_or_default();
+    // The five fields below are what the bridge's own documentation suggests it sends, and it
+    // sends none of them: `ExtractMediaMetadata` puts only file metadata in `media_info`, and no
+    // payload carries an `image`, `audio`, `sticker`, `video` or `document` key. See
+    // `docs/bridge-review.md`. The fields are kept because a host that does send them is believed
+    // over a guess, and the mime type - which is sent - decides the kind when they are absent.
     let media_kind = if p.image.is_some() {
         Some(MediaKind::Image)
     } else if p.video.is_some() || p.video_note.is_some() {
@@ -939,8 +986,10 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
         Some(if info.ptt == Some(true) { MediaKind::Voice } else { MediaKind::Audio })
     } else if p.document.is_some() {
         Some(MediaKind::Document)
+    } else if p.sticker.is_some() {
+        Some(MediaKind::Sticker)
     } else {
-        p.sticker.is_some().then_some(MediaKind::Sticker)
+        media_kind_from_mime(info.mime_type.as_deref(), info.ptt, info.gif_playback)
     };
 
     let kind = match media_kind {
