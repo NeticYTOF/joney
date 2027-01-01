@@ -120,7 +120,7 @@ real data; **partly** and **missing** name what is not there.
 | Invite link, revoke it, join by link | yes | built | `GroupInvite` `:903`, `GroupRevokeInvite` `:955`, `GroupJoin` `:963` | code |
 | Leave a group | yes | built | `GroupLeave`, `Command::GroupLeave` | code |
 | Join requests, approve and reject | yes | built | `GroupRequests` `:968`, `GroupRequest` `:976` | code |
-| Group name, topic, locked, announce, member-add mode, join approval | yes | built | `GroupSet`, `Command::GroupLeave`, `Command::GroupAdd`, `Command::GroupRemove`, `Command::GroupPromote`, `Command::GroupDemote` | code |
+| Group name, topic, photo, locked, announce, member-add mode, join approval, disappearing | yes | built | `Command::GroupSet`, one arm over `GroupField`: Name, Topic, Photo, Locked, Announce, MemberAddMode, JoinApproval, Disappearing. **Corrected on 1 January:** this row named `GroupLeave`, `GroupAdd`, `GroupRemove`, `GroupPromote` - five arms that do not set a setting. | code |
 | Group photo | yes | built | `GroupPhoto`, `Command::GroupPhoto` | code |
 | Export the participant list | no (it is joney's) | built | `GroupExportParticipants`, `Command::GroupExportParticipants` | code |
 | History for a newly added member | yes | **missing, no bridge route** | `/group/participants` takes participants and `send_invite`; there is no history flag | code |
@@ -138,13 +138,13 @@ real data; **partly** and **missing** name what is not there.
 | Status privacy | yes | **partly** | not a status list at all: who may see yours is one of the privacy settings, and `PrivacyGet` (`Command::ProfileGet`) answers them read-only. `status_privacy` refuses with its own sentence now, and could be answered from `privacy_get` once that payload is mapped | code |
 | Channel info, create, follow, mute, messages, directory | yes | built | `Command::ChannelInfo`, `ChannelCreate`, `ChannelFollow`, `ChannelMute`, `ChannelMessages`, `ChannelDirectory` | code |
 | Change a channel's name or description | yes | **unsupported, by bridge** | `Command::PresenceSubscribe` | code |
-| Labels: list, create, rename, delete, add to chat, remove | yes (Business) | built | `Command::Disappearing`, `Command::LabelAdd`, `Command::LabelRemove`, `Command::LabelCreate` | code |
+| Labels: list, create, rename, delete, add to chat, remove | yes (Business) | built | `Command::LabelsList` answers from the store, which `link::refresh_labels` fills at connect and on every `LabelEdit`; `Command::LabelCreate`, `LabelRename` and `LabelDelete` go to the bridge and refresh it; `Command::LabelAdd` and `LabelRemove` change one chat's set through `label()`. **Corrected on 1 January:** this row named `Command::Disappearing` and left out list, rename and delete. | code |
 
 ## Polls, reactions, presence
 
 | Feature | WhatsApp Web | joney | Proof | Confidence |
 | --- | --- | --- | --- | --- |
-| Create a poll | yes | built | `SendPoll`, `Command::GroupJoin` | code |
+| Create a poll | yes | built | `Command::SendPoll`, which refuses fewer than two options before it queues anything. **Corrected on 1 January:** this row named `Command::GroupJoin`, the arm above it. | code |
 | Vote, and withdraw a vote | yes | built | `PollVote`, `Command::PollVote` | code |
 | Poll results as they arrive | yes | built | a vote from the wire goes through `link.rs:747-775`, `store.rs:1366` recounts every option and fills `my_votes`, and `PollChanged` carries the whole poll; a vote that arrives before the options are known takes them from its own payload (`link.rs:755-762`), and one taken back is recounted as an empty pick | code |
 | React and unreact | yes | built | `React` `:320`, `Unreact` `:348` | code |
@@ -165,7 +165,7 @@ real data; **partly** and **missing** name what is not there.
 | Change name, about, push name | yes | built | `ProfileSet`, `Command::ProfileSet` | code |
 | Read privacy settings | yes | **partly** | `PrivacyGet` (`Command::ProfileGet`) answers five settings from `GET /user/my/privacy` with `writable: false`, and `privacy_set` refuses because the bridge can only read them. `about` comes back empty because the client's model has no field for it (`models.rs:256-264`) - **not** because the bridge is known to leave it out; that claim was in a comment and nothing supports it, so a field the bridge may well send is dropped silently | inferred |
 | Change privacy settings | yes | **unsupported, by bridge** | `Command::PrivacySet`; the sidecar can, the bridge cannot | code |
-| Blocklist, block and unblock | yes | built | `BlocklistList` `:1186`, `Block` `:1307` | code |
+| Blocklist, block and unblock | yes | built | `Command::BlocklistList` reads `GET /blocklist` and keeps only the entries still `active`; `Command::Block { jid, on }` blocks or unblocks through the same arm. **Corrected on 1 January:** the row named a `Block` that was not on the line it cited and did not say where unblock lives. | code |
 | Business profile | yes | built | `BusinessProfile`, `Command::BusinessProfile` | code |
 | Catalog, products, orders | yes (Business) | **missing, no bridge route** | no catalog or product route in the list | code |
 | Contacts: list, info, check a number | yes | built | `ContactList` `:749`, `ContactInfo` `:781`, `ContactCheck` `:1318` | code |
