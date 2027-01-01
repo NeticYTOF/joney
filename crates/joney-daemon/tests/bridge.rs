@@ -163,10 +163,25 @@ impl Fake {
 
     /// Something happened on WhatsApp.
     fn happens(&self, event: &str, payload: Value) {
+        // The bridge sends two different event bodies, not one.
+        //
+        // A message-family event carries `{event, device_jid, timestamp, payload}` and no
+        // `device_id` at all, with the timestamp copied out of the payload
+        // (`infrastructure/whatsapp/event_message.go`, `body()`). A device event carries
+        // `{event, payload, timestamp, device_id}` and a `device_jid` only when the slot has one
+        // (`event_device.go`, `forwardDeviceEvent`).
+        //
+        // The fake used to send the union of both, so a `device_id` on a message event was there for
+        // anything that asked - a key the real bridge never sends on that event.
+        let body = if event.starts_with("device.") {
+            json!({"event": event, "device_id": "one", "device_jid": ME,
+                   "timestamp": "2026-12-24T10:00:00Z", "payload": payload})
+        } else {
+            let stamp = payload["timestamp"].clone();
+            json!({"event": event, "device_jid": ME, "timestamp": stamp, "payload": payload})
+        };
         self.socket
-            .send(json!({"code": "WEBHOOK_EVENT", "message": event, "result": {
-                "event": event, "device_id": "one", "device_jid": ME,
-                "timestamp": "2026-12-24T10:00:00Z", "payload": payload}}))
+            .send(json!({"code": "WEBHOOK_EVENT", "message": event, "result": body}))
             .expect("joney is listening");
     }
 
