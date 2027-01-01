@@ -47,7 +47,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("PATCH /labels/*", "", "name color"),
     ("DELETE /labels/*", "", ""),
     ("POST /send/message", "phone message",
-     "reply_message_id mentions background_color text_color font allow_reshare"),
+     "reply_message_id mentions background_color text_color font allow_reshare" scheduled_at timezone),
     ("POST /send/image", "phone image",
      "caption reply_message_id view_once mentions image_url compress hd allow_reshare"),
     ("POST /send/video", "phone video",
@@ -403,8 +403,18 @@ impl Fake {
                     "settings": {"reaction_codes": {"value": ""}}},
                 "viewer_metadata": {"mute": "OFF", "role": "SUBSCRIBER"}})
         };
-        let sent = json!({"message_id": format!("S{}", self.asked.lock().unwrap().len()),
-                          "status": format!("Message sent to {phone} (server timestamp: {stamp})")});
+        // A scheduled send answers a schedule id and no message id: the bridge keeps it until it
+        // fires, and nothing is in the chat before then (`send.GenericResponse`, `Schedule`).
+        let scheduled = given["scheduled_at"].as_str().filter(|at| !at.is_empty());
+        let sent = match scheduled {
+            Some(at) => json!({
+                "status": "Message scheduled",
+                "schedule_id": format!("SCH{}", self.asked.lock().unwrap().len()),
+                "scheduled_at": at,
+                "next_run_at": at}),
+            None => json!({"message_id": format!("S{}", self.asked.lock().unwrap().len()),
+                "status": format!("Message sent to {phone} (server timestamp: {stamp})")}),
+        };
         // The fake's own parameters arrive as strings from a query and as typed JSON from a body.
         let said = |k: &str| given[k].as_bool().unwrap_or_else(|| given[k].as_str() == Some("true"));
         let number_of = |k: &str| {
@@ -1792,5 +1802,45 @@ async fn join_requests_are_listed_and_answered() {
         fake.asked("POST /group/participant-requests/reject").is_empty(),
         "an approval is not also a rejection"
     );
+    joney.end();
+}
+
+/// A scheduled send answers a schedule id, and carries the two fields the bridge insists on.
+///
+/// `validations.ParseScheduleOptions` rejects a scheduled send with no `timezone`, and the timestamp
+/// has to be RFC 3339: a client that sent milliseconds would be refused by the real bridge while a
+/// lenient fake took it. The reply is the schedule, not a message, because nothing is in the chat
+/// until it fires.
+#[tokio::test]
+async fn a_scheduled_send_is_a_schedule_and_not_a_message() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "schedule").await;
+
+    let now = || {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("this machine's clock is after 1970")
+            .as_millis() as i64
+    };
+    let at = now() + 3_600_000;
+    let reply = joney
+        .ask(Command::ScheduleSend {
+            chat_jid: ana(),
+            text: s("later"),
+            at,
+            timezone: s("Asia/Kolkata"),
+        })
+        .await;
+    assert!(reply.ok, "the bridge took the schedule: {:?}", reply.error);
+
+    let asked = fake.asked("POST /send/message");
+    assert_eq!(asked.len(), 1, "one send request");
+    let stamp = asked[0]["scheduled_at"].as_str().unwrap_or_default();
+    assert!(
+        stamp.ends_with('Z') && stamp.contains('T'),
+        "RFC 3339 in UTC, not milliseconds: {stamp}"
+    );
+    assert_eq!(asked[0]["timezone"], "Asia/Kolkata", "the zone the bridge requires beside it");
     joney.end();
 }
