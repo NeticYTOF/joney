@@ -40,10 +40,19 @@ pub use state::Daemon;
 pub async fn run(config_path: PathBuf) -> anyhow::Result<()> {
     let config = config::Config::load_or_create(&config_path)?;
     let socket_path = config.socket_path();
+    // The first line in the log, and the same facts `joney doctor` prints: where the
+    // socket is and where the store is. Without a line here the file would exist and
+    // say nothing about the run that made it.
+    tracing::info!(
+        socket = %socket_path,
+        store = %config.db_path().display(),
+        "daemon starting"
+    );
     // Two daemons would both hold a pipe instance and both write the store.
     // One lock, held for the process's life.
     let _lock = acquire_lock()?;
     let daemon = Daemon::new(config)?;
+    tracing::info!(session = daemon.session.name(), "session host");
 
     // The link runs whether or not a UI is attached: messages arriving while
     // nobody is looking are exactly what the store is for.
@@ -59,6 +68,7 @@ pub async fn run(config_path: PathBuf) -> anyhow::Result<()> {
         watch(daemon.clone(), "session link", session_task);
     }
 
+    tracing::info!(socket = %socket_path, "serving");
     socket::serve(daemon, &socket_path).await?;
     Ok(())
 }

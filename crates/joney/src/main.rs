@@ -62,6 +62,14 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn init_tracing() {
+    init_tracing_at(&joney_daemon::config::log_path());
+}
+
+/// The same layers, over a log file at `path`.
+///
+/// Split out so a test can point them at a temporary directory: the global
+/// subscriber can only be installed once in a process.
+fn init_tracing_at(path: &std::path::Path) {
     use tracing_subscriber::{
         Layer as _, fmt, layer::SubscriberExt as _, util::SubscriberInitExt as _,
     };
@@ -73,7 +81,7 @@ fn init_tracing() {
     // with a null device for stderr - so there the record is the point: info and up,
     // and `joney doctor` prints the last of it.
     let terminal = EnvFilter::try_from_env("JONEY_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
-    let file = log_file().map(|f| {
+    let file = log_file(path).map(|f| {
         fmt::layer()
             .with_ansi(false)
             .with_writer(std::sync::Mutex::new(f))
@@ -92,22 +100,21 @@ fn init_tracing() {
 /// One old copy is kept, and the file starts again once it passes a megabyte: the
 /// interesting lines are almost always the ones just before the trouble, and a log that
 /// grows without a ceiling on somebody's disk is a different bug.
-fn log_file() -> Option<std::fs::File> {
-    let path = joney_daemon::config::log_path();
+fn log_file(path: &std::path::Path) -> Option<std::fs::File> {
     if let Some(dir) = path.parent()
         && let Err(e) = std::fs::create_dir_all(dir)
     {
         eprintln!("joney: cannot make {}: {e}", dir.display());
         return None;
     }
-    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_048_576) {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > 1_048_576) {
         let old = path.with_extension("log.1");
         let _ = std::fs::remove_file(&old);
-        if let Err(e) = std::fs::rename(&path, &old) {
+        if let Err(e) = std::fs::rename(path, &old) {
             eprintln!("joney: cannot rotate {}: {e}", path.display());
         }
     }
-    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+    match std::fs::OpenOptions::new().create(true).append(true).open(path) {
         Ok(f) => Some(f),
         Err(e) => {
             eprintln!("joney: cannot open {}: {e}", path.display());
@@ -155,3 +162,68 @@ async fn ensure_daemon(socket: &str) -> anyhow::Result<joney_tui::ipc::Conn> {
     }
     anyhow::bail!("the daemon did not come up on {socket} within 6s")
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A directory of our own per test, named so a rerun starts clean.
+    fn temp_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("joney-log-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("a temporary directory");
+        dir
+    }
+
+    #[test]
+    fn a_log_file_is_made_before_anything_is_written_to_it() {
+        let dir = temp_dir("starts");
+        let path = dir.join("joney.log");
+        let file = log_file(&path).expect("a log file in a writable directory");
+        assert!(path.exists(), "the file exists from the moment it is opened");
+        drop(file);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_log_past_a_megabyte_keeps_one_old_copy() {
+        let dir = temp_dir("rotate");
+        let path = dir.join("joney.log");
+        std::fs::write(&path, "x".repeat(1_048_577)).expect("a megabyte of log");
+        let file = log_file(&path).expect("a fresh file once the old one is moved aside");
+        drop(file);
+        assert!(
+            path.with_extension("log.1").exists(),
+            "the old file is kept as joney.log.1"
+        );
+        assert_eq!(
+            std::fs::metadata(&path).expect("the new file").len(),
+            0,
+            "and the new one starts empty"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The point of the split: what the terminal would not show at `warn` is in the
+    /// file at `info`. This is the only test in this crate that installs a
+    /// subscriber, because a process gets one.
+    #[test]
+    fn the_file_keeps_info_that_the_terminal_would_hide() {
+        let dir = temp_dir("split");
+        let path = dir.join("joney.log");
+        init_tracing_at(&path);
+        tracing::info!("a startup line nobody would see at warn");
+        tracing::warn!("and something that did go wrong");
+        let text = std::fs::read_to_string(&path).expect("the log file");
+        assert!(
+            text.contains("a startup line nobody would see at warn"),
+            "info reaches the file: {text:?}"
+        );
+        assert!(
+            text.contains("and something that did go wrong"),
+            "and so does a warning: {text:?}"
+        );
+        // Not removed: the layer holds the file for the life of the process.
+    }
+}
+
