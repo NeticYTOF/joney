@@ -32,6 +32,8 @@ pub mod store;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use joney_protocol::{Event, NoticeLevel};
+
 pub use state::Daemon;
 
 /// Start the daemon: config, store, bridge link, socket. Never returns.
@@ -46,13 +48,15 @@ pub async fn run(config_path: PathBuf) -> anyhow::Result<()> {
     // The link runs whether or not a UI is attached: messages arriving while
     // nobody is looking are exactly what the store is for.
     let link_daemon = daemon.clone();
-    tokio::spawn(async move { link::run(link_daemon).await });
+    let link_task = tokio::spawn(async move { link::run(link_daemon).await });
+    watch(daemon.clone(), "link", link_task);
 
     // A sidecar pushes its own events; the bridge pushes through the websocket
     // the link already owns, so only a pushing host gets this task.
     if daemon.session.name() == "sidecar" {
         let session_daemon = daemon.clone();
-        tokio::spawn(async move { session_link::run(session_daemon).await });
+        let session_task = tokio::spawn(async move { session_link::run(session_daemon).await });
+        watch(daemon.clone(), "session link", session_task);
     }
 
     socket::serve(daemon, &socket_path).await?;
@@ -82,7 +86,7 @@ fn acquire_lock() -> anyhow::Result<std::fs::File> {
             let _ = write!(f, "{}", std::process::id());
             Ok(file)
         }
-        Err(_) => {
+        Err(std::fs::TryLockError::WouldBlock) => {
             let pid = std::fs::read_to_string(&path).unwrap_or_default();
             anyhow::bail!(
                 "another joney daemon is already running{} (lock: {})",
@@ -94,7 +98,38 @@ fn acquire_lock() -> anyhow::Result<std::fs::File> {
                 path.display()
             )
         }
+        // Not another daemon: the filesystem would not lock the file at all, which some
+        // network mounts do. Saying "already running" here sends someone hunting for a
+        // process that does not exist.
+        Err(std::fs::TryLockError::Error(err)) => {
+            anyhow::bail!(
+                "cannot take the lock on {}: {err} - if this is a network mount, point \
+                 JONEY_HOME at a local directory",
+                path.display()
+            )
+        }
     }
+}
+
+/// Say it when a task the daemon cannot work without ends.
+///
+/// The link and the sidecar link are spawned for the process's life, and were spawned and
+/// forgotten. A task that ends takes the bridge with it while the socket goes on
+/// answering: the interface shows a daemon that is up and can never receive anything. A
+/// panic in a spawned task is only reported through its `JoinHandle`, and nobody held one.
+fn watch(daemon: Arc<Daemon>, name: &'static str, task: tokio::task::JoinHandle<()>) {
+    tokio::spawn(async move {
+        let why = match task.await {
+            Ok(()) => "stopped".to_string(),
+            Err(err) if err.is_panic() => format!("panicked: {err}"),
+            Err(err) => format!("was cancelled: {err}"),
+        };
+        tracing::error!(task = name, why = %why, "a task the daemon needs has ended");
+        daemon.emit(Event::Notice {
+            level: NoticeLevel::Error,
+            text: format!("the {name} stopped ({why}) - joney cannot reach WhatsApp until it is restarted"),
+        });
+    });
 }
 
 /// Start a daemon in the background on a socket, for the UI to talk to.

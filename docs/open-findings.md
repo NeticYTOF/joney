@@ -170,8 +170,10 @@ The unhandled-bridge-event line moved from `debug!` to `info!` (`link.rs`), so i
 the file too: one line per event joney had no handler for, which is the first thing worth
 knowing when something the phone did never arrives.
 
-Related, same file: the link and sidecar tasks are spawned with their handles dropped
-(`lib.rs:49`, `55`), so if either returns or panics the daemon keeps serving a socket with
-no bridge behind it and nothing says so; and `acquire_lock` maps every lock error to
-"another joney daemon is already running" (`lib.rs:85`), which is the wrong sentence on a
-filesystem that cannot lock at all.
+Both of the smaller things are fixed too. The link and session-link tasks are now watched
+(`watch` in `lib.rs`): if either stops, panics or is cancelled, the daemon logs it at
+`error` and emits an `Event::Notice` saying joney cannot reach WhatsApp until it is
+restarted - a spawned task's panic is only reported through its `JoinHandle`, and nobody
+held one. And `acquire_lock` now tells `WouldBlock` apart from any other lock error: only
+the first means another daemon, and a filesystem that will not lock at all gets its own
+message with the real error and a pointer at `JONEY_HOME`. Not built.
