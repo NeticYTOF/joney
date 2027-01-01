@@ -210,3 +210,28 @@ struct for that route.
 
 **Still unmodelled:** `GET /devices/:id/login` and `POST /devices/:id/login/code`. The daemon's login
 path has no fixture, so nothing in the suite exercises it.
+
+## The sentences, which are the usecases' and not the handlers'
+
+The `status` inside a `GenericResponse` and the `message` beside it are built one level down, in the
+usecase, so reading the handlers was not enough. `usecase/chat.go` says `"success"` for every chat
+mutation and `"requested"` for a history ask. `usecase/message.go` builds
+`"Mark as read success <id>"`, `"Mark as played success <id>"`, `"Poll vote sent"`,
+`"Revoke success <phone> (server timestamp: <ts>)"`, `"Update message success <phone> (...)"` and
+`"Reaction sent to <phone> (...)"`. `usecase/send.go` builds `"Message sent to <phone> (...)"` and
+`"Send presence success <type>"`.
+
+The fake builds those now, with its own fixed stamp standing in for a server timestamp it cannot
+know. The words and the shape are the bridge's; the stamp is the one thing in them that is not.
+
+## The pairing path, which had nothing behind it
+
+`GET /devices/:id/login` and `POST /devices/:id/login/code` were the only two routes the client can
+reach that the fake did not answer, and they are the first thing a new person meets.
+
+`LoginDevice` does not return the QR image; it returns `{device_id, qr_link, qr_duration}`, and
+`BridgeHost::pair_start` fetches the image from that link. The fake links to its own `/statics/qr.png`,
+which it already serves. `LoginDeviceWithCode` returns `{device_id, pair_code}`.
+
+A test now walks the whole path: ask for a QR, check the duration and the link, check the bytes came
+back, then ask for a pairing code and check it and the phone the bridge was given.

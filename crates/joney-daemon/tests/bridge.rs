@@ -118,12 +118,11 @@ const ROUTES: &[(&str, &str, &str)] = &[
 //   500 match it - a panic arrives as `INTERNAL_SERVER_ERROR` at 500 with the panic's own text as the
 //   message, a bind failure as 400 `VALIDATION_ERROR`, and a `GenericError` at its own status;
 // - the 404 body. Fiber's default is a plain-text `Cannot GET /path`, not JSON;
-// - the `status` and `message` sentences that are not quoted from a handler: on a send, a download,
-//   each chat mutation, and the message actions' `GenericResponse`. A send's real value is built as
-//   `"<action> <phone> (server timestamp: <ts>)"` (`usecase/send.go`), and the mutations' sentences
-//   were not read. The field names and types are the structs'; those sentences are not. The
-//   envelope `message` is the handler's own literal wherever it was read (`words` below); everything
-//   else says "done", which is this fake's word, not the bridge's;
+// - the server timestamp inside a `status` sentence. The words and the shape are the usecases'
+//   (`usecase/send.go`, `usecase/message.go`: "Revoke success <phone> (server timestamp: <ts>)"),
+//   but the stamp is this fake's fixed one, because a real one comes from WhatsApp. The envelope
+//   `message` is the handler's own literal wherever it was read (`words` below); anything not listed
+//   there says "done", which is this fake's word and not the bridge's;
 // - the words in a per-participant result from `POST /group/participants`. The array shape is the
 //   real `[]ParticipantStatus{participant, status, message}`; the status and message strings are not
 //   read from a handler;
