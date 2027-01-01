@@ -147,3 +147,28 @@ Still open behind it: the bridge drops the rest of what the webhook carries - `n
 message (the bridge's own `docs/webhook-payload.md:1126-1138` lists them). So `kind` is
 all the event can say today, and the fields the old payload promised were never going to
 be filled by anything.
+
+## The daemon log goes nowhere on the normal path
+
+`joney` with no argument runs the UI, which starts the daemon itself, and
+`spawn_daemon_process` (`lib.rs:104-112`) gives that child `Stdio::null()` for stdout and
+stderr, while `init_tracing` (`crates/joney/src/main.rs:64-71`) writes every log line to
+stderr. So a daemon started the way everybody starts it has no log at all: the warnings
+this sweep added - a store write that failed, a socket that could not be locked to `0o600`,
+a sidecar that died twice, a download that fell back to memory - are written to a null
+device. Startup failures are covered, because `ensure_daemon` notices the child exited and
+says to run `joney daemon` to see why; anything that goes wrong after the daemon is up has
+nothing to read.
+
+Fix shape, no new dependency: `init_tracing` also opens `<config home>/joney.log`, renames
+it to `joney.log.1` past about a megabyte, and writes through a `Mutex<File>`, which
+`tracing_subscriber` already accepts as a writer. Then `joney doctor` prints that path and
+the last twenty lines. The default filter is `warn`, so the `debug!` line that reports an
+unhandled bridge event never shows even with a terminal attached; that line belongs at
+`info`, or the default does.
+
+Related, same file: the link and sidecar tasks are spawned with their handles dropped
+(`lib.rs:49`, `55`), so if either returns or panics the daemon keeps serving a socket with
+no bridge behind it and nothing says so; and `acquire_lock` maps every lock error to
+"another joney daemon is already running" (`lib.rs:85`), which is the wrong sentence on a
+filesystem that cannot lock at all.
