@@ -2290,3 +2290,20 @@ async fn reconnecting_and_creating_a_channel_are_their_own_routes() {
     assert_eq!(asked[0]["name"], "News", "the name it was given");
     joney.end();
 }
+
+/// Blocking and unblocking are two routes, and the phone number is what goes in the body.
+#[tokio::test]
+async fn blocking_and_unblocking_are_two_routes() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "block").await;
+
+    let reply = joney.ask(Command::Block { jid: ana(), on: true }).await;
+    assert!(reply.ok, "blocking answers ok: {:?}", reply.error);
+    assert_eq!(fake.asked("POST /user/block").len(), 1, "one block request");
+    assert!(fake.asked("POST /user/unblock").is_empty(), "and not the other route");
+
+    let reply = joney.ask(Command::Block { jid: ana(), on: false }).await;
+    assert!(reply.ok, "unblocking answers ok: {:?}", reply.error);
+    assert_eq!(fake.asked("POST /user/unblock").len(), 1, "the unblock route");
+    joney.end();
+}

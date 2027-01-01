@@ -2102,11 +2102,7 @@ fn watch_schedules(daemon: &Arc<Daemon>) {
                     now_ms(),
                 );
                 line.kind = joney_protocol::MessageKind::System;
-                line.text = Some(if schedule.last_error.is_empty() {
-                    String::from("a scheduled message failed to send")
-                } else {
-                    format!("a scheduled message failed to send: {}", schedule.last_error)
-                });
+                line.text = Some(failed_schedule_text(&schedule.last_error));
                 line.ack = joney_protocol::Ack::Sent;
                 if let Err(err) = daemon.store.upsert_message(&line) {
                     tracing::warn!(error = %err, "a failed schedule could not be written down");
@@ -2122,6 +2118,21 @@ fn watch_schedules(daemon: &Arc<Daemon>) {
         }
         WATCHING.store(false, Ordering::SeqCst);
     });
+}
+
+/// What a chat is told when a scheduled send fails.
+///
+/// A send that fires arrives as an ordinary message, so the chat shows it with no help from this
+/// side. A send that fails arrives as nothing: the only place it exists is the schedules list, and a
+/// person looking at the chat cannot tell it apart from a send that has not fired yet. So the chat
+/// gets one local line, and the reason when the bridge gave one. Never an empty string: a line that
+/// says nothing is worse than no line.
+fn failed_schedule_text(last_error: &str) -> String {
+    if last_error.is_empty() {
+        String::from("a scheduled message failed to send")
+    } else {
+        format!("a scheduled message failed to send: {last_error}")
+    }
 }
 
 /// A bridge failure, as something the UI can act on and a person can read.
@@ -2584,5 +2595,24 @@ mod tests {
         assert_eq!(sanitise("../../etc/passwd"), ".._.._etc_passwd");
         assert_eq!(sanitise("a@b.com"), "a_b.com");
         assert_eq!(sanitise("report.pdf"), "report.pdf");
+    }
+}
+
+#[cfg(test)]
+mod schedule_failure_tests {
+    use super::failed_schedule_text;
+
+    #[test]
+    fn a_failed_schedule_line_says_so_and_carries_the_reason() {
+        assert_eq!(
+            failed_schedule_text(""),
+            "a scheduled message failed to send",
+            "a failure with no reason still has to say what happened"
+        );
+        assert_eq!(
+            failed_schedule_text("the bridge said 429"),
+            "a scheduled message failed to send: the bridge said 429",
+            "and the reason, when there is one, is the part a person needs"
+        );
     }
 }

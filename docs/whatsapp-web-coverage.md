@@ -42,7 +42,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | delete a status | built | `DeleteStatus` - tests: `deleting_a_status_revokes_it_on_the_status_chat` |
 | schedule a send | built | `ScheduleSend` (new) -> `/send/message` with `scheduled_at` and `timezone` - tests: `a_scheduled_send_is_a_schedule_and_not_a_message` |
 | see, hold, resume, cancel a scheduled send | built | `SchedulesList`, `ScheduleChange` (new) - tests: `a_schedule_can_be_held_and_let_go`, `the_schedule_list_is_read_and_filtered` |
-| be told a scheduled send failed | built, untested | the watcher's local `System` line; there is no bridge event for it |
+| be told a scheduled send failed | built | the watcher's local `System` line, whose text comes from `failed_schedule_text`; there is no bridge event for it - tests: `a_failed_schedule_line_says_so_and_carries_the_reason` |
 
 ## Chats
 
@@ -69,7 +69,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | the address book | built | `ContactList` -> `GET /user/my/contacts/detailed`, with the saved name - tests: `a_bridge_without_the_detailed_route_falls_back_to_the_thin_list`, `a_commands_name_matches_the_tag_it_travels_under`, `events_use_the_spec_names`, `every_error_code_has_the_string_the_interface_branches_on` and 3 more |
 | one contact's info | built | `ContactInfo` -> `GET /user/info` - tests: `every_question_and_setting_is_one_the_bridge_knows` |
 | a contact's avatar | built | `Avatar` -> `GET /user/avatar` - tests: `every_question_and_setting_is_one_the_bridge_knows` |
-| block and unblock | built, untested | `Block` -> `POST /user/block`; the fake answers both now |
+| block and unblock | built | `Block` -> `POST /user/block`; the fake answers both now - tests: `blocking_and_unblocking_are_two_routes` |
 | the blocklist | built | `BlocklistList` - tests: `a_commands_name_matches_the_tag_it_travels_under`, `events_use_the_spec_names`, `every_error_code_has_the_string_the_interface_branches_on`, `every_question_and_setting_is_one_the_bridge_knows` |
 | a business profile | built | `BusinessProfile` - tests: `every_question_and_setting_is_one_the_bridge_knows` |
 | your own name and about | built | `ProfileSet` -> `POST /user/pushname`, `POST /user/about` - tests: `every_question_and_setting_is_one_the_bridge_knows` |
