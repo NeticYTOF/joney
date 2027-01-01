@@ -60,11 +60,11 @@ impl SessionHost for BridgeHost {
             let qr = client
                 .login_qr(&device_id)
                 .await
-                .map_err(|e| SessionError::Transport(e.to_string()))?;
+                .map_err(|e| SessionError::Transport(e.plain()))?;
             let png = client
                 .fetch_bytes(&qr.qr_link)
                 .await
-                .map_err(|e| SessionError::Transport(e.to_string()))?;
+                .map_err(|e| SessionError::Transport(e.plain()))?;
             Ok(Pairing::Png {
                 png,
                 expires_in: qr.qr_duration.max(1),
@@ -80,7 +80,7 @@ impl SessionHost for BridgeHost {
             let status: models::DeviceStatus = client
                 .device_status(&device_id)
                 .await
-                .map_err(|e| SessionError::Transport(e.to_string()))?;
+                .map_err(|e| SessionError::Transport(e.plain()))?;
             Ok(SessionState {
                 paired: status.is_logged_in,
                 connected: status.is_connected,
@@ -117,7 +117,7 @@ impl SessionHost for BridgeHost {
                 let page = client
                     .chats(None, None, None, PAGE, offset, false)
                     .await
-                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+                    .map_err(|e| SessionError::Transport(e.plain()))?;
                 let got = page.data.len() as u32;
                 out.extend(page.data.iter().map(chat_from_wire));
                 offset += got;
@@ -141,7 +141,7 @@ impl SessionHost for BridgeHost {
             client
                 .device_logout(&device_id)
                 .await
-                .map_err(|e| SessionError::Transport(e.to_string()))
+                .map_err(|e| SessionError::Transport(e.plain()))
         })
     }
 
@@ -214,7 +214,7 @@ impl SessionHost for BridgeHost {
                     },
                 )
                 .await
-                .map_err(|e| SessionError::Transport(e.to_string()))?;
+                .map_err(|e| SessionError::Transport(e.plain()))?;
             Ok(SentText {
                 id: sent.message_id,
                 jid: to,
@@ -250,7 +250,7 @@ impl SessionHost for BridgeHost {
             let sent = client
                 .send_text(&target, &text, None, Vec::new(), None)
                 .await
-                .map_err(|e| SessionError::Transport(e.to_string()))?;
+                .map_err(|e| SessionError::Transport(e.plain()))?;
             Ok(SentText {
                 id: sent.message_id,
                 jid: to,
