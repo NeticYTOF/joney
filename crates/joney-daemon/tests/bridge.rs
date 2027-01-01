@@ -93,6 +93,14 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /newsletter/info", "newsletter_id", "invite"),
     ("POST /newsletter/follow", "newsletter_id", ""),
     ("POST /newsletter/unmute", "newsletter_id", ""),
+    ("POST /newsletter/unfollow", "newsletter_id", ""),
+    ("POST /newsletter/create", "name", "description"),
+    ("POST /newsletter/mute", "newsletter_id", ""),
+    ("GET /newsletter/message-updates", "newsletter_id", "count since after"),
+    ("GET /newsletter/live-updates", "", "limit offset"),
+    ("POST /newsletter/live-updates", "newsletter_id", ""),
+    ("DELETE /newsletter/live-updates", "newsletter_id", ""),
+    ("GET /newsletter/messages/*/download", "newsletter_id", ""),
     ("GET /newsletter/messages", "newsletter_id count", "before"),
     ("GET /newsletter/directory", "search_text", "cursor"),
 ];
@@ -581,6 +589,36 @@ impl Fake {
                 "timestamp": time(5), "text": "post", "reaction_counts": {"👍": 3}}], "next_before": 7}),
             "GET /newsletter/directory" => json!({"data": [channel("5@newsletter")],
                 "next_cursor": "c", "has_more": true}),
+            // `setMute` answers a message and no results (`ui/rest/newsletter.go`), and so do
+            // follow, unfollow and the live-updates unsubscribe. A null is what the real envelope
+            // carries for those, which is the one place the fixture does not add `results`.
+            "POST /newsletter/follow" => Value::Null,
+            "POST /newsletter/unfollow" => Value::Null,
+            "POST /newsletter/mute" => Value::Null,
+            "POST /newsletter/unmute" => Value::Null,
+            "DELETE /newsletter/live-updates" => Value::Null,
+            // `Create` answers the channel it made, in the same `Metadata` shape as the rest.
+            "POST /newsletter/create" => channel("6@newsletter"),
+            // `GetMessageUpdates` answers `GetMessagesResponse`: the posts whose counters moved,
+            // and `next_after` to ask from next time.
+            "GET /newsletter/message-updates" => json!({"data": [{"server_id": 8, "message_id": "N",
+                "type": "text", "timestamp": time(6), "text": "post",
+                "views_count": 9, "forwards_count": 2}], "next_after": 8}),
+            // `ListLiveUpdatesResponse` is `pagination.Page[LiveUpdatesSubscription]`.
+            "GET /newsletter/live-updates" => json!({"data": [{
+                "newsletter_id": "5@newsletter", "duration_seconds": 60,
+                "expires_at": "2026-12-24T10:01:00Z", "renewed_at": "2026-12-24T10:00:00Z"}],
+                "pagination": {"limit": 0, "offset": 0, "total": 1}}),
+            "POST /newsletter/live-updates" => json!({
+                "newsletter_id": "5@newsletter", "duration_seconds": 60,
+                "expires_at": "2026-12-24T10:01:00Z", "renewed_at": "2026-12-24T10:00:00Z"}),
+            // The newsletter download carries `server_id` and `mime_type` where the message one
+            // carries neither (`domains/newsletter/newsletter.go`).
+            "GET /newsletter/messages/*/download" => json!({"server_id": 7,
+                "message_id": "N", "status": "downloaded", "media_type": "image",
+                "mime_type": "image/jpeg", "filename": "a.jpg",
+                "file_path": "statics/media/a.jpg",
+                "file_url": format!("{}/statics/media/a.jpg", self.url), "file_size": 10}),
             // The chat mutations the real API answers with a domain response (`domains/chat/chat.go`).
             // The fake used to answer all of these with no `results` at all, which the real bridge
             // never does for them. The field names and types are the structs'; the sentences are not

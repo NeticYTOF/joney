@@ -256,3 +256,12 @@ shape `ResponseData` really has. Two tests walk the paths:
   sentence.
 
 The 404 and 429 paths are still unwalked: nothing in the suite makes the bridge return either.
+## The fixture is route for route, as of 1 January
+
+Every route in `ui/rest` now has an entry in the fake's `ROUTES` table and an answer, and every
+answer is the struct the handler returns: the fields, the `omitempty`s, the `,string` numbers, the
+`pagination` blocks and the `Results: nil` cases. That took a night of reading the Go source, and it
+does not need repeating: start from the table, not from a fresh audit. What is *not* covered is named
+where it lives - the fake checks parameter names and never types, it always carries a `results` key,
+and the `omitempty` question for a field no client reads is settled by the struct rather than by a
+test.
