@@ -157,7 +157,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             optimistic.text = Some(text.clone());
             optimistic.reply_to = reply_to.clone();
             optimistic.ack = joney_protocol::Ack::Pending;
-            let _ = daemon.store.upsert_message(&optimistic);
+            if let Err(err) = daemon.store.upsert_message(&optimistic) {
+                // The screen is told the send is queued either way; the store is
+                // what the next start reads, so a queued message that did not store
+                // is worth a line rather than silence.
+                tracing::warn!(error = %err, client_id = %client_id, "a queued message could not be stored");
+            }
             daemon.emit(Event::SendQueued {
                 client_id: client_id.clone(),
                 chat_jid: chat_jid.clone(),
@@ -402,7 +407,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let target = joney_bridge::as_send_target(&chat_jid);
             match client.message_revoke(&message_id, &target).await {
                 Ok(()) => {
-                    let _ = daemon.store.mark_revoked(&message_id);
+                    if let Err(err) = daemon.store.mark_revoked(&message_id) {
+                        // The phone has it revoked; the store did not hear that, so a
+                        // refetch would put the text back. Said, not pretended.
+                        tracing::warn!(error = %err, message = %message_id, "the revoked mark could not be stored");
+                    }
                     daemon.emit(Event::MessageRevoked {
                         id: message_id,
                         chat_jid,
@@ -421,7 +430,19 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // row too; telling it keeps a later refetch from bringing it back.
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
-            let _ = client.message_delete(&message_id, &target).await;
+            if let Err(err) = client.message_delete(&message_id, &target).await {
+                // The local row goes either way, because that is what was asked for.
+                // What a refused bridge means is that the next refetch can bring the
+                // message back, and a message coming back after it was deleted looks
+                // like the delete did nothing - so it is said now, while it is true.
+                tracing::warn!(error = %err, message = %message_id, "the bridge would not forget this message; a refetch may bring it back");
+                daemon.emit(Event::Notice {
+                    level: joney_protocol::NoticeLevel::Warn,
+                    text: String::from(
+                        "deleted here, but the bridge would not forget it · it may come back on the next refresh",
+                    ),
+                });
+            }
             match daemon.store.delete_message(&message_id) {
                 Ok(()) => {
                     daemon.emit(Event::MessageDeleted {
