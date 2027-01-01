@@ -130,13 +130,26 @@ func (s *session) pair(ctx context.Context) {
 		s.out.send(Frame{T: "error", What: "pair_start", Why: "pairing is already running"})
 		return
 	}
-	s.started = true
 	s.mu.Unlock()
 
 	if s.paired() {
 		s.out.send(Frame{T: "error", What: "pair_start", Why: "this store is already paired; log out first"})
 		return
 	}
+
+	// Claimed only now, and released on every way out. Set before the paired check
+	// and never cleared, it refused every later attempt: a failed pairing, an
+	// expired code or an already-paired store left it set for the life of the
+	// process, and only a restart could pair again.
+	s.mu.Lock()
+	s.started = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.started = false
+		s.mu.Unlock()
+	}()
+
 	qr, err := s.client.GetQRChannel(ctx)
 	if err != nil {
 		s.out.send(Frame{T: "error", What: "qr_channel", Why: err.Error()})
@@ -370,6 +383,12 @@ func (s *session) logout(ctx context.Context) {
 		s.out.send(Frame{T: "error", What: "logout", Why: err.Error()})
 		return
 	}
+	// The conversations belonged to the session that just ended. Left standing, the
+	// next list_chats answers with them, because it only refuses when the list is
+	// empty - and the backend draws chats for an account that is not linked.
+	s.mu.Lock()
+	s.chats = map[string]Chat{}
+	s.mu.Unlock()
 	s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 }
 

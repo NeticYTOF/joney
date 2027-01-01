@@ -44,7 +44,12 @@ func newWriter(w io.Writer) *writer { return &writer{enc: json.NewEncoder(w)} }
 func (w *writer) send(f Frame) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	_ = w.enc.Encode(f)
+	if err := w.enc.Encode(f); err != nil {
+		// The backend is gone, or the pipe took half a line. Either way the frame
+		// did not arrive, and dropping the error made the sidecar look healthy
+		// while it wrote to nothing.
+		fmt.Fprintf(os.Stderr, "joney-sidecar: cannot write a %q frame: %v\n", f.T, err)
+	}
 }
 
 func main() {
@@ -166,6 +171,13 @@ func main() {
 		}
 	}
 
+	if err := scanner.Err(); err != nil {
+		// A read that failed is not the backend hanging up: an over-long frame or a
+		// broken pipe used to end the process as if everything had gone to plan.
+		outw.send(Frame{T: "error", What: "read", Why: err.Error()})
+		sess.close()
+		os.Exit(1)
+	}
 	sess.close()
 }
 
