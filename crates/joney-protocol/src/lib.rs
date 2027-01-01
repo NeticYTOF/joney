@@ -549,25 +549,6 @@ pub enum Command {
     SendLink { chat_jid: String, url: String, caption: String },
     /// A contact card: a name, and the number if there is one.
     SendContact { chat_jid: String, name: String, phone: Option<String> },
-    /// What can be done to a scheduled send that has not fired.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ScheduleAction {
-    Pause,
-    Resume,
-    Cancel,
-}
-
-impl ScheduleAction {
-    /// The word the bridge's route uses.
-    pub fn route(self) -> &'static str {
-        match self {
-            ScheduleAction::Pause => "pause",
-            ScheduleAction::Resume => "resume",
-            ScheduleAction::Cancel => "cancel",
-        }
-    }
-}
 
 /// A pin in the chat: a place, with the name and address it was known by if there were any.
     SendLocation {
@@ -813,6 +794,26 @@ impl ScheduleAction {
     /// Subscribe to the push stream. The socket sends events only after this,
     /// so a client can choose to read replies only.
     Subscribe,
+}
+
+/// What can be done to a scheduled send that has not fired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl ScheduleAction {
+    /// The word the bridge's route uses.
+    pub fn route(self) -> &'static str {
+        match self {
+            ScheduleAction::Pause => "pause",
+            ScheduleAction::Resume => "resume",
+            ScheduleAction::Cancel => "cancel",
+        }
+    }
 }
 
 impl Command {

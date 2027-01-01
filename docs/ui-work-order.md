@@ -1,7 +1,7 @@
 # The UI work order: every command no screen sends yet
 
-The daemon answers 127 commands. The interface in `crates/joney-tui` constructs 32 of them. The
-other 95 are written, tested against the fake bridge, and reachable by nothing a person can press.
+The daemon answers 124 commands. The interface in `crates/joney-tui` constructs 31 of them. The
+other 93 are written, tested against the fake bridge, and reachable by nothing a person can press.
 This is the list of those, in the order a person meets them, with what each screen has to show and
 what it still needs from the daemon.
 
@@ -14,15 +14,6 @@ Read the "needs" column as work on this side unless it says the bridge. `refused
 answers `unsupported` with a sentence and the bridge has no route: the screen can be built, but it
 will show that sentence, so it is a screen that waits for a route rather than one that waits for
 the interface.
-
-## One defect this list found
-
-`pause`, `resume` and `cancel` are unit variants in the `Command` enum with no arm in
-`commands.rs`: they fall into the catch-all at the end of `handle` and answer a generic
-`unsupported`. Nothing in `docs/ui-spec.md` says what they were for, and no screen sends them.
-Either they are the media-upload controls and want a sentence and an arm, or they are dead and
-should come out of the enum. A protocol that carries a command nobody can explain is a command the
-next person will guess at.
 
 ## The order
 
@@ -55,7 +46,6 @@ next person will guess at.
 | `send_contact` | a contact card in the thread | nothing new |
 | `send_location` | a pin, with its name and address | nothing new |
 | `send_poll` | the poll sheet: question, options, one or many | nothing new; `PollChanged` pushes votes |
-| `pause`, `resume`, `cancel` | nothing yet | the defect above: no arm, no sentence, no spec |
 
 ### 5. Message actions (10.12)
 | command | the screen shows | needs |
