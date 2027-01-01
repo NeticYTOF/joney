@@ -874,19 +874,26 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
     let preview_chars = daemon.preview_chars();
     let preview = preview_for(&message, preview_chars);
     let chat_before = daemon.store.chat(&message.chat_jid).ok().flatten();
-    let _ = daemon.store.set_chat_preview(
+    if let Err(err) = daemon.store.set_chat_preview(
         &message.chat_jid,
         &preview,
         preview_kind_of(&message),
         message.ts,
-    );
+    ) {
+        // The chat list draws this preview. Dropped, a failed write left the list showing the
+        // message before this one with nothing said about it.
+        tracing::warn!(error = %err, chat = %message.chat_jid, "a preview could not be stored");
+    }
 
     if !message.from_me
         && let Some(chat) = &chat_before
         && chat.last_read_at.unwrap_or(0) < message.ts
     {
         let count = chat.unread_count.unwrap_or(0) + 1;
-        let _ = daemon.store.set_chat_flags(
+        // The count is read before the write and was announced after it, whatever the write did:
+        // a number on screen that the store does not have, gone on the next start. It is only
+        // announced when it landed.
+        match daemon.store.set_chat_flags(
             &message.chat_jid,
             None,
             None,
@@ -894,15 +901,23 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
             Some(true),
             Some(Some(count)),
             None,
-        );
-        daemon.emit(Event::ChatFlagChanged {
-            jid: message.chat_jid.clone(),
-            archived: None,
-            pinned: None,
-            muted_until: None,
-            unread: Some(true),
-            unread_count: Some(Some(count)),
-        });
+        ) {
+            Ok(()) => daemon.emit(Event::ChatFlagChanged {
+                jid: message.chat_jid.clone(),
+                archived: None,
+                pinned: None,
+                muted_until: None,
+                unread: Some(true),
+                unread_count: Some(Some(count)),
+            }),
+            Err(err) => {
+                tracing::warn!(error = %err, chat = %message.chat_jid, "an unread count could not be stored");
+                daemon.emit(Event::Notice {
+                    level: NoticeLevel::Warn,
+                    text: "a message arrived but its unread count could not be saved".into(),
+                });
+            }
+        }
     }
 
     if let Some(chat) = daemon.store.chat(&message.chat_jid).ok().flatten() {
