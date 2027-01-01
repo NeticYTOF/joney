@@ -674,9 +674,14 @@ fn read_elsewhere(daemon: &Daemon, jid: &str, ids: &[String]) {
     // anybody was counting
     let left = daemon.store.incoming_since(jid, read, 999).map_or(0, |m| m.len() as u32);
     let left = left.min(chat.unread_count.unwrap_or(0));
-    let _ = daemon
+    if let Err(err) = daemon
         .store
-        .set_chat_flags(jid, None, None, None, Some(left > 0), Some(Some(left)), Some(read));
+        .set_chat_flags(jid, None, None, None, Some(left > 0), Some(Some(left)), Some(read))
+    {
+        // The event below says the badge is gone. If the write failed, a reload brings
+        // it back and the person reads that as the read not having happened.
+        tracing::warn!(error = %err, chat = %jid, "a read watermark could not be stored");
+    }
     daemon.emit(Event::ChatFlagChanged {
         jid: jid.to_string(),
         archived: None,
