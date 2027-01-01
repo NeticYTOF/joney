@@ -493,7 +493,11 @@ impl Fake {
                 "voip": false, "voice_calls": false, "video_calls": false, "call_media": false}),
             // The device admin answers: each carries `results`, because the client treats a missing
             // one as a decode error rather than an empty answer.
-            "GET /devices/*" => json!({"id": "sales", "status": "connected"}),
+            // `domains/device/device.go`: the row the bridge keeps, with the Go zero values in
+            // the optional strings rather than absent keys.
+            "GET /devices/*" => json!({"id": "sales", "phone_number": "", "display_name": "Sales",
+                "state": "connected", "jid": "", "sender_ref": "",
+                "created_at": "2024-01-02T03:04:05Z"}),
             // The export is CSV in the real bridge. This fake answers its usual JSON envelope, and
             // the client reads whatever bytes come back: what the test proves is the route, the
             // write and the path, not the CSV itself.
@@ -502,11 +506,19 @@ impl Fake {
                 "challenge": "", "code": "", "skip_handoff_ux": false}),
             "POST /devices/*/passkey/response" | "POST /devices/*/passkey/confirm" =>
                 json!({"device_id": "sales"}),
+            // `chatstorage.DeviceWebhookConfig`: the secret and the headers come back as values,
+            // and the headers as a map rather than a flag.
             "GET /devices/*/webhook" | "PATCH /devices/*/webhook" => json!({
-                "webhook_url": "", "webhook_secret_set": false, "webhook_headers_set": false,
-                "webhook_events": [], "webhook_insecure_skip_verify": false}),
-            "GET /devices/*/proxy" | "PUT /devices/*/proxy" | "POST /devices/*/proxy/check" =>
-                json!({"proxy_url": ""}),
+                "webhook_url": "https://example.com/hook", "webhook_secret": "",
+                "webhook_events": "message", "webhook_insecure_skip_verify": false,
+                "webhook_headers": {}}),
+            // `ProxySettings` and `ProxyCheck` from `domains/device/interfaces.go`. The check
+            // answers a different struct from the settings, so the two are not the same answer.
+            "GET /devices/*/proxy" | "PUT /devices/*/proxy" => json!({
+                "device_id": "sales", "proxy_url": "", "effective_proxy_url": "",
+                "reconnected": false}),
+            "POST /devices/*/proxy/check" => json!({"proxy_url": "",
+                "reachable": true, "latency_ms": 12, "error": ""}),
             "GET /devices" => {
                 // `ListDevices` answers a `pagination.Page`, so the rows come with the metadata.
                 let rows: Vec<Value> = self.slots.lock().unwrap().iter().map(slot).collect();
@@ -754,11 +766,13 @@ impl Fake {
             // `ListLiveUpdatesResponse` is `pagination.Page[LiveUpdatesSubscription]`.
             "GET /newsletter/live-updates" => json!({"data": [{
                 "newsletter_id": "5@newsletter", "duration_seconds": 60,
-                "expires_at": "2026-12-24T10:01:00Z", "renewed_at": "2026-12-24T10:00:00Z"}],
+                "expires_at": "2026-12-24T10:01:00Z", "renewed_at": "2026-12-24T10:00:00Z",
+                "last_error": ""}],
                 "pagination": {"limit": 0, "offset": 0, "total": 1}}),
             "POST /newsletter/live-updates" => json!({
                 "newsletter_id": "5@newsletter", "duration_seconds": 60,
-                "expires_at": "2026-12-24T10:01:00Z", "renewed_at": "2026-12-24T10:00:00Z"}),
+                "expires_at": "2026-12-24T10:01:00Z", "renewed_at": "2026-12-24T10:00:00Z",
+                "last_error": ""}),
             // The newsletter download carries `server_id` and `mime_type` where the message one
             // carries neither (`domains/newsletter/newsletter.go`).
             "GET /newsletter/messages/*/download" => json!({"server_id": 7,
@@ -2527,5 +2541,155 @@ async fn diagnostics_names_the_half_a_bridge_does_not_serve() {
     assert!(value["metrics"].is_null(), "the half that answered 404 is absent: {value}");
     assert!(value["app_metrics"].is_object(), "the half that answered is there: {value}");
     assert_eq!(value["missing"], json!(["metrics"]), "and the absent half is named: {value}");
+    joney.end();
+}
+
+// -- the replies the interface reads: one test per type ---------------------
+//
+// Each of these asks the daemon for something and reads the answer the way a screen would. The
+// point is the field names: a type whose field does not match the bridge's wire name decodes into
+// a default or fails, and either way it is a screen drawing nothing. `typed` turns the second case
+// into a sentence; these turn it into a test that fails before the window.
+
+#[tokio::test]
+async fn the_schedule_list_is_a_typed_schedule() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-schedules").await;
+    let rows = joney.get(Command::SchedulesList { status: None }).await;
+    assert_eq!(rows[0]["id"], "S1", "the id the row is changed by: {rows}");
+    assert_eq!(rows[0]["status"], "active");
+    assert_eq!(rows[0]["next_run_at"], "2026-12-24T11:00:00Z");
+    assert_eq!(rows[1]["status"], "failed", "and the failed one is still in the list");
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_channel_subscription_is_typed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-live").await;
+    let rows = joney.get(Command::ChannelLiveUpdates).await;
+    assert_eq!(rows[0]["channel_id"], "5@newsletter", "the bridge's newsletter_id is our channel_id");
+    assert_eq!(rows[0]["duration_seconds"], 60);
+    assert_eq!(rows[0]["renewed_at"], "2026-12-24T10:00:00Z");
+    joney.end();
+}
+
+#[tokio::test]
+async fn the_channel_tab_is_the_list_the_directory_gives() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-newsletters").await;
+    let list = joney.get(Command::NewslettersList).await;
+    assert_eq!(list["channels"][0]["id"], "5@newsletter", "one shape for the tab and the directory");
+    assert!(list["channels"][0]["name"].is_string());
+    assert!(list["next_cursor"].is_null(), "a list of mine has no cursor");
+    joney.end();
+}
+
+#[tokio::test]
+async fn the_groups_tab_is_a_typed_summary() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-groups").await;
+    let rows = joney.get(Command::GroupsList).await;
+    assert_eq!(rows[0]["jid"], GROUP);
+    assert_eq!(rows[0]["name"], "Trip");
+    assert_eq!(rows[0]["participant_count"], 2);
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_device_row_is_typed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-device").await;
+    let row = joney.get(Command::DeviceGet { device_id: s("sales") }).await;
+    assert_eq!(row["id"], "sales", "the bridge's row, in our words: {row}");
+    assert_eq!(row["state"], "connected", "the bridge calls the state a state");
+    assert!(row["created_at"].is_string());
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_passkey_step_is_typed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-passkey").await;
+    let step = joney.get(Command::DevicePasskey { device_id: s("sales") }).await;
+    assert_eq!(step["status"], "pending");
+    assert_eq!(step["skip_handoff_ux"], false);
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_webhook_config_is_typed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-webhook").await;
+    let hook = joney.get(Command::DeviceWebhook { device_id: s("sales") }).await;
+    assert_eq!(hook["url"], "https://example.com/hook", "the bridge's webhook_url is our url");
+    assert_eq!(hook["events"], "message", "webhook_events is one string, not a list");
+    assert!(hook["headers"].is_object(), "webhook_headers is a map");
+    assert_eq!(hook["insecure_skip_verify"], false);
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_proxy_check_is_typed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-proxy").await;
+    let check = joney.get(Command::DeviceProxyCheck { device_id: s("sales"), proxy_url: None }).await;
+    assert_eq!(check["reachable"], true, "the check answers whether it worked: {check}");
+    assert_eq!(check["latency_ms"], 12);
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_business_card_is_typed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-business").await;
+    let card = joney.get(Command::BusinessProfile { jid: s(ANA) }).await;
+    assert_eq!(card["jid"], ANA);
+    assert_eq!(card["email"], "a@b.c");
+    assert!(card["categories"].is_array(), "categories are rows, not a map");
+    assert!(card["hours"].is_array(), "business_hours is our hours");
+    assert!(card["hours_timezone"].is_string(), "business_hours_timezone is our hours_timezone");
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_phone_check_is_a_bool() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-check").await;
+    let answer = joney.get(Command::ContactCheck { phone: s("20") }).await;
+    assert_eq!(answer["is_on_whatsapp"], true);
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_group_invite_is_a_link() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-invite").await;
+    let invite = joney.get(Command::GroupInvite { jid: s(GROUP) }).await;
+    assert!(invite["link"].is_string(), "a link, not an object to dig into: {invite}");
+    assert!(!invite["link"].as_str().unwrap_or("").is_empty());
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_contact_card_says_what_it_knows() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-contact").await;
+    let card = joney.get(Command::ContactInfo { jid: s(ANA) }).await;
+    assert_eq!(card["jid"], ANA);
+    // Every field but the jid is optional, so the test asks whether the key is there and what it
+    // holds, not whether it is filled: a session with no address book answers nulls.
+    assert!(card.get("name").is_some(), "name is a key even when it is null: {card}");
+    assert!(card.get("about").is_some());
+    assert!(card.get("is_business").is_some());
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_cleared_chat_says_how_many_rows_went() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-cleared").await;
+    let cleared = joney.get(Command::ChatClear { chat_jid: s(ANA) }).await;
+    assert!(cleared["cleared"].is_number(), "a count, not a bare ok: {cleared}");
     joney.end();
 }

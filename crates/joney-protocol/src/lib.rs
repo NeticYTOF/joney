@@ -1525,15 +1525,16 @@ pub struct PasskeyChallenge {
 /// present rather than as a value to show.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WebhookConfig {
-    #[serde(rename = "webhook_url")]
+    // `alias`, not `rename`: the bridge calls it `webhook_url` and the interface reads `url`.
+    #[serde(alias = "webhook_url")]
     pub url: Option<String>,
-    #[serde(rename = "webhook_secret")]
+    #[serde(alias = "webhook_secret")]
     pub secret: String,
-    #[serde(rename = "webhook_events")]
+    #[serde(alias = "webhook_events")]
     pub events: String,
-    #[serde(rename = "webhook_insecure_skip_verify")]
+    #[serde(alias = "webhook_insecure_skip_verify")]
     pub insecure_skip_verify: bool,
-    #[serde(rename = "webhook_headers")]
+    #[serde(alias = "webhook_headers")]
     pub headers: std::collections::BTreeMap<String, String>,
 }
 
@@ -1568,9 +1569,9 @@ pub struct BusinessProfile {
     pub categories: Vec<BusinessCategory>,
     /// The bridge's own key/value options, passed through: they are labels it chose, not ours.
     pub profile_options: std::collections::BTreeMap<String, String>,
-    #[serde(rename = "business_hours_timezone")]
+    #[serde(alias = "business_hours_timezone")]
     pub hours_timezone: String,
-    #[serde(rename = "business_hours")]
+    #[serde(alias = "business_hours")]
     pub hours: Vec<BusinessHours>,
 }
 
