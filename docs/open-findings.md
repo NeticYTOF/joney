@@ -224,3 +224,16 @@ revokes and edits becoming their own frames, and what a signal should do -
 `docs/plan-revoke-and-signals.md`, with the checks to make in the pinned whatsmeow first.
 
 Written up in `sidecar-go-review.md` on the author's machine, with what the file gets right.
+
+## `Chat.unread` cannot say "unknown"
+
+`Chat` carries `unread: bool` beside `unread_count: Option<u32>`. The count can say "this host
+does not know"; the bool cannot, so a session that reports no count arrives at the interface as
+`unread: false` - "not unread" - which is the zero the count was shaped to avoid. `chat_from_session`
+in `session_link.rs` is where it happens, and the comment above it said the opposite until
+1 January, when the sweep for dropped results found it.
+
+Not urgent, because the count is there and an interface that prefers it is right. The fix is to
+drop the bool when the interface next changes, or make it `Option<bool>`; either is a protocol
+change and neither is worth doing tonight.
+

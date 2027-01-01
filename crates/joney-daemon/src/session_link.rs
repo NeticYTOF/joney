@@ -75,8 +75,13 @@ pub fn apply_receipt(daemon: &Arc<Daemon>, receipt: &SessionReceipt) {
 /// Turn a reported conversation into the protocol's shape.
 ///
 /// The kind comes from the jid and nothing else, so a chat we have never seen
-/// named still lands in the right list. Unread is the session's count; `None`
-/// stays `None` so the UI can say "unknown" rather than draw a zero.
+/// named still lands in the right list.
+///
+/// Unread is the session's count, and `unread_count` carries it as an `Option`, so `None`
+/// reaches the interface as "unknown" rather than as a zero. The `unread` bool beside it
+/// cannot say unknown - it is a bool - so a host that reports no count reads as "not unread"
+/// there. That is a wart in the protocol rather than a decision: the count is the truth, and
+/// the bool is a convenience that should go when the interface next changes.
 pub fn chat_from_session(reported: &SessionChat) -> Chat {
     Chat {
         jid: reported.jid.clone(),
@@ -277,7 +282,11 @@ pub async fn run(daemon: Arc<Daemon>) {
             Ok(Some(SessionEvent::Media(reported))) => apply_media(&daemon, &reported),
             Ok(Some(SessionEvent::MediaFile(file))) => apply_media_file(&daemon, &file),
             Ok(Some(SessionEvent::Contact(contact))) => {
-                let _ = daemon.store.upsert_contact(&contact.jid, &contact.name);
+                // A name that does not store is a chat list that draws the jid again, which
+                // looks like an empty address book rather than one that would not write.
+                if let Err(err) = daemon.store.upsert_contact(&contact.jid, &contact.name) {
+                    tracing::warn!(error = %err, contact = %contact.jid, "a contact name could not be stored");
+                }
             }
             Ok(Some(SessionEvent::Conversation(reported))) => {
                 let chat = chat_from_session(&reported);

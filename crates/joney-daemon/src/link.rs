@@ -278,7 +278,11 @@ pub async fn refresh_labels(daemon: &Daemon) {
             color: l.color.map(|c| c.to_string()),
         })
         .collect();
-    let _ = daemon.store.replace_labels(&labels);
+    if let Err(err) = daemon.store.replace_labels(&labels) {
+        // The event below tells the interface the label set changed. If the store did not
+        // take it, the panel shows labels the next start will not have.
+        tracing::warn!(error = %err, "the label set could not be stored");
+    }
     daemon.emit(Event::LabelChanged { labels });
 }
 
