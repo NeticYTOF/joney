@@ -1133,10 +1133,23 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::DeleteStatus { post_id } => {
             done(id, daemon.bridge_client().message_revoke(&post_id, joney_bridge::STATUS).await)
         }
-        Command::StatusList | Command::StatusPrivacy => Reply::err(
+        // One sentence for both used to say a linked device is never given other people's
+        // statuses. The posts do arrive - as messages on the `status@broadcast` chat, which the
+        // bridge downloads media for by default - so that sentence was wrong, and wrong in the
+        // direction that stops anybody building it. What is missing is a projection, not the data.
+        Command::StatusList => Reply::err(
             id,
             ErrorCode::Unsupported,
-            "a linked device is not given other people's statuses, so this can never be built (spec 3.2)",
+            "status posts arrive as messages in the status chat and are stored; nothing lists them \
+             as statuses yet",
+        ),
+        // This one is not a status list at all: it is who may see yours, which is one of the
+        // privacy settings `privacy_get` answers.
+        Command::StatusPrivacy => Reply::err(
+            id,
+            ErrorCode::Unsupported,
+            "who can see your status is one of the privacy settings; `privacy_get` answers them \
+             read-only and `privacy_set` is not built",
         ),
 
         Command::BusinessProfile { jid } => match daemon.bridge_client().business_profile(number(&jid)).await {
