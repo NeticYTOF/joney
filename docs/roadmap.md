@@ -16,6 +16,10 @@ from the code marked apart from the ones recalled.
 with rustc 1.98.1. The daemon's own tests were measured again on 1 January:
 52 unit tests and 9 against the stand-in bridge, 61 in all, 0 failed, 3.20 s for
 the bridge file and 2.57 s for the unit file. The 80 in this line was the whole
+
+That figure is the last green run, at `5a00c83`. Everything written after it - the scheduling, device
+admin, metrics, export and cache tests, about thirty of them - is unrun, so the number above is a
+floor and not a count. The first `cargo test` in the window is what turns it into one.
 workspace before the session seam and the sidecar landed, so it is a floor now
 rather than a count, and the rest of the workspace has not been re-measured since
 the merge. Unit tests cover the protocol's wire shapes, the

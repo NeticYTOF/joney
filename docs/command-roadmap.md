@@ -1,4 +1,8 @@
-# The 64 commands nothing sends: sorted
+# The commands nothing sends, and the routes nothing calls
+
+**Re-run at the end of 1 January, after the last of the night's commits.** Two of the verdicts below
+have moved since they were written and the figures are the ones the scripts print now, not the ones
+they printed two hours ago:
 
 The mirror of `docs/ui-handover.md`: commands the daemon answers that no screen asks for. Sorted
 against `docs/ui-spec.md`, which owns the screens.
@@ -7,7 +11,9 @@ Three verdicts:
 
 - **gap** - the spec asks for the screen and the interface does not have it.
 - **deliberate** - the spec does not ask, or a terminal cannot do it, or the daemon refuses it.
-- **spec gap** - the screen needs the command but the spec's own section 2.2 list never names it. A
+- **spec gap** - the screen needs the command but the spec's own section 2.2 list never names it.
+  **Resolved at the end of 1 January:** 2.2 was completed and now names every command tag, and
+  `scripts/test-gap.py` fails if one is missing. The rows marked `spec gap` below are history.
   screen built from 2.2 alone will find itself without the command it needs.
 
 ## The twenty singles
@@ -62,38 +68,37 @@ two things worth knowing before the next slice:
 2. The interface already sends `SearchInChat` and already reads `Event::Backlog`, which is the shape of
    a finished jump-to-hit with `LoadAround` missing in the middle.
 
-## The routes with no client method, re-counted late on 1 January
+## The routes with no client method, re-run
 
-Re-run, not remembered: `python3 scripts/route-diff.py` prints this list from the bridge's route table,
-the client's request paths and the fake's route table. It was 45 at the first pass, 31 at the second and
-**26 now**, because nineteen routes gained a client method tonight. Run it again before the window rather
-than trusting these numbers.
+`python3 scripts/route-diff.py`, at `be0c132`:
 
-125 bridge routes, **19 with no client method**, 22 with no entry in the fake, and every one of the 19
-is deliberate. There is nothing left on this list that is waiting to be built; what is left is waiting
-on a decision (calls), on settings screens that do not exist (device proxy, passkeys, webhooks), or on
-being operations rather than chat (the two metrics routes). The groups:
+```
+bridge routes: 125
+client calls:  110
+fake routes:   116
+no client method: 8
+no fake entry:    0
+```
 
-- **`/call/*` (6 routes).** Deliberate, and the one refusal that says why: the bridge serves them when
-  it was built with VoIP on, which `app/info` reports as `voip`, and this side has no call plumbing.
-- **`/devices/*/proxy`, `/devices/*/passkey`, `/devices/*/webhook` (8).** Device administration: a proxy
-  per device, passkeys, and the webhook a device posts to. None of it is a chat feature, and all of it
-  would need settings screens that do not exist.
-- **`/metrics`, `/app/metrics`.** Operations, not a person.
-- **`/group/info-from-link`.** A real gap, and built now: it is what a group link shows before anyone
-  joins, and `group_info` cannot answer it because the group is not on this device yet.
-- **`/group/participants/export`.** Deliberate. That route answers a CSV file rather than JSON, and
-  `GroupExportParticipants` already writes its own from `group_participants` and the local roster, which
-  is the better path: it does not depend on the bridge's CSV columns, and the file lands where this side
-  puts files.
-- **`/newsletter/live-updates` (3), `/newsletter/message-updates`, `/newsletter/messages/*/download`.**
-  Built, all five: the subscription with its expiry, the counters that moved, and the file behind a
-  post. They were left out before on the grounds that the interface had not asked for them, which is
-  the wrong reason: the brief is all of WhatsApp Web, and the wiring is the interface's job.
-- **`/send/schedules/*` (4).** Built: pause, resume, cancel and one schedule, on top of the list and the
-  send. `docs/open-findings.md` has the design decision they serve.
-- **`/user/my/groups` and `/user/my/newsletters`.** Built: both are one call, and both answer from the
-  bridge rather than from the chats this side happens to have seen.
+Eight, and every one is a call route. It was 45 at the first pass, 31 at the second, 26 in the middle
+of the night and 8 now: nineteen routes gained a client method, then the device admin eight and the
+metrics two, then the export and the single device read. The fake has an entry for every route the
+client calls, which is the number that matters for tests - a route the client calls that the fake
+cannot answer is a test that fails for the wrong reason, and it found one (`POST /user/avatar`) when
+the check was finally right.
+
+The eight that remain, and why each is deliberate:
+
+- **`/call/*` (8).** `POST /call/start`, `answer`, `hangup`, `reject`, `media`, and `GET /call/status`,
+  `logs`, `recording`. The bridge serves them when it was built with VoIP on, which `app/info` reports
+  as `voip`, and this side has no call plumbing. `CallStart`, `CallAnswer`, `CallReject`, `CallHangup`
+  and `CallState` answer `ErrorCode::Unsupported` with the cost written out, which is the honest shape:
+  a screen can show why there is no call button rather than a button that fails.
+
+Everything else on the old list is built: the device proxy, passkey and webhook routes as eight
+commands in `10.30`, the two metrics routes as `Diagnostics`, the participants export as bytes, and the
+single device read. `route-diff.py` also reports routes the client calls that the fake cannot answer,
+which is 0.
 
 ## Scheduling, the two sizes, late on 1 January
 

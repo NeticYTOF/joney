@@ -11,7 +11,7 @@ second.
 
 ## How the bridge surface was read
 
-`joney-bridge/src/client.rs` contains every route joney calls on the bridge: 76
+`joney-bridge/src/client.rs` contains every route joney calls on the bridge: 110
 route literals, from `/app/info` to `/user/unblock`, extracted today and listed
 below. That list is the proof for every "no bridge route" row in this table.
 
