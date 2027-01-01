@@ -1751,6 +1751,7 @@ mod tests {
             "QueueDepth",
             "Notice",
         ];
+        assert_eq!(NAMES.len(), 27, "the document lists 27 events");
         for name in NAMES {
             let wire = format!(r#"{{"event":"{name}"}}"#);
             let said = match serde_json::from_str::<Event>(&wire) {
