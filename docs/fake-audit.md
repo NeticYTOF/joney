@@ -57,6 +57,26 @@ where the real handler returns the next challenge step. `PasskeyChallenge` decod
 `status: ""`, which reads as "no step" - which is what the daemon does with it today, so the test
 that covers it is a test of the route and not of the answer.
 
+## Held against the handler, route by route
+
+Every route below was read in the bridge's Go source and compared with the fake's answer, field by
+field. Two defects came out of it, both fixed: `resolved_phone` was read from the wrong level of
+`InfoResponse`, and pause/resume/cancel parsed a row from a route that answers `Results: nil`.
+
+| family | source read | state |
+| --- | --- | --- |
+| devices: get, webhook, proxy, proxy check, passkey challenge, passkey response and confirm | `ui/rest/device.go`, `domains/device/interfaces.go`, `chatstorage.go` | matches; webhook answers `_set` flags, passkey response answers `device_id` only |
+| chat: list, messages, read, pin, mute, disappearing | `ui/rest/chat.go`, `domains/chat/chat.go` | matches |
+| group: participants, add/remove/promote/demote, settings | `ui/rest/group.go`, `domains/group/group.go` | matches; `ParticipantStatus` has `add_request` as optional and the fake leaves it out |
+| user: info, check, avatar | `ui/rest/user.go`, `domains/user/account.go` | matches after the `resolved_phone` fix |
+| newsletter: info, create, live updates, directory, message updates, download | `domains/newsletter`, the fake's `channel()` | matches |
+| send: text, media, link, contact, location, poll, scheduled | `domains/send/send.go` (`GenericResponse`) | matches, including the scheduled answer with no message id |
+| schedules: list, get, pause, resume, cancel | `ui/rest/schedule.go` | matches after the pause/resume/cancel fix |
+| labels: list, create, rename, delete | `ui/rest/label.go` | matches |
+
+Not yet held against a handler: the status family, community, calls, and the remaining group
+settings routes. Those are the remainder of the sweep.
+
 ## What this became
 
 It is a check now: `ANSWER_FIELDS` in `tests/bridge.rs` names the fields an answer must carry for
