@@ -202,4 +202,12 @@ Its diagnostics are two `Fprintf(os.Stderr)` lines and `waLog.Noop` for whatsmeo
 stderr is inherited from the daemon - which is a null device when the UI started it. So the
 sidecar has no log on the normal path, and pairing is exactly when that hurts.
 
+**Fixed, unverified:** the pairing flag (`a21d5e6`), a logout clearing the chat list
+(`a21d5e6`), `scanner.Err` and the dropped encode error (`a21d5e6`), and an undecryptable
+message now reaching the person as a warning notice instead of vanishing (`fc74c22`: a new
+`undecryptable` frame carrying whatsmeow's `IsUnavailable`, `Frame::Undecryptable`,
+`SessionEvent::Unreadable`, and one notice naming the chat). **Planned, not written:**
+revokes and edits becoming their own frames, and what a signal should do -
+`docs/plan-revoke-and-signals.md`, with the checks to make in the pinned whatsmeow first.
+
 Written up in `sidecar-go-review.md` on the author's machine, with what the file gets right.
