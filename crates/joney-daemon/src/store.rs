@@ -115,6 +115,58 @@ fn keep_an_old_store_aside(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// The columns a table gained after it first shipped.
+///
+/// `CREATE TABLE IF NOT EXISTS` leaves an existing table exactly as it is, so a column added to the
+/// schema above never reaches a store that was created before it - every query naming that column
+/// then fails on the first read. This is the list that closes the gap, and it is additive on purpose:
+/// a column is added, nothing is dropped and nothing is rewritten. `(table, column, definition)`, and
+/// the definition has to carry a default because an existing row has to get a value.
+const ADDED_COLUMNS: &[(&str, &str, &str)] = &[
+    ("chats", "ephemeral_secs", "INTEGER NOT NULL DEFAULT 0"),
+    ("chats", "labels", "TEXT NOT NULL DEFAULT '[]'"),
+    ("chats", "unread", "INTEGER NOT NULL DEFAULT 0"),
+    ("chats", "unread_count", "INTEGER"),
+    ("chats", "pinned", "INTEGER NOT NULL DEFAULT 0"),
+    ("chats", "muted_until", "INTEGER"),
+    ("chats", "draft", "TEXT"),
+    ("chats", "last_read_at", "INTEGER"),
+    ("chats", "cleared_at", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "reply_preview", "TEXT"),
+    ("messages", "edited_at", "INTEGER"),
+    ("messages", "starred", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "forwarded", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "view_once", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "expires_at", "INTEGER"),
+    ("messages", "poll", "TEXT"),
+    ("messages", "location", "TEXT"),
+    ("messages", "contacts", "TEXT"),
+    ("messages", "deleted", "INTEGER NOT NULL DEFAULT 0"),
+    ("messages", "client_id", "TEXT"),
+];
+
+/// Bring an existing store up to the schema above, one column at a time.
+///
+/// Every step is additive and idempotent: a column that is already there is skipped, so this runs on
+/// every open and does nothing on a store that is already current. It returns the columns it added so
+/// the caller can log them - a store that silently changed shape at startup is the kind of thing
+/// someone should be able to find afterwards.
+fn migrate(c: &Connection) -> Result<Vec<String>> {
+    let mut added = Vec::new();
+    for (table, column, definition) in ADDED_COLUMNS {
+        let exists: i64 = c.query_row(
+            &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
+            [column],
+            |r| r.get(0),
+        )?;
+        if exists == 0 {
+            c.execute_batch(&format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"))?;
+            added.push(format!("{table}.{column}"));
+        }
+    }
+    Ok(added)
+}
+
 /// What a startup sweep did, for the line it logs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Swept {
@@ -276,13 +328,22 @@ impl Store {
             );
             "#,
         )?;
-        let has_cleared: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'cleared_at'",
-            [],
-            |r| r.get(0),
-        )?;
-        if has_cleared == 0 {
-            conn.execute_batch("ALTER TABLE chats ADD COLUMN cleared_at INTEGER NOT NULL DEFAULT 0")?;
+        // The upgrade step, in its own function: a store written by an older build keeps its tables,
+        // so every column added since is added here. The `cleared_at` case that used to sit inline is
+        // one line of this list now, which is the point - the next column is a list entry rather than
+        // a new special case that someone has to remember to write.
+        match migrate(&conn) {
+            Ok(added) if !added.is_empty() => {
+                tracing::info!(columns = ?added, "the store was brought up to the current schema");
+            }
+            Ok(_) => {}
+            Err(err) => {
+                // A column that cannot be added is not a reason to lose the store, but it is a
+                // reason to say so: the queries that need it will fail, and this is the line that
+                // explains why.
+                tracing::error!(error = %err, "the store could not be brought up to the current schema");
+                return Err(err);
+            }
         }
         // Starred messages are rare and the list asks for them newest first, so the
         // index has to start with the flag: without it sqlite walks the chat index
@@ -2281,6 +2342,92 @@ mod tests {
             assert!(
                 names.iter().any(|n| n == wanted),
                 "{wanted} is missing: a query that needs it would scan the whole table. Have: {names:?}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A store written by an older build opens, gains what it is missing, and keeps every row.
+    ///
+    /// This is the upgrade path, and it is the thing that has to be right before any of tonight's
+    /// work reaches a real history: the schema above is a set of `CREATE TABLE IF NOT EXISTS`, which
+    /// leaves an existing table exactly as it is. An old store keeps its old shape, so every column
+    /// added since has to be added by `migrate` or the first read that names one fails - on his
+    /// laptop, with his messages in it, which is the one dataset nothing here has touched.
+    #[test]
+    fn an_older_store_opens_gains_what_it_is_missing_and_keeps_its_rows() {
+        let path = std::env::temp_dir().join(format!("joney-upgrade-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            // A store from before the columns in `ADDED_COLUMNS`: the tables with only the columns
+            // a thread needed to draw, and no indexes at all.
+            let old = rusqlite::Connection::open(&path).expect("an old store");
+            old.execute_batch(
+                "CREATE TABLE chats (
+                     account TEXT NOT NULL DEFAULT '', jid TEXT NOT NULL, kind TEXT NOT NULL,
+                     name TEXT NOT NULL DEFAULT '', last_message_at INTEGER NOT NULL DEFAULT 0,
+                     preview TEXT, preview_kind TEXT, archived INTEGER NOT NULL DEFAULT 0,
+                     PRIMARY KEY (account, jid));
+                 CREATE TABLE messages (
+                     account TEXT NOT NULL DEFAULT '', id TEXT NOT NULL, chat_jid TEXT NOT NULL,
+                     sender_jid TEXT NOT NULL DEFAULT '', sender_name TEXT NOT NULL DEFAULT '',
+                     ts INTEGER NOT NULL, from_me INTEGER NOT NULL DEFAULT 0,
+                     kind TEXT NOT NULL DEFAULT 'text', text TEXT, reply_to TEXT, media TEXT,
+                     ack TEXT NOT NULL DEFAULT 'sent',
+                     PRIMARY KEY (account, id));
+                 INSERT INTO chats (account, jid, kind, name, last_message_at)
+                     VALUES ('10@s.whatsapp.net', '20@s.whatsapp.net', 'dm', 'Ana', 5);
+                 INSERT INTO messages (account, id, chat_jid, ts, text)
+                     VALUES ('10@s.whatsapp.net', 'M1', '20@s.whatsapp.net', 5, 'hello from before');",
+            )
+            .expect("the old schema");
+        }
+
+        let store = Store::open(&path).expect("an old store opens");
+        store.set_account("10@s.whatsapp.net");
+
+        let columns: Vec<String> = store
+            .with(|c| {
+                let mut st = c.prepare("SELECT name FROM pragma_table_info('messages')")?;
+                let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+            })
+            .expect("the column list");
+        for wanted in ["starred", "deleted", "client_id", "poll", "location", "contacts"] {
+            assert!(
+                columns.iter().any(|c| c == wanted),
+                "{wanted} was not added to the old table: {columns:?}"
+            );
+        }
+
+        // Nothing was lost, and a column that did not exist reads as its default rather than
+        // failing the query.
+        let chats = store.chats(false).expect("the chat list reads");
+        assert_eq!(chats.len(), 1, "the chat written before the upgrade is still there");
+        assert_eq!(chats[0].name, "Ana");
+        assert_eq!(chats[0].unread, 0, "an added column gets its default on an old row");
+        let (messages, more) = store
+            .messages("20@s.whatsapp.net", None, 10)
+            .expect("the thread reads");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].text.as_deref(), Some("hello from before"));
+        assert!(!more, "one message is one page");
+
+        // And the indexes the upgrade is for are built on the old tables.
+        let indexes: Vec<String> = store
+            .with(|c| {
+                let mut st = c.prepare(
+                    "SELECT name FROM sqlite_master WHERE type = 'index'
+                       AND tbl_name IN ('messages', 'edits')",
+                )?;
+                let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+            })
+            .expect("the index list");
+        for wanted in ["messages_by_chat", "messages_pending", "messages_with_local_file"] {
+            assert!(
+                indexes.iter().any(|n| n == wanted),
+                "{wanted} was not built on the old table: {indexes:?}"
             );
         }
         let _ = std::fs::remove_file(&path);
