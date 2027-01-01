@@ -279,6 +279,21 @@ pub struct Schedule {
     pub scheduled_at: String,
     pub next_run_at: String,
     pub last_error: String,
+    /// Empty for a send that happens once. Otherwise the bridge's own word: `daily`, `weekly` or
+    /// `monthly`.
+    pub recurrence: String,
+    /// The zone `scheduled_at` and `next_run_at` are in, so a row can be drawn without guessing
+    /// from the machine's own clock.
+    pub timezone: String,
+    /// Which days a weekly recurrence lands on, 0 = Sunday. Empty for the other kinds.
+    pub weekdays: Vec<u32>,
+    /// The day a monthly recurrence lands on. 0 for the other kinds.
+    pub day_of_month: u32,
+    /// When the series stops, if it was given an end.
+    pub end_at: Option<String>,
+    /// How many times the series may run, and how many times it has.
+    pub occurrence_limit: u32,
+    pub occurrence_count: u32,
 }
 
 /// `GET /send/schedules` answers a page of them.

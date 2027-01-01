@@ -731,7 +731,17 @@ impl Fake {
                     .map(|(id, status)| json!({"id": id, "message_type": "text",
                         "phone": ANA, "summary": "later", "status": status,
                         "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
-                        "last_error": if status == "failed" { "the phone was offline" } else { "" }}))
+                        "last_error": if status == "failed" { "the phone was offline" } else { "" },
+                        // The whole recurrence: a row that loses it can only be drawn as a send
+                        // that happens once. S1 repeats every Monday, Wednesday and Friday; S2 is
+                        // a single send and says so with zeroes and an empty list.
+                        "recurrence": if id == "S1" { "weekly" } else { "" },
+                        "timezone": if id == "S1" { "Asia/Kolkata" } else { "" },
+                        "weekdays": if id == "S1" { json!([1, 3, 5]) } else { json!([]) },
+                        "day_of_month": 0,
+                        "end_at": if id == "S1" { json!("2027-01-31T18:30:00Z") } else { Value::Null },
+                        "occurrence_limit": if id == "S1" { 10 } else { 0 },
+                        "occurrence_count": if id == "S1" { 3 } else { 0 }}))
                     .collect();
                 json!({"data": rows, "pagination": {"limit": 0, "offset": 0, "total": rows.len()}})
             }
@@ -740,7 +750,9 @@ impl Fake {
             // that answers something else turns this into a decode error, which is the loud failure.
             "GET /send/schedules/*" => json!({"id": id, "message_type": "text", "phone": ANA,
                 "summary": "later", "status": "active", "scheduled_at": "2026-12-24T11:00:00Z",
-                "next_run_at": "2026-12-24T11:00:00Z", "last_error": ""}),
+                "next_run_at": "2026-12-24T11:00:00Z", "last_error": "",
+                "recurrence": "", "timezone": "", "weekdays": [], "day_of_month": 0,
+                "end_at": null, "occurrence_limit": 0, "occurrence_count": 0}),
             // `ui/rest/schedule.go`: pause, resume and cancel answer `Results: nil`. They used to
             // answer a whole row here, which the client parsed - so a decode error on the real
             // bridge was invisible to every test.
@@ -2882,5 +2894,35 @@ async fn a_write_that_fails_marks_the_chat_and_the_next_pass_re_reads_it() {
     // And it does not ask twice: the mark is taken, not read.
     history::reconcile(&joney.daemon).await;
     assert_eq!(fake.asked("GET /chat/*/messages").len(), after, "a chat was re-read again for nothing");
+    joney.end();
+}
+
+/// A schedule that repeats says so, all the way to the screen that has to draw it.
+///
+/// The bridge sends the whole recurrence, and it is the difference between "nine o'clock" and
+/// "every Monday, Wednesday and Friday at nine". A row that drops it can only be drawn as a send
+/// that happens once, and the person finds out by receiving the same message again.
+#[tokio::test]
+async fn a_repeating_schedule_keeps_its_recurrence() {
+    let fake = Fake::start(true).await;
+    let joney = Joney::start(&fake, "schedule-repeat").await;
+
+    let rows: Vec<Schedule> = serde_json::from_value(
+        joney.get(Command::SchedulesList { status: None }).await,
+    )
+    .expect("a page of schedules");
+
+    let weekly = rows.iter().find(|s| s.id == "S1").expect("the repeating one");
+    assert_eq!(weekly.recurrence, "weekly");
+    assert_eq!(weekly.timezone, "Asia/Kolkata");
+    assert_eq!(weekly.weekdays, vec![1, 3, 5], "Monday, Wednesday and Friday");
+    assert_eq!(weekly.end_at.as_deref(), Some("2027-01-31T18:30:00Z"));
+    assert_eq!((weekly.occurrence_limit, weekly.occurrence_count), (10, 3));
+
+    // The one that happens once says so, rather than being guessed at from a missing field.
+    let once = rows.iter().find(|s| s.id == "S2").expect("the single one");
+    assert_eq!(once.recurrence, "");
+    assert!(once.weekdays.is_empty());
+    assert_eq!(once.end_at, None);
     joney.end();
 }

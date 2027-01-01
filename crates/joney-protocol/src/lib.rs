@@ -1420,6 +1420,24 @@ pub struct Schedule {
     pub scheduled_at: String,
     pub next_run_at: String,
     pub last_error: String,
+    /// Empty when the send happens once. Otherwise `daily`, `weekly` or `monthly` - the bridge's
+    /// own words, because a screen that says "every Monday" is reading these three fields and not
+    /// inventing a schedule of its own.
+    pub recurrence: String,
+    /// The zone `scheduled_at` and `next_run_at` are in. Without it a row can only be drawn in
+    /// whatever zone the machine happens to be in, which is wrong for a send somebody scheduled
+    /// from a phone somewhere else.
+    pub timezone: String,
+    /// The days a weekly recurrence lands on, 0 = Sunday. Empty for every other kind.
+    pub weekdays: Vec<u32>,
+    /// The day a monthly recurrence lands on. 0 for every other kind.
+    pub day_of_month: u32,
+    /// When the series stops, if it was given an end.
+    pub end_at: Option<String>,
+    /// How many times the series may run, and how many times it has. A series that has run its
+    /// limit is finished even though `status` still says active until the bridge says otherwise.
+    pub occurrence_limit: u32,
+    pub occurrence_count: u32,
 }
 
 /// A channel with live updates on.

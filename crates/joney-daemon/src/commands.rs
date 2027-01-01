@@ -2469,6 +2469,13 @@ fn schedule(s: joney_bridge::models::Schedule) -> joney_protocol::Schedule {
         scheduled_at: s.scheduled_at,
         next_run_at: s.next_run_at,
         last_error: s.last_error,
+        recurrence: s.recurrence,
+        timezone: s.timezone,
+        weekdays: s.weekdays,
+        day_of_month: s.day_of_month,
+        end_at: s.end_at,
+        occurrence_limit: s.occurrence_limit,
+        occurrence_count: s.occurrence_count,
     }
 }
 
