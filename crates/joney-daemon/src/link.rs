@@ -629,7 +629,10 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
         BridgeEvent::Device { kind, payload } => apply_device(daemon, &kind, payload).await,
         BridgeEvent::GroupJoined { .. } => refresh_soon(daemon),
         BridgeEvent::Unhandled { event, .. } => {
-            tracing::debug!(event = %event, "bridge event with no handler yet");
+            // `info`, not `debug`: the log file runs at `info` and this is the one line
+            // that says a new kind of bridge event arrived, which is the first thing worth
+            // knowing when something the phone did never shows up here.
+            tracing::info!(event = %event, "bridge event with no handler yet");
         }
     }
 }

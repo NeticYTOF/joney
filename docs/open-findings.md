@@ -166,9 +166,9 @@ Fixed in `crates/joney/src/main.rs`: `init_tracing` now writes two layers - the 
 prints the path and the last twenty lines after the store counts, so a bridge that is down
 still shows the log before it fails. Not built or run.
 
-Still open: the `debug!` line for an unhandled bridge event stays invisible, because the
-file runs at `info` and `debug` is below it. That line has to move to `info` before anything
-reads it.
+The unhandled-bridge-event line moved from `debug!` to `info!` (`link.rs`), so it is now in
+the file too: one line per event joney had no handler for, which is the first thing worth
+knowing when something the phone did never arrives.
 
 Related, same file: the link and sidecar tasks are spawned with their handles dropped
 (`lib.rs:49`, `55`), so if either returns or panics the daemon keeps serving a socket with
