@@ -61,7 +61,22 @@ cited = {c for c in cited if c in variants}
 if dropped:
     print('not commands, dropped:', ', '.join(dropped))
 
+# A proof cell names the test that proves it. That only stays true if a rename is caught, so every
+# function name a cell names is checked against the tests that exist.
+fn_names = set()
+for m in re.finditer(r'(?:async )?fn (\w+)\(', corpus):
+    fn_names.add(m.group(1))
+named = set()
+for line in doc.split('\n'):
+    if 'tests:' in line:
+        named |= set(re.findall(r'`([a-z][a-z0-9_]+)`', line.split('tests:', 1)[1]))
+dead = sorted(n for n in named if n not in fn_names)
+
 missing = sorted(c for c in cited if f'Command::{c}' not in corpus)
+if dead:
+    print('proof cells naming a test that is not there:', len(dead))
+    for name in dead:
+        print('  ', name)
 print('cited commands:', len(cited))
 print('no test names them:', len(missing))
 for c in missing:
