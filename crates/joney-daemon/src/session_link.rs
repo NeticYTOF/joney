@@ -1091,7 +1091,7 @@ mod stream_tests {
     /// brought this tree together had a refusal arm for it on one side and the
     /// real arm on the other, and this pins which one won.
     #[tokio::test]
-    async fn a_search_over_every_chat_is_answered_rather_than_refused() {
+    async fn a_search_across_chats_is_answered_rather_than_refused() {
         let dir = scratch("search-all");
         let mut config = crate::config::Config::default();
         config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();

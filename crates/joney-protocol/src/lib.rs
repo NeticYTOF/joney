@@ -1675,10 +1675,16 @@ mod tests {
     /// command the UI sends and the daemon answers as unknown - which reads as a broken build
     /// rather than as a renamed command. The list is taken from the document, not from memory.
     ///
-    /// The length is asserted too: if the document gains or loses a command, this fails and the
-    /// list and the number are updated together, which is the only way they stay true.
+    /// The length is asserted too, so a name added to the list without the number is a failure
+    /// rather than a quiet widening.
+    ///
+    /// What this does not do is read the specification: nothing here opens the document the names
+    /// were copied from, so a command the document gains is only noticed when a person copies it
+    /// into this list. The name used to say "every command name in the spec", which claimed the
+    /// check that is missing; it now says what it checks. `docs/protocol.md` carries the rules,
+    /// not the list.
     #[test]
-    fn every_command_name_in_the_spec_is_a_name_serde_knows() {
+    fn every_command_name_this_crate_knows_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
             "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
             "send_text", "send_media", "send_poll", "react", "unreact", "edit",
@@ -1711,8 +1717,11 @@ mod tests {
         }
     }
 
+    /// The same caveat as the command list above: this is the list this crate carries, not the
+    /// document. Nothing here reads the specification, and the length is not asserted either, so a
+    /// name copied in and a name forgotten are both silent.
     #[test]
-    fn every_event_name_in_the_spec_is_a_name_serde_knows() {
+    fn every_event_name_this_crate_knows_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
             "MessageNew",
             "MessageEdit",
