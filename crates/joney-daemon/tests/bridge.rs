@@ -105,9 +105,10 @@ const ROUTES: &[(&str, &str, &str)] = &[
 //   `SESSION_SAVED_ERROR`, `DEVICE_NOT_READY`, `ALREADY_LOGGED_IN`, ...) and the code a recovered
 //   panic carries was not traced;
 // - the 404 body. Fiber's default is a plain-text `Cannot GET /path`, not JSON;
-// - the `status` strings on a send and a download. A send's real value is a sentence built as
-//   `"<action> <phone> (server timestamp: <ts>)"` (`usecase/send.go`); nothing here reads either
-//   one, so neither was reproduced;
+// - the `status` and `message` sentences: on a send, a download, and each chat mutation. A send's
+//   real value is built as `"<action> <phone> (server timestamp: <ts>)"` (`usecase/send.go`), and the
+//   mutations' sentences were not read at all. The field names and types are the structs'; the
+//   sentences are not. Nothing here reads them;
 // - the per-participant array from `POST /group/participants`, and the mute-duration rule
 //   (0, 28800, 604800): the request struct documents those three values, but the handler's
 //   enforcement of them was not read;
@@ -285,6 +286,11 @@ impl Fake {
                    "state": if *linked { "logged_in" } else { "disconnected" }})
         };
         let sent = json!({"message_id": format!("S{}", self.asked.lock().unwrap().len()), "status": "sent"});
+        // The fake's own parameters arrive as strings from a query and as typed JSON from a body.
+        let said = |k: &str| given[k].as_bool().unwrap_or_else(|| given[k].as_str() == Some("true"));
+        let number_of = |k: &str| {
+            given[k].as_i64().or_else(|| given[k].as_str().and_then(|v| v.parse().ok())).unwrap_or(0)
+        };
         let results = match *route {
             "GET /app/info" => json!({"version": "v10.9.0"}),
             "GET /devices" => json!({"data": self.slots.lock().unwrap().iter().map(slot).collect::<Vec<_>>()}),
@@ -393,6 +399,24 @@ impl Fake {
             "GET /newsletter/messages" => json!({"data": [{"server_id": 7, "message_id": "N", "type": "text",
                 "timestamp": time(5), "text": "post", "reaction_counts": {"👍": 3}}], "next_before": 7}),
             "GET /newsletter/directory" => json!({"data": [{"id": "5@newsletter"}], "next_cursor": "c", "has_more": true}),
+            // The chat mutations the real API answers with a domain response (`domains/chat/chat.go`).
+            // The fake used to answer all of these with no `results` at all, which the real bridge
+            // never does for them. The field names and types are the structs'; the sentences are not
+            // (see the guesses at the top of `struct Fake`).
+            "POST /chat/*/read" => json!({"status": "success", "message": "Chat marked as read",
+                "chat_jid": id, "read": said("read")}),
+            "POST /chat/*/pin" => json!({"status": "success", "message": "Chat pinned",
+                "chat_jid": id, "pinned": said("pinned")}),
+            "POST /chat/*/mute" => json!({"status": "success", "message": "Chat muted",
+                "chat_jid": id, "muted": said("muted"),
+                "duration_seconds": number_of("duration_seconds")}),
+            "POST /chat/*/archive" => json!({"status": "success", "message": "Chat archived",
+                "chat_jid": id, "archived": said("archived")}),
+            "POST /chat/*/disappearing" => json!({"status": "success",
+                "message": "Disappearing timer set", "chat_jid": id,
+                "timer_seconds": number_of("timer_seconds")}),
+            "POST /chat/*/label" => json!({"chat_jid": id, "label_id": given["label_id"],
+                "labeled": said("labeled")}),
             // nothing to say, and the bridge does not say it
             _ => return (200, json!({"code": "SUCCESS", "message": "done"})),
         };
