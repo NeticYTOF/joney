@@ -367,3 +367,14 @@ What is left is not a bug but a gap: no command reaches any of the four. A group
 already serve, and `check` and `presence/subscribe` are the two questions a "new chat" screen asks
 before it writes anything. That is roadmap material, and it belongs next to the twenty single
 commands in `docs/command-roadmap.md`.
+## Mute, late on 1 January
+
+**The stored end of a mute was the one that was asked for.** `MuteChatResponse` carries
+`muted_until`, and the client does not read it: `chat_mute` is a `post_ok`. The daemon fills the gap
+with its own arithmetic, and until now that arithmetic was wrong in the same direction as the
+request - `mute_length` snaps fourteen hours to eight, and the row stored fourteen. Fixed by storing
+the snapped length (`a_mute_is_stored_for_the_length_it_actually_has`).
+
+What is still open: the bridge's own `muted_until` is the truth, and reading it needs an RFC 3339
+parse on the daemon side that nothing does yet. The same answer says `muted`, so a bridge that
+refused a mute would still read as a mute here.

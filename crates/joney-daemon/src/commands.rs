@@ -681,11 +681,22 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if let Err(e) = client.chat_mute(&target, muted, duration).await {
                 return refuse(id, e);
             }
+            // WhatsApp knows three mute lengths and snaps to the nearest, so a request for fourteen
+            // hours is a mute for eight (`mute_length`). What the chat list stores has to be the end
+            // the mute actually has, or the row claims a mute that has already ended and the chat
+            // looks silenced when it is not. A duration of zero is "until it is unmuted", where the
+            // request is the truth; the bridge's own `muted_until` would be better still and is
+            // noted in `docs/open-findings.md`.
+            let ends = match (muted, duration.unwrap_or(0)) {
+                (false, _) => None,
+                (true, 0) => until,
+                (true, secs) => Some(now_ms() + secs * 1000),
+            };
             if let Err(err) = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,
                 None,
-                Some(until),
+                Some(ends),
                 None,
                 None,
                 None,
@@ -696,7 +707,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 jid: chat_jid,
                 archived: None,
                 pinned: None,
-                muted_until: Some(until),
+                muted_until: Some(ends),
                 unread: None,
                 unread_count: None,
             });

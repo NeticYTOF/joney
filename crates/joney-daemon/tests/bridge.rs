@@ -567,9 +567,18 @@ impl Fake {
                 "chat_jid": id, "read": said("read")}),
             "POST /chat/*/pin" => json!({"status": "success", "message": "Chat pinned",
                 "chat_jid": id, "pinned": said("pinned")}),
-            "POST /chat/*/mute" => json!({"status": "success", "message": "Chat muted",
-                "chat_jid": id, "muted": said("muted"),
-                "duration_seconds": number_of("duration_seconds")}),
+            // `MuteChatResponse.MutedUntil` is `omitempty`: present only for a timed mute, empty
+            // for a mute with no end and for an unmute (`domains/chat/chat.go`).
+            "POST /chat/*/mute" => {
+                let muted = said("muted");
+                let secs = number_of("duration_seconds");
+                let mut answer = json!({"status": "success", "message": "Chat muted",
+                    "chat_jid": id, "muted": muted, "duration_seconds": secs});
+                if muted && secs > 0 {
+                    answer["muted_until"] = json!(format!("2026-12-24T18:00:00Z"));
+                }
+                answer
+            }
             "POST /chat/*/archive" => json!({"status": "success", "message": "Chat archived",
                 "chat_jid": id, "archived": said("archived")}),
             "POST /chat/*/disappearing" => json!({"status": "success",
@@ -1484,6 +1493,40 @@ async fn a_bridge_without_the_detailed_route_falls_back_to_the_thin_list() {
     assert_eq!(
         list[0]["name"], "Ana",
         "the thin route's name when the detailed one is not there: {list}"
+    );
+    joney.end();
+}
+
+/// A mute lasts one of three lengths, and the chat list has to say the one it lasts.
+///
+/// WhatsApp knows eight hours, a week, or no end (`mute_length`). A request for fourteen hours is a
+/// mute for eight, and the daemon used to store the time it was asked for: the row then claimed a
+/// mute that ended hours earlier, and the chat looked silenced when it was not.
+#[tokio::test]
+async fn a_mute_is_stored_for_the_length_it_actually_has() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "mute-snap").await;
+
+    let asked = joney_protocol::now_ms() + 14 * 3_600_000;
+    joney
+        .get(Command::Mute { chat_jid: ana(), until: Some(asked) })
+        .await;
+    assert_eq!(
+        fake.asked("POST /chat/*/mute")[0]["duration_seconds"], 28800,
+        "fourteen hours is a mute for eight"
+    );
+
+    let Event::ChatFlagChanged { muted_until, .. } =
+        joney.until(|e| matches!(e, Event::ChatFlagChanged { .. })).await
+    else {
+        panic!("a mute always says what became of the chat")
+    };
+    let said = muted_until.flatten().expect("a timed mute has an end");
+    let eight_hours = joney_protocol::now_ms() + 28_800_000;
+    assert!(
+        (said - eight_hours).abs() < 60_000,
+        "eight hours from now, not the fourteen that were asked for: {said} vs {eight_hours}"
     );
     joney.end();
 }
