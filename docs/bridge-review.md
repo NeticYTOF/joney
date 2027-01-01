@@ -333,3 +333,36 @@ and does that function run on the inbound path our daemon receives? `image`, `au
 
 **Not yet done:** the other 156 fields (device, chat, group, newsletter, call, status, poll), and the
 `String`-versus-`Option<String>` check - a field our model says is present that arrives as `""`.
+
+## Field sitting, chunk 2: `rest` and `source` - both alarms retired
+
+Chunk 1 left two fields flagged: `rest` and `source`, neither assigned anywhere in the Go tree, and
+`rest` read by `link.rs:820` to decide whether a text-less message is worth showing at all. Both are
+retired, and the reason for each is on our side of the boundary.
+
+**`rest` is not a wire field.** `models.rs`:
+
+```rust
+/// Whatever else was in there: an order, a list, an album heading.
+#[serde(flatten)]
+pub rest: serde_json::Map<String, serde_json::Value>,
+```
+
+`#[serde(flatten)]` collects every key the other fields did not claim. Nothing in the bridge assigns
+it because nothing can - it is our own name for the remainder. The search that flagged it was
+looking for a key we invented. `link.rs:820` walking `p.rest` is therefore correct and always has
+content to walk when the payload carries anything unusual, which is exactly what it was written for.
+
+**`source` is a field nothing sends and nothing reads.** `pub source: Option<String>` in the same
+struct; no Go tag, no map literal, and no use of `p.source` anywhere in `crates/`. It is optional, so
+it deserialises as `None` forever and changes nothing. Dead weight rather than a defect - worth
+deleting when the model is next touched, not worth a change of its own.
+
+**What chunk 2 actually cost and taught.** Two of the eleven fields that looked most dangerous were
+artefacts of the search: one a Rust-side construct, one a dead optional. The lesson is the same one
+chunk 1 recorded from the other direction - a key that appears nowhere in the other codebase may
+never have been meant to travel.
+
+**Next chunk:** the five that decide `MediaKind` - `image`, `video`, `video_note`, `audio`,
+`document`, `sticker` - each traced to the function that assigns it and to whether that function runs
+on the inbound path our daemon receives.
