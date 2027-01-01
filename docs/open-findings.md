@@ -387,3 +387,15 @@ that happened. That one is a real gap, and it is the next thing in this file to 
 channel's name out of a directory page got the default here and a real name against a live bridge
 (`e1dbda1`). The messages answer was missing `views_count` and `forwards_count`, which have no
 `omitempty`. `MessageInfo.referral_metadata` is modelled now rather than dropped; nothing renders it.
+**`Muted` in the mute answer is an echo, not a verdict.** `MuteChat` sets `response.Muted = muted`
+straight from the request (`usecase/chat.go`), so there is nothing to read there: a refused mute is
+an error status, which the daemon already turns into a refusal, and never a 200 with `muted: false`.
+The same function shows where the snapping lives: the bridge does `time.Duration(DurationSeconds)`,
+with no rounding, so the eight hours, the week and "no end" are this side's `mute_length`. That is
+why the stored end is this side's to compute and not a number to read back.
+
+**The message actions are read as statuses.** `Revoke`, `Update`, `React`, `MarkAsRead` and
+`MarkAsPlayed` answer a `GenericResponse`, and `Delete`, `Star` and `Unstar` answer no results at all;
+every client method over them is a `post_ok`, which is right for both. The fake's envelope always
+carries `results`, which the real one omits for those three, so the fixture would pass a method that
+read a body the bridge never sends. Noted in the fixture itself.

@@ -630,6 +630,12 @@ impl Fake {
             // nothing to say, and the bridge does not say it
             _ => return (200, json!({"code": "SUCCESS", "message": words})),
         };
+        // This envelope always carries `results`, and the real one does not: `DeleteMessage`,
+        // `StarMessage` and `UnstarMessage` answer `Results: nil` (`ui/rest/message.go`). Every
+        // client method over those routes is a `post_ok`, which never looks at the body, so the
+        // difference is invisible today. A method that started reading `results` there would pass
+        // here and fail against a live bridge. That is a limit of this fixture, named rather than
+        // hidden.
         (200, json!({"code": "SUCCESS", "message": words, "results": results}))
     }
 }
