@@ -2932,3 +2932,39 @@ async fn a_repeating_schedule_keeps_its_recurrence() {
     assert_eq!(once.end_at, None);
     joney.end();
 }
+
+/// A scheduled message that answers another one is still a reply when it goes.
+///
+/// `SendText` has carried `reply_to` and `mentions` since it existed; `ScheduleSend` did not, and
+/// the daemon passed `None` and an empty list - so a message written as a reply and then scheduled
+/// arrived as a new message, with nothing anywhere saying the reply had been dropped. The two
+/// commands now carry the same fields, and this is the assertion that they reach the bridge.
+#[tokio::test]
+async fn a_scheduled_reply_keeps_the_message_it_answers() {
+    let fake = Fake::start(true).await;
+    let joney = Joney::start(&fake, "scheduled-reply").await;
+    let at = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("this machine's clock is after 1970")
+        .as_millis() as i64
+        + 3_600_000;
+
+    let reply = joney
+        .ask(Command::ScheduleSend {
+            chat_jid: s(ANA),
+            text: s("later"),
+            at,
+            timezone: s("Asia/Kolkata"),
+            reply_to: Some(s("m300")),
+            mentions: vec![s("30@s.whatsapp.net")],
+        })
+        .await;
+    assert!(reply.ok, "{:?}", reply.error);
+
+    let asked = fake.asked("POST /send/message");
+    let sent = asked.last().expect("the bridge was asked to schedule it");
+    assert!(sent["scheduled_at"].as_str().is_some_and(|s| !s.is_empty()), "it is still a scheduled send");
+    assert_eq!(sent["reply_message_id"], "m300", "a scheduled reply is still a reply");
+    assert_eq!(sent["mentions"], json!(["30@s.whatsapp.net"]), "and keeps who it mentions");
+    joney.end();
+}
