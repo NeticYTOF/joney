@@ -359,6 +359,23 @@ impl Store {
         self.account.read().expect("account lock poisoned").clone()
     }
 
+    // -- freshness ------------------------------------------------------
+
+    /// Record that the store is current as of `ms`.
+    ///
+    /// Nothing reads this yet, on purpose: how to show "as of when" is the
+    /// interface's decision and the interface is not ours. Recording it now means
+    /// the day it wants to, the fact is there instead of needing a migration and a
+    /// guess about what the past looked like.
+    pub fn mark_synced(&self, ms: i64) -> Result<()> {
+        self.meta_set("last_sync_at", &ms.to_string())
+    }
+
+    /// When the store last heard from the bridge, if it ever has.
+    pub fn synced_at(&self) -> Result<Option<i64>> {
+        Ok(self.meta_get("last_sync_at")?.and_then(|v| v.parse().ok()))
+    }
+
     // -- meta -----------------------------------------------------------
 
     pub fn meta_get(&self, key: &str) -> Result<Option<String>> {

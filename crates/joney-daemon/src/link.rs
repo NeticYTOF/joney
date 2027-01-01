@@ -194,6 +194,9 @@ async fn read_chats(daemon: &Arc<Daemon>) -> bool {
         }
         match refresh_chats(daemon).await {
             Ok(behind) => {
+                // The store is current as of this moment, and now says so. Nothing
+                // reads it yet; the interface decides how to show it.
+                let _ = daemon.store.mark_synced(now_ms());
                 tokio::spawn(history::catch_up(daemon.clone(), behind));
                 return true;
             }
