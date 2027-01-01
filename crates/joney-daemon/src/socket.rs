@@ -112,13 +112,23 @@ where
 
     // One writer. Everything that wants to say something queues here, so two
     // lines can never interleave in the middle of a JSON object.
+    // A client that has stopped reading will not start again because this waits,
+    // and while it waits its lanes and its asks queue up behind the write. After
+    // this long the connection is dropped, which closes the channel: the lanes
+    // then fail their sends, the answers end, and nothing more is held for a
+    // window that is not there.
+    const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
     let writer = tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
-            if wr.write_all(line.as_bytes()).await.is_err() {
-                break;
-            }
-            if wr.write_all(b"\n").await.is_err() {
-                break;
+            let mut bytes = line.into_bytes();
+            bytes.push(b'\n');
+            match tokio::time::timeout(WRITE_TIMEOUT, wr.write_all(&bytes)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => break,
+                Err(_) => {
+                    tracing::warn!("a client stopped reading; closing its connection");
+                    break;
+                }
             }
             let _ = wr.flush().await;
         }
@@ -166,6 +176,12 @@ where
     let sending = lane(&daemon, &tx);
     let changing = lane(&daemon, &tx);
 
+    // How many asks one window may have in flight. Each ask is a task of its own,
+    // so without a cap a client that asks and does not read accumulates tasks and
+    // the requests they hold. Past the cap this waits, which stops the client
+    // queueing work the daemon has no room for.
+    let asks = Arc::new(tokio::sync::Semaphore::new(64));
+
     let mut lines = BufReader::new(rd).lines();
     while let Ok(Some(line)) = lines.next_line().await {
         let line = line.trim();
@@ -193,8 +209,16 @@ where
             Kind::Send => sending.send(request).is_err(),
             Kind::Change => changing.send(request).is_err(),
             Kind::Ask => {
+                let Ok(permit) = asks.clone().acquire_owned().await else {
+                    break;
+                };
                 let (daemon, tx) = (daemon.clone(), tx.clone());
-                tokio::spawn(async move { answer(daemon, &tx, request).await });
+                tokio::spawn(async move {
+                    // Held for as long as the answer takes, so the cap is on work
+                    // in flight rather than on tasks that have finished.
+                    let _permit = permit;
+                    answer(daemon, &tx, request).await
+                });
                 false
             }
         };
