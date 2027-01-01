@@ -33,7 +33,7 @@ Delete `_ => Kind::Change`. The match then has to be exhaustive over `Command`, 
 names every variant that is not classified - which is the point: a compile error instead of a
 silent ordering bug.
 
-`Command` has 95 wire names and the arms above cover about fifty, so expect roughly forty
+`Command` has 96 wire names and the arms above cover about fifty, so expect roughly forty
 variants to be named. That count is why this is a window job: the list is unknown until it runs,
 and each one is a decision.
 

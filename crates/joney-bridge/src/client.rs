@@ -825,6 +825,23 @@ impl Client {
             .await
     }
 
+    /// `POST /message/{id}/pin` and `/unpin`: one message pinned inside its chat. Not the chat pin
+    /// (`chat_pin`), which is a different route and a different thing.
+    pub async fn message_pin(
+        &self,
+        message_id: &str,
+        phone: &str,
+        on: bool,
+    ) -> Result<(), BridgeError> {
+        let path = if on { "pin" } else { "unpin" };
+        self
+            .post_ok(
+                &format!("/message/{}/{}", escape(message_id, ""), path),
+                &serde_json::json!({ "phone": phone }),
+            )
+            .await
+    }
+
     pub async fn message_read(&self, message_id: &str, phone: &str) -> Result<(), BridgeError> {
         self
             .post_ok(

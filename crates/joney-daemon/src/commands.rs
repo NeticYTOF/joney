@@ -482,6 +482,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::MessagePin { chat_jid, message_id, on } => {
+            let client = daemon.bridge_client();
+            let phone = number(&chat_jid);
+            done(id, client.message_pin(&message_id, phone, on).await)
+        }
+
         Command::Star { chat_jid, message_id, on } => {
             // Starred is joney's own set, because the bridge never lists one. It
             // does pass a star on, so the phone hears about it, and whether it

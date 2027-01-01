@@ -39,7 +39,7 @@ wrong fixture from a right one, and it is not supposed to.
 
 ## What is still open
 
-- **The event list has no length assertion.** Its command twin asserts 95, so adding a name without
+- **The event list has no length assertion.** Its command twin asserts 96, so adding a name without
   the number is a failure. The event test asserts nothing about its 27, so a name added and a name
   forgotten are both silent. One line to add, and it belongs in the same edit that touches the list
   next.

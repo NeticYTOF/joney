@@ -1705,3 +1705,30 @@ async fn leaving_a_group_asks_the_leave_route() {
     assert_eq!(fake.asked("POST /group/leave")[0]["group_id"], GROUP);
     joney.end();
 }
+
+/// A message pin is the message route, and the chat pin is the chat one.
+///
+/// The bridge serves `/message/{id}/pin` and `/chat/{jid}/pin` and they mean different things: one
+/// message held inside the chat, and the conversation held at the top of the list. The daemon had a
+/// command for the second and none for the first.
+#[tokio::test]
+async fn a_message_pin_is_not_a_chat_pin() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "message-pin").await;
+
+    let reply = joney
+        .ask(Command::MessagePin { chat_jid: ana(), message_id: s("M1"), on: true })
+        .await;
+    assert!(reply.ok, "the bridge took it: {:?}", reply.error);
+    let pinned = fake.asked("POST /message/*/pin");
+    assert_eq!(pinned.len(), 1, "one pin, on the message route");
+    assert_eq!(pinned[0]["phone"], "20", "with the chat's number");
+    assert!(fake.asked("POST /chat/*/pin").is_empty(), "the chat itself is not pinned");
+
+    joney
+        .ask(Command::MessagePin { chat_jid: ana(), message_id: s("M1"), on: false })
+        .await;
+    assert_eq!(fake.asked("POST /message/*/unpin").len(), 1, "an unpin has its own route");
+    joney.end();
+}

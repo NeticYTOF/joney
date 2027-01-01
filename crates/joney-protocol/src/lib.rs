@@ -558,6 +558,9 @@ pub enum Command {
     DeleteLocal { chat_jid: String, message_id: String },
     Forward { chat_jid: String, message_id: String, to_jid: Vec<String> },
     Star { chat_jid: String, message_id: String, on: bool },
+    /// One message pinned inside its chat. Not the chat pin: `Pin` puts the conversation at the top
+    /// of the list, and the bridge serves them on different routes.
+    MessagePin { chat_jid: String, message_id: String, on: bool },
 
     // --- receipts and presence -------------------------------------------
     MarkRead { chat_jid: String, up_to_message_id: Option<String> },
@@ -734,6 +737,7 @@ impl Command {
             Command::DeleteLocal { .. } => "delete_local",
             Command::Forward { .. } => "forward",
             Command::Star { .. } => "star",
+            Command::MessagePin { .. } => "message_pin",
             Command::MarkRead { .. } => "mark_read",
             Command::MarkUnread { .. } => "mark_unread",
             Command::MarkPlayed { .. } => "mark_played",
@@ -1692,7 +1696,7 @@ mod tests {
         const NAMES: &[&str] = &[
             "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
             "send_text", "send_media", "send_poll", "react", "unreact", "edit",
-            "revoke", "delete_local", "forward", "star", "mark_read", "mark_unread",
+            "revoke", "delete_local", "forward", "star", "message_pin", "mark_read", "mark_unread",
             "mark_played", "typing", "pin", "mute", "archive", "disappearing",
             "label_add", "label_remove", "labels_list", "poll_vote", "download_media", "presence_subscribe",
             "contact_list", "contact_info", "avatar", "group_info", "group_participants", "group_add",
@@ -1707,7 +1711,11 @@ mod tests {
             "privacy_set", "community_info", "community_link", "community_unlink", "status_list", "status_privacy",
             "call_start", "call_answer", "call_reject", "call_hangup", "call_state",
         ];
-        assert_eq!(NAMES.len(), 95, "the document lists 95 commands");
+        assert_eq!(
+            NAMES.len(),
+            96,
+            "the document lists 95 commands; `message_pin` is the first added since"
+        );
         for name in NAMES {
             let wire = format!(r#"{{"cmd":"{name}"}}"#);
             let said = match serde_json::from_str::<Request>(&wire) {

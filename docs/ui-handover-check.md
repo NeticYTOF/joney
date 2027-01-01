@@ -32,7 +32,7 @@ it, and it needs the interface to move first.
 ## The mirror list nobody has written down: 64 commands the interface never sends
 
 `docs/ui-handover.md` lists what the daemon says that nobody reads. The other direction has not been
-written down, and it is larger: **64 of the 95 commands are never sent by the interface.** Grouped:
+written down, and it is larger: **65 of the 96 commands are never sent by the interface.** Grouped:
 
 - **Groups (12):** `GroupParticipants`, `GroupAdd`, `GroupRemove`, `GroupPromote`, `GroupDemote`,
   `GroupSet`, `GroupInvite`, `GroupRevokeInvite`, `GroupJoin`, `GroupLeave`, `GroupRequests`,
