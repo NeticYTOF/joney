@@ -660,6 +660,19 @@ impl Client {
         .await
     }
 
+    /// `GET /send/schedules`, optionally by status.
+    ///
+    /// The bridge's statuses are `active`, `running`, `paused`, `completed`, `failed` and
+    /// `cancelled`; a filter it does not know is a validation error rather than an empty list.
+    pub async fn schedules(&self, status: Option<&str>) -> Result<Vec<Schedule>, BridgeError> {
+        let mut query: Vec<(&str, String)> = Vec::new();
+        if let Some(status) = status {
+            query.push(("status", status.to_string()));
+        }
+        let page: SchedulePage = self.get("/send/schedules", &query).await?;
+        Ok(page.data)
+    }
+
     pub async fn send_poll(
         &self,
         phone: &str,

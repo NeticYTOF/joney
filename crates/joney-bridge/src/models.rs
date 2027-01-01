@@ -219,6 +219,27 @@ pub struct SendResult {
     pub next_run_at: String,
 }
 
+/// `GET /send/schedules`: one scheduled send (`send.Schedule`).
+///
+/// The status is one of `active`, `running`, `paused`, `completed`, `failed`, `cancelled`
+/// (`validations/schedule_validation.go`). The recurrence fields are not read yet: nothing here
+/// repeats a send.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct Schedule {
+    pub id: String,
+    pub message_type: String,
+    pub phone: String,
+    pub summary: String,
+    pub status: String,
+    pub scheduled_at: String,
+    pub next_run_at: String,
+    pub last_error: String,
+}
+
+/// `GET /send/schedules` answers a page of them.
+pub type SchedulePage = Rows<Schedule>;
+
 /// `GET /message/{id}/download`.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]

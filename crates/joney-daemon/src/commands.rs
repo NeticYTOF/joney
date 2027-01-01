@@ -493,15 +493,28 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 return Reply::err(id, ErrorCode::BadRequest, String::from("that is not a time"));
             };
             match client.send_text(&target, &text, None, Vec::new(), None, Some((&stamp, &timezone))).await {
-                Ok(sent) => Reply::ok(
-                    id,
-                    serde_json::json!({
-                        "schedule_id": sent.schedule_id,
+                Ok(sent) => {
+                    // Something is now pending, so the watcher has work to do. It stops itself when
+                    // the list comes back with nothing pending.
+                    watch_schedules(&daemon);
+                    Reply::ok(
+                        id,
+                        serde_json::json!({
+                            "schedule_id": sent.schedule_id,
                         "scheduled_at": sent.scheduled_at,
-                        "next_run_at": sent.next_run_at,
-                        "at": at,
-                    }),
-                ),
+                            "next_run_at": sent.next_run_at,
+                            "at": at,
+                        }),
+                    )
+                }
+                Err(e) => refuse(id, e),
+            }
+        }
+
+        Command::SchedulesList { status } => {
+            let client = daemon.bridge_client();
+            match client.schedules(status.as_deref()).await {
+                Ok(rows) => Reply::ok(id, rows),
                 Err(e) => refuse(id, e),
             }
         }
@@ -1871,6 +1884,82 @@ fn keep_sent(daemon: &Arc<Daemon>, mut message: Message) -> Message {
     }
     daemon.emit(Event::MessageNew { message: message.clone() });
     message
+}
+
+/// How often a pending schedule is looked at. Slow on purpose: the only thing this is for is finding
+/// out that a scheduled send failed, and each look is a bridge call.
+const SCHEDULE_POLL: std::time::Duration = std::time::Duration::from_secs(300);
+
+/// The schedule ids already reported as failed, so a failure is said once.
+///
+/// A process-wide cell rather than a field on the daemon: there is one daemon per process, and this
+/// is bookkeeping for a background task rather than state anything else reads. A restart forgets it,
+/// which can repeat a failure line once; the schedule row keeps the error either way.
+static ANNOUNCED: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<String>>> =
+    std::sync::OnceLock::new();
+
+/// Whether the watcher is running, so a second scheduled send does not start a second one.
+static WATCHING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Look at the schedule list until nothing is pending.
+///
+/// There is no event for a scheduled send: `infrastructure/whatsapp/webhook_events.go` has 27 names
+/// and none is about schedules. A send that fires arrives as an ordinary message, which is what the
+/// interface wants; a send that fails arrives as nothing, so the failure has to be found. This is the
+/// finding: one bridge call every five minutes, and only while the list has something in it.
+fn watch_schedules(daemon: &Arc<Daemon>) {
+    use std::sync::atomic::Ordering;
+    if WATCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let weak = Arc::downgrade(daemon);
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(SCHEDULE_POLL).await;
+            let Some(daemon) = weak.upgrade() else { break };
+            let client = daemon.bridge_client();
+            let pending = match client.schedules(None).await {
+                Ok(rows) => rows,
+                // A bridge that cannot answer is not a reason to spin: try again next time.
+                Err(_) => continue,
+            };
+            let announced = ANNOUNCED.get_or_init(Default::default);
+            for schedule in &pending {
+                if schedule.status != "failed" {
+                    continue;
+                }
+                let mut said = announced.lock().expect("announced mutex poisoned");
+                if !said.insert(schedule.id.clone()) {
+                    continue;
+                }
+                drop(said);
+                // One local line in the chat it was meant for, and the row keeps the error.
+                let mut line = Message::new(
+                    format!("schedule-failed-{}", schedule.id),
+                    schedule.phone.clone(),
+                    now_ms(),
+                );
+                line.kind = joney_protocol::MessageKind::System;
+                line.text = Some(if schedule.last_error.is_empty() {
+                    String::from("a scheduled message failed to send")
+                } else {
+                    format!("a scheduled message failed to send: {}", schedule.last_error)
+                });
+                line.ack = joney_protocol::Ack::Sent;
+                if let Err(err) = daemon.store.upsert_message(&line) {
+                    tracing::warn!(error = %err, "a failed schedule could not be written down");
+                }
+                daemon.emit(Event::MessageNew { message: line });
+            }
+            let any_pending = pending
+                .iter()
+                .any(|s| s.status == "active" || s.status == "running");
+            if !any_pending {
+                break;
+            }
+        }
+        WATCHING.store(false, Ordering::SeqCst);
+    });
 }
 
 /// A bridge failure, as something the UI can act on and a person can read.
