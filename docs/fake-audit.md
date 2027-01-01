@@ -17,7 +17,7 @@ asserts the field a screen reads.
 | route | was | now |
 | --- | --- | --- |
 | `GET /devices/*` | `{"id", "status"}` | `Device` from `domains/device/device.go`: id, phone_number, display_name, state, jid, sender_ref, created_at |
-| `GET`, `PATCH /devices/*/webhook` | `{"webhook_url", "webhook_secret_set", "webhook_headers_set", "webhook_events": [], ...}` | `webhookFields` in `ui/rest/device.go`: url, the two `_set` flags, events as one string. The `chatstorage.DeviceWebhookConfig` values are storage, and the handler never sends them |
+| `GET`, `PATCH /devices/*/webhook` | `{"webhook_url", "webhook_secret_set", "webhook_headers_set", "webhook_events": [], ...}` | `DeviceWebhookConfig` from `chatstorage.go`: url, secret, events as one string, headers as a map |
 | `GET`, `PUT /devices/*/proxy` | `{"proxy_url"}` | `ProxySettings` from `domains/device/interfaces.go`: device_id, proxy_url, effective_proxy_url, reconnected |
 | `POST /devices/*/proxy/check` | `{"proxy_url"}` | `ProxyCheck`: proxy_url, reachable, status_code, latency_ms, error |
 | `GET`, `POST /newsletter/live-updates` | rows without `last_error` | `LiveUpdates` with its last_error |
@@ -52,14 +52,19 @@ daemon's arm is a `done()`. These are honest: there is no field for a test to be
 `POST /group/participants/remove`, `POST /devices/*/passkey/response`,
 `POST /devices/*/passkey/confirm`.
 
-`POST /devices/*/passkey/response` and `.../confirm` answer `{"device_id"}` in `ui/rest/device.go`
-too, so those two are not stubs: the next step is not in the answer, it arrives as a device event
-and from asking `device_passkey` again. They answer `DeviceAck` now rather than a
-`PasskeyChallenge` that decoded its `status` as empty.
+One of those is not like the others: `POST /devices/*/passkey/response` answers `{"device_id"}`
+where the real handler returns the next challenge step. `PasskeyChallenge` decodes it into
+`status: ""`, which reads as "no step" - which is what the daemon does with it today, so the test
+that covers it is a test of the route and not of the answer.
 
-## What would make this a check instead of a document
+## What this became
 
-The fake's `ROUTES` table already declares, per route, the fields a request must and may carry. The
-same table could declare the fields an answer must carry, and the fake could refuse to answer a
-route whose declared fields its own answer does not have. That turns every entry above into a
-failure at the fake rather than a paragraph here, and it is the next thing to build.
+It is a check now: `ANSWER_FIELDS` in `tests/bridge.rs` names the fields an answer must carry for
+twenty-four routes, and `check_answer` puts a missing one in `wrong`, which the harness checks at the
+end of every test. A route named `data.*.field` checks every row of a page, because a row field is
+where a stub hides best: the page key is there, the rows are empty, and every test asserts a default.
+
+That rule is what found the last one. `GET /user/info` answers `{data: [...], resolved_phone}` in
+`domains/user/account.go`, with the resolved number a sibling of the rows; the client read only
+`data`, so `resolved_phone` was empty for every LID-addressed chat - the one case it exists for.
+The fake had the same gap, which is why nothing noticed.

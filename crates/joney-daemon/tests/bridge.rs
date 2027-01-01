@@ -41,17 +41,19 @@ const ANSWER_FIELDS: &[(&str, &str)] = &[
     ("GET /newsletter/live-updates", "data"),
     ("POST /newsletter/live-updates", "newsletter_id duration_seconds expires_at renewed_at last_error"),
     ("GET /user/check", "is_on_whatsapp"),
-    ("GET /user/info", "data"),
+    ("GET /user/info", "resolved_phone data.*.name"),
     ("GET /send/schedules", "data"),
     ("POST /send/schedules/*/pause", "id status"),
     ("POST /send/schedules/*/resume", "id status"),
     ("POST /send/schedules/*/cancel", "id status"),
-    ("GET /user/my/groups", "data"),
+    ("GET /user/my/groups", "data.*.jid data.*.name data.*.participant_count"),
     ("GET /user/my/newsletters", "data"),
     ("GET /group/info", "jid name participant_count"),
+    ("GET /group/participants", "data.*.jid data.*.is_admin"),
+    ("GET /labels", "data.*.id data.*.name"),
     ("GET /group/invite-link", "invite_link"),
     ("GET /newsletter/info", "id"),
-    ("GET /chats", "data"),
+    ("GET /chats", "data.*.jid"),
     ("GET /chat/*/messages", "data"),
 ];
 
@@ -396,10 +398,26 @@ impl Fake {
         let results = &body["results"];
         // A page carries its rows under `data`; the fields named for a page route are the page's
         // own, and `data` is one of them. A single object is checked field by field.
-        let mut missing: Vec<&str> = Vec::new();
+        let mut missing: Vec<String> = Vec::new();
         for field in fields.split_whitespace() {
+            // `data.*.jid` means every row of the page carries `jid`. A row field is where a stub
+            // hides best: the page key is there, the rows are empty, and every test asserts a
+            // default. That is how `resolved_phone` sat empty for a night.
+            if let Some(row_field) = field.strip_prefix("data.*.") {
+                let rows = results["data"].as_array();
+                match rows {
+                    Some(rows) if !rows.is_empty() => {
+                        if let Some(bad) = rows.iter().position(|r| r.get(row_field).is_none()) {
+                            missing.push(format!("{field} (row {bad})"));
+                        }
+                    }
+                    Some(_) => missing.push(format!("{field} (no rows to check)")),
+                    None => missing.push(format!("{field} (no data array)")),
+                }
+                continue;
+            }
             if results.get(field).is_none() {
-                missing.push(field);
+                missing.push(field.to_string());
             }
         }
         if !missing.is_empty() {
