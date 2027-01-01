@@ -327,7 +327,10 @@ mod tests {
             said.contains("localhost:3000"),
             "the message names what the file says: {said}"
         );
-        assert!(said.contains("config"), "and where the file is: {said}");
+        assert!(
+            said.contains("joney-bad-url"),
+            "and where the file is: {said}"
+        );
         let _ = std::fs::remove_file(&path);
     }
 
