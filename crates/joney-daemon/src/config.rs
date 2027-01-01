@@ -133,6 +133,23 @@ impl Config {
         }
         let raw = std::fs::read_to_string(path)?;
         let cfg: Config = toml::from_str(&raw)?;
+        // A url that will not parse used to become loopback in `bridge_config`, which reads
+        // as "the bridge is down" and sends someone looking at the wrong end of the problem.
+        // It is refused here instead, naming what the file says and where the file is.
+        match url::Url::parse(&cfg.bridge.url) {
+            Ok(u) if matches!(u.scheme(), "http" | "https") => {}
+            Ok(u) => anyhow::bail!(
+                "{}: bridge.url is {} - joney speaks http or https to the bridge",
+                path.display(),
+                u.scheme()
+            ),
+            Err(e) => anyhow::bail!(
+                "{}: bridge.url = {:?} is not a URL ({e}) - it wants something like \
+                 http://127.0.0.1:3000",
+                path.display(),
+                cfg.bridge.url
+            ),
+        }
         Ok(cfg)
     }
 
@@ -147,17 +164,37 @@ impl Config {
              {}\n",
             toml::to_string_pretty(self)?
         );
-        std::fs::write(path, body)?;
+        // The file holds the bridge's basic-auth pair, so it is asked for 0600 as it is
+        // created rather than written and then tightened: the second way leaves a moment
+        // when the password is in a file anybody can read, and the old code ignored the
+        // error from the tightening as well, so a password file could keep whatever
+        // permissions it had and say nothing.
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(path)?;
+        std::io::Write::write_all(&mut file, body.as_bytes())?;
+        // `mode` only applies to a file that did not exist. One that did keeps its
+        // permissions, so they are set again - and this time a failure is returned, because
+        // a password file that will not lock down is worth refusing rather than leaving open.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| anyhow::anyhow!("cannot set 0600 on {}: {e}", path.display()))?;
         }
         Ok(())
     }
 
     /// The bridge client config this file describes.
     pub fn bridge_config(&self) -> BridgeConfig {
+        // A config that came through `load_or_create` cannot reach the fallback: it refuses
+        // a url that will not parse. A `Config` built by hand - in a test - can, and loopback
+        // is the least surprising thing to hand it.
         let url = url::Url::parse(&self.bridge.url)
             .unwrap_or_else(|_| url::Url::parse("http://127.0.0.1:3000").expect("static"));
         BridgeConfig {
@@ -278,6 +315,40 @@ mod tests {
         let back: Config = toml::from_str(&s).unwrap();
         assert_eq!(back.bridge.url, "http://10.0.0.2:3001");
         assert_eq!(back.bridge_config().password.as_deref(), Some("hunter2"));
+    }
+
+    #[test]
+    fn a_bridge_url_that_will_not_parse_is_refused_rather_than_becoming_loopback() {
+        let path = std::env::temp_dir().join(format!("joney-bad-url-{}.toml", std::process::id()));
+        std::fs::write(&path, "[bridge]\nurl = \"localhost:3000\"\n").expect("a config to break");
+        let err = Config::load_or_create(&path).expect_err("a url without a scheme is not a url");
+        let said = err.to_string();
+        assert!(
+            said.contains("localhost:3000"),
+            "the message names what the file says: {said}"
+        );
+        assert!(said.contains("config"), "and where the file is: {said}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_url_with_the_wrong_scheme_is_refused() {
+        let path = std::env::temp_dir().join(format!("joney-scheme-{}.toml", std::process::id()));
+        std::fs::write(&path, "[bridge]\nurl = \"ftp://127.0.0.1:3000\"\n").expect("a config");
+        let err = Config::load_or_create(&path).expect_err("ftp is not how joney talks");
+        assert!(err.to_string().contains("ftp"), "{err}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_config_file_is_locked_down_when_it_is_written() {
+        use std::os::unix::fs::PermissionsExt;
+        let path = std::env::temp_dir().join(format!("joney-perms-{}.toml", std::process::id()));
+        Config::default().write(&path).expect("a config file");
+        let mode = std::fs::metadata(&path).expect("the file").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the file can hold the bridge password, so it is 0600");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
