@@ -295,3 +295,41 @@ not an `Option<String>`) that the builder leaves at the zero value on some path.
 that would arrive as `""` and read as an empty name, an empty id, or an empty jid.
 
 That is 170 fields and a real sitting, not the tail of a night.
+
+## Field sitting, chunk 1: the message payload
+
+The message payload is the map `infrastructure/whatsapp/event_message.go` and its siblings build and
+hand to the webhook. Our side reads it as `MessagePayload` in `crates/joney-bridge/src/models.rs`,
+31 fields.
+
+**What our side branches on.** `link.rs` decides what a message *is* by asking which of these fields
+is present:
+
+    p.image.is_some()  p.video.is_some() || p.video_note.is_some()  p.audio.is_some()
+    p.document.is_some()  p.sticker.is_some()  p.location.is_some() || p.live_location.is_some()
+    p.contact.is_some() || p.contacts_array.is_some()
+
+So a field that is never filled does not degrade gracefully - it means the branch never fires and the
+message is drawn as something else, or as nothing. That is the `about` class with visible
+consequences, which is why this chunk matters.
+
+**Two methods that each saw half the picture, and neither is a finding.** Searching
+`infrastructure/whatsapp` for `payload["x"] =` found 96 keys and reported 11 of our fields as never
+assigned. Searching one file for `"key":` found 11 keys and would have reported 20. Neither is the
+whole search: this code assigns some keys with `payload["x"] = y` and others inside `map[string]any`
+literals, in more than one file. Tree-wide, counting both forms:
+
+    image 24, contact 16, sticker 15, document 14, audio 11, location 10, contacts_array 7,
+    video_note 6, live_location 2, rest 0, source 0
+
+So the keys are produced. `rest` and `source` are the two that appear in no map literal anywhere -
+both are read by our side (`link.rs:820` walks `p.rest` to decide whether a text-less message is
+worth showing at all).
+
+**Chunk 1's open question, stated precisely.** For each of the eleven: which function assigns it,
+and does that function run on the inbound path our daemon receives? `image`, `audio`, `sticker`,
+`document` and `video_note` are the five that decide `MediaKind`, so they come first. `rest` and
+`source` are next, because nothing assigns them in a map literal and both are read.
+
+**Not yet done:** the other 156 fields (device, chat, group, newsletter, call, status, poll), and the
+`String`-versus-`Option<String>` check - a field our model says is present that arrives as `""`.
