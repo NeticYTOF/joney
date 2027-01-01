@@ -88,6 +88,28 @@ pub enum BridgeError {
 }
 
 impl BridgeError {
+    /// The sentence a person reads.
+    ///
+    /// A paced send is the one case where the client's own words would be a promise it does not
+    /// keep: the bridge says "Retry in 90 seconds" and nothing here waits ninety seconds, because
+    /// the send has already returned to the interface. So the number is given as information - when
+    /// sends will be taken again - and not as something this side is about to do.
+    pub fn plain(&self) -> String {
+        match self {
+            BridgeError::RateLimited {
+                message,
+                retry_after: Some(secs),
+            } => {
+                // The bridge's sentence ends with its own retry promise
+                // (`pkg/error/whatsapp_error.go`: "Send pacing: %s. Retry in %d seconds.").
+                let tail = format!(". Retry in {secs} seconds.");
+                let reason = message.strip_suffix(tail.as_str()).unwrap_or(message);
+                format!("{reason}. WhatsApp will take sends again in about {secs} seconds.")
+            }
+            other => other.to_string(),
+        }
+    }
+
     fn from_status(status: StatusCode, raw: String) -> BridgeError {
         let json = serde_json::from_str::<serde_json::Value>(&raw).unwrap_or_default();
         let body = match json["message"].as_str() {

@@ -1216,8 +1216,15 @@ async fn a_paced_send_says_why_and_not_how_long() {
 
     assert!(!ok);
     let said = error.unwrap_or_default();
-    assert!(said.contains("paced"), "the client's word for it: {said}");
-    assert!(said.contains("daily allowance"), "and the bridge's reason: {said}");
+    assert!(said.contains("daily allowance"), "the bridge's reason: {said}");
+    assert!(
+        said.contains("will take sends again in about 90 seconds"),
+        "when sends resume, said as information: {said}"
+    );
+    assert!(
+        !said.contains("Retry in"),
+        "and not as a promise this side does not keep: {said}"
+    );
     joney.end();
 }
 

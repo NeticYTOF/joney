@@ -1721,7 +1721,7 @@ fn from_bridge(
         .map(|sent| SentId {
             id: sent.message_id,
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.plain())
 }
 
 fn finish_send<F>(
@@ -1824,7 +1824,7 @@ fn refuse(id: String, err: joney_bridge::BridgeError) -> Reply {
         E::RateLimited { .. } => ErrorCode::RateLimited,
         _ => ErrorCode::BridgeError,
     };
-    Reply::err(id, code, err.to_string())
+    Reply::err(id, code, err.plain())
 }
 
 /// A refusal from the host that holds the session. The code is the bridge's
