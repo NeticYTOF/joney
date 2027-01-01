@@ -336,3 +336,22 @@ Fixing it needs `SessionError` to carry the kind, which is a change to the seam 
 **`ErrorCode::Timeout` had no producer at all** before `f0cd23d`, on either side of a real 504: the
 protocol has had the code, `ErrorCode::BridgeError` is what every refusal arrived as, and the
 interface has a branch for a state the daemon never sent.
+
+## The contact list, late on 1 January
+
+**The interface can only ever show the thin name.** `Client::contacts` calls `GET /user/my/contacts`,
+whose rows are `{jid, name}` (`domains/user/account.go`, `MyListContactsResponseData`). The bridge has
+a second route, `GET /user/my/contacts/detailed`, whose rows carry `full_name`, `first_name`,
+`push_name` and `business_name`. A contact saved in the phone as "Amma" whose WhatsApp name is
+something else reaches the screen as one of the two and the screen cannot offer the other. The
+detailed route is in no client method and no command.
+
+**A fixture that omits a page proves less than it looks.** The fake answered the contact list, the
+labels and the blocklist with rows and no `pagination`. Every one of those real answers is a
+`pagination.Page`, and the client's `Rows`/`ContactList` default the field, so nothing failed: the
+fixture was answering a shape the real bridge cannot produce, and the tests over those routes were
+green on a response that does not exist. Fixed in `6c67384` and `c35927b`.
+
+The same question is open for `GET /user/info`, where the fake answers `{"data": [...]}` and the real
+handler returns an `InfoResponse` that is not a page. One of the two is wrong, and the fixture is the
+cheap place to settle it.
