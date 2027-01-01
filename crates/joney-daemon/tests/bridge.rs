@@ -771,3 +771,34 @@ async fn connected_is_not_said_until_the_list_it_draws_has_been_fetched() {
     );
     joney.end();
 }
+
+/// The adapter's chat list is the caller `list_chats` never had, and this is what that caller
+/// would have found: it asked for more than the bridge allows, and it took the first page as
+/// the whole list. Both are fixed, and both are checked here.
+#[tokio::test]
+async fn the_chat_list_is_paged_and_never_asks_for_more_than_the_bridge_allows() {
+    use joney_session::SessionHost as _;
+
+    let fake = Fake::start(true).await;
+    for i in 0..150 {
+        fake.chat(&format!("{}@s.whatsapp.net", 1000 + i), 1_700_000_000 + i);
+    }
+    let j = Joney::start(&fake, "paged").await;
+    // The daemon reads the list itself on the way up; only the adapter's requests matter here.
+    fake.asked.lock().unwrap().clear();
+
+    let host = joney_bridge::host::BridgeHost::new(j.daemon.bridge_client(), "one");
+    let chats = host.list_chats().await.expect("the chat list");
+    assert_eq!(chats.len(), 150, "every page was followed, not just the first");
+
+    let asked = fake.asked("GET /chats");
+    assert!(
+        asked.len() >= 2,
+        "the list was read in one page, so nothing was paged: {asked:?}"
+    );
+    for q in &asked {
+        let limit: u32 = q["limit"].as_str().unwrap_or("0").parse().unwrap_or(0);
+        assert!(limit <= 100, "asked for {limit}, which the bridge refuses: {q:?}");
+    }
+    j.end();
+}
