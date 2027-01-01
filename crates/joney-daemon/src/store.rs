@@ -290,6 +290,30 @@ impl Store {
         conn.execute_batch(
             "CREATE INDEX IF NOT EXISTS messages_by_starred ON messages(account, starred, ts DESC)",
         )?;
+        // Three queries scanned the whole message table without these, and none of them shows up in
+        // a test: the store here is a few hundred rows.
+        //
+        // `sweep_pending` runs at every start looking for rows still pending, and `referenced_files`
+        // runs after every download looking for rows with a local path. On a real history those are
+        // a full scan of every message he has, at start and at every photo. Both are partial
+        // indexes, so the cost stays proportional to the rows they are about rather than to the
+        // table: pending sends are a handful, downloaded files are thousands, messages are
+        // everything. SQLite uses a partial index when the query's own WHERE matches it, which is
+        // why the predicates below are written exactly as the queries write them.
+        //
+        // The edits table is small but its lookup had no index at all: `edits WHERE account AND
+        // message_id ORDER BY at DESC` scanned it for every message the thread drew.
+        //
+        // A store opened for the first time after this builds all three, which on a real history is
+        // a one-time pause at startup. That is the trade: a pause once, or a scan forever.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS messages_pending
+                 ON messages(account, chat_jid) WHERE ack = 'pending';
+             CREATE INDEX IF NOT EXISTS messages_with_local_file
+                 ON messages(account) WHERE media LIKE '%local_path%';
+             CREATE INDEX IF NOT EXISTS edits_by_message
+                 ON edits(account, message_id, at DESC);",
+        )?;
         // The search index. Contentless, so it holds the index and not a second copy
         // of every message - this client is meant to be small - and keyed by the
         // message's rowid so nothing is joined on a string. Trigram rather than the
@@ -2225,5 +2249,40 @@ mod tests {
         assert!(got.pinned, "a bridge refresh must not drop a local pin");
         assert_eq!(got.name, "Renamed");
         assert_eq!(got.preview.as_deref(), Some("hi"));
+    }
+
+    /// The indexes a big-table query depends on, checked by name.
+    ///
+    /// A query that scans a few hundred test rows is instant and a scan of a real history is not, so
+    /// nothing in the rest of this suite can catch a dropped index. This is the one place that says
+    /// which names have to exist.
+    #[test]
+    fn the_queries_that_could_scan_a_big_table_have_an_index() {
+        let path = std::env::temp_dir().join(format!("joney-indexes-{}.sqlite3", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let store = Store::open(&path).expect("a store");
+        let names: Vec<String> = store
+            .with(|c| {
+                let mut st = c.prepare(
+                    "SELECT name FROM sqlite_master WHERE type = 'index'
+                       AND tbl_name IN ('messages', 'edits') ORDER BY name",
+                )?;
+                let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+                Ok(rows.collect::<rusqlite::Result<Vec<String>>>()?)
+            })
+            .expect("the index list");
+        for wanted in [
+            "messages_by_chat",       // a thread, newest first
+            "messages_by_starred",    // the starred list
+            "messages_pending",       // sweep_pending, at every start
+            "messages_with_local_file", // referenced_files, after every download
+            "edits_by_message",       // the edit history behind one message
+        ] {
+            assert!(
+                names.iter().any(|n| n == wanted),
+                "{wanted} is missing: a query that needs it would scan the whole table. Have: {names:?}"
+            );
+        }
+        let _ = std::fs::remove_file(&path);
     }
 }

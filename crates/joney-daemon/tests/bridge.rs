@@ -728,14 +728,12 @@ impl Fake {
             "GET /group/invite-link" => json!({"invite_link": "https://chat.whatsapp.com/X",
                 "group_id": GROUP}),
             "GET /newsletter/info" => channel("5@newsletter"),
-                "name": {"text": "News"}, "subscribers_count": "1200", "verification": "verified"}, "viewer_metadata": null}),
             // `views_count` and `forwards_count` have no `omitempty`, so the real answer always
             // carries them; `next_after` does have one and is left out.
             "GET /newsletter/messages" => json!({"data": [{"server_id": 7, "message_id": "N",
                 "type": "text", "timestamp": time(5), "text": "post",
                 "views_count": 3, "forwards_count": 1, "reaction_counts": {"👍": 3}}],
                 "next_before": 7}),
-                "timestamp": time(5), "text": "post", "reaction_counts": {"👍": 3}}], "next_before": 7}),
             "GET /newsletter/directory" => json!({"data": [channel("5@newsletter")],
                 "next_cursor": "c", "has_more": true}),
             // `setMute` answers a message and no results (`ui/rest/newsletter.go`), and so do
