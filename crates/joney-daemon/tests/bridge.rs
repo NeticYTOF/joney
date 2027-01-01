@@ -83,6 +83,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /message/*/download", "phone", ""),
     ("GET /user/info", "phone", ""),
     ("GET /user/avatar", "phone", "is_preview is_community"),
+    // A multipart upload: the field is `avatar`, and the fake cannot see inside a multipart body, so
+    // the field is listed as optional rather than required.
+    ("POST /user/avatar", "", "avatar"),
     ("DELETE /user/avatar", "", ""),
     ("GET /user/my/contacts", "", ""),
     ("GET /user/my/contacts/detailed", "", ""),

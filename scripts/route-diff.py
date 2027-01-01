@@ -39,31 +39,40 @@ def go_routes():
 def client_paths():
     """Paths the client asks for, with the method, because a path is not a route.
 
-    `POST /user/avatar` and `DELETE /user/avatar` share a path with the GET this side does have, and a
-    path-only comparison called both of them covered. The method is read from the nearest call shape
-    above the literal: `self.get`, `self.post_*`, `reqwest::Method::X`, `self.send_ok(req...)`.
+    Read per function, not per line. A literal's method can sit above it, below it, or in a
+    `reqwest::Method` a few lines away, and a line-distance guess got `device_delete` wrong: it builds
+    the url first and calls `.delete(url)` under it, which read as a GET and put a route the fake
+    answers on the missing list. So each function contributes every method it uses against every path
+    it mentions.
+
+    That over-approximates, and the direction matters: a wrong method only ever makes a route look
+    covered, so this can hide a gap and cannot invent one. An invented gap is the expensive mistake -
+    the next person spends a window chasing a route that was never missing.
     """
     out = set()
     if not os.path.exists(CLIENT):
         return out
-    lines = open(CLIENT, encoding='utf-8', errors='replace').read().split('\n')
-    for i, line in enumerate(lines):
-        for m in re.finditer(r'"(/[a-z0-9_\-/{}]*)', line):
-            method = None
-            for back in range(i, max(-1, i - 8), -1):
-                window = lines[back]
-                hit = re.search(r'reqwest::Method::(GET|POST|PUT|PATCH|DELETE)', window)
-                if hit:
-                    method = hit.group(1)
-                    break
-                # `self` is often on the line above the call, so the shapes are matched without it.
-                if re.search(r'\.get\(', window):
-                    method = 'GET'
-                    break
-                if re.search(r'\.(post_ok|post_json|post_json_send)\(', window):
-                    method = 'POST'
-                    break
-            out.add(f'{method or "GET"} {norm(m.group(1))}')
+    text = open(CLIENT, encoding='utf-8', errors='replace').read()
+    # split on the function signature lines, keeping each body with its name
+    starts = [m.start() for m in re.finditer(r'(?m)^    pub (?:async )?fn ', text)]
+    starts.append(len(text))
+    for a, b in zip(starts, starts[1:]):
+        body = text[a:b]
+        methods = set()
+        for m in re.finditer(r'reqwest::Method::(GET|POST|PUT|PATCH|DELETE)', body):
+            methods.add(m.group(1))
+        for shape, name in [
+            (r'\.get\(', 'GET'), (r'\.(post_ok|post_json|post_json_send)\(', 'POST'),
+            (r'\.delete\(', 'DELETE'), (r'\.put\(', 'PUT'), (r'\.patch\(', 'PATCH'),
+        ]:
+            if re.search(shape, body):
+                methods.add(name)
+        paths = {norm(m.group(1)) for m in re.finditer(r'"(/[a-z0-9_\-/{}]*)', body)}
+        if not paths:
+            continue
+        for method in (methods or {'GET'}):
+            for path in paths:
+                out.add(f'{method} {path}')
     return out
 
 
@@ -77,6 +86,27 @@ def fake_routes():
             if m:
                 out.add(m.group(1))
     return out
+
+
+def called_literally(route, client):
+    """Whether the client asks for this route by its own path.
+
+    `covered` lets a wildcard on either side match, which is right for "can this side ask for it" and
+    wrong for "does this side ask for it": `send_media` builds `/send/{field}`, so its wildcard covered
+    `POST /send/interactive`, a route nothing calls, and put it on the fake's missing list.
+    """
+    want_method, want_path = route.split(' ', 1)
+    want = want_path.strip('/').split('/')
+    for have in client:
+        have_method, have_path = have.split(' ', 1)
+        if have_method != want_method:
+            continue
+        got = have_path.strip('/').split('/')
+        if len(got) != len(want):
+            continue
+        if all(w == '*' or g == w for g, w in zip(got, want)):
+            return True
+    return False
 
 
 def covered(route, client):
@@ -118,19 +148,27 @@ def main():
     no_client = sorted(
         r for r in real if r not in BUILT_IN_VARIABLES and not covered(norm(r), client)
     )
-    no_fake = sorted(r for r in real if r not in fake)
+    # Only a route the client actually calls can be a gap in the fake: the fake exists to answer the
+    # client, so a route neither side uses cannot be answered wrongly. Counting all of them printed a
+    # number nobody could act on, and a bare count reads as a finding - the first time I quoted this
+    # list I said the fake was missing `DELETE /devices/*`, which it has had all along.
+    no_fake = sorted(
+        r for r in real
+        if r not in BUILT_IN_VARIABLES and called_literally(norm(r), client) and r not in fake
+    )
     print(f'bridge routes: {len(real)}')
     print(f'client calls:  {len(client)}')
     print(f'fake routes:   {len(fake)}')
     print(f'no client method: {len(no_client)}')
-    print(f'no fake entry:    {len(no_fake)}')
+    print(f'no fake entry:    {len(no_fake)}   (routes the client calls that the fake cannot answer)')
+    for r in no_fake:
+        print(f'  {r}')
     if '--missing' in sys.argv:
         for r in no_client:
             print(f'  {r}')
         return
     for r in no_client:
-        mark = '' if r not in no_fake else '   (also absent from the fake)'
-        print(f'  {r}{mark}')
+        print(f'  {r}')
 
 
 if __name__ == '__main__':
