@@ -39,15 +39,16 @@ leaves a real schedule behind if it is not cancelled. Nothing here deletes anyth
 - **The schedule is cancelled in the same run.** A smoke test that leaves a message to fire ten
   minutes later is a test that sends something while nobody is looking.
 
-## A known trap in step 9
+## Step 9 was a trap, and it is fixed
 
-`ScheduleChange { id, action }` carries a field called `id`, and the request envelope carries one too
-(`Request { id, #[serde(flatten)] command }`). Serialised, the request has two `id` keys. The script
-sends it and reports what happens rather than avoiding it: if the daemon answers with the wrong id, or
-does not answer at all, that collision is why, and the fix is a protocol change - rename the envelope
-field, or rename the command's - not something a client should paper over. The same shape applies to
-`LabelRename`, `LabelDelete`, `ChannelInfo`, `ChannelUpdate`, `ChannelFollow`, `ChannelMute`,
-`ChannelMessages`, `ChannelDirectory`, `ChannelDownload` and the channel live-update commands.
+`ScheduleChange { id, action }` carried a field called `id`, and the request envelope carries one
+too (`Request { id, #[serde(flatten)] command }`). Serialised, the request had two `id` keys and
+serde kept one, so the reply could go out against the wrong id, or the command could name the wrong
+schedule, while both sides looked right. Twelve commands had it: `schedule_change`, `label_rename`,
+`label_delete` and the nine channel commands. They now say what they name - `schedule_id`,
+`label_id`, `channel_id` - and `scripts/proto-fields.py` fails on any `Command` variant with a
+field called `id`, so a thirteenth cannot land. Step 9 sends `schedule_id`.
+
 
 ## It has never been run
 

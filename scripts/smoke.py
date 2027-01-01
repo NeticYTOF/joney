@@ -97,6 +97,7 @@ class Wire:
         body.update(command)
         self.write(body)
         deadline = time.time() + timeout
+        stray = []
         while time.time() < deadline:
             try:
                 msg = self.lines.get(timeout=deadline - time.time())
@@ -104,8 +105,14 @@ class Wire:
                 break
             if msg.get('id') == request_id:
                 return msg
+            if 'ok' in msg or 'code' in msg:
+                stray.append(msg)
             self.seen.append(msg)
-        raise TimeoutError(f'no reply to {command.get("cmd")} in {timeout}s')
+        hint = ''
+        if stray:
+            hint = (f'; a reply came back against id {stray[0].get("id")!r} instead, which is what a '
+                    f'command field named id does to the envelope id')
+        raise TimeoutError(f'no reply to {command.get("cmd")} in {timeout}s{hint}')
 
     def wait_event(self, name, predicate=None, timeout=60):
         # What arrived while an earlier reply was being read counts too.
