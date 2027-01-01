@@ -59,6 +59,24 @@ pub struct Store {
 ///
 /// Neither choice deletes anything: the old file is kept under a name that says
 /// what it is, so anybody who wants those rows can still open them.
+thread_local! {
+    /// Whether this thread is already inside a store call. The store's lock cannot
+    /// be taken twice by one thread, so a second call from inside the first is a
+    /// deadlock rather than an error - and because the daemon is one process with
+    /// one store, what the person sees is a client that stops answering. This
+    /// turns that into a panic that says what happened.
+    static INSIDE_STORE: std::cell::Cell<bool> = std::cell::Cell::new(false);
+}
+
+/// Clears the flag however the call ends, including by unwinding.
+struct LeftTheStore;
+
+impl Drop for LeftTheStore {
+    fn drop(&mut self) {
+        INSIDE_STORE.with(|inside| inside.set(false));
+    }
+}
+
 fn keep_an_old_store_aside(path: &Path) -> Result<()> {
     if !path.exists() {
         return Ok(());
@@ -313,6 +331,16 @@ impl Store {
     }
 
     fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        INSIDE_STORE.with(|inside| {
+            assert!(
+                !inside.get(),
+                "a store call was made from inside another one: that takes the lock twice on \
+                 one thread and stops the daemon for good. Take the connection `f` is given \
+                 and pass it on instead."
+            );
+            inside.set(true);
+        });
+        let _left = LeftTheStore;
         let guard = self.conn.lock().expect("store mutex poisoned");
         f(&guard)
     }
