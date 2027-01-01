@@ -48,17 +48,6 @@ pub struct Store {
     account: Arc<std::sync::RwLock<String>>,
 }
 
-/// Move a store written by a build that did not scope rows to an account out of
-/// the way, so this one can start beside it.
-///
-/// The columns themselves could be added with `ALTER TABLE ... ADD COLUMN`, and
-/// that is exactly what a missing `cleared_at` gets below. `account` is different:
-/// it is part of every row's primary key, and sqlite cannot change a primary key.
-/// A store with the column bolted on would be one the code could not upsert into -
-/// every write failing at runtime - which is a worse failure than a fresh store.
-///
-/// Neither choice deletes anything: the old file is kept under a name that says
-/// what it is, so anybody who wants those rows can still open them.
 thread_local! {
     /// Whether this thread is already inside a store call. The store's lock cannot
     /// be taken twice by one thread, so a second call from inside the first is a
@@ -77,6 +66,17 @@ impl Drop for LeftTheStore {
     }
 }
 
+/// Move a store written by a build that did not scope rows to an account out of
+/// the way, so this one can start beside it.
+///
+/// The columns themselves could be added with `ALTER TABLE ... ADD COLUMN`, and
+/// that is exactly what a missing `cleared_at` gets below. `account` is different:
+/// it is part of every row's primary key, and sqlite cannot change a primary key.
+/// A store with the column bolted on would be one the code could not upsert into -
+/// every write failing at runtime - which is a worse failure than a fresh store.
+///
+/// Neither choice deletes anything: the old file is kept under a name that says
+/// what it is, so anybody who wants those rows can still open them.
 fn keep_an_old_store_aside(path: &Path) -> Result<()> {
     if !path.exists() {
         return Ok(());
