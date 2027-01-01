@@ -143,7 +143,6 @@ async fn a_dead_session_ends_in_a_sign_in_and_not_in_a_loop() {
 /// an ordinary moment rather than a fault. The assertion is on the daemon still
 /// serving, not on any particular error.
 #[cfg(windows)]
-    #[ignore = "fix 3 not landed"]
 #[tokio::test]
 async fn two_clients_at_once_do_not_kill_the_daemon() {
     let dir = scratch("two-clients");

@@ -15,6 +15,7 @@
 //! must not keep a chat from opening.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use joney_protocol::{Command, Push, Reply, Request};
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
@@ -76,6 +77,29 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> AsyncReadWrite for T {}
 /// Serve until the process ends. One task per connection.
 pub async fn serve(daemon: Arc<Daemon>, path: &str) -> std::io::Result<()> {
     platform::serve(daemon, path).await
+}
+
+/// How long to wait before accepting again, or `None` when the listener is gone
+/// and the daemon should stop rather than spin.
+///
+/// A busy pipe is an ordinary moment: Windows answers `ERROR_PIPE_BUSY` whenever
+/// every instance of the name is in use, which is exactly what a second client
+/// arriving looks like, so it gets a short flat wait. Everything else gets a
+/// growing one, and an error nobody has explained still gets retried, because a
+/// daemon that exits on an accept error is worse than one that waits out a fault
+/// it does not understand.
+fn accept_retry(err: &std::io::Error, consecutive: u32) -> Option<Duration> {
+    /// A listener that has failed this many times in a row is not coming back.
+    const GIVE_UP_AFTER: u32 = 100;
+    if consecutive >= GIVE_UP_AFTER {
+        return None;
+    }
+    #[cfg(windows)]
+    if err.raw_os_error() == Some(231) {
+        return Some(Duration::from_millis(50));
+    }
+    let step = 50u64.saturating_mul(1u64 << consecutive.min(6));
+    Some(Duration::from_millis(step.min(2_000)))
 }
 
 /// One connection's life: read commands, answer them, forward events.
@@ -291,10 +315,24 @@ mod platform {
             let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
         }
         tracing::info!(socket = path, "daemon listening");
+        let mut consecutive = 0u32;
         loop {
-            let (stream, _) = listener.accept().await?;
-            let daemon = daemon.clone();
-            tokio::spawn(async move { handle_connection(daemon, stream).await });
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    consecutive = 0;
+                    let daemon = daemon.clone();
+                    tokio::spawn(async move { handle_connection(daemon, stream).await });
+                }
+                Err(err) => match accept_retry(&err, consecutive) {
+                    Some(wait) => {
+                        consecutive += 1;
+                        tracing::warn!(error = %err, wait_ms = wait.as_millis(), "accept failed; trying again");
+                        tokio::time::sleep(wait).await;
+                    }
+                    // Nothing left to accept on: say so and let the daemon stop.
+                    None => return Err(err),
+                },
+            }
         }
     }
 
@@ -317,12 +355,46 @@ mod platform {
         // created *before* the connected one is handed off, so there is no
         // window in which a second client finds every instance busy.
         let mut server: NamedPipeServer = ServerOptions::new().create(path)?;
+        let mut consecutive = 0u32;
         loop {
-            server.connect().await?;
-            let next: NamedPipeServer = ServerOptions::new().create(path)?;
-            let daemon = daemon.clone();
-            tokio::spawn(async move { handle_connection(daemon, server).await });
-            server = next;
+            // The next instance is created *before* this one waits for a client.
+            // Creating it after a connection arrives leaves a window in which
+            // every instance is busy, and a second client arriving in that window
+            // is refused with ERROR_PIPE_BUSY - which is the moment this was
+            // supposed to protect. The create can itself be answered with a busy
+            // pipe, so it is retried rather than propagated.
+            let mut tries = 0u32;
+            let next: NamedPipeServer = loop {
+                match ServerOptions::new().create(path) {
+                    Ok(next) => break next,
+                    Err(err) => match accept_retry(&err, tries) {
+                        Some(wait) => {
+                            tries += 1;
+                            tracing::warn!(error = %err, wait_ms = wait.as_millis(), "pipe create failed; trying again");
+                            tokio::time::sleep(wait).await;
+                        }
+                        None => return Err(err),
+                    },
+                }
+            };
+            match server.connect().await {
+                Ok(()) => {
+                    consecutive = 0;
+                    let daemon = daemon.clone();
+                    tokio::spawn(async move { handle_connection(daemon, server).await });
+                    server = next;
+                }
+                Err(err) => match accept_retry(&err, consecutive) {
+                    Some(wait) => {
+                        consecutive += 1;
+                        tracing::warn!(error = %err, wait_ms = wait.as_millis(), "pipe connect failed; trying again");
+                        tokio::time::sleep(wait).await;
+                        // An instance that failed to connect is not trusted again.
+                        server = next;
+                    }
+                    None => return Err(err),
+                },
+            }
         }
     }
 
@@ -331,5 +403,40 @@ mod platform {
         Ok(Conn {
             inner: Box::new(client),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A busy pipe is a moment, not a fault: it must not grow into a long wait,
+    /// because the thing that produces it is a second client arriving.
+    #[cfg(windows)]
+    #[test]
+    fn a_busy_pipe_is_a_short_wait_and_not_a_fault() {
+        let err = std::io::Error::from_raw_os_error(231);
+        assert_eq!(accept_retry(&err, 0), Some(Duration::from_millis(50)));
+        assert_eq!(
+            accept_retry(&err, 7),
+            Some(Duration::from_millis(50)),
+            "a busy pipe does not grow into a long wait, however often it happens"
+        );
+    }
+
+    /// Everything else backs off, and a listener that has failed a hundred times
+    /// running is gone: stopping the daemon loudly beats spinning quietly.
+    #[test]
+    fn an_unexplained_accept_error_waits_longer_each_time_and_then_gives_up() {
+        let err = std::io::Error::from_raw_os_error(100);
+        let first = accept_retry(&err, 0).expect("a first failure is retried");
+        let later = accept_retry(&err, 3).expect("so is a fourth");
+        assert!(later > first, "the wait grows: {first:?} then {later:?}");
+        assert_eq!(accept_retry(&err, 99), Some(Duration::from_millis(2_000)));
+        assert_eq!(
+            accept_retry(&err, 100),
+            None,
+            "a listener that has failed a hundred times running stops the daemon instead of spinning"
+        );
     }
 }
