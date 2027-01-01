@@ -302,17 +302,40 @@ mod platform {
     use tokio::net::{UnixListener, UnixStream};
 
     pub async fn serve(daemon: Arc<Daemon>, path: &str) -> std::io::Result<()> {
-        // A stale socket from a crashed daemon would otherwise make every start
-        // fail with "address in use" until someone deleted it by hand.
-        let _ = std::fs::remove_file(path);
+        // A socket file left behind by a crashed daemon would otherwise make
+        // every start fail with "address in use" until someone deleted it by
+        // hand. A socket somebody is still answering on is a different thing: it
+        // is a running daemon, and deleting its file would leave that daemon
+        // alive, working and unreachable while this one takes its place. So the
+        // file is only removed when nothing answers on it.
+        match UnixStream::connect(path).await {
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AddrInUse,
+                    format!("{path} is served by another joney daemon already; not taking it over"),
+                ));
+            }
+            Err(_) => {
+                let _ = std::fs::remove_file(path);
+            }
+        }
         if let Some(dir) = std::path::Path::new(path).parent() {
             let _ = std::fs::create_dir_all(dir);
         }
         let listener = UnixListener::bind(path)?;
-        #[cfg(unix)]
+        // The socket is the whole of this daemon's authority: whoever can open it
+        // can read the account behind it. 0o600 is what keeps it to this user, so
+        // a failure to set it is said out loud rather than swallowed - but it does
+        // not stop the daemon, because then there would be nothing to connect to.
         {
             use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+            if let Err(err) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)) {
+                tracing::warn!(
+                    socket = path,
+                    error = %err,
+                    "the socket could not be made private to this user; other users on this machine may be able to connect to it"
+                );
+            }
         }
         tracing::info!(socket = path, "daemon listening");
         let mut consecutive = 0u32;
