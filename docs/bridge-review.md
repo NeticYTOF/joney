@@ -366,3 +366,40 @@ never have been meant to travel.
 **Next chunk:** the five that decide `MediaKind` - `image`, `video`, `video_note`, `audio`,
 `document`, `sticker` - each traced to the function that assigns it and to whether that function runs
 on the inbound path our daemon receives.
+
+## Field sitting, chunk 3: the media fields are never sent, and our tests build them anyway
+
+Tree-wide, every assignment of the form `[...]["key"] = `:
+
+    payload["media_info"]      infrastructure/whatsapp/event_message_metadata.go:23
+    payload["video"] = true    infrastructure/whatsapp/event_call.go:76   (a call payload, not a message)
+    data["document"] = ...     infrastructure/whatsapp/chatwoot_rest_send.go:162   (Chatwoot, not a message)
+
+`image`, `audio`, `video_note`, `sticker` and `document` are assigned nowhere on a message payload.
+Only `media_info` is. Every other `"image":` in the tree is a switch case or a MIME map - reading a
+kind, not writing one.
+
+**So the branch our side decides media with cannot fire on a real payload.**
+
+```rust
+let media_kind = if p.image.is_some() {
+    Some(MediaKind::Image)
+} else if p.video.is_some() || p.video_note.is_some() {
+    ...
+} else if p.audio.is_some() { ... } else if p.document.is_some() { ... }
+```
+
+Nothing in the bridge sets any of those fields, so on an inbound message this chain falls through to
+whatever comes after it - which, from the read so far, means the kind comes from somewhere else or
+not at all. That is the next thing to establish, not something to assume either way.
+
+**The part that matters most: our tests build the payload the code expects.**
+
+`link.rs:1165`, `:1181`, `:1191` construct `p.audio = Some("statics/media/1.ogg")`,
+`p.document = Some(json!({...}))`, `p.contact = Some(json!({...}))` - hand-made payloads that set
+exactly the fields the branch tests for. Those tests pass and would keep passing if the bridge never
+sent a single one of them. This is the "a test that passes with and without the fix" trap, one layer
+out: the fixture is a model of what the bridge does not do.
+
+**Not yet established:** what `media_info` carries, and where `MediaKind` actually comes from on the
+inbound path. That is chunk 4, and it decides whether this is a dead branch or a missing feature.
