@@ -2025,6 +2025,8 @@ async fn a_scheduled_send_is_a_schedule_and_not_a_message() {
             text: s("later"),
             at,
             timezone: s("Asia/Kolkata"),
+            reply_to: None,
+            mentions: Vec::new(),
         })
         .await;
     assert!(reply.ok, "the bridge took the schedule: {:?}", reply.error);
@@ -2047,6 +2049,8 @@ async fn a_scheduled_send_is_a_schedule_and_not_a_message() {
             text: s("later"),
             at: at + 60_000,
             timezone: s("Asia/Kolkata"),
+            reply_to: None,
+            mentions: Vec::new(),
         })
         .await;
     assert!(
@@ -2816,6 +2820,8 @@ async fn a_scheduled_send_answers_the_schedule_it_made() {
             text: s("later"),
             at: 1_800_000_000_000,
             timezone: s("Asia/Calcutta"),
+            reply_to: None,
+            mentions: Vec::new(),
         })
         .await;
     assert!(made["schedule_id"].is_string(), "a schedule id, not a message id: {made}");

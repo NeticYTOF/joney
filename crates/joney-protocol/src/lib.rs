@@ -579,7 +579,19 @@ pub enum Command {
     /// Not a send that waits: the bridge keeps the schedule, answers with its id, and nothing appears
     /// in the chat until it fires. `timezone` is an IANA name and is required beside `at`, because the
     /// bridge will not accept a scheduled send without one.
-    ScheduleSend { chat_jid: String, text: String, at: Timestamp, timezone: String },
+    /// Write now, send later. The same message a `SendText` carries, including the reply it
+    /// answers and the people it mentions: a scheduled reply that went out as a new message would
+    /// be the composer quietly losing what the person had set up.
+    ScheduleSend {
+        chat_jid: String,
+        text: String,
+        at: Timestamp,
+        timezone: String,
+        #[serde(default)]
+        reply_to: Option<String>,
+        #[serde(default)]
+        mentions: Vec<String>,
+    },
     /// The scheduled sends this device has, optionally by status.
     SchedulesList { status: Option<String> },
     /// Hold a scheduled send back, let it go again, or take it off the list.

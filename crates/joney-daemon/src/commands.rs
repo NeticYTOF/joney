@@ -218,6 +218,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // message still needs the bridge's richer call, so those fall through
             // to the path below.
             if daemon.session.name() == "sidecar" && reply_to.is_none() && !view_once {
+                // A voice note is a kind rather than a flag, and the sidecar reads it from the
+                // kind string (`sidecar/session.go`: `case "audio", "voice"`, and `PTT` is set
+                // from it). The bridge path below already did this; without it here, a voice note
+                // went out as an ordinary audio file on the path that carries most files - the
+                // same action through two doors, one of them not knowing what it was sending.
+                let kind = if voice_note { joney_protocol::MediaKind::Voice } else { kind };
                 let kind_str = serde_json::to_value(kind)
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_string))
@@ -491,7 +497,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::ScheduleSend { chat_jid, text, at, timezone } => {
+        Command::ScheduleSend { chat_jid, text, at, timezone, reply_to, mentions } => {
             // Not in the transcript until it fires: the bridge keeps the schedule, and what comes
             // back is a schedule id rather than a message.
             let client = daemon.bridge_client();
@@ -501,7 +507,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let Some(stamp) = stamp else {
                 return Reply::err(id, ErrorCode::BadRequest, String::from("that is not a time joney can read · give a date and time, and one still to come"));
             };
-            match client.send_text(&target, &text, None, Vec::new(), None, Some((&stamp, &timezone))).await {
+            match client
+                .send_text(&target, &text, reply_to.as_deref(), mentions, None, Some((&stamp, &timezone)))
+                .await
+            {
                 Ok(sent) => {
                     // Something is now pending, so the watcher has work to do. It stops itself when
                     // the list comes back with nothing pending.

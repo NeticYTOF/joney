@@ -1522,7 +1522,7 @@ message: it does not appear in the thread until it fires, because until then the
 conversation to draw. What the chat shows instead is a line in the header area - `⏱ 2 scheduled` -
 and the Scheduled view lists them.
 
-**Data.** `schedule_send{chat_jid, text, at, timezone}` answers a schedule id. `schedules_list{status?}`
+**Data.** `schedule_send{chat_jid, text, at, timezone, reply_to?, mentions?}` answers a schedule id. It carries everything the composer has, including the message it answers and the people it mentions, so a scheduled reply goes out as a reply rather than as a new message. `schedules_list{status?}`
 answers the rows: id, chat, text, when, status, last error, and the recurrence - `recurrence`
 (`daily`, `weekly` or `monthly`, empty for a single send), `timezone`, `weekdays` (0 = Sunday),
 `day_of_month`, `end_at`, `occurrence_limit`, `occurrence_count`. A row that repeats has to say so:
