@@ -183,7 +183,19 @@ where
     let asks = Arc::new(tokio::sync::Semaphore::new(64));
 
     let mut lines = BufReader::new(rd).lines();
-    while let Ok(Some(line)) = lines.next_line().await {
+    loop {
+        // End of file and a read that failed are not the same thing. The first is
+        // the client going away, which is ordinary and silent. The second is the
+        // connection breaking under it, and the client cannot tell the difference:
+        // it will simply look hung, so the reason goes in the log here.
+        let line = match lines.next_line().await {
+            Ok(Some(line)) => line,
+            Ok(None) => break,
+            Err(err) => {
+                tracing::warn!(error = %err, "a client's connection broke while reading; closing it");
+                break;
+            }
+        };
         let line = line.trim();
         if line.is_empty() {
             continue;
