@@ -64,8 +64,8 @@ the store, not that a screen draws it.
 | Delete for me | yes | built | `DeleteLocal`, `commands.rs:425` | code |
 | Forward | yes | built | `Forward`, `commands.rs:482` | code |
 | Star | yes | built | `Star`, `commands.rs:458`; `StarredList` `:1353` | code |
-| Search inside a chat | yes | built | `SearchInChat`, `commands.rs:1368`, over the store's index | code |
-| Search across chats | yes | built | `SearchAll`, `commands.rs:1210` | code |
+| Search inside a chat | yes | **built, but a full scan** | `SearchInChat`, `commands.rs:1368`; `store::search` reads every message in the chat under the store lock (see `docs/open-findings.md`) | code |
+| Search across chats | yes | **built, but a full scan** | `SearchAll`, `commands.rs:1210`; the same `store::search` with no chat filter | code |
 | Pin a chat | yes | built | `Pin`, `commands.rs:613` | code |
 | Mute a chat | yes | built | `Mute`, `commands.rs:633`, nearest of 8h/week/always | code |
 | Archive a chat | yes | built | `Archive`, `commands.rs:661` | code |

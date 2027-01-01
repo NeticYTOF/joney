@@ -10,6 +10,37 @@ The reviews these came from, with the reasoning, are `docs/coverage.md`,
 agent's work (`config-review.md`, `commands-review.md`, `state-review.md`,
 `host-review.md`, `sidecar-review.md`, `sidecar-client-review.md`).
 
+## The one that is not small
+
+**Search reads every message, under the store's lock.** `store.rs:717-748` prepares
+`SELECT ... FROM messages WHERE account = ?1 AND (?2 IS NULL OR chat_jid = ?2) AND
+(text IS NOT NULL OR media IS NOT NULL) ORDER BY ts DESC, id DESC` with no `LIMIT`,
+then walks every row in Rust, lowercases the text, parses each row's media JSON
+(`r.get(10)`) and compares in memory, stopping only when it has found `limit` hits.
+
+Three things follow, and the third is the one that hurts:
+
+- A search with no hits reads the whole account's history, and each row it reads
+  parses a JSON column. `SearchAll` asks for 500 hits, so on a large history that is
+  a full scan plus a parse per row.
+- There is no index that helps. The one index in the schema is
+  `messages_by_chat`; the case-insensitive compare happens in Rust precisely because
+  sqlite cannot fold case, so nothing in the query can be indexed anyway.
+- It all happens inside `self.with(...)`, which holds the store's single mutex for
+  the entire scan. Every other command in the daemon waits behind it: the chat list,
+  a message window, and the write of an incoming message. On a big history that is
+  not a slow search, it is a client that stops answering while somebody types.
+
+The protocol's own comment says search runs "over the local index", and there is no
+index. Fix shape, in the order worth doing: an FTS5 table over message text and media
+file name, maintained where messages are upserted, deleted and edited, queried with
+`MATCH` and a `LIMIT`; or, if FTS5 is not wanted, a lowercased copy column with an
+index and `LIKE` so the scan stays in C, plus a `LIMIT` and a bound on rows examined.
+Either way the scan must not hold the store's mutex for its whole length.
+
+This is the largest open finding in the tree, and it is the one a person would feel
+first on a real account.
+
 ## Wants a run to settle
 
 **`me()` can answer with another account.** `state.rs:276-284` looks up the
