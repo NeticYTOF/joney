@@ -26,7 +26,7 @@ the interface.
 ### 2. Chat list (10.4)
 | command | the screen shows | needs |
 | --- | --- | --- |
-| `avatar` | the contact's photo in the row and on the header | there is no event for a photo that changed, so a cached avatar has no expiry: either refetch on `ChatUpsert` or add one |
+| `avatar` | the contact's photo in the row and on the header | the reply is the picture's bytes (or "there is no picture to see"), so the screen keeps its own cache, and there is no event when a photo changes: refetch on `ChatUpsert` or add one |
 | `contact_info` | the card behind a name: number, about, business badge | nothing new |
 
 ### 3. Conversation (10.5)
@@ -55,7 +55,7 @@ the interface.
 ### 6. Search (10.13)
 | command | the screen shows | needs |
 | --- | --- | --- |
-| `search_all` | the global search, grouped by chat, with a count per chat | the row shape is `MessagePage`; the screen decides the highlight |
+| `search_all` | the global search, grouped by chat, with a count per chat | the reply is a flat `Vec<SearchHit>` (chat jid, chat name, message): grouping by chat is the screen's work, and the highlight rule is the screen's too |
 | `load_around` | "jump to this date" in a long chat | nothing new |
 
 ### 7. Scheduled sends (10.29)
@@ -114,7 +114,7 @@ the interface.
 | `newsletters_list` | the channels tab | nothing new |
 | `labels_list` | the label rail | nothing new |
 | `blocklist_list` | the blocked list in settings | nothing new |
-| `starred_list` | starred messages, newest first | nothing new; the index behind it is new and is the one query that has never run on a real history |
+| `starred_list` | starred messages, newest first | the reply is the same `Vec<SearchHit>`; the index behind it is new and is the one query that has never run on a real history |
 
 ### 13. Privacy, block and profile (10.22)
 | command | the screen shows | needs |
