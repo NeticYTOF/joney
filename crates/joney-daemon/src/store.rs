@@ -79,6 +79,11 @@ impl Store {
         conn.pragma_update(None, "journal_mode", "WAL")?;
         conn.pragma_update(None, "synchronous", "NORMAL")?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
+        // A lock held for a moment - `joney doctor` reading the store while the
+        // daemon writes to it - is not a failure, and without this sqlite answers
+        // SQLITE_BUSY immediately and the person reads "database is locked" for a
+        // condition that would have cleared in milliseconds.
+        conn.pragma_update(None, "busy_timeout", 5_000)?;
         // There is no shipped data yet, so a schema change is handled by
         // starting the local store over rather than by a migration. Once joney
         // is in someone's hands this becomes a real migration step, keyed on the
