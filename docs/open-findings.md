@@ -100,6 +100,13 @@ error and the first hundred characters.
 returns on every outcome, so the deadline arithmetic is decoration. Either tolerate a
 stray frame before `ready` with `continue`, or drop the loop and state one timeout.
 
+**Starred messages have no index either.** `store.rs:1000-1005` asks for
+`WHERE account = ?1 AND starred = 1 ORDER BY ts DESC LIMIT ?2` with no index on
+`starred`, so it walks the chat index looking for the rare starred row. The `LIMIT`
+keeps it from being the same problem as search - nothing is parsed per row and the
+result is bounded - but it is the same family, and the migration that adds the search
+index should add `(account, starred, ts)` in the same pass.
+
 **The data directory can be the working directory.** `config.rs:208-212` falls back to
 `.` when neither the data nor the config directory resolves, which puts the store,
 media, config and socket wherever the daemon was started from. Log which directory was
