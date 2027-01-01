@@ -796,20 +796,83 @@ impl Store {
         })
     }
 
-    /// Messages whose text or file name contains `query`, newest first, in one
-    /// chat or in all of them.
+    /// Messages whose text or file name matches `query`, newest first, in one chat or
+    /// in all of them.
+    ///
+    /// The store's lock is held for neither phase for long. The candidate ids come
+    /// from one index query that reads no message rows; the rows are then loaded a
+    /// batch at a time, re-taking the lock per batch. A search over a large history is
+    /// a series of short waits rather than one stall, and between them the daemon
+    /// answers everything else, including the write of an incoming message.
     pub fn search(&self, chat_jid: Option<&str>, query: &str, limit: u32) -> Result<Vec<Message>> {
-        let wanted = query.trim().to_lowercase();
-        if wanted.is_empty() {
+        let wanted = query.trim();
+        if wanted.is_empty() || limit == 0 {
             return Ok(Vec::new());
         }
+        // A trigram index needs three characters before it can answer anything. Below
+        // that the bounded scan below does, and this says so rather than pretending
+        // the two paths are the same thing.
+        if wanted.chars().count() < 3 {
+            return self.search_short(chat_jid, wanted, limit);
+        }
+        let candidates = self.candidate_rowids(&fts_literal(wanted), limit.saturating_mul(4).max(64))?;
+        let mut out = Vec::new();
+        for batch in candidates.chunks(50) {
+            if out.len() >= limit as usize {
+                break;
+            }
+            out.append(&mut self.messages_by_rowid(chat_jid, batch)?);
+        }
+        out.truncate(limit as usize);
+        Ok(out)
+    }
+
+    /// The rowids the index says might match. One index query, no message rows read,
+    /// no JSON parsed: this is the only part of a search that needs the lock and it
+    /// is the part that is fast.
+    fn candidate_rowids(&self, literal: &str, want: u32) -> Result<Vec<i64>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1 ORDER BY rank LIMIT ?2",
+            )?;
+            let rows = st.query_map(params![literal, want], |r| r.get::<_, i64>(0))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<i64>>>()?)
+        })
+    }
+
+    /// Load one batch of candidate rows, newest first, filtered to the account and the
+    /// chat. Called once per batch so the lock is released between them.
+    fn messages_by_rowid(&self, chat_jid: Option<&str>, rowids: &[i64]) -> Result<Vec<Message>> {
+        if rowids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let list = rowids.iter().map(|r| r.to_string()).collect::<Vec<_>>().join(",");
+        self.with(|c| {
+            let mut st = c.prepare(&format!(
+                "SELECT {COLUMNS} FROM messages
+                 WHERE account = ?1 AND (?2 IS NULL OR chat_jid = ?2) AND rowid IN ({list})
+                 ORDER BY ts DESC, id DESC"
+            ))?;
+            let rows = st.query_map(params![self.account(), chat_jid], row_to_message)?;
+            Ok(rows.collect::<rusqlite::Result<Vec<Message>>>()?)
+        })
+    }
+
+    /// The path for a query the index cannot answer: one or two characters.
+    ///
+    /// It is a bounded scan, not a search, and it says so: at most two thousand rows
+    /// are looked at, so a single character cannot cost a whole history. Everything
+    /// else about it is the code this replaced, which is why it is safe to leave here
+    /// as the small-query path.
+    fn search_short(&self, chat_jid: Option<&str>, wanted: &str, limit: u32) -> Result<Vec<Message>> {
+        let wanted = wanted.to_lowercase();
         self.with(|c| {
             // sqlite only folds the case of plain letters, so it is not asked to
             let mut st = c.prepare(&format!(
                 "SELECT {COLUMNS} FROM messages
                  WHERE account = ?1 AND (?2 IS NULL OR chat_jid = ?2)
                    AND (text IS NOT NULL OR media IS NOT NULL)
-                 ORDER BY ts DESC, id DESC"
+                 ORDER BY ts DESC, id DESC LIMIT 2000"
             ))?;
             let mut rows = st.query(params![self.account(), chat_jid])?;
             let mut out = Vec::new();
@@ -1167,6 +1230,15 @@ const COLUMNS: &str = "id, chat_jid, sender_jid, sender_name, ts, from_me, kind,
 /// lands in the same transaction as the row write: the index can never be a step
 /// ahead of the store or behind it. A message with neither text nor a file name has
 /// nothing to find, so it gets no index row at all.
+/// What the person typed, as a literal for FTS5.
+///
+/// FTS5's MATCH has a query language of its own, with `NEAR`, `-` and quotes that
+/// mean things. A search box is not the place for any of it: what was typed is what
+/// is looked for, so it goes in as one quoted phrase with any internal quote doubled.
+fn fts_literal(query: &str) -> String {
+    format!("\"{}\"", query.replace('"', "\"\""))
+}
+
 fn reindex(c: &Connection, account: &str, id: &str) -> Result<()> {
     let found: Option<(i64, String, Option<String>)> = c
         .query_row(
@@ -1613,6 +1685,96 @@ mod tests {
         s.mark_revoked("m1").unwrap();
         s.upsert_message(&msg("m1", "a@s.whatsapp.net", 1, "secret")).unwrap();
         assert!(s.message("m1").unwrap().unwrap().text.is_none(), "deleted stays deleted");
+    }
+
+    #[test]
+    /// A message with a body, in a chat, indexed by its own upsert.
+    fn a_store_with_one_message() -> (Store, String, String) {
+        let store = Store::in_memory().unwrap();
+        store.set_account("acct");
+        let chat = String::from("9199@s.whatsapp.net");
+        let mut message = Message::new("m1", chat.clone(), 1_000);
+        message.text = Some(String::from("hello there"));
+        assert!(store.upsert_message(&message).unwrap(), "it is new");
+        (store, chat, String::from("m1"))
+    }
+
+    #[test]
+    fn clearing_a_chat_takes_its_messages_out_of_the_index() {
+        let (store, chat, _) = a_store_with_one_message();
+        assert_eq!(store.search(Some(&chat), "hello", 10).unwrap().len(), 1);
+        store.clear_chat(&chat).unwrap();
+        assert!(
+            store.search(Some(&chat), "hello", 10).unwrap().is_empty(),
+            "a cleared chat must not keep answering searches"
+        );
+    }
+
+    #[test]
+    fn a_revoked_message_leaves_the_index() {
+        let (store, chat, id) = a_store_with_one_message();
+        store.mark_revoked(&id).unwrap();
+        assert!(
+            store.search(Some(&chat), "hello", 10).unwrap().is_empty(),
+            "a message deleted for everyone must stop being findable"
+        );
+    }
+
+    #[test]
+    fn an_edited_message_is_found_by_its_new_text_and_not_its_old() {
+        let (store, chat, id) = a_store_with_one_message();
+        store.edit_text(&id, "goodbye then", 2_000).unwrap();
+        assert!(store.search(Some(&chat), "hello", 10).unwrap().is_empty(), "the old text is gone");
+        assert_eq!(store.search(Some(&chat), "goodbye", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_deleted_message_leaves_the_index() {
+        let (store, chat, id) = a_store_with_one_message();
+        store.delete_message(&id).unwrap();
+        assert!(store.search(Some(&chat), "hello", 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_fragment_of_a_word_still_finds_it() {
+        let (store, chat, _) = a_store_with_one_message();
+        assert_eq!(
+            store.search(Some(&chat), "ell", 10).unwrap().len(),
+            1,
+            "the trigram index is what keeps a half-word search working"
+        );
+    }
+
+    #[test]
+    fn a_message_is_found_by_its_file_name() {
+        let store = Store::in_memory().unwrap();
+        store.set_account("acct");
+        let chat = String::from("9199@s.whatsapp.net");
+        let mut message = Message::new("m2", chat.clone(), 1_000);
+        message.media = Some(Media {
+            filename: Some(String::from("holiday-photo.jpg")),
+            ..Default::default()
+        });
+        store.upsert_message(&message).unwrap();
+        assert_eq!(store.search(Some(&chat), "holiday", 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_two_character_query_still_answers() {
+        let (store, chat, _) = a_store_with_one_message();
+        assert_eq!(
+            store.search(Some(&chat), "he", 10).unwrap().len(),
+            1,
+            "the index cannot answer this, so the bounded scan does"
+        );
+    }
+
+    #[test]
+    fn a_search_does_not_answer_for_another_chat() {
+        let (store, chat, _) = a_store_with_one_message();
+        assert!(store.search(Some("1@s.whatsapp.net"), "hello", 10).unwrap().is_empty());
+        assert_eq!(store.search(None, "hello", 10).unwrap().len(), 1);
+        assert_eq!(store.search(Some(&chat), "hello", 10).unwrap().len(), 1);
     }
 
     #[test]
