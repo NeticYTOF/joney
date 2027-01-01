@@ -242,3 +242,56 @@ to "what did I miss". The fix for the second is one line, and it is already queu
 `syncPayloadToChatwoot` (176 lines), the auth-note machinery (`NoteMessageRevokeAuthorization` and
 friends), and the poll/location/contact content builders - all of them Chatwoot or display shaping
 rather than delivery. The delivery path above is the whole of what reaches joney.
+
+## Fourth pass: the payload builders, and a method that did not work
+
+`pkg/utils/whatsapp.go`, 1,870 lines. Mostly small extractors: `ExtractMessageTextFromProto`,
+`ExtractMediaCaption`, `ExtractMediaInfo`, `ExtractEphemeralExpiration`, `ExtractContextInfo`,
+`BuildEventMessage`, `UnwrapMessage`, plus the download, MIME and filename machinery.
+
+The question for this pass is the reverse of the others: not "what does the bridge do with what we
+send" but **"which field does our side read that nothing fills"** - because a field nobody sets reads
+exactly like a field that is empty, and that is how `about` went wrong.
+
+### The method that did not work
+
+I took every JSON name `crates/joney-bridge/src/models.rs` deserialises (170 fields), and searched
+the Go source for each name as a string literal. Seven came back absent: `results`, `reactions`,
+`pn`, `linked_parent_jid`, `subscribers_count`, `next_before`, `next_cursor`.
+
+Then I checked where those seven come from. All seven are Go struct tags:
+
+    domains\chat\chat.go:74          Reactions []ReactionInfo `json:"reactions,omitempty"`
+    domains\user\account.go:134      PN string `json:"pn,omitempty"`
+    domains\group\group.go:184       LinkedParentJID string `json:"linked_parent_jid,omitempty"`
+    domains\newsletter\metadata.go:23 SubscriberCount int `json:"subscribers_count,string"`
+    domains\newsletter\newsletter.go:92 NextBefore int `json:"next_before,omitempty"`
+    domains\newsletter\newsletter.go:135 NextCursor string `json:"next_cursor,omitempty"`
+    pkg\utils\response.go:11         Results any `json:"results,omitempty"`
+
+So the search could not have found anything: Go produces these keys from tags, and a literal search
+for the key never sees the tag. The method was wrong, not the code. Written down here because the
+next person will reach for the same grep.
+
+### What this pass did establish
+
+- `subscribers_count` is `json:"subscribers_count,string"` in Go - a number encoded as a string - and
+  `models.rs:341` declares it `String`. They agree, which means somebody already checked this one
+  boundary by hand.
+- `UnwrapMessage` unwraps `ViewOnceMessage`, `ViewOnceMessageV2` and `ViewOnceMessageV2Extension`
+  before any other code sees the message, so a view-once message arrives as its inner content. Our
+  side does receive `view_once` (`models.rs` carries it, `link.rs` maps it onto the media it stores),
+  so that path is whole - but it is worth knowing that the wrapper is gone by the time the payload is
+  built, because anything reading the raw proto later will not find it.
+- There are extractors for every kind our models read: text, caption, media info, ephemeral
+  expiration, context (the quote), mentions, and the forwarded flag.
+
+### The real pass, next
+
+For each of the 170 fields: find the builder that fills it, and read what it puts there. A tag-aware
+search gets the *site*; only reading it answers whether the value can be empty when our side assumes
+it is not. The risk class is narrow and worth naming: fields our models treat as present (a `String`,
+not an `Option<String>`) that the builder leaves at the zero value on some path. Those are the ones
+that would arrive as `""` and read as an empty name, an empty id, or an empty jid.
+
+That is 170 fields and a real sitting, not the tail of a night.
