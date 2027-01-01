@@ -42,7 +42,11 @@ pub struct SessionState {
     /// The session is connected right now.
     pub connected: bool,
     /// The account the session belongs to, when it is known.
-    pub me: String,
+    ///
+    /// `None` is "this host does not know", which is not an empty account. It is the
+    /// same distinction `SessionChat.unread` makes, and for the same reason: a host
+    /// that cannot answer must not be able to answer with a plausible nothing.
+    pub me: Option<String>,
 }
 
 /// One message, as the session reported it.

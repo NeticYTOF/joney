@@ -191,7 +191,7 @@ pub async fn doctor(config_path: PathBuf) -> anyhow::Result<()> {
                     "sidecar     {} · {} · {}",
                     if state.paired { "paired" } else { "unpaired" },
                     if state.connected { "connected" } else { "offline" },
-                    if state.me.is_empty() { "-" } else { &state.me }
+                    state.me.as_deref().unwrap_or("-")
                 );
             }
             Ok(Err(e)) => println!("sidecar     could not answer: {e}"),

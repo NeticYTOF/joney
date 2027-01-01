@@ -84,7 +84,11 @@ impl SessionHost for BridgeHost {
             Ok(SessionState {
                 paired: status.is_logged_in,
                 connected: status.is_connected,
-                me: status.jid,
+                me: if status.jid.is_empty() {
+                    None
+                } else {
+                    Some(status.jid)
+                },
             })
         })
     }

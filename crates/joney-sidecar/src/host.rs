@@ -198,7 +198,7 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
         } => Some(SessionEvent::State(SessionState {
             paired: logged_in,
             connected,
-            me,
+            me: if me.is_empty() { None } else { Some(me) },
         })),
         Frame::Receipt {
             chat,

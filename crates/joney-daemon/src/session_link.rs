@@ -163,7 +163,7 @@ fn account_for(daemon: &Daemon) -> Account {
         device_id: daemon.active_device().unwrap_or_default(),
         jid: String::new(),
         phone: String::new(),
-        display_name: String::new(),
+        display_name: None,
         state: AccountState::Disconnected,
         is_business: false,
     }
@@ -196,9 +196,9 @@ fn apply_session_state(daemon: &Arc<Daemon>, state: &SessionState) {
     } else {
         AccountState::LoggedIn
     };
-    if !state.me.trim().is_empty() {
-        account.jid = state.me.clone();
-        account.phone = joney_bridge::phone_of(&state.me).to_string();
+    if let Some(me) = state.me.as_deref().map(str::trim).filter(|m| !m.is_empty()) {
+        account.jid = me.to_string();
+        account.phone = joney_bridge::phone_of(me).to_string();
     }
     say_account(daemon, account);
 }
@@ -551,7 +551,7 @@ mod stream_tests {
             from_me: false,
             text: text.into(),
             ts,
-            push_name: String::new(),
+            push_name: None,
         }
     }
 
@@ -824,7 +824,7 @@ mod stream_tests {
             &SessionState {
                 paired: false,
                 connected: false,
-                me: String::new(),
+                me: None,
             },
         );
 
@@ -854,7 +854,7 @@ mod stream_tests {
         let state = SessionState {
             paired: true,
             connected: true,
-            me: String::from("919999999999@s.whatsapp.net"),
+            me: Some(String::from("919999999999@s.whatsapp.net")),
         };
         apply_session_state(&daemon, &state);
         apply_session_state(&daemon, &state);
@@ -882,7 +882,7 @@ mod stream_tests {
         let host = Scripted::new(vec![SessionEvent::State(SessionState {
             paired: false,
             connected: false,
-            me: String::new(),
+            me: None,
         })]);
         let daemon = Daemon::with_session(config, host).expect("daemon");
         let mut events = daemon.events.subscribe();
