@@ -45,8 +45,16 @@ The routes, for reference: `/app/info`, `/chats`, `/chat/{}/messages`,
 `/newsletter/unmute`, `/newsletter/messages`, `/newsletter/directory`, `/health`.
 
 The UI half is not in this table. The interface is being built separately, so a
-"built" row means the daemon answers the command with real data from the bridge or
-the store, not that a screen draws it.
+"built" row means the daemon has a handler for that command and calls the route or
+the store function named in the proof - not that a screen draws it, and not that the
+bridge answers as expected.
+
+That ceiling is worth saying plainly: no WhatsApp account has ever been paired to
+this repository, so not one of these rows has been exercised against a real phone.
+"Built" here means the wiring exists and reads correctly, and the first live session
+is what will turn these rows into facts. Where a row is weaker than that, it says so
+- search is a full scan, privacy is read but not written, message info has no
+per-recipient receipts.
 
 ## Chats and messages
 
