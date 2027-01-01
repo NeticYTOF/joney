@@ -219,6 +219,9 @@ pub struct SendResult {
     pub next_run_at: String,
 }
 
+/// `GET /user/my/newsletters` answers a page of `Newsletter`.
+pub type NewsletterPage = Rows<Newsletter>;
+
 /// `GET /send/schedules`: one scheduled send (`send.Schedule`).
 ///
 /// The status is one of `active`, `running`, `paused`, `completed`, `failed`, `cancelled`
@@ -357,6 +360,20 @@ impl WireContactDetailed {
             .unwrap_or_default()
     }
 }
+
+/// One row of `GET /user/my/groups` (`user.GroupSummary`). `participants` is only there when the
+/// request asked for it, so it is left out of this model rather than read as an empty list.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct GroupSummary {
+    pub jid: String,
+    pub name: String,
+    pub participant_count: u32,
+    pub created_at: String,
+}
+
+/// `GET /user/my/groups` answers a page of them.
+pub type GroupSummaryPage = Rows<GroupSummary>;
 
 /// `GET /group/info-from-link`: what a link shows before anyone joins (`GetGroupInfoFromLinkResponse`).
 #[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]

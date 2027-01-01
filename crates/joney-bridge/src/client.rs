@@ -1185,6 +1185,19 @@ impl Client {
     }
 
     /// The invite link, or a fresh one when `reset` is set.
+    /// `GET /user/my/groups`: every group this account is in, from the bridge's own list rather than
+    /// from the chats this side happens to have seen.
+    pub async fn groups_list(&self) -> Result<Vec<GroupSummary>, BridgeError> {
+        let page: GroupSummaryPage = self.get("/user/my/groups", &[]).await?;
+        Ok(page.data)
+    }
+
+    /// `GET /user/my/newsletters`: the channels this account follows.
+    pub async fn newsletters(&self) -> Result<Vec<Newsletter>, BridgeError> {
+        let page: NewsletterPage = self.get("/user/my/newsletters", &[]).await?;
+        Ok(page.data)
+    }
+
     /// `GET /group/info-from-link`: what a link shows before anyone joins. Not the same as
     /// `group_info`, which needs the group to exist on this device.
     pub async fn group_info_from_link(&self, link: &str) -> Result<GroupFromLink, BridgeError> {

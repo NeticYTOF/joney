@@ -2018,3 +2018,22 @@ async fn a_group_link_is_previewed_before_joining() {
     );
     joney.end();
 }
+
+/// The group and channel lists come from the bridge, not from the chats this side has seen.
+#[tokio::test]
+async fn the_group_and_channel_lists_are_read_from_the_bridge() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "user-lists").await;
+
+    let groups = joney.get(Command::GroupsList).await;
+    assert_eq!(groups[0]["jid"], GROUP, "the group row: {groups}");
+    assert_eq!(groups[0]["participant_count"], 2);
+
+    let channels = joney.get(Command::NewslettersList).await;
+    assert_eq!(channels[0]["id"], "5@newsletter", "the channel row: {channels}");
+    assert_eq!(
+        channels[0]["thread_metadata"]["name"]["text"], "News",
+        "and the name inside its thread metadata"
+    );
+    joney.end();
+}
