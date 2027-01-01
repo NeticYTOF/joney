@@ -928,48 +928,6 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
     });
 }
 
-/// The kind of a piece of media, from the only field that says anything about it.
-///
-/// The bridge sends `media_info` with a mime type and nothing that names the kind
-/// (`docs/bridge-review.md`, chunk 4), so this is what decides whether an incoming picture is
-/// drawn as a picture. A mime type is a weak signal - `image/webp` is how WhatsApp sends a
-/// sticker and also how it sends a webp photo - and it is still better than the text message
-/// that arrives without it. `None` when there is no mime type at all, which is the honest
-/// answer: nothing said what this is.
-fn media_kind_from_mime(
-    mime: Option<&str>,
-    ptt: Option<bool>,
-    gif_playback: Option<bool>,
-) -> Option<MediaKind> {
-    let mime = mime?.trim().to_ascii_lowercase();
-    if mime.is_empty() {
-        return None;
-    }
-    if mime == "image/webp" {
-        return Some(MediaKind::Sticker);
-    }
-    if mime.starts_with("image/") {
-        return Some(MediaKind::Image);
-    }
-    if mime.starts_with("video/") {
-        return Some(if gif_playback == Some(true) {
-            MediaKind::Gif
-        } else {
-            MediaKind::Video
-        });
-    }
-    if mime.starts_with("audio/") {
-        return Some(if ptt == Some(true) {
-            MediaKind::Voice
-        } else {
-            MediaKind::Audio
-        });
-    }
-    // Anything else with a mime type and a file is a file: WhatsApp documents carry
-    // application/pdf, text/csv, application/zip and so on.
-    Some(MediaKind::Document)
-}
-
 /// A bridge message payload, as the daemon's row.
 pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timestamp) -> Message {
     let info = p.media_info.clone().unwrap_or_default();
@@ -989,7 +947,7 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
     } else if p.sticker.is_some() {
         Some(MediaKind::Sticker)
     } else {
-        media_kind_from_mime(info.mime_type.as_deref(), info.ptt, info.gif_playback)
+        None
     };
 
     let kind = match media_kind {
@@ -1001,7 +959,17 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
         Some(MediaKind::Document) => MessageKind::Document,
         Some(MediaKind::Sticker) => MessageKind::Sticker,
         None => {
-            if p.poll.is_some() {
+            // The live payload carries no kind of its own; the mime type is the only thing that
+            // says what it is, and the same function answers the refetched row (protocol's
+            // `kind_of_message`), so the two cannot disagree.
+            if let Some(kind) = joney_protocol::kind_of_message(
+                None,
+                info.mime_type.as_deref(),
+                info.ptt,
+                info.gif_playback,
+            ) {
+                kind
+            } else if p.poll.is_some() {
                 MessageKind::Poll
             } else if p.location.is_some() {
                 MessageKind::Location
@@ -1273,30 +1241,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod media_kind_from_mime_tests {
-    use super::media_kind_from_mime;
-    use joney_protocol::MediaKind;
-
-    /// The bridge sends a mime type and nothing that names the kind, so these cases are the
-    /// whole of what decides how an incoming picture is drawn.
-    #[test]
-    fn a_mime_type_is_enough_to_say_what_it_is() {
-        assert_eq!(media_kind_from_mime(Some("image/jpeg"), None, None), Some(MediaKind::Image));
-        assert_eq!(media_kind_from_mime(Some("IMAGE/PNG"), None, None), Some(MediaKind::Image));
-        assert_eq!(media_kind_from_mime(Some("image/webp"), None, None), Some(MediaKind::Sticker));
-        assert_eq!(media_kind_from_mime(Some("video/mp4"), None, None), Some(MediaKind::Video));
-        assert_eq!(media_kind_from_mime(Some("video/mp4"), None, Some(true)), Some(MediaKind::Gif));
-        assert_eq!(media_kind_from_mime(Some("audio/ogg"), Some(true), None), Some(MediaKind::Voice));
-        assert_eq!(media_kind_from_mime(Some("audio/mpeg"), None, None), Some(MediaKind::Audio));
-        assert_eq!(media_kind_from_mime(Some("application/pdf"), None, None), Some(MediaKind::Document));
-    }
-
-    /// No mime type is not a document. Nothing said what this is, so nothing is claimed.
-    #[test]
-    fn a_payload_with_no_mime_type_says_nothing() {
-        assert_eq!(media_kind_from_mime(None, None, None), None);
-        assert_eq!(media_kind_from_mime(Some(""), None, None), None);
-        assert_eq!(media_kind_from_mime(Some("   "), None, None), None);
-    }
-}

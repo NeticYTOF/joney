@@ -1385,24 +1385,87 @@ pub fn one_line(text: &str, max: usize) -> String {
     out.trim_end().to_string()
 }
 
-/// A message kind from the bridge's `media_type` string, for the REST message
-/// rows which carry no richer type information.
-pub fn kind_from_media_type(media_type: Option<&str>) -> MessageKind {
-    match media_type.map(str::to_ascii_lowercase).as_deref() {
-        Some("image") => MessageKind::Image,
-        Some("video") | Some("video_note") => MessageKind::Video,
-        Some("audio") => MessageKind::Audio,
-        Some("ptt") | Some("voice") => MessageKind::Voice,
-        Some("document") => MessageKind::Document,
-        Some("sticker") => MessageKind::Sticker,
-        Some("location") => MessageKind::Location,
-        Some("live_location") => MessageKind::LiveLocation,
-        Some("contact") => MessageKind::Contact,
-        Some("poll") => MessageKind::Poll,
-        Some("call") => MessageKind::Call,
-        Some("revoked") => MessageKind::Revoked,
-        _ => MessageKind::Text,
+/// What a message is, from whatever the bridge said about it.
+///
+/// Two sources answer this and they must not disagree. A row from the REST message list carries a
+/// `media_type` string - `"image"`, `"video_note"`, `"ptt"`, `"poll"` - which doubles as the kind.
+/// A live payload carries no kind at all: only `media_info`, with a mime type and two flags
+/// (`docs/bridge-review.md`, chunk 4). One function answers both, so a message cannot arrive as a
+/// picture and become a text when it is refetched.
+///
+/// `None` means nothing said what this is. It does not mean text - the caller decides what to do
+/// with a message that has no kind, and both callers currently fall back to `Text`.
+pub fn kind_of_message(
+    media_type: Option<&str>,
+    mime: Option<&str>,
+    ptt: Option<bool>,
+    gif_playback: Option<bool>,
+) -> Option<MessageKind> {
+    if let Some(kind) = media_type.and_then(media_type_kind) {
+        return Some(kind);
     }
+    mime_kind(mime, ptt, gif_playback)
+}
+
+/// The bridge's `media_type` vocabulary, as a kind. `None` for a value it does not use, so the
+/// mime type gets its say rather than being overruled by a string nobody recognises.
+fn media_type_kind(media_type: &str) -> Option<MessageKind> {
+    match media_type.to_ascii_lowercase().as_str() {
+        "image" => Some(MessageKind::Image),
+        "video" | "video_note" => Some(MessageKind::Video),
+        "audio" => Some(MessageKind::Audio),
+        "ptt" | "voice" => Some(MessageKind::Voice),
+        "document" => Some(MessageKind::Document),
+        "sticker" => Some(MessageKind::Sticker),
+        "location" => Some(MessageKind::Location),
+        "live_location" => Some(MessageKind::LiveLocation),
+        "contact" => Some(MessageKind::Contact),
+        "contacts" => Some(MessageKind::Contacts),
+        "poll" => Some(MessageKind::Poll),
+        "call" => Some(MessageKind::Call),
+        "revoked" => Some(MessageKind::Revoked),
+        "text" => Some(MessageKind::Text),
+        _ => None,
+    }
+}
+
+/// The kind of a piece of media, from the only field a live payload has for it.
+///
+/// A mime type is a weak signal - `image/webp` is how WhatsApp sends a sticker and also how it
+/// sends a webp photo - and it is still better than the text message that arrives without it.
+fn mime_kind(mime: Option<&str>, ptt: Option<bool>, gif_playback: Option<bool>) -> Option<MessageKind> {
+    let mime = mime?.trim().to_ascii_lowercase();
+    if mime.is_empty() {
+        return None;
+    }
+    if mime == "image/webp" {
+        return Some(MessageKind::Sticker);
+    }
+    if mime.starts_with("image/") {
+        return Some(MessageKind::Image);
+    }
+    if mime.starts_with("video/") {
+        return Some(if gif_playback == Some(true) {
+            MessageKind::Gif
+        } else {
+            MessageKind::Video
+        });
+    }
+    if mime.starts_with("audio/") {
+        return Some(if ptt == Some(true) {
+            MessageKind::Voice
+        } else {
+            MessageKind::Audio
+        });
+    }
+    // Anything else with a mime type and a file behind it is a file: WhatsApp documents carry
+    // application/pdf, text/csv, application/zip and so on.
+    Some(MessageKind::Document)
+}
+
+/// A message kind from the bridge's `media_type` string alone, for the REST message rows.
+pub fn kind_from_media_type(media_type: Option<&str>) -> MessageKind {
+    kind_of_message(media_type, None, None, None).unwrap_or(MessageKind::Text)
 }
 
 #[cfg(test)]
@@ -1424,6 +1487,49 @@ mod tests {
             ErrorCode::Timeout => "Timeout",
             ErrorCode::WrongChatKind => "WrongChatKind",
         }
+    }
+
+    /// The same message, through both paths: a row from the REST list and a live payload. They
+    /// have to agree, or a message changes what it is when it is refetched.
+    #[test]
+    fn a_live_payload_and_a_refetched_row_agree() {
+        let cases: &[(Option<&str>, Option<&str>, Option<bool>, Option<bool>, MessageKind)] = &[
+            (Some("image"), Some("image/jpeg"), None, None, MessageKind::Image),
+            (Some("video"), Some("video/mp4"), None, None, MessageKind::Video),
+            (Some("video_note"), Some("video/mp4"), None, None, MessageKind::Video),
+            (Some("audio"), Some("audio/ogg"), None, None, MessageKind::Audio),
+            (Some("ptt"), Some("audio/ogg"), Some(true), None, MessageKind::Voice),
+            (Some("document"), Some("application/pdf"), None, None, MessageKind::Document),
+            (Some("sticker"), Some("image/webp"), None, None, MessageKind::Sticker),
+        ];
+        for (media_type, mime, ptt, gif, want) in cases {
+            let from_row = kind_from_media_type(*media_type);
+            let from_live = kind_of_message(None, *mime, *ptt, *gif).unwrap_or(MessageKind::Text);
+            assert_eq!(from_row, *want, "the row path for {media_type:?}");
+            assert_eq!(from_live, *want, "the live path for {mime:?}");
+            assert_eq!(from_row, from_live, "{media_type:?} and {mime:?} disagree");
+        }
+    }
+
+    /// A mime type on its own is enough, and none at all says nothing rather than "document".
+    #[test]
+    fn a_mime_type_is_enough_and_a_missing_one_is_not_a_document() {
+        assert_eq!(kind_of_message(None, Some("IMAGE/PNG"), None, None), Some(MessageKind::Image));
+        assert_eq!(kind_of_message(None, Some("video/mp4"), None, Some(true)), Some(MessageKind::Gif));
+        assert_eq!(kind_of_message(None, Some("audio/mpeg"), None, None), Some(MessageKind::Audio));
+        assert_eq!(kind_of_message(None, None, None, None), None);
+        assert_eq!(kind_of_message(None, Some(""), None, None), None);
+        assert_eq!(kind_of_message(None, Some("   "), None, None), None);
+    }
+
+    /// The row's string wins when it is one the bridge uses, and an unknown one does not overrule
+    /// the mime type.
+    #[test]
+    fn the_row_string_is_believed_over_the_mime_type() {
+        assert_eq!(kind_of_message(Some("sticker"), Some("image/jpeg"), None, None), Some(MessageKind::Sticker));
+        assert_eq!(kind_of_message(Some("text"), Some("image/jpeg"), None, None), Some(MessageKind::Text));
+        assert_eq!(kind_of_message(Some("nonsense"), Some("image/jpeg"), None, None), Some(MessageKind::Image));
+        assert_eq!(kind_of_message(Some("nonsense"), None, None, None), None);
     }
 
     #[test]
