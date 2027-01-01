@@ -1185,6 +1185,20 @@ impl Client {
     }
 
     /// The invite link, or a fresh one when `reset` is set.
+    /// `GET /newsletter/messages/{server_id}/download`: the file behind one channel post. The bridge
+    /// answers where the file is, not the bytes, so `fetch_to_file` is what brings it down.
+    pub async fn channel_download(
+        &self,
+        newsletter_id: &str,
+        server_id: u64,
+    ) -> Result<ChannelMedia, BridgeError> {
+        self.get(
+            &format!("/newsletter/messages/{server_id}/download"),
+            &[("newsletter_id", newsletter_id.to_string())],
+        )
+        .await
+    }
+
     /// `GET /newsletter/live-updates`: which channels this device is being told about, and until when.
     pub async fn channel_live_updates(&self) -> Result<Vec<LiveUpdates>, BridgeError> {
         let page: LiveUpdatesPage = self.get("/newsletter/live-updates", &[]).await?;

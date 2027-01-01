@@ -234,6 +234,23 @@ pub struct LiveUpdates {
 /// `GET /newsletter/live-updates` is `pagination.Page[LiveUpdatesSubscription]`.
 pub type LiveUpdatesPage = Rows<LiveUpdates>;
 
+/// `GET /newsletter/messages/{server_id}/download`: the bridge's file for one channel post
+/// (`newsletter.DownloadMediaResponse`), which carries `server_id` and `mime_type` where the message
+/// one carries neither.
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct ChannelMedia {
+    pub server_id: u64,
+    pub message_id: String,
+    pub status: String,
+    pub media_type: String,
+    pub mime_type: String,
+    pub filename: String,
+    pub file_path: String,
+    pub file_url: String,
+    pub file_size: u64,
+}
+
 /// `GET /newsletter/message-updates`: the posts whose counters moved, and where to ask from next.
 #[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default)]

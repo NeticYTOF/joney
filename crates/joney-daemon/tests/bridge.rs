@@ -2069,3 +2069,19 @@ async fn channel_live_updates_can_be_listed_taken_and_dropped() {
     assert_eq!(updates["data"][0]["views_count"], 9, "and the counters that moved");
     joney.end();
 }
+
+/// A channel post's file comes down to this machine, and the reply says where it landed.
+#[tokio::test]
+async fn a_channel_post_file_is_brought_down() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "channel-file").await;
+
+    let got = joney
+        .get(Command::ChannelDownload { id: s("5@newsletter"), server_id: 7 })
+        .await;
+    assert_eq!(got["post"]["mime_type"], "image/jpeg", "the row the bridge sent: {got}");
+    let path = got["path"].as_str().unwrap_or_default();
+    assert!(path.ends_with("a.jpg"), "named after the bridge's file: {path}");
+    assert_eq!(got["size"], 10, "and the bytes that came down");
+    joney.end();
+}

@@ -1170,6 +1170,45 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::ChannelDownload { id: channel, server_id } => {
+            let client = daemon.bridge_client();
+            let row = match client.channel_download(&channel, server_id).await {
+                Ok(row) => row,
+                Err(e) => return refuse(id, e),
+            };
+            if row.file_url.is_empty() {
+                return Reply::err(
+                    id,
+                    ErrorCode::BridgeError,
+                    String::from("the bridge has no file for that post"),
+                );
+            }
+            // The bridge answers where the file is, not the bytes, so it comes down here the way a
+            // message's does, and the reply says where it landed.
+            let name = if row.filename.is_empty() {
+                format!("{}-{server_id}", sanitise(&channel))
+            } else {
+                sanitise(&row.filename)
+            };
+            let path = daemon_media_dir(&daemon).join("channels").join(name);
+            if let Some(parent) = path.parent()
+                && let Err(e) = tokio::fs::create_dir_all(parent).await
+            {
+                return Reply::err(id, ErrorCode::Io, e.to_string());
+            }
+            match client.fetch_to_file(&row.file_url, &path).await {
+                Ok(size) => Reply::ok(
+                    id,
+                    serde_json::json!({
+                        "path": path.to_string_lossy(),
+                        "size": size,
+                        "post": row,
+                    }),
+                ),
+                Err(e) => refuse(id, e),
+            }
+        }
+
         Command::ChannelLiveUpdates => match daemon.bridge_client().channel_live_updates().await {
             Ok(rows) => Reply::ok(id, rows),
             Err(e) => refuse(id, e),
