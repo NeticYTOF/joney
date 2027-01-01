@@ -162,11 +162,15 @@ impl Phone {
                 let names = if jid == CREW { &crew[..] } else { &crew[..6] };
                 let participants: Vec<_> = names.iter().copied().enumerate().map(person).collect();
                 let participant_count = participants.len() as u32;
-                result = give(&GroupInfo { jid: jid.clone(), participant_count, participants, ..Default::default() });
+                let admin_count = participants.iter().filter(|p| p.is_admin).count() as u32;
+                // The daemon fills these from the bridge. Drawn from defaults, the group screen had
+                // no name on it and said nobody was an admin while the roster marked one.
+                let name = self.chats.iter().find(|c| c.jid == *jid).map(|c| c.name.clone()).unwrap_or_default();
+                result = give(&GroupInfo { jid: jid.clone(), name, participant_count, admin_count, participants, ..Default::default() });
             }
             Command::ContactList => {
                 let named = self.chats.iter().filter(|c| c.kind == ChatKind::Dm);
-                let list = named.map(|c| Contact { jid: c.jid.clone(), name: c.name.clone(), phone: format!("+{}", ChatKind::phone_of(&c.jid)) });
+                let list = named.map(|c| Contact { jid: c.jid.clone(), name: c.name.clone(), phone: ChatKind::phone_of(&c.jid).to_string() });
                 result = give(&list.collect::<Vec<_>>());
             }
             Command::SearchInChat { chat_jid, query, .. } => {
@@ -185,17 +189,26 @@ impl Phone {
                 push(0, Event::ChatRemoved { jid: chat_jid.clone() });
             }
             Command::ChatClear { chat_jid } => {
-                self.talk.remove(chat_jid);
+                // The daemon answers with how many it cleared, and marks the chat read as it does:
+                // forgetting the messages and nothing else left the unread dot on an empty chat.
+                let cleared = self.talk.remove(chat_jid).map_or(0, |t| t.len()) as u64;
+                push(0, self.flag(chat_jid, |c| (c.unread, c.unread_count) = (false, Some(0))));
+                result = give(&joney_protocol::ChatCleared { cleared });
             }
             Command::SendText { chat_jid, text, reply_to, client_id, .. } => {
                 self.sent += 1;
+                // The daemon says a send is queued before it tries and then says how it went. The
+                // queued state is what the interface draws while the phone is thinking, and the demo
+                // never exercised it. The daemon also sends no message of its own for a message you
+                // wrote - the row the interface already has is the record - so neither does this.
+                push(0, Event::SendQueued { client_id: client_id.clone(), chat_jid: chat_jid.clone() });
                 let real = format!("demo-sent-{}", self.sent);
                 let mut m = Message::new(real.clone(), chat_jid.clone(), now);
                 (m.from_me, m.sender_jid, m.text, m.reply_to) = (true, ME.into(), Some(text.clone()), reply_to.clone());
+                m.ack = Ack::Sent;
                 let all = self.talk.entry(chat_jid.clone()).or_default();
                 m.reply_preview = all.iter().find(|o| Some(&o.id) == reply_to.as_ref()).map(crate::app::gist);
                 all.push(m.clone());
-                push(350, Event::MessageNew { message: m });
                 push(360, Event::SendResult { client_id: client_id.clone(), ok: true, message_id: Some(real.clone()), error: None });
                 for (after, kind) in [(900, Ack::Delivered), (1700, Ack::Read)] {
                     push(after, Event::Receipt { message_ids: vec![real.clone()], chat_jid: chat_jid.clone(), kind, from_jid: chat_jid.clone() });
@@ -227,7 +240,17 @@ impl Phone {
             Command::DeleteLocal { chat_jid, message_id } => {
                 push(0, Event::MessageDeleted { id: message_id.clone(), chat_jid: chat_jid.clone() });
             }
-            Command::Star { .. } | Command::DraftSet { .. } | Command::Forward { .. } => {}
+            Command::DraftSet { chat_jid, text } => {
+                // The daemon keeps the draft on the chat and hands the whole row back, which is how
+                // the list draws it. Saying nothing kept the demo's draft nowhere while the reply
+                // said it was kept.
+                let draft = if text.trim().is_empty() { None } else { Some(text.clone()) };
+                if let Some(chat) = self.chats.iter_mut().find(|c| c.jid == *chat_jid) {
+                    chat.draft = draft;
+                    push(0, Event::ChatUpsert { chat: chat.clone() });
+                }
+            }
+            Command::Star { .. } | Command::Forward { .. } => {}
             _ => {
                 let no = Reply::err(id, joney_protocol::ErrorCode::Unsupported, "That needs a real phone. This is the demo.");
                 out.push((0, Incoming::Reply(Reply { cmd: Some(command.name().into()), ..no })));
