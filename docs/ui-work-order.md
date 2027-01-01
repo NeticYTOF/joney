@@ -27,7 +27,7 @@ the interface.
 | command | the screen shows | needs |
 | --- | --- | --- |
 | `avatar` | the contact's photo in the row and on the header | the reply is the picture's bytes (or "there is no picture to see"), so the screen keeps its own cache, and there is no event when a photo changes: refetch on `ChatUpsert` or add one |
-| `contact_info` | the card behind a name: number, about, business badge | nothing new |
+| `contact_info` | the card behind a name: number, about, business badge | the reply is an ad-hoc JSON object (`jid`, `name`, `phone`) from the address book, or the bridge's own user info - there is no protocol type, and the address-book path has no about or business badge to show |
 
 ### 3. Conversation (10.5)
 | command | the screen shows | needs |
@@ -42,10 +42,10 @@ the interface.
 ### 4. Composing (10.6)
 | command | the screen shows | needs |
 | --- | --- | --- |
-| `send_link` | a composer that previews a pasted URL with its caption | nothing new |
-| `send_contact` | a contact card in the thread | nothing new |
-| `send_location` | a pin, with its name and address | nothing new |
-| `send_poll` | the poll sheet: question, options, one or many | nothing new; `PollChanged` pushes votes |
+| `send_link` | a composer that previews a pasted URL with its caption | the reply is empty; the row arrives as `SendResult { client_id }` and then `MessageNew`, which is the same path `send_text` already takes, so the composer matches on the client id it chose |
+| `send_contact` | a contact card in the thread | same empty reply and the same `SendResult` correlation |
+| `send_location` | a pin, with its name and address | same empty reply and the same `SendResult` correlation |
+| `send_poll` | the poll sheet: question, options, one or many | same empty reply and the same `SendResult` correlation; `PollChanged` pushes the votes after that |
 
 ### 5. Message actions (10.12)
 | command | the screen shows | needs |
@@ -61,7 +61,7 @@ the interface.
 ### 7. Scheduled sends (10.29)
 | command | the screen shows | needs |
 | --- | --- | --- |
-| `schedule_send` | the clock button in the composer, and the time it will go | nothing new |
+| `schedule_send` | the clock button in the composer, and the time it will go | the reply is the schedule's id and time, not a message: nothing appears in the transcript until it fires |
 | `schedules_list` | the scheduled list, with each one's state | nothing new |
 | `schedule_change` | pause, resume and cancel on one row | nothing new; a failed schedule already arrives as a line in its chat |
 
@@ -89,7 +89,7 @@ the interface.
 | `channel_follow`, `channel_mute` | the follow and mute toggles | nothing new |
 | `channel_directory` | find a channel by name | the bridge needs a country to browse; the screen offers search only, and says why |
 | `channel_create` | the new-channel sheet | nothing new |
-| `channel_live_updates`, `channel_subscribe_live_updates`, `channel_unsubscribe_live_updates`, `channel_message_updates` | a live channel: new posts appear without a refresh | `NewsletterUpdate` exists; the toggle state is the bridge's, not ours, so the screen reads it back |
+| `channel_live_updates`, `channel_subscribe_live_updates`, `channel_unsubscribe_live_updates`, `channel_message_updates` | a live channel: new posts appear without a refresh | `NewsletterUpdate` exists; the toggle state is the bridge's, not ours, so the screen reads it back. `channel_live_updates` answers the bridge's `LiveUpdates` rows, the same gap as `groups_list` |
 | `channel_download` | the file behind a post | nothing new; the reply says where it landed |
 | `channel_update` | editing a channel's name and description | refused: the bridge has no route, and the sentence says the phone is where it is edited |
 
@@ -110,8 +110,8 @@ the interface.
 ### 12. Lists that are not chats (10.31)
 | command | the screen shows | needs |
 | --- | --- | --- |
-| `groups_list` | the groups tab | nothing new |
-| `newsletters_list` | the channels tab | nothing new |
+| `groups_list` | the groups tab | answers the bridge's own `GroupSummary` rows, not a protocol type, and the interface depends on `joney-protocol` only: either the daemon maps them the way `channel_directory` maps into `ChannelList`, or the screen mirrors a shape it does not own |
+| `newsletters_list` | the channels tab | answers the bridge's own `Newsletter` rows for the same reason, so the same fix: a protocol type |
 | `labels_list` | the label rail | nothing new |
 | `blocklist_list` | the blocked list in settings | nothing new |
 | `starred_list` | starred messages, newest first | the reply is the same `Vec<SearchHit>`; the index behind it is new and is the one query that has never run on a real history |
@@ -155,6 +155,25 @@ A screen that stays open needs a refresh, not a subscription, until there is a `
 | --- | --- | --- |
 | `diagnostics` | the diagnostics screen: the bridge's own metrics and the app's | each half can be missing; the reply names which, and the screen has to draw that rather than fail |
 | `storage_info` | how much the store and the media cache take | `media_cache_bytes` is the cap, not the current size: label it as the cap |
+
+## Replies that are not a protocol type
+
+Checked one by one, these answers are the bridge's models or an ad-hoc JSON object rather than a
+type in `joney-protocol`. The interface depends on `joney-protocol` alone, so for each of these a
+screen either reads untyped JSON and drifts from the bridge, or the daemon maps the answer into a
+protocol type the way `channel_directory` already maps into `ChannelList`.
+
+- **A bridge model, as-is:** `groups_list` (`GroupSummary`), `newsletters_list` (`Newsletter`),
+  `channel_live_updates` (`LiveUpdates`), and every `device_*` command, `business_profile` and
+  `contact_check` (`serde_json::Value` straight from the bridge).
+- **An ad-hoc object built in the arm:** `contact_info` (`jid`, `name`, `phone`), `group_invite`
+  and `group_revoke_invite` (`link`), `send_status` (`post_id`), `chat_clear` (`cleared`),
+  `channel_download` (`path`, `size`, `post`), `schedule_send` (the schedule's id and time).
+
+This is not a defect in any one of them: a `{"link": ...}` is fine to read. It is a decision that
+has not been made, and it belongs to whoever owns the protocol: either these grow types, or the
+interface is documented as reading them untyped. Every screen in the list above inherits the
+answer.
 
 ## What this order is not
 
