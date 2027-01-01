@@ -403,3 +403,47 @@ out: the fixture is a model of what the bridge does not do.
 
 **Not yet established:** what `media_info` carries, and where `MediaKind` actually comes from on the
 inbound path. That is chunk 4, and it decides whether this is a dead branch or a missing feature.
+
+## Field sitting, chunk 4: media arrives as text, and the chain is complete
+
+The question was what `media_info` carries and where `MediaKind` comes from. Both answered, and the
+answer is the bad one.
+
+**What the bridge sends.** `event_message_metadata.go:23` sets `payload["media_info"] =
+utils.ExtractMediaMetadata(msg)`, and `pkg/utils/whatsapp_metadata.go` builds that map with a switch
+over the message type. The map it returns holds only file metadata:
+
+    mime_type, file_length, file_sha256, width, height, seconds, ptt, file_name, is_animated
+
+There is no `media_type` key. The switch knows whether it is an image or a sticker - it branches on
+exactly that - and then does not put the answer in the payload.
+
+**What our side reads.** `message_from_payload` (`link.rs:932`) decides the kind from
+`p.image`, `p.video || p.video_note`, `p.audio`, `p.document`, `p.sticker` - five fields the bridge
+never sets, as chunk 3 established. `MediaInfo` on our side has no `media_type` field either, so even
+if the bridge sent one it would be dropped.
+
+**The result, end to end.** On the webhook path, a photo, a video, a voice note, a document and a
+sticker all take the `None` branch: `kind` falls through poll, location, contact, contacts, and lands
+on `MessageKind::Text` with `media: None`. The message shows as text - its caption if it has one,
+nothing if it does not - and the file is not in the row at all. Nothing in the daemon can then
+download it, because `DownloadMedia` needs a message that knows it has media.
+
+So the answer to "if images are arriving as plain text messages then nothing about media works" is:
+on this path, yes. The five fields that decide it are never sent, and the one field that could
+(`mime_type`) is sent but never used to decide anything.
+
+**What is not yet established, and matters for the fix.** Messages fetched from `GET
+/chat/:chat_jid/messages` may go through a different model that carries a stored `media_type` from
+the bridge's own chat storage. If they do, a refetch recovers the kind and this is a degraded live
+path rather than a broken one. That is the next single check, and it changes the size of the fix:
+
+- if the REST path carries the kind, the fix is ours: derive `media_kind` from `media_info.mime_type`
+  (image/*, video/*, audio/* with `ptt`, application/pdf and friends, sticker by mime) and keep the
+  webhook path honest;
+- if it does not, nothing in joney has ever received a media kind, and every media feature needs
+  re-reading against that.
+
+**Everything tonight that assumed media worked needs re-reading either way.** The media rows in
+`docs/coverage.md` mark send as built and receive as built; receive is built and the kind is lost
+before it gets here.
