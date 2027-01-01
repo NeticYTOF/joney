@@ -1536,6 +1536,16 @@ pub struct PasskeyChallenge {
 /// The credentials are write-only on every management route: the handler answers `_set` flags, not
 /// the secret and not the headers. That is the shape here, and it is why the flags are booleans
 /// rather than the values the storage model holds.
+///
+/// **Every field is named one thing here and another on the wire, and the `alias` is the whole
+/// reason that works.** The bridge sends `webhook_url`, `webhook_secret_set`,
+/// `webhook_headers_set`, `webhook_events` and `webhook_insecure_skip_verify`
+/// (`webhookFields` in `ui/rest/device.go`); the fields are `url`, `secret_set`, `headers_set`,
+/// `events` and `insecure_skip_verify` because the `webhook_` prefix says nothing once the type
+/// is called `WebhookConfig`. Remove the aliases to make the names "match" and every field
+/// deserialises to its default - an empty url, three `false` flags - with no error anywhere, and
+/// the webhook settings screen goes blank while the bridge is answering perfectly. A tidy-up that
+/// deletes an alias as redundant is exactly the change that does it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WebhookConfig {
     #[serde(alias = "webhook_url")]
