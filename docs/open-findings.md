@@ -177,3 +177,29 @@ restarted - a spawned task's panic is only reported through its `JoinHandle`, an
 held one. And `acquire_lock` now tells `WouldBlock` apart from any other lock error: only
 the first means another daemon, and a filesystem that will not lock at all gets its own
 message with the real error and a pointer at `JONEY_HOME`. Not built.
+
+## The sidecar's Go side
+
+Read in full on 1 January (`sidecar/main.go`, `sidecar/session.go`); nothing changed. The
+defects, in the order they would bite:
+
+- **A second pairing attempt is refused forever.** `pair()` sets `s.started` before checking
+  whether the store is paired and never clears it, so after one failed or expired pairing
+  every later `pair_start` answers "pairing is already running" when nothing is running.
+- **Revokes and edits arrive as blank messages.** Every `events.Message` becomes a `message`
+  frame; a revoke is an `events.Message` carrying a `ProtocolMessage`, so the backend stores
+  a blank row under the protocol message's id for every delete and every edit.
+- **A message that could not be decrypted vanishes.** No `events.Undecryptable` case, so
+  "nothing arrived" and "we could not read it" look the same.
+- **A logout leaves the chat list standing**, and `listChats` only refuses when the list is
+  empty, so it answers with conversations from a session that no longer exists.
+- **A read failure ends the process as if the backend had hung up**: `scanner.Err()` is never
+  asked, and `writer.send` drops its encode error, so a dead pipe is never noticed.
+- **A signal stops the context but not the process**: `signal.NotifyContext` swallows
+  SIGTERM and only `sess.run` watches the context, so the read loop keeps waiting on stdin.
+
+Its diagnostics are two `Fprintf(os.Stderr)` lines and `waLog.Noop` for whatsmeow, and its
+stderr is inherited from the daemon - which is a null device when the UI started it. So the
+sidecar has no log on the normal path, and pairing is exactly when that hurts.
+
+Written up in `sidecar-go-review.md` on the author's machine, with what the file gets right.
