@@ -358,6 +358,21 @@ impl WireContactDetailed {
     }
 }
 
+/// `GET /group/info-from-link`: what a link shows before anyone joins (`GetGroupInfoFromLinkResponse`).
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
+#[serde(default)]
+pub struct GroupFromLink {
+    pub group_id: String,
+    pub name: String,
+    pub topic: String,
+    pub created_at: String,
+    pub participant_count: u32,
+    pub is_locked: bool,
+    pub is_announce: bool,
+    pub is_ephemeral: bool,
+    pub description: String,
+}
+
 /// `GET /group/info`. Who is in the group is a question of its own.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]

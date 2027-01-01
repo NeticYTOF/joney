@@ -77,10 +77,12 @@ trusting these numbers.
   per device, passkeys, and the webhook a device posts to. None of it is a chat feature, and all of it
   would need settings screens that do not exist.
 - **`/metrics`, `/app/metrics`.** Operations, not a person.
-- **`/group/info-from-link` and `/group/participants/export`.** Real gaps and small: the first is what a
-  group link shows before anyone joins, the second is the member list as a file. `GroupExportParticipants`
-  exists as a command and answers from the local store, so the route is the bridge's version of
-  something this side already does differently.
+- **`/group/info-from-link`.** A real gap, and built now: it is what a group link shows before anyone
+  joins, and `group_info` cannot answer it because the group is not on this device yet.
+- **`/group/participants/export`.** Deliberate. That route answers a CSV file rather than JSON, and
+  `GroupExportParticipants` already writes its own from `group_participants` and the local roster, which
+  is the better path: it does not depend on the bridge's CSV columns, and the file lands where this side
+  puts files.
 - **`/newsletter/live-updates` (3), `/newsletter/message-updates`, `/newsletter/messages/*/download`.**
   Live updates are a subscription with an expiry; the message updates are the counters on posts this
   side already lists. Both are channel features the interface has not asked for.

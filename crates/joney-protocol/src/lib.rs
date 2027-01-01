@@ -654,6 +654,8 @@ impl ScheduleAction {
     GroupInvite { jid: String },
     GroupRevokeInvite { jid: String },
     GroupJoin { link: String },
+    /// What a group link shows before anyone joins it.
+    GroupInfoFromLink { link: String },
     GroupLeave { jid: String },
     GroupRequests { jid: String },
     GroupRequest { jid: String, participant: String, approve: bool },
@@ -815,6 +817,7 @@ impl Command {
             Command::GroupInvite { .. } => "group_invite",
             Command::GroupRevokeInvite { .. } => "group_revoke_invite",
             Command::GroupJoin { .. } => "group_join",
+            Command::GroupInfoFromLink { .. } => "group_info_from_link",
             Command::GroupLeave { .. } => "group_leave",
             Command::GroupRequests { .. } => "group_requests",
             Command::GroupRequest { .. } => "group_request",
@@ -1746,7 +1749,7 @@ mod tests {
     fn every_command_name_this_crate_knows_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
             "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
-            "schedule_change", "send_text", "send_media", "send_link", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
+            "schedule_change", "group_info_from_link", "send_text", "send_media", "send_link", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
             "revoke", "delete_local", "forward", "star", "message_pin", "schedule_send", "schedules_list", "mark_read", "mark_unread",
             "mark_played", "typing", "pin", "mute", "archive", "disappearing",
             "label_add", "label_remove", "labels_list", "poll_vote", "download_media", "presence_subscribe",
@@ -1764,8 +1767,8 @@ mod tests {
         ];
         assert_eq!(
             NAMES.len(),
-            102,
-            "the document lists 95; the seven added since are named in the changelog"
+            103,
+            "the document lists 95; the eight added since are named in the changelog"
         );
         for name in NAMES {
             let wire = format!(r#"{{"cmd":"{name}"}}"#);

@@ -1185,6 +1185,12 @@ impl Client {
     }
 
     /// The invite link, or a fresh one when `reset` is set.
+    /// `GET /group/info-from-link`: what a link shows before anyone joins. Not the same as
+    /// `group_info`, which needs the group to exist on this device.
+    pub async fn group_info_from_link(&self, link: &str) -> Result<GroupFromLink, BridgeError> {
+        self.get("/group/info-from-link", &[("link", link.to_string())]).await
+    }
+
     pub async fn group_invite_link(&self, group_jid: &str, reset: bool) -> Result<String, BridgeError> {
         #[derive(serde::Deserialize, Default)]
         #[serde(default)]

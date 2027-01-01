@@ -106,6 +106,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /group/leave", "group_id", ""),
     ("POST /group/join-with-link", "link", ""),
     ("GET /group/info-from-link", "link", ""),
+    ("GET /group/info-from-link", "link", ""),
     ("GET /group/participant-requests", "group_id", "limit offset"),
     ("POST /group/participant-requests/approve", "group_id participants", ""),
     ("POST /group/participant-requests/reject", "group_id participants", ""),
@@ -1996,5 +1997,24 @@ async fn a_schedule_can_be_held_and_let_go() {
         .get(Command::ScheduleChange { id: s("S1"), action: ScheduleAction::Resume })
         .await;
     assert_eq!(again["status"], "active");
+    joney.end();
+}
+
+/// A group link shows what it is before anyone joins it.
+#[tokio::test]
+async fn a_group_link_is_previewed_before_joining() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "link-preview").await;
+
+    let info = joney
+        .get(Command::GroupInfoFromLink { link: s("https://chat.whatsapp.com/X") })
+        .await;
+    assert_eq!(info["name"], "Trip", "the group the link points at");
+    assert_eq!(info["participant_count"], 2);
+    assert_eq!(
+        fake.asked("GET /group/info-from-link")[0]["link"],
+        "https://chat.whatsapp.com/X",
+        "the link itself, not a group id"
+    );
     joney.end();
 }

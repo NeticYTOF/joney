@@ -1170,6 +1170,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::GroupInfoFromLink { link } => {
+            match daemon.bridge_client().group_info_from_link(&link).await {
+                Ok(info) => Reply::ok(id, info),
+                Err(e) => refuse(id, e),
+            }
+        }
+
         Command::GroupJoin { link } => {
             let client = daemon.bridge_client();
             done(id, client.group_join(link).await)
