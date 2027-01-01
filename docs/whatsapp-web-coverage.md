@@ -142,6 +142,12 @@ It is not a test report: no row has been run. It is also not a design: a row tha
 command exists and the route is reached, not that the interface draws it. The interface's own coverage
 is Opus's side of the handover, and `docs/ui-handover-check.md` is where that was written down.
 
+Every row that says **missing** or **partly** was checked against the bridge's route table as well as
+this side's commands, because a wrong "missing" is the most expensive thing on a page like this: it
+stops the next person before they start. One of them was wrong for an hour - photo and video status -
+and the way it was wrong is worth keeping: I read the text arm of `SendStatus` and wrote the row, and
+the media arm was six lines below it.
+
 There are no **unproven** rows left: the two that were have been settled by reading, and both came out
 as "partly" rather than "built". The count the route diff prints is 22, and it is larger than it was
 before the script learned to compare methods: `DELETE /user/avatar` was hidden behind the `GET` on the
