@@ -168,3 +168,14 @@ handlers that use it - the chat lists, the newsletter lists, calls, schedules an
 `pagination_test.go` says the rest return everything for `limit=0`. The fake rejected a zero on every
 route with a `limit`, which would have refused a request `GET /labels` accepts. It rejects a zero only
 on the three routes here that really do.
+
+## The limit of the whole fixture: names, not types
+
+Every check in the fake is by parameter name. `c.Bind().Body` fails when a field has the wrong type,
+and the recovery middleware turns that into 400 "Invalid request body" - so a client that sends
+`mentions` as a string where the struct wants a slice is refused by the real bridge and accepted here.
+The fake never looks at a value's shape.
+
+That is written into the file now. It is the one class of mistake this fixture cannot catch, and it is
+worth knowing before trusting a green run: everything above is about which keys exist, and nothing is
+about whether the values are the right kind.
