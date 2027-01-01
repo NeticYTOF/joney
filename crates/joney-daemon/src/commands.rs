@@ -1784,7 +1784,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::DeviceGet { device_id } => {
             let client = daemon.bridge_client();
             match client.device_get(&device_id).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::DeviceInfo>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
@@ -1811,56 +1811,56 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::DevicePasskey { device_id } => {
             let client = daemon.bridge_client();
             match client.device_passkey(&device_id).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::PasskeyChallenge>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DevicePasskeyResponse { device_id, assertion } => {
             let client = daemon.bridge_client();
             match client.device_passkey_response(&device_id, &assertion).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::PasskeyChallenge>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DevicePasskeyConfirm { device_id } => {
             let client = daemon.bridge_client();
             match client.device_passkey_confirm(&device_id).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::PasskeyChallenge>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DeviceWebhook { device_id } => {
             let client = daemon.bridge_client();
             match client.device_webhook(&device_id).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::WebhookConfig>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DeviceWebhookPatch { device_id, patch } => {
             let client = daemon.bridge_client();
             match client.device_webhook_patch(&device_id, &patch).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::WebhookConfig>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DeviceProxy { device_id } => {
             let client = daemon.bridge_client();
             match client.device_proxy(&device_id).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::DeviceProxy>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DeviceProxySet { device_id, proxy_url } => {
             let client = daemon.bridge_client();
             match client.device_proxy_set(&device_id, &proxy_url).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::DeviceProxy>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DeviceProxyCheck { device_id, proxy_url } => {
             let client = daemon.bridge_client();
             match client.device_proxy_check(&device_id, proxy_url.as_deref()).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => typed::<joney_protocol::ProxyCheck>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
@@ -2412,6 +2412,22 @@ fn roster(list: &[joney_bridge::models::GroupMember]) -> String {
         out += &format!("{},{},{role},{}\n", cell(&p.display_name), cell(&p.phone_number), cell(&p.jid));
     }
     out
+}
+
+/// Turn the bridge's own JSON into a protocol type, or say that it did not fit.
+///
+/// The device routes answer shapes the bridge client does not model, so this is where the shape is
+/// decided: a bridge that renames a field produces a sentence naming the field, rather than a
+/// screen drawing a row of nulls.
+fn typed<T: serde::de::DeserializeOwned + serde::Serialize>(id: String, v: serde_json::Value) -> Reply {
+    match serde_json::from_value::<T>(v) {
+        Ok(t) => Reply::ok(id, t),
+        Err(e) => Reply::err(
+            id,
+            ErrorCode::BridgeError,
+            format!("the bridge's answer did not fit this command: {e}"),
+        ),
+    }
 }
 
 fn schedule(s: joney_bridge::models::Schedule) -> joney_protocol::Schedule {

@@ -1495,6 +1495,70 @@ pub struct PhoneCheck {
     pub is_on_whatsapp: bool,
 }
 
+/// One linked device, as the bridge describes it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeviceInfo {
+    pub id: String,
+    pub phone_number: Option<String>,
+    pub display_name: Option<String>,
+    /// The bridge's own word for the connection state.
+    pub state: String,
+    pub jid: Option<String>,
+    /// RFC3339 from the bridge's clock.
+    pub created_at: String,
+}
+
+/// A passkey step the bridge wants the user to take.
+///
+/// `challenge` stays JSON on purpose: it is a WebAuthn public-key request, the platform
+/// authenticator consumes it verbatim, and nothing on this side has any business reading inside it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PasskeyChallenge {
+    /// `none`, `awaiting_response` or `awaiting_confirmation`.
+    pub status: String,
+    pub code: Option<String>,
+    pub skip_handoff_ux: bool,
+    pub challenge: Option<serde_json::Value>,
+}
+
+/// A device's webhook, as the bridge holds it. The secret is masked by the bridge, so it reads as
+/// present rather than as a value to show.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WebhookConfig {
+    #[serde(rename = "webhook_url")]
+    pub url: Option<String>,
+    #[serde(rename = "webhook_secret")]
+    pub secret: String,
+    #[serde(rename = "webhook_events")]
+    pub events: String,
+    #[serde(rename = "webhook_insecure_skip_verify")]
+    pub insecure_skip_verify: bool,
+    #[serde(rename = "webhook_headers")]
+    pub headers: std::collections::BTreeMap<String, String>,
+}
+
+/// Which proxy a device uses, and which one the connection actually took.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeviceProxy {
+    pub device_id: String,
+    /// The device's own proxy; empty means it uses the global one.
+    pub proxy_url: String,
+    /// What the connection uses: the device's, else the global one, else empty for direct.
+    pub effective_proxy_url: String,
+    /// True when a connected device was reconnected to apply a change.
+    pub reconnected: bool,
+}
+
+/// Whether WhatsApp Web could be reached through a proxy.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProxyCheck {
+    pub proxy_url: String,
+    pub reachable: bool,
+    pub status_code: Option<i64>,
+    pub latency_ms: i64,
+    pub error: Option<String>,
+}
+
 /// The daemon's answer to one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {
