@@ -1901,7 +1901,11 @@ async fn download_media(
         format!("{}-{}", sanitise(message_id), sanitise(&info.filename))
     };
     let path = dir.join(filename);
-    tokio::fs::write(&path, &bytes).await?;
+    // The same write the rest of the daemon uses: beside the name, then renamed
+    // onto it. A direct write here left a truncated file at the final path after a
+    // crash, which the store would later treat as the whole of it - the store
+    // review found that for `save` and this path was missed.
+    save(&path, &bytes).await?;
 
     let mut media = daemon
         .store
