@@ -104,9 +104,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
 //
 // Guesses - the bridge does not settle these, so do not read them as evidence:
 //
-// - the body a recovered panic carries. The generic 500 code is `INTERNAL_SERVER_ERROR`
-//   (`pkg/error/generic_error.go`), which is what a 500 here says, but the middleware that turns a
-//   panic into a response was not read, so whether a panic arrives as that code is unverified;
+// - nothing about the error path: `ui/rest/middleware/recovery.go` is read, and the fake's 400 and
+//   500 match it - a panic arrives as `INTERNAL_SERVER_ERROR` at 500 with the panic's own text as the
+//   message, a bind failure as 400 `VALIDATION_ERROR`, and a `GenericError` at its own status;
 // - the 404 body. Fiber's default is a plain-text `Cannot GET /path`, not JSON;
 // - the `status` and `message` sentences that are not quoted from a handler: on a send, a download,
 //   each chat mutation, and the message actions' `GenericResponse`. A send's real value is built as
@@ -290,8 +290,14 @@ impl Fake {
         // API's: Fiber ignores a query parameter it does not read, so refusing an unknown one is
         // this fake being stricter than the bridge, on purpose, to catch a typo the real one
         // would swallow. See the notes at the top of `ROUTES`.
-        let zero_page = given["limit"].as_str().or(given["count"].as_str())
-            .is_some_and(|l| l.parse::<u32>().unwrap_or(1) == 0);
+        // `pageQueryInt` rejects a zero only in the handlers that use it - the chat lists, the
+        // newsletter lists, calls, schedules and blasts - and leaves it alone everywhere else, where
+        // a zero limit means "everything from the offset" (`ui/rest/params.go`, and
+        // `pagination_test.go` names which lists return everything). Of those, three are routes here.
+        let zero_page = (matches!(*route, "GET /chats" | "GET /chat/*/messages")
+            && given["limit"].as_str().is_some_and(|l| l.parse::<u32>().unwrap_or(1) == 0))
+            || (*route == "GET /newsletter/messages"
+                && given["count"].as_str().is_some_and(|c| c.parse::<u32>().unwrap_or(1) == 0));
         // `duration_seconds` is not checked: the request struct documents 0, 28800 and 604800, and
         // nothing in the bridge enforces them - the field is only ever read and passed on.
         if missing.is_some() || extra.is_some() || zero_page {
