@@ -1485,6 +1485,47 @@ mod tests {
         assert!(matches!(event, Event::Notice { .. }));
     }
 
+    /// The command names in `docs/protocol.md`, checked against serde. The document is the
+    /// contract the interface is built against, so a name in one and not the other is a
+    /// command the UI sends and the daemon answers as unknown - which reads as a broken build
+    /// rather than as a renamed command. The list is taken from the document, not from memory.
+    ///
+    /// The length is asserted too: if the document gains or loses a command, this fails and the
+    /// list and the number are updated together, which is the only way they stay true.
+    #[test]
+    fn every_command_name_in_the_spec_is_a_name_serde_knows() {
+        const NAMES: &[&str] = &[
+            "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
+            "send_text", "send_media", "send_poll", "react", "unreact", "edit",
+            "revoke", "delete_local", "forward", "star", "mark_read", "mark_unread",
+            "mark_played", "typing", "pin", "mute", "archive", "disappearing",
+            "label_add", "label_remove", "labels_list", "poll_vote", "download_media", "presence_subscribe",
+            "contact_list", "contact_info", "avatar", "group_info", "group_participants", "group_add",
+            "group_remove", "group_promote", "group_demote", "group_set", "group_invite", "group_revoke_invite",
+            "group_join", "group_leave", "group_requests", "group_request", "account_list", "account_login_qr",
+            "account_login_code", "account_logout", "account_reconnect", "profile_set", "daemon_status", "chat_delete",
+            "chat_clear", "draft_set", "block", "contact_check", "business_profile", "message_info",
+            "starred_list", "search_in_chat", "search_all", "load_around", "storage_info", "clear_cache",
+            "channel_info", "channel_create", "channel_follow", "channel_mute", "channel_messages", "channel_directory",
+            "send_status", "delete_status", "label_create", "label_rename", "label_delete", "group_create",
+            "group_export_participants", "group_photo", "profile_get", "privacy_get", "blocklist_list", "channel_update",
+            "privacy_set", "community_info", "community_link", "community_unlink", "status_list", "status_privacy",
+            "call_start", "call_answer", "call_reject", "call_hangup", "call_state",
+        ];
+        assert_eq!(NAMES.len(), 95, "the document lists 95 commands");
+        for name in NAMES {
+            let wire = format!(r#"{{"cmd":"{name}"}}"#);
+            let said = match serde_json::from_str::<Request>(&wire) {
+                Ok(_) => continue,
+                Err(e) => e.to_string(),
+            };
+            assert!(
+                !said.contains("unknown variant"),
+                "{name} is in the spec and serde does not know it: {said}"
+            );
+        }
+    }
+
     #[test]
     fn every_event_name_in_the_spec_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
