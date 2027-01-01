@@ -407,6 +407,15 @@ impl App {
                 None => linking.problem = Some("The code that came back could not be read.".into()),
             },
             Pairing::Code { code, phone } => linking.code = Some((code, phone)),
+            // A host that draws no images sends the string the phone would have scanned. A
+            // terminal can draw one, so it is drawn the same way a picture is.
+            Pairing::QrCode { code, expires_in } => match crate::pictures::Qr::from_text(&code) {
+                Some(qr) => {
+                    linking.qr = Some(qr);
+                    linking.until = Some(Instant::now() + Duration::from_secs(expires_in.max(5).into()));
+                }
+                None => linking.problem = Some("The code that came back could not be drawn.".into()),
+            },
         }
     }
 
@@ -433,6 +442,10 @@ impl App {
             self.out.push(Command::AccountLoginQr { device_id: account.device_id.clone() });
             if let Some(l) = &mut self.linking {
                 l.until = None;
+                // A code past its time is not a code any more. The screen goes back to saying
+                // it is getting one until the fresh one arrives, rather than showing a phone
+                // will refuse.
+                l.qr = None;
             }
         }
     }

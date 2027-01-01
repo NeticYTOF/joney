@@ -12,6 +12,8 @@ license.workspace = true
 # 45 MB budget. `docs/memory.md` explains why that matters.
 [dependencies]
 joney-protocol.workspace = true
+# a pairing code the host sends as a string is drawn here, not just decoded
+qrcode.workspace = true
 anyhow.workspace = true
 chrono.workspace = true
 crossterm.workspace = true

@@ -116,6 +116,16 @@ fn step(theme: &Theme, link: &Linking, width: usize, fits: bool) -> Vec<Block> {
         out.push(about(theme, "Getting a code from WhatsApp\u{2026}", width));
     } else if !fits {
         out.push(head(theme, "This window is too small for the code. Make it bigger, or its letters smaller, or use your phone number", width, Token::Warn));
+        // A code too small to scan is worse than no code. When the host sent the string rather
+        // than a picture, the string is the code itself, so it is shown instead of a smudge.
+        if let Some(text) = link.qr.as_ref().and_then(Qr::text) {
+            out.push(air());
+            out.push(about(theme, "The code itself:", width));
+            let lines = wrap(text, width).into_iter().map(|line| {
+                Line::Words(vec![Span::styled(line, theme.style(Token::Text))])
+            });
+            out.push(Block(0, lines.collect()));
+        }
     } else if let Some(until) = link.until {
         let left = until.saturating_duration_since(Instant::now()).as_secs();
         out.push(about(theme, &format!("Another code takes its place in {left} seconds"), width));

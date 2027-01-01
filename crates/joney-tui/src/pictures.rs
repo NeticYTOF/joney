@@ -121,6 +121,9 @@ impl Pictures {
 pub struct Qr {
     pub side: usize,
     dark: Vec<bool>,
+    /// The string this code stands for, when it was made from one rather than read out of a
+    /// picture. A window too small to scan the code can still say what the code is.
+    text: Option<String>,
 }
 
 impl Qr {
@@ -149,7 +152,25 @@ impl Qr {
         let step = across / side as f32;
         let middle = |from: u32, i: usize, most: u32| (from + ((i as f32 + 0.5) * step) as u32).min(most - 1);
         let dark = (0..side * side).map(|i| dark(middle(left, i % side, w), middle(top, i / side, h))).collect();
-        Some(Qr { side, dark })
+        Some(Qr { side, dark, text: None })
+    }
+}
+
+impl Qr {
+    /// A code made from the string a host sends when it has no picture to send.
+    ///
+    /// The same `Qr` a PNG becomes, so the screen draws both the same way: what a phone reads
+    /// is the matrix, and where the matrix came from stops mattering at this boundary.
+    pub fn from_text(text: &str) -> Option<Qr> {
+        let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
+        let side = code.width();
+        let dark = code.to_colors().into_iter().map(|cell| cell == qrcode::Color::Dark).collect();
+        Some(Qr { side, dark, text: Some(text.to_owned()) })
+    }
+
+    /// The string this code stands for, when there is one.
+    pub fn text(&self) -> Option<&str> {
+        self.text.as_deref()
     }
 }
 
@@ -185,6 +206,31 @@ mod tests {
             assert_eq!(qr.side, side);
             assert!((0..side).all(|y| (0..side).all(|x| qr.dark(x, y) == truth(x, y))));
         }
+    }
+
+    #[test]
+    fn a_code_made_from_a_string_is_a_code_a_phone_can_read() {
+        let text = "2@Xk3pQz9fLm2vBn7Rt4Ws1Yh6Jd8Gc5Ae0Ui";
+        let qr = Qr::from_text(text).expect("a code");
+        // a code is 21 squares and then some number of fours
+        assert!((21..=177).contains(&qr.side), "side {}", qr.side);
+        assert_eq!(qr.side % 4, 1);
+        assert_eq!(qr.text(), Some(text));
+        // the three corner marks every code has: seven squares, filled but for the middle
+        for (ox, oy) in [(0, 0), (qr.side - 7, 0), (0, qr.side - 7)] {
+            for y in 0..7 {
+                for x in 0..7 {
+                    let edge = x == 0 || x == 6 || y == 0 || y == 6;
+                    let middle = (2..5).contains(&x) && (2..5).contains(&y);
+                    assert_eq!(qr.dark(ox + x, oy + y), edge || middle, "corner {ox},{oy} at {x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_string_too_long_for_a_code_makes_none() {
+        assert!(Qr::from_text(&"x".repeat(8_000)).is_none());
     }
 
     #[test]
