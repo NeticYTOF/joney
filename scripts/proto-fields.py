@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Every `Command::X { .. }` written in the tree, checked against the enum's real fields.
+
+A field name that the protocol does not have is a compile error, and a compile error is the first
+thing a build window finds. Tonight that mistake cost two commits: `id` where the variant says
+`call_id`, and a `String` passed where the variant wants an `Option<String>`. This reads the
+declaration and compares, so the next one is caught by a script instead of by rustc at 4am.
+
+It checks field names only, not types: a wrong type still needs the compiler.
+"""
+import os, re, sys
+
+repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+proto = os.path.join(repo, 'crates', 'joney-protocol', 'src', 'lib.rs')
+
+def variants(path, enum):
+    src = open(path, encoding='utf-8', errors='replace').read()
+    m = re.search(rf'pub enum {enum} \{{', src)
+    if not m:
+        sys.exit(f'no enum {enum} in {path}')
+    i = m.end(); depth = 1
+    start = i
+    while i < len(src) and depth:
+        if src[i] == '{': depth += 1
+        elif src[i] == '}': depth -= 1
+        i += 1
+    body = src[start:i-1]
+    out = {}
+    # strip comments so a commented-out field does not count
+    body = strip_comments(body)
+    pos = 0
+    for m in re.finditer(r'(?m)^    ([A-Z]\w*)\s*(\{|\()?', body):
+        name = m.group(1); kind = m.group(2)
+        if kind == '{':
+            j = m.end(); d = 1
+            while j < len(body) and d:
+                if body[j] == '{': d += 1
+                elif body[j] == '}': d -= 1
+                j += 1
+            fields = set(re.findall(r'(?<![\w:])(\w+)\s*:', body[m.end():j-1]))
+            out[name] = ('struct', fields)
+        elif kind == '(':
+            j = body.index(')', m.end())
+            out[name] = ('tuple', None)
+        else:
+            out[name] = ('unit', None)
+    return out
+
+def strip_comments(s):
+    # A `//` inside a string is not a comment: `s("https://example.com/a")` lost its tail that way,
+    # and the field after it read as missing.
+    return re.sub(r'"(?:\\.|[^"\\])*"|//[^\n]*',
+                  lambda m: '' if m.group(0).startswith('//') else m.group(0), s)
+
+V = variants(proto, 'Command')
+
+def literals(path):
+    src = open(path, encoding='utf-8', errors='replace').read()
+    lines = src.split('\n')
+    for hit in re.finditer(r'Command::(\w+)\s*\{', src):
+        name = hit.group(1)
+        j = hit.end(); d = 1
+        while j < len(src) and d:
+            c = src[j]
+            if c == '"':
+                j += 1
+                while j < len(src) and src[j] != '"':
+                    j += 2 if src[j] == '\\' else 1
+            elif c == '{': d += 1
+            elif c == '}': d -= 1
+            j += 1
+        inner = src[hit.end():j-1]
+        inner = strip_comments(inner)
+        got = set()
+        # Split the literal on the commas that are its own, then read each field. A segment is
+        # `name: value` or the shorthand `name`; anything else (a `..base`, a nested brace) is
+        # skipped rather than guessed at. Matching identifiers by regex alone counted the value
+        # of `id: channel` as a field called `channel`.
+        segs, depth, cur = [], 0, ''
+        for ch in inner:
+            if ch in '([{': depth += 1
+            elif ch in ')]}': depth -= 1
+            if ch == ',' and depth == 0:
+                segs.append(cur); cur = ''
+            else:
+                cur += ch
+        segs.append(cur)
+        # A match arm destructures with `..` or `_`: it names the fields it uses, not all of them,
+        # so comparing it with the declaration says nothing.
+        if any(s.strip() in ('..', '_') or s.strip().startswith('..') for s in segs):
+            continue
+        for seg in segs:
+            seg = seg.strip()
+            m = re.match(r'^(\w+)\s*:(?!:)', seg)
+            if m: got.add(m.group(1)); continue
+            m = re.match(r'^(\w+)$', seg)
+            if m and m.group(1) not in ('ref', 'mut'): got.add(m.group(1))
+        line = src.count('\n', 0, hit.start()) + 1
+        yield line, name, got
+
+bad = 0; checked = 0
+for root, dirs, files in os.walk(os.path.join(repo, 'crates')):
+    dirs[:] = [d for d in dirs if d not in ('target', '.git')]
+    for f in files:
+        if not f.endswith('.rs'): continue
+        path = os.path.join(root, f)
+        for line, name, got in literals(path):
+            if name not in V:
+                print(f'{os.path.relpath(path, repo)}:{line}: Command::{name} is not a variant'); bad += 1; continue
+            kind, fields = V[name]
+            checked += 1
+            if kind != 'struct':
+                print(f'{os.path.relpath(path, repo)}:{line}: Command::{name} is {kind} but written with fields'); bad += 1
+            elif got != fields:
+                missing = fields - got; extra = got - fields
+                msg = []
+                if missing: msg.append('missing ' + ','.join(sorted(missing)))
+                if extra: msg.append('not a field: ' + ','.join(sorted(extra)))
+                print(f'{os.path.relpath(path, repo)}:{line}: Command::{name}: ' + '; '.join(msg)); bad += 1
+print(f'{checked} literals checked, {bad} wrong')
+sys.exit(1 if bad else 0)
