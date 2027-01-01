@@ -217,9 +217,20 @@ fn apply_paired(daemon: &Arc<Daemon>, jid: String) {
 
 /// Read the session's stream for as long as the daemon lives.
 pub async fn run(daemon: Arc<Daemon>) {
+    /// The wait after the first failure, and the longest it grows to.
+    const FIRST_WAIT: Duration = Duration::from_secs(1);
+    const LONGEST_WAIT: Duration = Duration::from_secs(30);
     let mut reported_error = false;
+    let mut wait = FIRST_WAIT;
     loop {
-        match daemon.session.next_event(Duration::from_secs(30)).await {
+        let event = daemon.session.next_event(Duration::from_secs(30)).await;
+        if event.is_ok() {
+            // The stream answered, so it is working: a later failure is news
+            // again, and the wait starts over instead of staying at the cap.
+            reported_error = false;
+            wait = FIRST_WAIT;
+        }
+        match event {
             Ok(Some(SessionEvent::Message(reported))) => {
                 let mut message = message_from_session(&reported);
                 // A history sync carries no push name; the address book is the
@@ -264,8 +275,11 @@ pub async fn run(daemon: Arc<Daemon>) {
             Ok(Some(SessionEvent::Qr { .. })) => {}
             Ok(None) => {}
             Err(e) => {
-                // One notice, not one per retry: a dead sidecar would otherwise
-                // fill the screen with the same sentence every few seconds.
+                // One notice per outage, not one per retry, and the wait grows: a
+                // sidecar that is not running is not going to start because it was
+                // asked every two seconds for the life of the daemon. The notice
+                // comes back once the stream has answered again, so a sidecar that
+                // dies, is restarted and dies again is not quietly forgiven.
                 if !reported_error {
                     reported_error = true;
                     daemon.emit(Event::Notice {
@@ -273,7 +287,8 @@ pub async fn run(daemon: Arc<Daemon>) {
                         text: format!("the session stream stopped: {e}"),
                     });
                 }
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                tokio::time::sleep(wait).await;
+                wait = (wait * 2).min(LONGEST_WAIT);
             }
         }
     }
