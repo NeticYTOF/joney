@@ -18,6 +18,13 @@ use crate::models::*;
 /// answer, and a video on a slow line is neither.
 const FILE_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// How long a send may take. Longer than the bridge's own request deadline, which is 45 s
+/// (`middleware.DefaultRequestTimeout` on the bridge), so that the bridge decides a send timed out
+/// and not this side: a send abandoned here may still land, and the person is then looking at one
+/// message and a sentence saying it failed. A read is the opposite trade - abandoning it costs a
+/// redraw - so reads keep `BridgeConfig::timeout`, and only sends get this.
+const SEND_TIMEOUT: Duration = Duration::from_secs(75);
+
 /// Where a status is sent: a chat like any other, as far as sending goes.
 pub const STATUS: &str = "status@broadcast";
 
@@ -192,11 +199,11 @@ impl Client {
             .user_agent(concat!("joney/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
             .build()
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         let outside = reqwest::Client::builder()
             .timeout(cfg.timeout)
             .build()
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         Ok(Client { http, outside, cfg })
     }
 
@@ -227,12 +234,12 @@ impl Client {
         let resp = req
             .send()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         let status = resp.status();
         let body = resp
             .text()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         if !status.is_success() {
             return Err(BridgeError::from_status(status, body));
         }
@@ -251,7 +258,7 @@ impl Client {
         let resp = req
             .send()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         let status = resp.status();
         if status.is_success() {
             return Ok(());
@@ -285,6 +292,20 @@ impl Client {
             .await
     }
 
+    /// A JSON post that puts something on WhatsApp, with the send deadline.
+    async fn post_json_send<B: serde::Serialize, T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<T, BridgeError> {
+        self.send(
+            self.request(reqwest::Method::POST, path)?
+                .timeout(SEND_TIMEOUT)
+                .json(body),
+        )
+        .await
+    }
+
     async fn get<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -309,7 +330,7 @@ impl Client {
             .get(url)
             .send()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -344,7 +365,7 @@ impl Client {
             .delete(url)
             .send()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -400,7 +421,7 @@ impl Client {
             .timeout(FILE_TIMEOUT)
             .send()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         let status = resp.status();
         if !status.is_success() {
             return Err(BridgeError::from_status(
@@ -411,7 +432,7 @@ impl Client {
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         Ok(bytes.to_vec())
     }
 
@@ -440,7 +461,7 @@ impl Client {
             .timeout(FILE_TIMEOUT)
             .send()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         let status = resp.status();
         if !status.is_success() {
             return Err(BridgeError::from_status(
@@ -450,21 +471,21 @@ impl Client {
         }
         let mut file = tokio::fs::File::create(path)
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         let mut written = 0u64;
         while let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| transport(e))?
+            .map_err(transport)?
         {
             file.write_all(&chunk)
                 .await
-                .map_err(|e| transport(e))?;
+                .map_err(transport)?;
             written += chunk.len() as u64;
         }
         file.flush()
             .await
-            .map_err(|e| transport(e))?;
+            .map_err(transport)?;
         Ok(written)
     }
 
@@ -620,7 +641,7 @@ impl Client {
         mentions: Vec<String>,
         duration: Option<i64>,
     ) -> Result<SendResult, BridgeError> {
-        self.post_json(
+        self.post_json_send(
             "/send/message",
             &SendTextBody {
                 phone,
@@ -643,7 +664,7 @@ impl Client {
         options: Vec<String>,
         max_answer: u32,
     ) -> Result<SendResult, BridgeError> {
-        self.post_json(
+        self.post_json_send(
             "/send/poll",
             &SendPollBody {
                 phone,
@@ -711,7 +732,7 @@ impl Client {
             text_color: None,
             font,
         };
-        self.post_json("/send/message", &body).await
+        self.post_json_send("/send/message", &body).await
     }
 
     /// `POST /send/presence`: the account-wide online state. Turning this on
