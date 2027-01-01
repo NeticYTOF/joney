@@ -6,6 +6,12 @@ thing a build window finds. Tonight that mistake cost two commits: `id` where th
 `call_id`, and a `String` passed where the variant wants an `Option<String>`. This reads the
 declaration and compares, so the next one is caught by a script instead of by rustc at 4am.
 
+It also holds the one name a command field may not have. `Request` carries the command flattened
+beside its own id (`pub struct Request { id: u64, #[serde(flatten)] command: Command }`), so a
+command field called `id` and the request's own `id` are two keys with one name in one JSON object.
+serde writes both and one of them wins, which is a request that names the wrong schedule, channel or
+label while looking right on both sides of the wire. Twelve variants had it.
+
 It checks field names only, not types: a wrong type still needs the compiler.
 """
 import os, re, sys
@@ -86,6 +92,12 @@ def fields_of(span):
 
 V = variants(proto, 'Command')
 
+RESERVED = {'id'}
+
+def id_collisions(table):
+    """Variants declaring a field the flattened `Request` already owns."""
+    return sorted(n for n, (kind, fields) in table.items() if kind == 'struct' and fields & RESERVED)
+
 def literals(path):
     src = open(path, encoding='utf-8', errors='replace').read()
     lines = src.split('\n')
@@ -141,6 +153,16 @@ if '--selftest' in sys.argv:
         ('Command::ChatGet { chat_jid: s("a"), ..base }', False, 'a spread is not a missing field'),
     ]
     fails = 0
+    # The reserved-name rule, shown to fail on a variant that carries `id` and to pass without one.
+    for fake, should_flag, why in [
+        ({'Fake': ('struct', {'id', 'action'})}, True, 'a command field named id collides with Request::id'),
+        ({'Fake': ('struct', {'schedule_id', 'action'})}, False, 'a named target does not collide'),
+        ({'Fake': ('unit', None)}, False, 'a unit variant has no fields'),
+    ]:
+        flagged = bool(id_collisions(fake))
+        ok = flagged == should_flag
+        fails += 0 if ok else 1
+        print(f'  {"ok  " if ok else "FAIL"}  {"flagged" if flagged else "passed ":8} {why}')
     for lit, should_flag, why in cases:
         name = re.match(r'Command::(\w+)', lit).group(1)
         kind, fields = V[name]
@@ -179,5 +201,10 @@ for root, dirs, files in os.walk(os.path.join(repo, 'crates')):
                 if missing: msg.append('missing ' + ','.join(sorted(missing)))
                 if extra: msg.append('not a field: ' + ','.join(sorted(extra)))
                 print(f'{os.path.relpath(path, repo)}:{line}: Command::{name}: ' + '; '.join(msg)); bad += 1
-print(f'{checked} literals checked, {bad} wrong')
+collide = id_collisions(V)
+for n in collide:
+    print(f'crates/joney-protocol/src/lib.rs: Command::{n} has a field named `id`; '
+          f'the flattened Request already owns that key. Name the target: channel_id, label_id, schedule_id')
+    bad += 1
+print(f'{checked} literals checked, {len(V)} variants scanned, {bad} wrong')
 sys.exit(1 if bad else 0)

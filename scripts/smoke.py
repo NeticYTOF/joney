@@ -310,7 +310,7 @@ def main():
                 else:
                     # The command carries a field called `id`, and the request envelope carries one
                     # too. If this fails, that collision is why - see the note in docs/smoke.md.
-                    cancelled = wire.ask({'cmd': 'schedule_change', 'id': schedule_id, 'action': 'cancel'}, timeout=args.timeout)
+                    cancelled = wire.ask({'cmd': 'schedule_change', 'schedule_id': schedule_id, 'action': 'cancel'}, timeout=args.timeout)
                     if cancelled.get('ok'):
                         run.ok('cancel', f'{schedule_id} cancelled')
                     else:

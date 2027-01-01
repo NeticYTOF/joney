@@ -100,6 +100,12 @@ Built and tested (answer with real data):
 `group_export_participants`, `group_photo`, `profile_get`, `privacy_get`,
 `blocklist_list`.
 
+No command field is called `id`. The request's own `id` is flattened into the same
+object as the command's fields, so a command field with that name is two keys with one name and
+serde keeps whichever it writes last: the reply goes out against the wrong id, or the command
+names the wrong schedule, and both sides look right. A command that acts on one thing says what it
+acts on: `chat_jid`, `message_id`, `channel_id`, `label_id`, `schedule_id`.
+
 Tested means against a stand-in bridge that refuses any route or field not in the
 published spec (`crates/joney-daemon/tests/bridge.rs`), not a real account.
 

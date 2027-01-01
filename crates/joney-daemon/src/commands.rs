@@ -575,7 +575,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             });
         }
 
-        Command::ScheduleChange { id: schedule, action } => {
+        Command::ScheduleChange { schedule_id: schedule, action } => {
             let client = daemon.bridge_client();
             match client.schedule_change(&schedule, action.route()).await {
                 Ok(row) => {
@@ -886,7 +886,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             },
             Err(why) => Reply::err(id, ErrorCode::BadRequest, why),
         },
-        Command::LabelRename { id: label, name, color } => match colour(color) {
+        Command::LabelRename { label_id: label, name, color } => match colour(color) {
             Ok(color) => {
                 let result = daemon.bridge_client().label_update(&label, name.trim(), color).await;
                 link::refresh_labels(&daemon).await;
@@ -894,7 +894,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
             Err(why) => Reply::err(id, ErrorCode::BadRequest, why),
         },
-        Command::LabelDelete { id: label } => {
+        Command::LabelDelete { label_id: label } => {
             let result = daemon.bridge_client().label_delete(&label).await;
             link::refresh_labels(&daemon).await;
             done(id, result)
@@ -1170,7 +1170,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::ChannelDownload { id: channel, server_id } => {
+        Command::ChannelDownload { channel_id: channel, server_id } => {
             let client = daemon.bridge_client();
             let row = match client.channel_download(&channel, server_id).await {
                 Ok(row) => row,
@@ -1217,18 +1217,18 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             Err(e) => refuse(id, e),
         },
 
-        Command::ChannelSubscribeLiveUpdates { id: channel } => {
+        Command::ChannelSubscribeLiveUpdates { channel_id: channel } => {
             match daemon.bridge_client().channel_subscribe_live_updates(&channel).await {
                 Ok(rows) => Reply::ok(id, rows),
                 Err(e) => refuse(id, e),
             }
         }
 
-        Command::ChannelUnsubscribeLiveUpdates { id: channel } => {
+        Command::ChannelUnsubscribeLiveUpdates { channel_id: channel } => {
             done(id, daemon.bridge_client().channel_unsubscribe_live_updates(&channel).await)
         }
 
-        Command::ChannelMessageUpdates { id: channel, after, count } => {
+        Command::ChannelMessageUpdates { channel_id: channel, after, count } => {
             match daemon.bridge_client().channel_message_updates(&channel, after, count).await {
                 Ok(updates) => Reply::ok(id, updates),
                 Err(e) => refuse(id, e),
@@ -1335,7 +1335,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         // -- channels ---------------------------------------------------
-        Command::ChannelInfo { id: channel } => match daemon.bridge_client().channel_info(&channel).await {
+        Command::ChannelInfo { channel_id: channel } => match daemon.bridge_client().channel_info(&channel).await {
             Ok(n) => Reply::ok(id, channel_info(n)),
             Err(e) => refuse(id, e),
         },
@@ -1350,13 +1350,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             ErrorCode::Unsupported,
             "the bridge can start a channel and cannot change one; its name and description are edited on the phone",
         ),
-        Command::ChannelFollow { id: channel, on } => {
+        Command::ChannelFollow { channel_id: channel, on } => {
             done(id, daemon.bridge_client().channel_follow(&channel, on).await)
         }
-        Command::ChannelMute { id: channel, on } => {
+        Command::ChannelMute { channel_id: channel, on } => {
             done(id, daemon.bridge_client().channel_mute(&channel, on).await)
         }
-        Command::ChannelMessages { id: channel, before, count } => {
+        Command::ChannelMessages { channel_id: channel, before, count } => {
             let before = match before.map(|b| b.parse::<u64>()) {
                 Some(Err(_)) => {
                     return Reply::err(id, ErrorCode::BadRequest, "`before` is the number `next_before` gave");

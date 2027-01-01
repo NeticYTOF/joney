@@ -1146,21 +1146,21 @@ async fn every_question_and_setting_is_one_the_bridge_knows() {
     assert_eq!(refused.error.unwrap().message, "+20: not allowed");
 
     joney.get(Command::LabelCreate { name: s("Work"), color: Some(s("2")) }).await;
-    joney.get(Command::LabelRename { id: s("6"), name: s("Job"), color: None }).await;
-    joney.get(Command::LabelDelete { id: s("6") }).await;
+    joney.get(Command::LabelRename { label_id: s("6"), name: s("Job"), color: None }).await;
+    joney.get(Command::LabelDelete { label_id: s("6") }).await;
     joney.get(Command::LabelAdd { chat_jid: ana(), label_id: s("5") }).await;
     joney.get(Command::LabelRemove { chat_jid: ana(), label_id: s("5") }).await;
     assert_eq!(fake.asked("POST /chat/*/label")[1]["labeled"], false);
     assert_eq!(joney.get(Command::LabelsList).await.as_array().unwrap().len(), 1, "not WhatsApp's own lists");
 
-    let channel = joney.get(Command::ChannelInfo { id: s("5@newsletter") }).await;
+    let channel = joney.get(Command::ChannelInfo { channel_id: s("5@newsletter") }).await;
     assert_eq!((&channel["name"], &channel["subscribers"]), (&json!("News"), &json!(1200)));
-    let posts = joney.get(Command::ChannelMessages { id: s("5@newsletter"), before: None, count: None }).await;
+    let posts = joney.get(Command::ChannelMessages { channel_id: s("5@newsletter"), before: None, count: None }).await;
     let next = posts["next_before"].as_str().map(str::to_string);
-    joney.get(Command::ChannelMessages { id: s("5@newsletter"), before: next, count: Some(5) }).await;
+    joney.get(Command::ChannelMessages { channel_id: s("5@newsletter"), before: next, count: Some(5) }).await;
     joney.get(Command::ChannelDirectory { view: None, query: Some(s("news")), cursor: None }).await;
-    joney.get(Command::ChannelFollow { id: s("5@newsletter"), on: true }).await;
-    joney.get(Command::ChannelMute { id: s("5@newsletter"), on: false }).await;
+    joney.get(Command::ChannelFollow { channel_id: s("5@newsletter"), on: true }).await;
+    joney.get(Command::ChannelMute { channel_id: s("5@newsletter"), on: false }).await;
 
     joney.get(Command::Star { chat_jid: ana(), message_id: s("f"), on: true }).await;
     assert_eq!(joney.get(Command::StarredList { limit: 10 }).await[0]["chat_name"], format!("chat {ANA}"));
@@ -2042,7 +2042,7 @@ async fn a_schedule_can_be_held_and_let_go() {
     let mut joney = Joney::start(&fake, "schedule-change").await;
 
     let held = joney
-        .get(Command::ScheduleChange { id: s("S1"), action: ScheduleAction::Pause })
+        .get(Command::ScheduleChange { schedule_id: s("S1"), action: ScheduleAction::Pause })
         .await;
     assert_eq!(held["status"], "paused", "the answer is the row as it now stands: {held}");
     assert_eq!(fake.asked("POST /send/schedules/*/pause").len(), 1, "the pause route");
@@ -2052,7 +2052,7 @@ async fn a_schedule_can_be_held_and_let_go() {
     );
 
     let again = joney
-        .get(Command::ScheduleChange { id: s("S1"), action: ScheduleAction::Resume })
+        .get(Command::ScheduleChange { schedule_id: s("S1"), action: ScheduleAction::Resume })
         .await;
     assert_eq!(again["status"], "active");
     joney.end();
@@ -2114,7 +2114,7 @@ async fn channel_live_updates_can_be_listed_taken_and_dropped() {
     assert_eq!(held[0]["duration_seconds"], 60);
 
     let taken = joney
-        .get(Command::ChannelSubscribeLiveUpdates { id: s("5@newsletter") })
+        .get(Command::ChannelSubscribeLiveUpdates { channel_id: s("5@newsletter") })
         .await;
     assert_eq!(taken["renewed_at"], "2026-12-24T10:00:00Z", "the subscription it made");
     assert_eq!(
@@ -2123,12 +2123,12 @@ async fn channel_live_updates_can_be_listed_taken_and_dropped() {
     );
 
     joney
-        .get(Command::ChannelUnsubscribeLiveUpdates { id: s("5@newsletter") })
+        .get(Command::ChannelUnsubscribeLiveUpdates { channel_id: s("5@newsletter") })
         .await;
     assert_eq!(fake.asked("DELETE /newsletter/live-updates").len(), 1, "the delete route");
 
     let updates = joney
-        .get(Command::ChannelMessageUpdates { id: s("5@newsletter"), after: 7, count: None })
+        .get(Command::ChannelMessageUpdates { channel_id: s("5@newsletter"), after: 7, count: None })
         .await;
     assert_eq!(updates["next_after"], 8, "where to ask from next: {updates}");
     assert_eq!(updates["data"][0]["views_count"], 9, "and the counters that moved");
@@ -2142,7 +2142,7 @@ async fn a_channel_post_file_is_brought_down() {
     let mut joney = Joney::start(&fake, "channel-file").await;
 
     let got = joney
-        .get(Command::ChannelDownload { id: s("5@newsletter"), server_id: 7 })
+        .get(Command::ChannelDownload { channel_id: s("5@newsletter"), server_id: 7 })
         .await;
     assert_eq!(got["post"]["mime_type"], "image/jpeg", "the row the bridge sent: {got}");
     let path = got["path"].as_str().unwrap_or_default();
@@ -2287,7 +2287,7 @@ async fn the_refused_commands_say_why() {
 
     for command in [
         Command::PrivacySet { field: s("last_seen"), value: s("nobody") },
-        Command::ChannelUpdate { id: s("5@newsletter"), name: None, description: None },
+        Command::ChannelUpdate { channel_id: s("5@newsletter"), name: None, description: None },
         Command::CallState,
         Command::CallStart { jid: ana() },
         Command::CallHangup { call_id: s("call-1") },

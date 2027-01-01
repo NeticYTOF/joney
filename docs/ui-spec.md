@@ -167,7 +167,7 @@ mark_played{chat_jid, message_id}       typing{chat_jid, state: start|stop}
 pin{chat_jid, on}        mute{chat_jid, until?}        archive{chat_jid, on}
 disappearing{chat_jid, secs}
 label_add{chat_jid, label_id}   label_remove{chat_jid, label_id}
-label_create{name, color}  label_rename{id, name, color}  label_delete{id}
+label_create{name, color}  label_rename{label_id, name, color}  label_delete{label_id}
 poll_vote{chat_jid, message_id, options[]}
 load_older{chat_jid, count}      load_messages{chat_jid, before?, limit}
 download_media{chat_jid, message_id, want: thumb|full}
@@ -180,9 +180,9 @@ group_request{jid, participant, approve}
 group_set{jid, field, value}   field: name|topic|photo|locked|announce|member_add_mode|join_approval|disappearing
 group_invite{jid}  group_revoke_invite{jid}  group_join{link}  group_leave{jid}
 community_info{jid}
-channel_info{id}  channel_create{name, description?}  channel_update{id, name?, description?}
-channel_follow{id, on}  channel_mute{id, on}
-channel_messages{id, before?, count?}   channel_directory{view?, query?, cursor?}
+channel_info{channel_id}  channel_create{name, description?}  channel_update{channel_id, name?, description?}
+channel_follow{channel_id, on}  channel_mute{channel_id, on}
+channel_messages{channel_id, before?, count?}   channel_directory{view?, query?, cursor?}
 profile_get{}  profile_set{field, value}   field: pushname|about|photo
 privacy_get{}  privacy_set{field, value}
 call_start{jid}  call_answer{call_id}  call_reject{call_id}  call_hangup{call_id}  call_state{}
@@ -201,7 +201,7 @@ one shows.
 
 ```
 send_link{chat_jid, url, caption}  send_contact{chat_jid, name, phone?}  send_location{chat_jid, latitude, longitude, name?, address?}
-schedule_send{chat_jid, text, at, timezone}  schedules_list{status?}  schedule_change{id, action: pause|resume|cancel}
+schedule_send{chat_jid, text, at, timezone}  schedules_list{status?}  schedule_change{schedule_id, action: pause|resume|cancel}
 chats_list{archived}  chat_get{chat_jid}  load_around{chat_jid, ts, limit}  message_info{chat_jid, message_id}
 message_pin{chat_jid, message_id, on}  starred_list{limit}
 search_all{query, chats}  search_in_chat{chat_jid, query, limit}
@@ -209,8 +209,8 @@ chat_clear{chat_jid}  chat_delete{chat_jid}  draft_set{chat_jid, text}
 groups_list{}  group_create{name, participants[]}  group_photo{jid, path}
 group_export{jid}  group_info_from_link{link}
 newsletters_list{}
-channel_live_updates{}  channel_subscribe_live_updates{id}  channel_unsubscribe_live_updates{id}
-channel_message_updates{id, after, count?}  channel_download{id, server_id}
+channel_live_updates{}  channel_subscribe_live_updates{channel_id}  channel_unsubscribe_live_updates{channel_id}
+channel_message_updates{channel_id, after, count?}  channel_download{channel_id, server_id}
 block{jid, on}  blocklist_list{}  contact_check{phone}  business_profile{jid}  presence_set{available}
 profile_photo_remove{}  labels_list{}  status_list{}  status_privacy{}  diagnostics{}
 community_link{parent, child}  community_unlink{parent, child}
@@ -1308,7 +1308,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Keys.** `n` new, `e` owner panel, `Enter` save, `Esc` cancel.
 
-**Data.** `channel_create{name, description}`, `channel_update{id, name?, description?}`, `channel_info`.
+**Data.** `channel_create{name, description}`, `channel_update{channel_id, name?, description?}`, `channel_info`.
 
 **Gaps.** None for creating and editing. Deleting a channel is not exposed and is not offered.
 
@@ -1513,7 +1513,7 @@ conversation to draw. What the chat shows instead is a line in the header area -
 and the Scheduled view lists them.
 
 **Data.** `schedule_send{chat_jid, text, at, timezone}` answers a schedule id. `schedules_list{status?}`
-answers the rows: id, chat, text, when, status, last error. `schedule_change{id, action}` pauses,
+answers the rows: id, chat, text, when, status, last error. `schedule_change{schedule_id, action}` pauses,
 resumes or cancels one.
 
 **States.**

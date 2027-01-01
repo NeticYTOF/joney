@@ -602,7 +602,7 @@ impl ScheduleAction {
     /// The scheduled sends this device has, optionally by status.
     SchedulesList { status: Option<String> },
     /// Hold a scheduled send back, let it go again, or take it off the list.
-    ScheduleChange { id: String, action: ScheduleAction },
+    ScheduleChange { schedule_id: String, action: ScheduleAction },
     /// One message pinned inside its chat. Not the chat pin: `Pin` puts the conversation at the top
     /// of the list, and the bridge serves them on different routes.
     MessagePin { chat_jid: String, message_id: String, on: bool },
@@ -665,13 +665,13 @@ impl ScheduleAction {
     /// The channel live-update subscriptions this device has.
     ChannelLiveUpdates,
     /// Ask to be told about a channel's counters.
-    ChannelSubscribeLiveUpdates { id: String },
+    ChannelSubscribeLiveUpdates { channel_id: String },
     /// Stop being told.
-    ChannelUnsubscribeLiveUpdates { id: String },
+    ChannelUnsubscribeLiveUpdates { channel_id: String },
     /// The posts of a channel whose counters moved after a given server id.
-    ChannelMessageUpdates { id: String, after: u64, count: Option<u32> },
+    ChannelMessageUpdates { channel_id: String, after: u64, count: Option<u32> },
     /// The file behind one channel post, brought down to this machine.
-    ChannelDownload { id: String, server_id: u64 },
+    ChannelDownload { channel_id: String, server_id: u64 },
     GroupLeave { jid: String },
     GroupRequests { jid: String },
     GroupRequest { jid: String, participant: String, approve: bool },
@@ -738,20 +738,20 @@ impl ScheduleAction {
 
     // --- labels -----------------------------------------------------------
     LabelCreate { name: String, color: Option<String> },
-    LabelRename { id: String, name: String, color: Option<String> },
-    LabelDelete { id: String },
+    LabelRename { label_id: String, name: String, color: Option<String> },
+    LabelDelete { label_id: String },
 
     // --- groups, the rest of what a linked device can do -------------------
     GroupCreate { name: String, participants: Vec<String> },
     GroupExportParticipants { jid: String },
 
     // --- channels ---------------------------------------------------------
-    ChannelInfo { id: String },
+    ChannelInfo { channel_id: String },
     ChannelCreate { name: String, description: Option<String> },
-    ChannelUpdate { id: String, name: Option<String>, description: Option<String> },
-    ChannelFollow { id: String, on: bool },
-    ChannelMute { id: String, on: bool },
-    ChannelMessages { id: String, before: Option<String>, count: Option<u32> },
+    ChannelUpdate { channel_id: String, name: Option<String>, description: Option<String> },
+    ChannelFollow { channel_id: String, on: bool },
+    ChannelMute { channel_id: String, on: bool },
+    ChannelMessages { channel_id: String, before: Option<String>, count: Option<u32> },
     ChannelDirectory { view: Option<String>, query: Option<String>, cursor: Option<String> },
 
     // --- profile, privacy, blocklist ---------------------------------------
@@ -1707,6 +1707,27 @@ mod tests {
                 assert!(before.is_none());
                 assert_eq!(limit, 50);
             }
+            other => panic!("wrong command: {other:?}"),
+        }
+    }
+
+    /// The request's own `id` and the command's fields share one JSON object, so a command field
+    /// called `id` is two keys with one name in it. serde writes both and one wins: the reply goes
+    /// out against the wrong id, or the command names the wrong schedule, and both sides look
+    /// right. Twelve commands carried `id` until it was renamed to say what it names.
+    #[test]
+    fn a_command_names_its_target_and_leaves_the_request_id_alone() {
+        let raw = r#"{"id":"7","cmd":"schedule_change","schedule_id":"S1","action":"pause"}"#;
+        let req: Request = serde_json::from_str(raw).unwrap();
+        assert_eq!(req.id, "7");
+        let s = serde_json::to_string(&req).unwrap();
+        assert_eq!(s.matches("\"id\"").count(), 1, "one id key in the object, not two: {s}");
+        assert!(s.contains(r#""id":"7""#), "{s}");
+        assert!(s.contains(r#""schedule_id":"S1""#), "{s}");
+        assert!(s.contains(r#""cmd":"schedule_change""#), "{s}");
+        let back: Request = serde_json::from_str(&s).unwrap();
+        match back.command {
+            Command::ScheduleChange { schedule_id, .. } => assert_eq!(schedule_id, "S1"),
             other => panic!("wrong command: {other:?}"),
         }
     }
