@@ -155,7 +155,7 @@ struct Fake {
     /// One route's next request is refused with this status and body, then the refusal is spent.
     /// A real bridge refuses for its own reasons - an empty phone, a group id that is not a group -
     /// and a client that never sees a refusal in a test has never handled one.
-    refusal: Mutex<Option<(String, u16, String, String)>>,
+    refusal: Mutex<Option<(String, u16, Value)>>,
     socket: broadcast::Sender<Value>,
 }
 
@@ -207,9 +207,10 @@ impl Fake {
             .expect("joney is listening");
     }
 
-    /// Refuse the next request to `route`, the way the real bridge refuses a bad one.
-    fn refuses(&self, route: &str, status: u16, code: &str, message: &str) {
-        *self.refusal.lock().unwrap() = Some((route.into(), status, code.into(), message.into()));
+    /// Refuse the next request to `route`, the way the real bridge refuses a bad one. The body is a
+    /// `ResponseData` - `{code, message}` and, for a paced send, `{results: {retry_after}}`.
+    fn refuses(&self, route: &str, status: u16, body: Value) {
+        *self.refusal.lock().unwrap() = Some((route.into(), status, body));
     }
 
     fn chat(&self, jid: &str, last: i64) {
@@ -306,11 +307,11 @@ impl Fake {
             return (404, json!({"code": "NOT_FOUND", "message": "no such route"}));
         };
         let refusal = self.refusal.lock().unwrap().clone();
-        if let Some((refused, status, code, message)) = refusal
+        if let Some((refused, status, body)) = refusal
             && refused == *route
         {
             self.refusal.lock().unwrap().take();
-            return (status, json!({"code": code, "message": message}));
+            return (status, body);
         }
         let keys = given.as_object().unwrap();
         let missing = must.split_whitespace().find(|m| !keys.contains_key(*m));
@@ -1105,7 +1106,11 @@ async fn a_refused_send_fails_with_the_bridges_sentence_and_leaves_no_row() {
     let fake = Fake::start(true).await;
     fake.chat(ANA, 0);
     let mut joney = Joney::start(&fake, "refuse").await;
-    fake.refuses("POST /send/message", 400, "VALIDATION_ERROR", "phone: cannot be blank");
+    fake.refuses(
+        "POST /send/message",
+        400,
+        json!({"code": "VALIDATION_ERROR", "message": "phone: cannot be blank"}),
+    );
 
     joney
         .get(Command::SendText {
@@ -1144,7 +1149,11 @@ async fn a_conflict_says_the_account_is_not_ready() {
     let fake = Fake::start(true).await;
     fake.chat(ANA, 0);
     let mut joney = Joney::start(&fake, "conflict").await;
-    fake.refuses("POST /send/message", 409, "DEVICE_NOT_READY", "WhatsApp is not logged in");
+    fake.refuses(
+        "POST /send/message",
+        409,
+        json!({"code": "DEVICE_NOT_READY", "message": "WhatsApp is not logged in"}),
+    );
 
     joney
         .get(Command::SendText {
@@ -1168,6 +1177,78 @@ async fn a_conflict_says_the_account_is_not_ready() {
         "the client's own sentence for a 409: {said}"
     );
     assert!(said.contains("WhatsApp is not logged in"), "and the bridge's detail: {said}");
+    joney.end();
+}
+
+/// A paced send: 429 with the bridge's advice in the body, which is where the real one puts it.
+///
+/// `SendPacingError` is answered by the recovery middleware with `{code: "SEND_PACING_LIMITED",
+/// message: "Send pacing: ... Retry in N seconds.", results: {retry_after: N}}` and a `Retry-After`
+/// header (`ui/rest/middleware/recovery.go`). The client parses the number and nothing reads it, so
+/// what a person sees is the sentence and not a wait.
+#[tokio::test]
+async fn a_paced_send_says_why_and_not_how_long() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "paced").await;
+    fake.refuses(
+        "POST /send/message",
+        429,
+        json!({"code": "SEND_PACING_LIMITED",
+               "message": "Send pacing: the daily allowance of 20 sends is used up. Retry in 90 seconds.",
+               "results": {"retry_after": 90}}),
+    );
+
+    joney
+        .get(Command::SendText {
+            chat_jid: s(ANA),
+            text: s("hi"),
+            reply_to: None,
+            mentions: vec![],
+            client_id: s("client-2"),
+        })
+        .await;
+    let Event::SendResult { ok, error, .. } =
+        joney.until(|e| matches!(e, Event::SendResult { .. })).await
+    else {
+        panic!("a send always says what became of it")
+    };
+
+    assert!(!ok);
+    let said = error.unwrap_or_default();
+    assert!(said.contains("paced"), "the client's word for it: {said}");
+    assert!(said.contains("daily allowance"), "and the bridge's reason: {said}");
+    joney.end();
+}
+
+/// The daemon has its own vocabulary for a refusal, and a paced command is the one that gets a code
+/// of its own. Everything else a bridge refuses arrives as `BridgeError`.
+#[tokio::test]
+async fn a_paced_command_is_the_rate_limited_code() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "coded").await;
+    fake.refuses(
+        "POST /chat/*/pin",
+        429,
+        json!({"code": "SEND_PACING_LIMITED", "message": "Send pacing: slow down", "results": {"retry_after": 90}}),
+    );
+
+    let reply = joney.ask(Command::Pin { chat_jid: ana(), on: true }).await;
+    assert!(!reply.ok, "the bridge refused it");
+    let err = reply.error.expect("a refusal carries a code");
+    assert!(matches!(err.code, ErrorCode::RateLimited), "got {:?}", err.code);
+
+    // And a refusal with no code of its own is the general one.
+    fake.refuses(
+        "POST /chat/*/pin",
+        404,
+        json!({"code": "NOT_FOUND", "message": "label not found"}),
+    );
+    let reply = joney.ask(Command::Pin { chat_jid: ana(), on: true }).await;
+    let err = reply.error.expect("a refusal carries a code");
+    assert!(matches!(err.code, ErrorCode::BridgeError), "got {:?}", err.code);
+    assert!(err.message.contains("label not found"), "the bridge's words: {}", err.message);
     joney.end();
 }
 
