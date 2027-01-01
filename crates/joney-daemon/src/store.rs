@@ -156,7 +156,9 @@ fn migrate(c: &Connection) -> Result<Vec<String>> {
     for (table, column, definition) in ADDED_COLUMNS {
         let exists: i64 = c.query_row(
             &format!("SELECT COUNT(*) FROM pragma_table_info('{table}') WHERE name = ?1"),
-            [column],
+            // `params!` rather than an array literal: the tuple iteration hands out `&&str`, and a
+            // bare array of those is a shape rusqlite does not take as parameters.
+            params![column],
             |r| r.get(0),
         )?;
         if exists == 0 {
