@@ -1712,7 +1712,23 @@ async fn save(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         tokio::fs::create_dir_all(dir).await?;
     }
-    tokio::fs::write(path, bytes).await
+    // Written beside the final name and renamed onto it, so a crash or a full disk
+    // leaves either nothing or the whole file, never half a file sitting at a path
+    // the store will later treat as all of it. The temporary is in the same
+    // directory because a rename is only atomic within one.
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".part");
+    let temp = std::path::PathBuf::from(temp);
+    tokio::fs::write(&temp, bytes).await?;
+    match tokio::fs::rename(&temp, path).await {
+        Ok(()) => Ok(()),
+        Err(err) => {
+            // A temporary left behind is litter, not data: it is ours and it is
+            // not what anybody asked for.
+            let _ = tokio::fs::remove_file(&temp).await;
+            Err(err)
+        }
+    }
 }
 
 /// A file somebody named, and what to call it on the other side.
