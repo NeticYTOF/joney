@@ -478,7 +478,11 @@ impl Fake {
                 "status": "hi there", "picture_id": "", "devices": []}]}),
             "GET /user/avatar" => json!({"url": format!("{}/statics/face.jpg", self.url),
                 "id": "100", "type": "image"}),
-            "GET /user/my/contacts" => json!({"data": [{"jid": ANA, "name": "Ana"}]}),
+            // `MyListContactsResponse` is `pagination.Page[MyListContactsResponseData]`
+            // (`domains/user/account.go`), so every answer carries `pagination` beside the rows.
+            // The fake used to leave it out, which is a shape the real bridge cannot produce.
+            "GET /user/my/contacts" => json!({"data": [{"jid": ANA, "name": "Ana"}],
+                "pagination": {"limit": 0, "offset": 0, "total": 1}}),
             "GET /user/my/privacy" => json!({"group_add": "all", "last_seen": "none", "status": "contacts", "profile": "all", "read_receipts": "all"}),
             "GET /user/my/blocklist" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net", "active": true}, {"lid": "8@lid", "active": false}]}),
             "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c", "address": "",
