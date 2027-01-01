@@ -1732,3 +1732,65 @@ async fn a_message_pin_is_not_a_chat_pin() {
     assert_eq!(fake.asked("POST /message/*/unpin").len(), 1, "an unpin has its own route");
     joney.end();
 }
+
+/// Taking a reaction back is the reaction route with no emoji.
+///
+/// There is no unreact route: the bridge removes a reaction when the emoji is empty
+/// (`message_react` with `""`). A client that invented a route for it would get a 404 here, which is
+/// why this test asserts the route and the empty emoji rather than a call succeeding.
+#[tokio::test]
+async fn an_unreact_is_the_reaction_route_with_no_emoji() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "unreact").await;
+
+    joney.get(Command::Unreact { chat_jid: ana(), message_id: s("M1") }).await;
+    let asked = fake.asked("POST /message/*/reaction");
+    assert_eq!(asked.len(), 1, "one reaction call");
+    assert_eq!(asked[0]["emoji"], "", "an empty emoji is how a reaction comes off");
+    joney.end();
+}
+
+/// "Delete for me" is local, and the bridge is told anyway.
+///
+/// The row is the daemon's to delete, but a refetch would bring it back if the bridge kept it, and a
+/// message returning after it was deleted looks like the delete did nothing.
+#[tokio::test]
+async fn a_delete_for_me_still_tells_the_bridge() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "delete-local").await;
+
+    joney.get(Command::DeleteLocal { chat_jid: ana(), message_id: s("M1") }).await;
+    assert_eq!(
+        fake.asked("POST /message/*/delete").len(),
+        1,
+        "the bridge is told as well, so a refetch cannot bring the row back"
+    );
+    joney.end();
+}
+
+/// The people waiting to join a group come back as rows, and an approval names one of them.
+#[tokio::test]
+async fn join_requests_are_listed_and_answered() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "join-requests").await;
+
+    let waiting = joney.get(Command::GroupRequests { jid: group() }).await;
+    assert_eq!(waiting[0]["jid"], ANA, "the row the bridge sent");
+    assert_eq!(
+        fake.asked("GET /group/participant-requests")[0]["group_id"], GROUP,
+        "asked about the group it was given"
+    );
+
+    joney
+        .get(Command::GroupRequest { jid: group(), participant: s("20"), approve: true })
+        .await;
+    let approved = fake.asked("POST /group/participant-requests/approve");
+    assert_eq!(approved[0]["participants"][0], "20", "the person, not the group");
+    assert!(
+        fake.asked("POST /group/participant-requests/reject").is_empty(),
+        "an approval is not also a rejection"
+    );
+    joney.end();
+}
