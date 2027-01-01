@@ -107,3 +107,18 @@ handler and answered with what the handler sends.
 - the 404 body: Fiber's default is plain text;
 - the capability values in `/app/info`, which are a bridge with VoIP off;
 - refusing an unknown query parameter, which the real API does not do.
+
+## The event bodies, which are two shapes and not one
+
+The fake sent one event body for everything: `{event, device_id, device_jid, timestamp, payload}`.
+The bridge sends two.
+
+- **A message-family event** carries `{event, device_jid, timestamp, payload}` and **no `device_id`**,
+  with `timestamp` copied out of the payload rather than stamped
+  (`infrastructure/whatsapp/event_message.go`, `WebhookEvent.body()`).
+- **A device event** carries `{event, payload, timestamp, device_id}`, adds `device_jid` only when
+  the slot has one, and stamps its own `timestamp` (`event_device.go`, `forwardDeviceEvent`).
+
+`happens()` now sends each. The old union meant a `device_id` was available on a message event,
+which the real bridge never sends there - harmless today, because only the device events read it,
+and exactly the kind of fixture field that stops being harmless when someone starts reading it.
