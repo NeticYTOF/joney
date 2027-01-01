@@ -160,6 +160,15 @@ device. Startup failures are covered, because `ensure_daemon` notices the child 
 says to run `joney daemon` to see why; anything that goes wrong after the daemon is up has
 nothing to read.
 
+Tested since (`b102305`): `init_tracing_at(path)` and `log_file(path)` take the path, so a test
+can point the layers at a temporary directory; three unit tests cover the file being made, the
+rotation at a megabyte keeping `joney.log.1`, and info reaching the file while the terminal
+stays at `warn`; and one integration test runs the daemon as its own process with a null device
+for all three streams and `JONEY_HOME` in a temp directory, failing unless the log carries the
+startup line. That test found a gap worth having: a cleanly started daemon logged nothing at
+`info` at all, so the file existed and was empty. It now says `daemon starting` with the socket
+and the store, `session host`, and `serving`.
+
 Fixed in `crates/joney/src/main.rs`: `init_tracing` now writes two layers - the terminal at
 `warn` (still raisable with `JONEY_LOG`) and `<config home>/joney.log` at `info`, rotated to
 `joney.log.1` past a megabyte, through a `Mutex<File>` and no new dependency. `joney doctor`
