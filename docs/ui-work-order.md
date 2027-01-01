@@ -27,7 +27,7 @@ the interface.
 | command | the screen shows | needs |
 | --- | --- | --- |
 | `avatar` | the contact's photo in the row and on the header | the reply is the picture's bytes (or "there is no picture to see"), so the screen keeps its own cache, and there is no event when a photo changes: refetch on `ChatUpsert` or add one |
-| `contact_info` | the card behind a name: number, about, business badge | the reply is an ad-hoc JSON object (`jid`, `name`, `phone`) from the address book, or the bridge's own user info - there is no protocol type, and the address-book path has no about or business badge to show |
+| `contact_info` | the card behind a name: number, about, business badge | answers `ContactInfo`, where everything but the jid is optional: the address-book path has a name and a number and says so by leaving about and the badge absent |
 
 ### 3. Conversation (10.5)
 | command | the screen shows | needs |
@@ -62,8 +62,8 @@ the interface.
 | command | the screen shows | needs |
 | --- | --- | --- |
 | `schedule_send` | the clock button in the composer, and the time it will go | the reply is the schedule's id and time, not a message: nothing appears in the transcript until it fires |
-| `schedules_list` | the scheduled list, with each one's state | answers the bridge's `Schedule` rows, so it needs a protocol type for the same reason `groups_list` does |
-| `schedule_change` | pause, resume and cancel on one row | the same `Schedule` row comes back, so the same missing type; a failed schedule already arrives as a line in its chat |
+| `schedules_list` | the scheduled list, with each one's state | answers `Vec<Schedule>`, a protocol type |
+| `schedule_change` | pause, resume and cancel on one row | answers the changed `Schedule`; a failed schedule already arrives as a line in its chat |
 
 ### 8. Groups (10.16)
 | command | the screen shows | needs |
@@ -89,7 +89,7 @@ the interface.
 | `channel_follow`, `channel_mute` | the follow and mute toggles | nothing new |
 | `channel_directory` | find a channel by name | the bridge needs a country to browse; the screen offers search only, and says why |
 | `channel_create` | the new-channel sheet | nothing new |
-| `channel_live_updates`, `channel_subscribe_live_updates`, `channel_unsubscribe_live_updates`, `channel_message_updates` | a live channel: new posts appear without a refresh | `NewsletterUpdate` exists; the toggle state is the bridge's, not ours, so the screen reads it back. `channel_live_updates` answers the bridge's `LiveUpdates` rows, the same gap as `groups_list` |
+| `channel_live_updates`, `channel_subscribe_live_updates`, `channel_unsubscribe_live_updates`, `channel_message_updates` | a live channel: new posts appear without a refresh | `NewsletterUpdate` exists; the toggle state is the bridge's, not ours, so the screen reads it back. `channel_live_updates` answers `Vec<ChannelSubscription>` |
 | `channel_download` | the file behind a post | nothing new; the reply says where it landed |
 | `channel_update` | editing a channel's name and description | refused: the bridge has no route, and the sentence says the phone is where it is edited |
 
@@ -110,8 +110,8 @@ the interface.
 ### 12. Lists that are not chats (10.31)
 | command | the screen shows | needs |
 | --- | --- | --- |
-| `groups_list` | the groups tab | answers the bridge's own `GroupSummary` rows, not a protocol type, and the interface depends on `joney-protocol` only: either the daemon maps them the way `channel_directory` maps into `ChannelList`, or the screen mirrors a shape it does not own |
-| `newsletters_list` | the channels tab | answers the bridge's own `Newsletter` rows for the same reason, so the same fix: a protocol type |
+| `groups_list` | the groups tab | answers `Vec<GroupSummary>`, a protocol type |
+| `newsletters_list` | the channels tab | answers the same `ChannelList` the directory does |
 | `labels_list` | the label rail | nothing new |
 | `blocklist_list` | the blocked list in settings | nothing new |
 | `starred_list` | starred messages, newest first | the reply is the same `Vec<SearchHit>`; the index behind it is new and is the one query that has never run on a real history |
@@ -156,25 +156,19 @@ A screen that stays open needs a refresh, not a subscription, until there is a `
 | `diagnostics` | the diagnostics screen: the bridge's own metrics and the app's | each half can be missing; the reply names which, and the screen has to draw that rather than fail |
 | `storage_info` | how much the store and the media cache take | `media_cache_bytes` is the cap, not the current size: label it as the cap |
 
-## Replies that are not a protocol type
+## Replies that are still not a protocol type
 
-Checked one by one, these answers are the bridge's models or an ad-hoc JSON object rather than a
-type in `joney-protocol`. The interface depends on `joney-protocol` alone, so for each of these a
-screen either reads untyped JSON and drifts from the bridge, or the daemon maps the answer into a
-protocol type the way `channel_directory` already maps into `ChannelList`.
+The ones that were bridge models are mapped now: `Schedule`, `ChannelSubscription`, `GroupSummary`,
+`ChannelList` for the channel tab, and `ContactInfo` with its optional fields. What is left:
 
-- **A bridge model, as-is:** `groups_list` (`GroupSummary`), `newsletters_list` (`Newsletter`),
-  `channel_live_updates` (`LiveUpdates`), `schedules_list` and `schedule_change` (`Schedule`), and
-  every `device_*` command, `business_profile` and `contact_check` (`serde_json::Value` straight
-  from the bridge).
-- **An ad-hoc object built in the arm:** `contact_info` (`jid`, `name`, `phone`), `group_invite`
-  and `group_revoke_invite` (`link`), `send_status` (`post_id`), `chat_clear` (`cleared`),
-  `channel_download` (`path`, `size`, `post`), `schedule_send` (the schedule's id and time).
-
-This is not a defect in any one of them: a `{"link": ...}` is fine to read. It is a decision that
-has not been made, and it belongs to whoever owns the protocol: either these grow types, or the
-interface is documented as reading them untyped. Every screen in the list above inherits the
-answer.
+- **`serde_json::Value` straight from the bridge:** the eleven `device_*` commands,
+  `business_profile` and `contact_check`. Each answers whatever the bridge's own model holds, and
+  the interface reads it untyped. Typing them means reading those bridge models first and deciding
+  which fields a screen is allowed to depend on - one commit per model, and none of them invented.
+- **A small object built in the arm:** `group_invite` and `group_revoke_invite` (`link`),
+  `send_status` (`post_id`), `chat_clear` (`cleared`), `channel_download` (`path`, `size`, `post`),
+  `schedule_send` (the schedule's id and time). A `{"link": ...}` is fine to read; it is the
+  decision to leave it that way that has not been made.
 
 ## What this order is not
 
