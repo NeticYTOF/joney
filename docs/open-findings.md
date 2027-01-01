@@ -419,6 +419,13 @@ is simply the next ordinary message. When one fails while nobody is looking, the
 gets one local line saying the scheduled message failed and why, and the schedule row keeps the error.
 Never a message that silently did not happen.
 
+**There is no event for a scheduled send, and that settles the trigger.** The bridge's whole event
+list is `infrastructure/whatsapp/webhook_events.go`, 27 names, and none of them is about schedules. A
+scheduled send that fires arrives as an ordinary `message` event, which is exactly what the decision
+above wants; a scheduled send that fails emits nothing at all. So the local line the decision asks for
+has to be found rather than received: the daemon polls `GET /send/schedules` on a slow timer, and only
+while at least one schedule is pending - an empty list means no timer and nothing running.
+
 **The repeating part was the design question.** `Schedule` has `recurrence`, `weekdays`,
 `day_of_month`, `end_at`, `occurrence_limit`, `occurrence_count`, `next_run_at`, `attempts` and
 `last_error`: the bridge will repeat a message on a calendar. A chat client that offers that has to
