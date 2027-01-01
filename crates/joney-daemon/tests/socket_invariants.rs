@@ -173,9 +173,11 @@ async fn two_clients_at_once_do_not_kill_the_daemon() {
 /// not allowed to grow the daemon without bound.
 ///
 /// The test fills the store so every reply is large, stops reading, and then asks
-/// for far more than the writer can hold. The invariant: the daemon gives up on
-/// that client within ten seconds rather than queueing for it forever.
-    #[ignore = "fix 4 not landed"]
+/// for far more than the writer can hold. The invariant: the daemon gives up on that client
+/// within its write timeout rather than queueing for it forever. That timeout is thirty seconds,
+/// not the ten this test used to wait for, because a slow network that is still reading must not
+/// have its connection killed under it - see the comment on `WRITE_TIMEOUT` in `socket.rs`. The
+/// wait below is the timeout plus a margin.
 #[tokio::test]
 async fn a_client_that_stops_reading_does_not_stall_its_own_lanes() {
     let dir = scratch("stops-reading");
@@ -252,8 +254,9 @@ async fn a_read_error_is_not_silent() {
 
 /// A socket file that belongs to someone else is never deleted out from under it.
 ///
-/// Today `serve` removes whatever is at the path and binds its own, so a second
-/// daemon with a different config leaves the first alive and unreachable.
+/// `serve` connects to the path before taking it: a socket something answers on belongs to a
+/// running daemon, and deleting its file would leave that daemon alive and unreachable while this
+/// one took its name. Only a file nothing answers on is removed.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_socket_file_belonging_to_another_daemon_is_not_deleted() {
