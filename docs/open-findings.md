@@ -315,3 +315,24 @@ A third, smaller one: the fake's checks are by parameter name and never by type,
 values are the wrong shape passes the suite and is a 400 at the bridge. That is written into the
 fixture (`tests/bridge.rs`, the note above `struct Fake`) rather than here, because it is a property
 of the test double and not of the client.
+
+## The 504 path, late on 1 January
+
+**This side gives up before the bridge does.** The bridge's request deadline is 45 s
+(`middleware.DefaultRequestTimeout`), and the client's own timeout is 20 s (`BridgeConfig::local`).
+For anything that takes between the two, the bridge would still have answered, so the daemon was
+reading its own deadline as "the bridge is not reachable" - a sentence that sends a person to check a
+process that is running fine. `transport()` in `client.rs` tells the two apart now (`f0cd23d`), so a
+slow WhatsApp reads as a timeout. Whether 20 s is the right number is a separate question: it is
+shorter than the bridge's own patience, so a send the bridge would have completed in 30 s is
+abandoned here, and the message may still have gone out.
+
+**A timeout over the session path loses its code.** `refuse_session` maps every `SessionError` to
+`ErrorCode::BridgeError`, and the host flattens each `BridgeError` into `SessionError::Transport` with
+the sentence only. So the same timeout reports `timeout` when the daemon calls the client directly and
+`bridge_error` when it goes through the session. The sentence is right both ways; the code is not.
+Fixing it needs `SessionError` to carry the kind, which is a change to the seam rather than a line.
+
+**`ErrorCode::Timeout` had no producer at all** before `f0cd23d`, on either side of a real 504: the
+protocol has had the code, `ErrorCode::BridgeError` is what every refusal arrived as, and the
+interface has a branch for a state the daemon never sent.
