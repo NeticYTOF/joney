@@ -2338,7 +2338,13 @@ async fn blocking_and_unblocking_are_two_routes() {
 
     let reply = joney.ask(Command::Block { jid: ana(), on: true }).await;
     assert!(reply.ok, "blocking answers ok: {:?}", reply.error);
-    assert_eq!(fake.asked("POST /user/block").len(), 1, "one block request");
+    let asked = fake.asked("POST /user/block");
+    assert_eq!(asked.len(), 1, "one block request");
+    // The bridge blocks a number, not a jid. Sending the jid would be refused by the real bridge and
+    // accepted by this fake if nothing looked, so the body is what the test is for.
+    let sent = asked[0]["phone"].as_str().unwrap_or_default();
+    assert!(!sent.is_empty(), "the phone number goes in the body: {asked:?}");
+    assert_ne!(sent, ANA, "a number, not the jid it came from");
     assert!(fake.asked("POST /user/unblock").is_empty(), "and not the other route");
 
     let reply = joney.ask(Command::Block { jid: ana(), on: false }).await;
@@ -2483,7 +2489,13 @@ async fn a_device_and_the_participants_export_are_reachable() {
     assert_eq!(fake.asked("GET /group/participants/export").len(), 1, "the export route");
     let path = landed.as_str().expect("the reply says where the file landed");
     let bytes = std::fs::read(path).expect("and the file is there");
-    assert!(!bytes.is_empty(), "with what the bridge answered in it");
+    // What is in the file is what the bridge answered, not a message about a failure: a sweep that
+    // wrote an error into the file and replied with its path would pass a check for "not empty".
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(
+        text.contains("participant_jid"),
+        "the answer is in the file, not a note about it: {text}"
+    );
     joney.end();
 }
 
