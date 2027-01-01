@@ -38,12 +38,37 @@ pub struct Behind {
     pub newest: Option<Timestamp>,
 }
 
-/// Store a page, and say which of it was new.
-fn take_in(daemon: &Daemon, page: &[WireMessage]) -> Vec<Message> {
-    let messages = page.iter().map(wire_to_message);
-    messages
-        .filter(|m| daemon.store.upsert_message(m).unwrap_or(false))
-        .collect()
+/// Store a page, and say which of it was new and how much would not go in.
+///
+/// A row that will not store is not a message that was never said: it is the store
+/// failing, and dropping it quietly is how a chat comes to look like nothing was
+/// said while the bridge keeps answering. The count is returned rather than
+/// announced here so one page is one sentence instead of one per row.
+fn take_in(daemon: &Daemon, page: &[WireMessage]) -> (Vec<Message>, usize) {
+    let mut fresh = Vec::new();
+    let mut lost = 0usize;
+    for message in page.iter().map(wire_to_message) {
+        match daemon.store.upsert_message(&message) {
+            Ok(true) => fresh.push(message),
+            Ok(false) => {}
+            Err(err) => {
+                lost += 1;
+                tracing::warn!(error = %err, chat = %message.chat_jid, "a message could not be stored");
+            }
+        }
+    }
+    (fresh, lost)
+}
+
+/// Say that rows would not go in, once for the page rather than once per row.
+fn say_lost(daemon: &Daemon, lost: usize) {
+    if lost == 0 {
+        return;
+    }
+    daemon.emit(Event::Notice {
+        level: NoticeLevel::Warn,
+        text: format!("{lost} messages could not be stored · the local store may be full"),
+    });
 }
 
 /// The newest messages of a chat, back to `newest` if there is one, or a single
@@ -52,10 +77,13 @@ async fn newest(daemon: &Daemon, jid: &str, newest: Option<Timestamp>, limit: u3
     let client = daemon.bridge_client();
     let size = if newest.is_some() { PAGE } else { limit.clamp(1, PAGE) };
     let mut fresh = Vec::new();
+    let mut lost = 0usize;
     for n in 0..PAGES {
         let page = client.messages(jid, size, n * size, None, None).await?;
         let oldest = page.data.iter().map(|w| wire_to_message(w).ts).min();
-        fresh.append(&mut take_in(daemon, &page.data));
+        let (mut stored, missed) = take_in(daemon, &page.data);
+        fresh.append(&mut stored);
+        lost += missed;
         if (page.data.len() as u32) < size {
             daemon.mark_exhausted(jid, true);
             break;
@@ -64,6 +92,7 @@ async fn newest(daemon: &Daemon, jid: &str, newest: Option<Timestamp>, limit: u3
             break;
         }
     }
+    say_lost(daemon, lost);
     Ok(fresh)
 }
 
@@ -149,7 +178,9 @@ pub async fn older(daemon: &Daemon, jid: &str, limit: u32) -> Result<u32, Bridge
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     for n in 0..PAGES {
         let page = client.messages(jid, size, n * size, None, Some(&until)).await?;
-        let fresh = take_in(daemon, &page.data).len() as u32;
+        let (stored, lost) = take_in(daemon, &page.data);
+        say_lost(daemon, lost);
+        let fresh = stored.len() as u32;
         let end = (page.data.len() as u32) < size;
         if end {
             daemon.mark_exhausted(jid, true);
