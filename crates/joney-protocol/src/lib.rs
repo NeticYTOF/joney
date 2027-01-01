@@ -1406,6 +1406,22 @@ pub struct Request {
     pub command: Command,
 }
 
+/// One scheduled send, as the bridge keeps it.
+///
+/// The two stamps stay strings: they are the bridge's own clock in RFC3339, and parsing them here
+/// would be a second opinion about a time the bridge already decided.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Schedule {
+    pub id: String,
+    pub message_type: String,
+    pub phone: String,
+    pub summary: String,
+    pub status: String,
+    pub scheduled_at: String,
+    pub next_run_at: String,
+    pub last_error: String,
+}
+
 /// The daemon's answer to one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {

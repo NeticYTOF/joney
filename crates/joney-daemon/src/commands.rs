@@ -584,7 +584,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     if matches!(action, joney_protocol::ScheduleAction::Resume) {
                         watch_schedules(&daemon);
                     }
-                    Reply::ok(id, row)
+                    Reply::ok(id, schedule(row))
                 }
                 Err(e) => refuse(id, e),
             }
@@ -593,7 +593,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::SchedulesList { status } => {
             let client = daemon.bridge_client();
             match client.schedules(status.as_deref()).await {
-                Ok(rows) => Reply::ok(id, rows),
+                Ok(rows) => Reply::ok(id, rows.into_iter().map(schedule).collect::<Vec<_>>()),
                 Err(e) => refuse(id, e),
             }
         }
@@ -2400,6 +2400,19 @@ fn roster(list: &[joney_bridge::models::GroupMember]) -> String {
         out += &format!("{},{},{role},{}\n", cell(&p.display_name), cell(&p.phone_number), cell(&p.jid));
     }
     out
+}
+
+fn schedule(s: joney_bridge::models::Schedule) -> joney_protocol::Schedule {
+    joney_protocol::Schedule {
+        id: s.id,
+        message_type: s.message_type,
+        phone: s.phone,
+        summary: s.summary,
+        status: s.status,
+        scheduled_at: s.scheduled_at,
+        next_run_at: s.next_run_at,
+        last_error: s.last_error,
+    }
 }
 
 fn channel_info(n: joney_bridge::models::Newsletter) -> joney_protocol::ChannelInfo {
