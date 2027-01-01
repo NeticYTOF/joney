@@ -9,10 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use joney_protocol::{
-    Ack, Chat, ChatKind, Event, Media, MediaKind, MediaState, Message, MessageKind, NoticeLevel,
+    Account, AccountState, Ack, Chat, ChatKind, Event, Media, MediaKind, MediaState, Message,
+    MessageKind, NoticeLevel,
 };
 use joney_session::{
     SessionChat, SessionEvent, SessionMedia, SessionMediaFile, SessionMessage, SessionReceipt,
+    SessionState,
 };
 
 use crate::state::{Daemon, now_ms};
@@ -151,6 +153,68 @@ pub fn apply_media_file(daemon: &Arc<Daemon>, file: &SessionMediaFile) {
     }
 }
 
+/// The account row this session is about, or a fresh one for the configured
+/// device when there is none yet.
+fn account_for(daemon: &Daemon) -> Account {
+    if let Some(account) = daemon.me() {
+        return account;
+    }
+    Account {
+        device_id: daemon.active_device().unwrap_or_default(),
+        jid: String::new(),
+        phone: String::new(),
+        display_name: String::new(),
+        state: AccountState::Disconnected,
+        is_business: false,
+    }
+}
+
+/// Write the account, and say so only when it changed.
+///
+/// A sidecar that reconnects reports the same state again; an event per report
+/// would make the interface redraw for nothing, so the row is compared first and
+/// a repeat is silence.
+fn say_account(daemon: &Arc<Daemon>, next: Account) {
+    if daemon.me().is_some_and(|now| {
+        now.state == next.state && now.jid == next.jid && now.phone == next.phone
+    }) {
+        return;
+    }
+    daemon.update_account(next.clone());
+    daemon.emit(Event::AccountState { account: next });
+}
+
+/// What the session says it is: not paired, paired and online, or paired and
+/// offline. The jid only fills in when the session names one, so a state event
+/// that carries none cannot blank a jid that is already known.
+fn apply_session_state(daemon: &Arc<Daemon>, state: &SessionState) {
+    let mut account = account_for(daemon);
+    account.state = if !state.paired {
+        AccountState::Disconnected
+    } else if state.connected {
+        AccountState::Connected
+    } else {
+        AccountState::LoggedIn
+    };
+    if !state.me.trim().is_empty() {
+        account.jid = state.me.clone();
+        account.phone = joney_bridge::phone_of(&state.me).to_string();
+    }
+    say_account(daemon, account);
+}
+
+/// A phone just linked: the account is logged in, and the jid is the one the
+/// session named.
+fn apply_paired(daemon: &Arc<Daemon>, jid: String) {
+    let mut account = account_for(daemon);
+    account.state = AccountState::LoggedIn;
+    if !jid.trim().is_empty() {
+        account.phone = joney_bridge::phone_of(&jid).to_string();
+        account.jid = jid;
+    }
+    say_account(daemon, account);
+}
+
 /// Read the session's stream for as long as the daemon lives.
 pub async fn run(daemon: Arc<Daemon>) {
     let mut reported_error = false;
@@ -191,9 +255,11 @@ pub async fn run(daemon: Arc<Daemon>) {
                     }),
                 }
             }
-            // A state change with no account row to attach it to is not worth a
-            // toast; the pairing screen reads state directly.
-            Ok(Some(SessionEvent::State(_))) | Ok(Some(SessionEvent::Paired { .. })) => {}
+            // The session knows whether it is paired and connected, and the
+            // interface reads that from the account row. Dropping it here is what
+            // let a logged-out sidecar look linked.
+            Ok(Some(SessionEvent::State(state))) => apply_session_state(&daemon, &state),
+            Ok(Some(SessionEvent::Paired { jid })) => apply_paired(&daemon, jid),
             // A QR nobody asked for is also the pairing screen's business.
             Ok(Some(SessionEvent::Qr { .. })) => {}
             Ok(None) => {}
@@ -701,6 +767,102 @@ mod stream_tests {
             rows.is_empty(),
             "a cleared chat shows nothing, found {} rows",
             rows.len()
+        );
+    }
+
+    /// The session says it is not paired. That has to reach the account row, or
+    /// the interface keeps offering a client that looks linked and is not.
+    #[test]
+    fn a_state_that_says_unpaired_makes_the_account_disconnected() {
+        let dir = scratch("state-unpaired");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+        let mut events = daemon.events.subscribe();
+
+        apply_session_state(
+            &daemon,
+            &SessionState {
+                paired: false,
+                connected: false,
+                me: String::new(),
+            },
+        );
+
+        assert_eq!(
+            daemon.me().map(|a| a.state),
+            Some(AccountState::Disconnected),
+            "the row says what the session said"
+        );
+        assert!(
+            matches!(events.try_recv(), Ok(Event::AccountState { .. })),
+            "and the interface was told"
+        );
+    }
+
+    /// A sidecar that reconnects reports the same state again. The row is written
+    /// once and the interface hears it once, so the banner cannot flash on a
+    /// repeat that says nothing new.
+    #[test]
+    fn the_same_state_twice_is_said_once() {
+        let dir = scratch("state-repeat");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let daemon = Daemon::with_session(config, Scripted::new(Vec::new())).expect("daemon");
+        let mut events = daemon.events.subscribe();
+
+        let state = SessionState {
+            paired: true,
+            connected: true,
+            me: String::from("919999999999@s.whatsapp.net"),
+        };
+        apply_session_state(&daemon, &state);
+        apply_session_state(&daemon, &state);
+
+        let mut said = 0;
+        while let Ok(Event::AccountState { .. }) = events.try_recv() {
+            said += 1;
+        }
+        assert_eq!(said, 1, "one change, one event");
+        assert_eq!(
+            daemon.me().map(|a| (a.state, a.jid)),
+            Some((AccountState::Connected, String::from("919999999999@s.whatsapp.net"))),
+            "and the jid came with it"
+        );
+    }
+
+    /// The wiring: a state event on the session's stream reaches the account, not
+    /// just the function that maps it.
+    #[tokio::test]
+    async fn a_session_state_reaches_the_account_row() {
+        let dir = scratch("state-wire");
+        let mut config = crate::config::Config::default();
+        config.daemon.db = dir.join("joney.sqlite3").to_string_lossy().into_owned();
+        config.daemon.media_dir = dir.join("media").to_string_lossy().into_owned();
+        let host = Scripted::new(vec![SessionEvent::State(SessionState {
+            paired: false,
+            connected: false,
+            me: String::new(),
+        })]);
+        let daemon = Daemon::with_session(config, host).expect("daemon");
+        let mut events = daemon.events.subscribe();
+        tokio::spawn(super::run(daemon.clone()));
+
+        let wait = async {
+            loop {
+                if let Ok(Event::AccountState { .. }) = events.recv().await {
+                    return;
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), wait)
+            .await
+            .expect("the state reached the account");
+        assert_eq!(
+            daemon.me().map(|a| a.state),
+            Some(AccountState::Disconnected)
         );
     }
 
