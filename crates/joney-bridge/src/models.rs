@@ -235,7 +235,7 @@ pub struct LiveUpdates {
 pub type LiveUpdatesPage = Rows<LiveUpdates>;
 
 /// `GET /newsletter/message-updates`: the posts whose counters moved, and where to ask from next.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct MessageUpdates {
     #[serde(deserialize_with = "rows")]
@@ -480,7 +480,7 @@ pub struct Worded {
     pub text: String,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct ChannelPost {
     pub server_id: u64,
