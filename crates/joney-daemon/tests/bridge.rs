@@ -327,7 +327,13 @@ impl Fake {
                    "jid": if *linked { "10:3@s.whatsapp.net" } else { "" },
                    "state": if *linked { "logged_in" } else { "disconnected" }})
         };
-        let sent = json!({"message_id": format!("S{}", self.asked.lock().unwrap().len()), "status": "sent"});
+        // The `status` sentences are the usecase's own shapes (`usecase/send.go`,
+        // `usecase/message.go`). The stamp is this fake's fixed one, standing in for a server
+        // timestamp it cannot know; the words and the shape are the bridge's.
+        let stamp = "2026-12-24T10:00:00Z";
+        let phone = given["phone"].as_str().unwrap_or("").to_string();
+        let sent = json!({"message_id": format!("S{}", self.asked.lock().unwrap().len()),
+                          "status": format!("Message sent to {phone} (server timestamp: {stamp})")});
         // The fake's own parameters arrive as strings from a query and as typed JSON from a body.
         let said = |k: &str| given[k].as_bool().unwrap_or_else(|| given[k].as_str() == Some("true"));
         let number_of = |k: &str| {
@@ -435,6 +441,8 @@ impl Fake {
                 {"id": "1", "name": "Unread", "color": 0, "type": "UNREAD"},
                 {"id": "5", "name": "VIP", "color": 1, "type": "CUSTOM"}]}),
             "POST /labels" => json!({"id": "6", "name": given["name"], "color": 2, "type": "CUSTOM"}),
+            // `SendPresence` says what it did with the state it was given, not "message sent".
+            "POST /send/presence" => json!({"status": format!("Send presence success {}", given["type"].as_str().unwrap_or(""))}),
             r if r.starts_with("POST /send/") || r.ends_with("/forward") => sent,
             "GET /message/*/download" => json!({"message_id": id, "status": "downloaded",
                 "media_type": "image", "filename": "a.jpg", "file_path": "statics/media/a.jpg",
@@ -498,19 +506,23 @@ impl Fake {
                 "timer_seconds": number_of("timer_seconds")}),
             "POST /chat/*/label" => json!({"chat_jid": id, "label_id": given["label_id"],
                 "labeled": said("labeled")}),
-            // The message actions that answer with a `GenericResponse{message_id, status}`
-            // (`ui/rest/message.go`). Star, unstar and delete answer with no results at all, which
-            // is what the catch-all below already does for them.
-            "POST /message/*/revoke" | "POST /message/*/read" | "POST /message/*/update"
-            | "POST /message/*/poll-vote" | "POST /message/*/reaction" =>
-                json!({"message_id": id, "status": "Message updated"}),
             // `SetGroupPhotoResponse`.
             "POST /group/photo" => json!({"picture_id": "", "message": words}),
             // `{"device_id": ...}` and nothing else (`ui/rest/device.go`).
             "POST /devices/*/logout" | "POST /devices/*/reconnect" => json!({"device_id": id}),
-            // `POST /message/:id/played` answers a `GenericResponse`; unstar and delete answer with
-            // no results, like star.
-            "POST /message/*/played" => json!({"message_id": id, "status": "Message marked as played"}),
+            // The message actions that answer a `GenericResponse`, with the sentence each usecase
+            // builds (`usecase/message.go`). Star, unstar and delete answer with no results at all.
+            "POST /message/*/read" => json!({"message_id": id,
+                "status": format!("Mark as read success {id}")}),
+            "POST /message/*/played" => json!({"message_id": id,
+                "status": format!("Mark as played success {id}")}),
+            "POST /message/*/poll-vote" => json!({"message_id": id, "status": "Poll vote sent"}),
+            "POST /message/*/revoke" => json!({"message_id": id,
+                "status": format!("Revoke success {phone} (server timestamp: {stamp})")}),
+            "POST /message/*/update" => json!({"message_id": id,
+                "status": format!("Update message success {phone} (server timestamp: {stamp})")}),
+            "POST /message/*/reaction" => json!({"message_id": id,
+                "status": format!("Reaction sent to {phone} (server timestamp: {stamp})")}),
             // `RemoveDevice` answers with no results.
             "DELETE /devices/*" => return (200, json!({"code": "SUCCESS", "message": words})),
             // nothing to say, and the bridge does not say it
