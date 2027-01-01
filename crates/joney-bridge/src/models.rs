@@ -642,6 +642,18 @@ pub struct SendTextBody<'a> {
     pub font: Option<&'a str>,
 }
 
+/// `POST /send/location`. The bridge takes the coordinates as strings, not numbers.
+#[derive(Debug, Clone, Serialize)]
+pub struct SendLocationBody<'a> {
+    pub phone: &'a str,
+    pub latitude: &'a str,
+    pub longitude: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub address: Option<&'a str>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct SendPollBody<'a> {
     pub phone: &'a str,

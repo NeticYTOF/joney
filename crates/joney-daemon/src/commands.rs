@@ -511,6 +511,37 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::SendLocation { chat_jid, latitude, longitude, name, address } => {
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let client_id = format!("loc-{}", now_ms());
+            // The bridge takes the numbers as strings, and it is the bridge's own field names that
+            // decide what a pin is: a place, a name and an address, with the last two optional.
+            let result = client
+                .send_location(
+                    &target,
+                    &latitude.to_string(),
+                    &longitude.to_string(),
+                    name.as_deref(),
+                    address.as_deref(),
+                )
+                .await;
+            let result = from_bridge_send(result);
+            finish_send(&daemon, &client_id, &chat_jid, result, |sent, ts| {
+                let mut m = Message::new(sent.id.clone(), chat_jid.clone(), ts);
+                m.from_me = true;
+                m.kind = joney_protocol::MessageKind::Location;
+                m.text = Some(match (&name, &address) {
+                    (Some(n), _) => n.clone(),
+                    (None, Some(a)) => a.clone(),
+                    (None, None) => format!("{latitude}, {longitude}"),
+                });
+                m.ack = joney_protocol::Ack::Sent;
+                m
+            })
+            .await
+        }
+
         Command::SchedulesList { status } => {
             let client = daemon.bridge_client();
             match client.schedules(status.as_deref()).await {

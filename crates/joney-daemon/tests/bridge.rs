@@ -54,6 +54,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
      "caption reply_message_id view_once gif_playback mentions video_url compress hd allow_reshare"),
     ("POST /send/audio", "phone audio", "ptt reply_message_id audio_url mime_type"),
     ("POST /send/file", "phone file", "caption reply_message_id file_url mime_type mentions"),
+    ("POST /send/location", "phone latitude longitude", "name address"),
     ("POST /send/poll", "phone question options max_answer", ""),
     ("POST /send/sticker", "phone sticker", "reply_message_id sticker_url"),
     ("POST /send/presence", "type", "is_forwarded"),
@@ -1877,5 +1878,29 @@ async fn the_schedule_list_is_read_and_filtered() {
         fake.asked("GET /send/schedules").last().unwrap()["status"], "failed",
         "the filter is sent, not applied here"
     );
+    joney.end();
+}
+
+/// A location goes out as strings, with the name and address the bridge takes beside them.
+#[tokio::test]
+async fn a_location_is_sent_with_its_coordinates_as_strings() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "location").await;
+
+    joney
+        .get(Command::SendLocation {
+            chat_jid: ana(),
+            latitude: 12.9716,
+            longitude: 77.5946,
+            name: Some(s("Cubbon Park")),
+            address: Some(s("Bengaluru")),
+        })
+        .await;
+    let asked = fake.asked("POST /send/location");
+    assert_eq!(asked.len(), 1, "one request");
+    assert_eq!(asked[0]["latitude"], "12.9716", "a string, not a number");
+    assert_eq!(asked[0]["longitude"], "77.5946");
+    assert_eq!(asked[0]["name"], "Cubbon Park");
     joney.end();
 }

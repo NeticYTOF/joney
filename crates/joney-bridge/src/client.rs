@@ -673,6 +673,29 @@ impl Client {
         Ok(page.data)
     }
 
+    /// `POST /send/location`: a pin. The bridge wants the coordinates as strings and takes a name and
+    /// an address beside them, both optional.
+    pub async fn send_location(
+        &self,
+        phone: &str,
+        latitude: &str,
+        longitude: &str,
+        name: Option<&str>,
+        address: Option<&str>,
+    ) -> Result<SendResult, BridgeError> {
+        self.post_json_send(
+            "/send/location",
+            &SendLocationBody {
+                phone,
+                latitude,
+                longitude,
+                name,
+                address,
+            },
+        )
+        .await
+    }
+
     pub async fn send_poll(
         &self,
         phone: &str,
