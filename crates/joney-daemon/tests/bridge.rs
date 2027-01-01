@@ -1885,6 +1885,22 @@ async fn a_scheduled_send_is_a_schedule_and_not_a_message() {
         "RFC 3339 in UTC, not milliseconds: {stamp}"
     );
     assert_eq!(asked[0]["timezone"], "Asia/Kolkata", "the zone the bridge requires beside it");
+
+    // And what comes back is a schedule. Without this the test passed on the request alone, which is
+    // the half a wrong reply shape would not touch: a send that answered a message id would still
+    // have sent the right body.
+    let reply = joney
+        .get(Command::ScheduleSend {
+            chat_jid: ana(),
+            text: s("later"),
+            at: at + 60_000,
+            timezone: s("Asia/Kolkata"),
+        })
+        .await;
+    assert!(
+        !reply["schedule_id"].as_str().unwrap_or_default().is_empty(),
+        "a schedule id, not a message id: {reply}"
+    );
     joney.end();
 }
 
@@ -2017,6 +2033,13 @@ async fn a_group_link_is_previewed_before_joining() {
         fake.asked("GET /group/info-from-link")[0]["link"],
         "https://chat.whatsapp.com/X",
         "the link itself, not a group id"
+    );
+    // Both spellings, because the bridge's struct has no `query` tag on that field. Without this the
+    // test passed whether or not the second key was sent.
+    assert_eq!(
+        fake.asked("GET /group/info-from-link")[0]["Link"],
+        "https://chat.whatsapp.com/X",
+        "and the capitalised key the bridge may read instead"
     );
     joney.end();
 }

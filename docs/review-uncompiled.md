@@ -108,3 +108,30 @@ without `-D warnings`, so none of these stop the build:
 - the `#[cfg(unix)]` socket tests do not run on this machine at all, so fix 5's two tests prove nothing
   here whatever they say (`docs/test-review.md`);
 - anything behind a trait bound I did not trace to its impl.
+
+## The fifteen commands, read back the way the first batch was
+
+For each command added on 1 January after the handover, the question was: which test would still pass
+if the fix were removed? Two answers were "the test", and both are rewritten.
+
+| command | the test | without the fix |
+| --- | --- | --- |
+| `schedule_send` | `a_scheduled_send_is_a_schedule_and_not_a_message` | **passed.** It asserted the request body and never the reply. Now it also reads the schedule id out of the answer. |
+| `schedules_list` | `the_schedule_list_is_read_and_filtered` | fails: the filter would not be in the request, and the failed row's error is asserted. |
+| `schedule_change` | `a_schedule_can_be_held_and_let_go` | fails: the wrong route is a 404 at the fake. |
+| `message_pin` | `a_message_pin_is_not_a_chat_pin` | fails: it asserts the message route and the absence of the chat one. |
+| `send_location` | `a_location_is_sent_with_its_coordinates_as_strings` | fails: a number is not the string it asserts. |
+| `send_contact` | `a_contact_card_is_sent_with_the_bridges_field_names` | fails: `contact_name` is asserted by name. |
+| `send_link` | `a_link_is_sent_without_a_guessed_preview` | fails: a preview field would appear. |
+| `group_info_from_link` | `a_group_link_is_previewed_before_joining` | **passed** on the second key: the fake allowed either. Now it asserts both. |
+| `groups_list` | `the_group_and_channel_lists_are_read_from_the_bridge` | fails: the row's jid and count are asserted. |
+| `newsletters_list` | same test | fails: the name inside the thread metadata is asserted. |
+| `channel_live_updates` | `channel_live_updates_can_be_listed_taken_and_dropped` | fails: the subscription's id and duration are asserted. |
+| `channel_subscribe_live_updates` | same test | fails: the request body and the renewed stamp are asserted. |
+| `channel_unsubscribe_live_updates` | same test | fails: it counts the delete route. |
+| `channel_message_updates` | same test | fails: `next_after` and the moved counter are asserted. |
+| `channel_download` | `a_channel_post_file_is_brought_down` | fails: the size only exists if the bytes came down. |
+
+The pattern in the two that passed is worth naming, because it is the one that recurs: a test that
+asserts what this side *sent* and not what came back cannot see a wrong answer shape, and the fix in
+both cases was on the answer side.
