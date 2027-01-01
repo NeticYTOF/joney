@@ -75,6 +75,10 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /user/my/contacts/detailed", "", ""),
     ("GET /user/my/privacy", "", ""),
     ("GET /user/my/blocklist", "", ""),
+    ("GET /user/my/groups", "", "search limit offset participants"),
+    ("GET /user/my/newsletters", "", "limit offset"),
+    ("GET /user/check", "phone", ""),
+    ("POST /user/presence/subscribe", "phone", ""),
     ("GET /user/business-profile", "phone", ""),
     ("POST /user/pushname", "push_name", ""),
     ("POST /user/about", "about", ""),
@@ -496,6 +500,31 @@ impl Fake {
             "GET /user/my/privacy" => json!({"group_add": "all", "last_seen": "none", "status": "contacts", "profile": "all", "read_receipts": "all"}),
             "GET /user/my/blocklist" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net", "active": true}, {"lid": "8@lid", "active": false}],
                 "pagination": {"limit": 0, "offset": 0, "total": 2}}),
+            // The four below had no answer here at all, which is the blind spot this file has
+            // produced the most findings from: a route the fixture has never answered cannot catch a
+            // client reading the wrong shape. None of the four is reached by a command yet, so no
+            // test exercises them; they are here so that the first caller has a real answer to read
+            // rather than a shape invented on the spot.
+            //
+            // `MyListGroupsResponse` is `pagination.Page[GroupSummary]`, and `participants` is
+            // `omitzero` on the bridge: absent unless the request asked for it. This answer is the
+            // asked-for one.
+            "GET /user/my/groups" => json!({"data": [{"jid": GROUP, "name": "Trip",
+                "participant_count": 2, "created_at": "2024-01-02T03:04:05Z",
+                "participants": [{"jid": ME, "phone_number": "10", "display_name": "",
+                    "is_admin": true, "is_super_admin": false}]}],
+                "pagination": {"limit": 0, "offset": 0, "total": 1}}),
+            // `pagination.Page[newsletter.Metadata]`. `creation_time` and `subscribers_count` are
+            // `,string` in Go, so they are strings here, and `name`/`description` are `Text`.
+            "GET /user/my/newsletters" => json!({"data": [{"id": "5@newsletter",
+                "state": {"type": "ACTIVE"},
+                "thread_metadata": {"creation_time": "1700000000", "invite": "X",
+                    "name": {"text": "News"}, "description": {"text": ""},
+                    "subscribers_count": "1200"},
+                "viewer_metadata": {"mute": "OFF", "role": "SUBSCRIBER"}}],
+                "pagination": {"limit": 0, "offset": 0, "total": 1}}),
+            "GET /user/check" => json!({"is_on_whatsapp": true}),
+            "POST /user/presence/subscribe" => json!({"subscribed": true, "jid": ANA}),
             "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c", "address": "",
                 "categories": [], "profile_options": {}, "business_hours_timezone": "",
                 "business_hours": []}),
