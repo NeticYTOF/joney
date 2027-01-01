@@ -1821,6 +1821,35 @@ mod tests {
         assert!(s.vote("nope", "u1", false, &[]).unwrap().is_none());
     }
 
+    /// The search index is an FTS5 table. A sqlite built without FTS5 cannot create
+    /// one at all, so the store would fail to open and the failure would look like a
+    /// broken schema rather than a missing compile option. This asks the build itself,
+    /// in the one place that can, before anything else depends on the index existing.
+    #[test]
+    fn this_sqlite_can_do_fts5() {
+        let s = Store::in_memory().unwrap();
+        let compiled: i64 = s
+            .with(|c| {
+                Ok(c.query_row("SELECT sqlite_compileoption_used('ENABLE_FTS5')", [], |r| r.get(0))?)
+            })
+            .unwrap();
+        assert_eq!(
+            compiled, 1,
+            "this sqlite was built without FTS5: the search index cannot exist and every \
+             search would have to scan"
+        );
+        let tables: i64 = s
+            .with(|c| {
+                Ok(c.query_row(
+                    "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'",
+                    [],
+                    |r| r.get(0),
+                )?)
+            })
+            .unwrap();
+        assert_eq!(tables, 1, "an open store has no messages_fts table");
+    }
+
     #[test]
     fn search_ignores_case_in_any_alphabet() {
         let s = Store::in_memory().unwrap();
