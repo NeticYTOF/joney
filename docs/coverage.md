@@ -140,7 +140,7 @@ per-recipient receipts.
 | --- | --- | --- | --- | --- |
 | Create a poll | yes | built | `SendPoll`, `commands.rs:981` | code |
 | Vote, and withdraw a vote | yes | built | `PollVote`, `commands.rs:1018` | code |
-| Poll results as they arrive | yes | **partly** | votes come in as messages; there is no computed tally in the protocol that I found | code |
+| Poll results as they arrive | yes | built | a vote from the wire goes through `link.rs:747-775`, `store.rs:1366` recounts every option and fills `my_votes`, and `PollChanged` carries the whole poll; a vote that arrives before the options are known takes them from its own payload (`link.rs:755-762`), and one taken back is recounted as an empty pick | code |
 | React and unreact | yes | built | `React` `:320`, `Unreact` `:348` | code |
 | Typing indicator | yes | built | `Typing`, `commands.rs:599` | code |
 | Voice note played | yes | built | `MarkPlayed`, `commands.rs:590` | code |
@@ -224,4 +224,5 @@ it was made and the changes are visible as changes.
 | Channel events: a post, a join, a leave, a mute | yes | **partly** | `Event::NewsletterUpdate { jid, kind }`, with `NewsletterKind` in the protocol crate, emitted from `link.rs:613-616`. The bridge forwards only `newsletter_id` (`joney-bridge/src/events.rs:252-262`), so the name and description on a join, the role on a leave, the mute state on a mute change and the posts on a message are dropped before joney sees them | code |
 | A message that could not be decrypted | yes | **built, sidecar only** | `sidecar/session.go` `emitUndecryptable` sends an `undecryptable` frame with whatsmeow's `IsUnavailable`, `Frame::Undecryptable` parses it, `SessionEvent::Unreadable` carries it and `session_link.rs` turns it into a warning notice naming the chat. The bridge path has no equivalent: GOWA's webhook has no such event | code |
 | Revoke and edit on the sidecar path | yes | **missing** | a revoke or an edit arrives as an `events.Message` carrying a `ProtocolMessage` or an `EditedMessage`, and becomes a blank message frame today. Planned in `docs/plan-revoke-and-signals.md`, with the checks to make in the pinned whatsmeow first | code |
+| Poll results as they arrive | yes | built | **Corrected on 1 January.** This row said "partly - votes come in as messages; there is no computed tally in the protocol that I found". The tally is there: `store.rs:1366-1394` recounts every option and `my_votes` on every vote, `set_poll_options` recounts when a definition arrives late, and `PollChanged` carries the whole poll. The row above is the corrected one; this line is here so a reader knows the table was re-read rather than quietly edited |
 | The daemon's own log | n/a | **built** | `<config home>/joney.log` at `info` (the terminal keeps `warn`), rotated at a megabyte to `joney.log.1`, `joney doctor` prints the path and the last twenty lines; the sidecar's stderr is forwarded into the same file. Written and tested, not run | code |
