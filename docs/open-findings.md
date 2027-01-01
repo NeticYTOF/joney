@@ -355,3 +355,15 @@ green on a response that does not exist. Fixed in `6c67384` and `c35927b`.
 The same question is open for `GET /user/info`, where the fake answers `{"data": [...]}` and the real
 handler returns an `InfoResponse` that is not a page. One of the two is wrong, and the fixture is the
 cheap place to settle it.
+## Four routes nobody calls, late on 1 January
+
+`GET /user/my/groups`, `GET /user/my/newsletters`, `GET /user/check` and
+`POST /user/presence/subscribe` had no answer in the fake at all, so nothing could have caught a
+client reading any of them wrongly. They have real answers now (`3961ceb`), and the two the client
+does call are read as the structs they are rather than as a raw `Value` and a bare status.
+
+What is left is not a bug but a gap: no command reaches any of the four. A group list from
+`/user/my/groups` and a newsletter list from `/user/my/newsletters` are two screens the bridge can
+already serve, and `check` and `presence/subscribe` are the two questions a "new chat" screen asks
+before it writes anything. That is roadmap material, and it belongs next to the twenty single
+commands in `docs/command-roadmap.md`.

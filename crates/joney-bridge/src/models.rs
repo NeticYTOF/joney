@@ -255,6 +255,22 @@ pub struct UserInfo {
     pub resolved_phone: String,
 }
 
+/// `GET /user/check`: whether a number is on WhatsApp at all (`CheckResponse`).
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct CheckResponse {
+    pub is_on_whatsapp: bool,
+}
+
+/// `POST /user/presence/subscribe`: the bridge says whether the subscription was taken, and for
+/// which jid (`SubscribePresenceResponse`). A `false` is a refusal, not a success.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(default)]
+pub struct PresenceSubscribed {
+    pub subscribed: bool,
+    pub jid: String,
+}
+
 /// `GET /user/my/privacy`. There is no route that writes any of it.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]

@@ -925,7 +925,9 @@ impl Client {
         Ok(list.data)
     }
 
-    pub async fn user_check(&self, phone: &str) -> Result<serde_json::Value, BridgeError> {
+    /// `GET /user/check`: whether the number is on WhatsApp. The answer is read as the struct it
+    /// is, so a bridge that renames `is_on_whatsapp` is a decode error and not a quiet `false`.
+    pub async fn user_check(&self, phone: &str) -> Result<CheckResponse, BridgeError> {
         self.get("/user/check", &[("phone", phone.to_string())]).await
     }
 
@@ -985,13 +987,18 @@ impl Client {
             .await
     }
 
-    pub async fn presence_subscribe(&self, phone: &str) -> Result<(), BridgeError> {
-        self
-            .post_ok(
-                "/user/presence/subscribe",
-                &PresenceSubscribeBody { phone },
-            )
-            .await
+    /// `POST /user/presence/subscribe`.
+    ///
+    /// This used to be `post_ok`, which reads only the status: the bridge answers 200 with
+    /// `{"subscribed": false}` when it would not take the subscription, and that arrived here as a
+    /// success. The answer says which jid it subscribed, which is also the only way to know that the
+    /// phone resolved to the contact the caller meant.
+    pub async fn presence_subscribe(&self, phone: &str) -> Result<PresenceSubscribed, BridgeError> {
+        self.post_json(
+            "/user/presence/subscribe",
+            &PresenceSubscribeBody { phone },
+        )
+        .await
     }
 
     // -- groups ---------------------------------------------------------
