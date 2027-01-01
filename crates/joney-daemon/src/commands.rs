@@ -1151,11 +1151,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         // -- status -----------------------------------------------------
         Command::SendStatus { kind, text, path, background, font, client_id } => {
-            // The bridge parses this colour with `strconv.ParseUint` and drops the error, so a
-            // string it cannot read posts black rather than failing. Refused here instead, by the
-            // same check the label colours use, because this side is the one that can say no.
+            // The bridge parses this colour with `strconv.ParseUint(color[1:], 16, 24)` and drops
+            // the error, so a string it cannot read posts black rather than failing. Refused here
+            // instead, because this side is the one that can say no. Not `colour()`: that one
+            // parses a label's numbered palette, and every valid `#rrggbb` would fail it.
             if let Some(bg) = background.as_deref()
-                && let Err(why) = colour(bg)
+                && let Err(why) = status_background(bg)
             {
                 return Reply::err(id, ErrorCode::BadRequest, why);
             }
@@ -1850,17 +1851,31 @@ fn colour(raw: Option<String>) -> Result<Option<i64>, String> {
     }
 }
 
+/// A status background is `#rrggbb`. The bridge takes `color[1:]` and parses it as hex with the
+/// error dropped, so anything else - a name, a short hex, an empty string - posts a black status
+/// with nothing said about it.
+fn status_background(raw: &str) -> Result<(), String> {
+    let bytes = raw.as_bytes();
+    if bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        return Ok(());
+    }
+    Err(format!("a status background is #rrggbb, not {raw:?}"))
+}
+
 #[cfg(test)]
-mod colour_tests {
-    use super::colour;
+mod status_background_tests {
+    use super::status_background;
 
     /// The bridge drops the parse error and posts black, so a bad value has to stop here.
     #[test]
     fn a_background_that_is_not_a_colour_is_refused() {
-        assert!(colour("#1a2b3c").is_ok());
-        assert!(colour("red").is_err());
-        assert!(colour("#12345").is_err());
-        assert!(colour("").is_err());
+        assert!(status_background("#1a2b3c").is_ok());
+        assert!(status_background("#FFFFFF").is_ok());
+        assert!(status_background("red").is_err());
+        assert!(status_background("#12345").is_err());
+        assert!(status_background("1a2b3c").is_err());
+        assert!(status_background("").is_err());
+        assert!(status_background("#gggggg").is_err());
     }
 }
 
