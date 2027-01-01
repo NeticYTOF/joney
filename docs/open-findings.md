@@ -292,3 +292,26 @@ Two left, on purpose:
 The next time this class is swept, the cheap test is the order of three things inside one arm:
 `store.` write, `client.` call, `emit(`/`Reply::`. An emit or a reply before the write, or a write
 before a bridge call that can refuse it, is the thing to read closely.
+
+## From the fake-bridge audit, late on 1 January
+
+Two things the audit of the fixture turned up that are about this side rather than the fake.
+
+**`retry_after` is parsed and nothing reads it.** `BridgeError::from_status` reads
+`results.retry_after` out of a 429 body (`client.rs:101`) and the number appears nowhere else in the
+tree. The bridge computes it rounded up so that a client which waits that long is admitted
+(`pkg/error/whatsapp_error.go`, `RetryAfterSeconds`), and the sentence a person sees is
+"Send pacing: ... Retry in 90 seconds." while nothing waits ninety seconds. Either the wait belongs
+somewhere that is not written, or the sentence promises something the client does not do. That is a
+decision, not a line: a retry that long belongs in a queue, not in a send that has already returned.
+
+**Two of the six socket invariants cannot run on this machine.** `a_socket_file_belonging_to_another_daemon_is_not_deleted`
+and `the_socket_is_private_to_the_user` are `#[cfg(unix)]`, so on Windows they are not compiled - not
+skipped, absent. The socket file being `0o600` and the refusal to take over another daemon's socket
+are proven nowhere here. `WINDOW-PLAN.md` said five of six ran and expected five passes; the truth is
+three, and the plan is corrected.
+
+A third, smaller one: the fake's checks are by parameter name and never by type, so a body whose
+values are the wrong shape passes the suite and is a 400 at the bridge. That is written into the
+fixture (`tests/bridge.rs`, the note above `struct Fake`) rather than here, because it is a property
+of the test double and not of the client.
