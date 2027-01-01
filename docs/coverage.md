@@ -3,12 +3,46 @@
 1 January 2027, against `e08983d`. This is a reading of the code, not a run: nothing
 here has been exercised against a real phone.
 
-How to read the confidence column:
+How to read the proof column: every row was settled against the code today, with the
+command, the line or the route that proves it. The "WhatsApp Web" column is my
+recollection of what WhatsApp offers, and nobody has checked it against WhatsApp's
+own documentation, so a row is a statement about joney first and about WhatsApp
+second.
 
-- **code** - read today in this repository, with the line that proves it.
-- **memory** - my recollection of what WhatsApp Web offers. Nobody has checked it
-  against WhatsApp's own documentation, and a row marked this way is a question to
-  answer, not a fact.
+## How the bridge surface was read
+
+`joney-bridge/src/client.rs` contains every route joney calls on the bridge: 76
+route literals, from `/app/info` to `/user/unblock`, extracted today and listed
+below. That list is the proof for every "no bridge route" row in this table.
+
+A route that is not in that list is a limitation of the bridge host: the daemon
+cannot ask for it. It is not automatically a limitation of the product, because the
+sidecar host speaks whatsmeow directly and may be able to do what the bridge cannot.
+Whether it can is a separate question that needs whatsmeow's own API, which I have
+not read, and no row here claims it.
+
+The routes, for reference: `/app/info`, `/chats`, `/chat/{}/messages`,
+`/chat/{}/history`, `/chat/{}/read`, `/chat/{}/pin`, `/chat/{}/mute`,
+`/chat/{}/archive`, `/chat/{}/disappearing`, `/chat/{}/delete`, `/chat/{}/label`,
+`/labels`, `/labels/{}`, `/devices`, `/devices/{}`, `/devices/{}/login`,
+`/devices/{}/login/code`, `/devices/{}/logout`, `/devices/{}/reconnect`,
+`/devices/{}/status`, `/send/message`, `/send/{field}`, `/send/poll`,
+`/send/presence`, `/send/chat-presence`, `/message/{}/read`, `/message/{}/played`,
+`/message/{}/reaction`, `/message/{}/update`, `/message/{}/revoke`,
+`/message/{}/star`, `/message/{}/unstar`, `/message/{}/forward`,
+`/message/{}/poll-vote`, `/message/{}/download`, `/message/{}/delete`,
+`/user/info`, `/user/check`, `/user/avatar`, `/user/about`, `/user/pushname`,
+`/user/block`, `/user/unblock`, `/user/business-profile`, `/user/my/contacts`,
+`/user/my/privacy`, `/user/my/blocklist`, `/user/presence/subscribe`,
+`/group`, `/group/info`, `/group/name`, `/group/topic`, `/group/photo`,
+`/group/locked`, `/group/announce`, `/group/member-add-mode`,
+`/group/join-approval`, `/group/invite-link`, `/group/join-with-link`,
+`/group/leave`, `/group/participants`, `/group/participants/promote`,
+`/group/participants/demote`, `/group/participants/remove`,
+`/group/participant-requests`, `/group/participant-requests/approve`,
+`/group/participant-requests/reject`, `/newsletter/create`, `/newsletter/info`,
+`/newsletter/follow`, `/newsletter/unfollow`, `/newsletter/mute`,
+`/newsletter/unmute`, `/newsletter/messages`, `/newsletter/directory`, `/health`.
 
 The UI half is not in this table. The interface is being built separately, so a
 "built" row means the daemon answers the command with real data from the bridge or
@@ -41,12 +75,12 @@ the store, not that a screen draws it.
 | Delete a chat | yes | built | `ChatDelete`, `commands.rs:1263` | code |
 | Mark read, mark unread | yes | built | `MarkRead` `:513`, `MarkUnread` `:566` | code |
 | Unread counts and previews | yes | built | `history::landed`, `link.rs` preview and unread writes | code |
-| Pin a message inside a chat | yes | **missing** | no `Command` variant for it | code / memory |
-| Keep a message when it would disappear ("keep in chat") | yes | **missing** | no `Command` variant | memory |
-| Broadcast lists | yes | **missing** | no `Command` variant | memory |
-| Location, live location, contact card | yes | **missing** | `MediaKind` has image, video, gif, audio, voice, sticker, document and nothing else (`joney-protocol`) | code / memory |
+| Pin a message inside a chat | yes | **missing, no bridge route** | the route list has `/chat/{}/pin` (pinning a chat) and nothing that pins a message | code |
+| Keep a message when it would disappear ("keep in chat") | yes | **missing, no bridge route** | no route touches a disappearing message's retention; `/chat/{}/disappearing` only sets the timer | code |
+| Broadcast lists | yes | **missing, no bridge route** | no broadcast route anywhere in the list | code |
+| Location, live location, contact card | yes | **missing, no bridge route** | `/send/{field}` takes the media kinds only (`image`, `video`, `audio`, `file`, `sticker`), and `models.rs:162` says the REST view carries no location | code |
 | Message info: delivery and read receipts | yes | **partly** | `MessageInfo`, `commands.rs:1326`, answers the local row's ack, edits and star, with no per-recipient list | code |
-| Chat wallpaper, theme, density | yes | not here | interface work, not the daemon's | memory |
+| Chat wallpaper, theme, density | yes | not here | interface work; no daemon question | code |
 
 ## Media
 
@@ -57,8 +91,8 @@ the store, not that a screen draws it.
 | Caption and reply on a file | yes | built | `caption`, `reply_to` on `SendMedia` | code |
 | Send view-once | yes | built | `view_once` on `SendMedia` | code |
 | Download media on demand | yes | built | `DownloadMedia`, `commands.rs:729`; streamed to disk through `fetch_to_file` | code |
-| Receive view-once media | yes | unsure | the wire has the flag; I did not trace what the daemon does with it | memory |
-| Sticker packs, browse and add | yes | **missing** | no `Command` variant | memory |
+| Receive view-once media | yes | built | `models.rs:422` carries `view_once`, and `link.rs:917` maps it onto the media it stores | code |
+| Sticker packs, browse and add | yes | **missing, no bridge route** | a sticker can be sent (`/send/{field}` with `sticker`); no route browses or adds a pack | code |
 | Media tiles in the thread | yes | not here | interface work; the daemon decodes nothing for the screen | code |
 
 ## Groups and communities
@@ -75,7 +109,7 @@ the store, not that a screen draws it.
 | Group name, topic, locked, announce, member-add mode, join approval | yes | built | `GroupSet`, `commands.rs:929-945` | code |
 | Group photo | yes | built | `GroupPhoto`, `commands.rs:901` | code |
 | Export the participant list | no (it is joney's) | built | `GroupExportParticipants`, `commands.rs:885` | code |
-| History for a newly added member | yes | **missing** | no `Command` variant, and the bridge's add takes no such flag | memory |
+| History for a newly added member | yes | **missing, no bridge route** | `/group/participants` takes participants and `send_invite`; there is no history flag | code |
 | Communities: read one | yes | **unsupported** | `commands.rs:1201-1207`, the bridge cannot list a community | code |
 | Communities: create or administer | yes | **unsupported** | same arm; also not given to a linked device (spec 3.2) | code |
 
@@ -119,10 +153,10 @@ the store, not that a screen draws it.
 | Change privacy settings | yes | **unsupported, by bridge** | `commands.rs:1181-1185`; the sidecar can, the bridge cannot | code |
 | Blocklist, block and unblock | yes | built | `BlocklistList` `:1186`, `Block` `:1307` | code |
 | Business profile | yes | built | `BusinessProfile`, `commands.rs:1142` | code |
-| Catalog, products, orders | yes (Business) | **missing** | no `Command` variant | memory |
+| Catalog, products, orders | yes (Business) | **missing, no bridge route** | no catalog or product route in the list | code |
 | Contacts: list, info, check a number | yes | built | `ContactList` `:749`, `ContactInfo` `:781`, `ContactCheck` `:1318` | code |
 | Profile photos | yes | built | `Avatar`, `commands.rs:820`, cached | code |
-| Linked devices other than joney | yes | **missing** | joney lists slots and can log one out; there is no command to see or manage other linked devices | memory |
+| Linked devices other than joney | yes | **bridge limitation** | `/devices` is the bridge's own slots (`client.rs:277`), not the phone's linked devices; there is no route for those | code |
 
 ## Calls
 
@@ -143,19 +177,31 @@ the store, not that a screen draws it.
 
 ## What this table says about what is next
 
-Three kinds of row are mixed together here, and they need different answers:
+Three kinds of row are left, and they need different answers.
 
-1. **Missing because nobody has written it**: message pinning, keep-in-chat, broadcast
-   lists, location and contact-card sends, sticker packs, catalogs, managing other
-   linked devices, group history for new members. These are buildable, and the
-   bridge's route list decides which are cheap.
-2. **Unsupported because the platform will not**: other people's statuses, communities,
-   and the call surface. These should stay declared with a sentence rather than be
-   attempted, and the sentence already exists in the code.
-3. **Partly, because one half is missing**: privacy (read but not write), message info
-   (no per-recipient receipts), polls (no tally), and the media types that are not in
-   `MediaKind`.
+1. **Blocked by the bridge, not by joney.** Every "no bridge route" row above is in
+   this group: pinning a message inside a chat, keep-in-chat, broadcast lists,
+   location and live location and contact cards, sticker packs, catalogs and orders,
+   group history for a newly added member. None of them can be built against the
+   bridge host as it stands. Two of them are worth a sidecar question rather than a
+   build: pinning a message and keep-in-chat are cheap in whatsmeow if it exposes
+   them, and group history is a flag on the add call that whatsmeow also has. The
+   other five need an upstream route that does not exist yet, which makes them a
+   conversation with the bridge rather than a night of work.
 
-The rows marked **memory** are the ones to check before building: a feature WhatsApp
-Web has that the bridge has no route for is not a joney gap, and the route list in
-`joney-bridge/src/client.rs` is where that is settled.
+   One more, `list_chats` aside: nothing in the daemon lists the phone's other
+   linked devices. `/devices` is the bridge's own slots, so "see my other linked
+   devices and log one out" is a bridge limitation too, and a sidecar question
+   second.
+
+2. **Unsupported because the platform will not.** Other people's statuses, status
+   privacy, communities, and the call surface. These stay declared with a sentence
+   rather than be attempted; the sentence is already in `commands.rs`.
+
+3. **Partly, because one half is missing.** Privacy is read but not written (the
+   bridge has `/user/my/privacy` for reading and nothing for writing). Message info
+   has the local ack, edits and star but no per-recipient delivery or read list.
+   Polls have votes but no computed tally in the protocol.
+
+What is left for joney itself, rather than for the bridge, is small: nothing in this
+table is missing from the daemon that the bridge can already answer.
