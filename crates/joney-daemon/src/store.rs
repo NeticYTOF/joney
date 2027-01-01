@@ -1750,6 +1750,97 @@ mod tests {
         assert!(!more3);
     }
 
+    /// A send that is confirmed leaves one row, not a pending one beside its real one.
+    #[test]
+    fn a_sent_message_leaves_one_row() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        let mut pending = msg("client-1", "a@s.whatsapp.net", 1_000, "hi");
+        pending.ack = joney_protocol::Ack::Pending;
+        s.upsert_message(&pending).unwrap();
+
+        assert!(s.adopt_message("client-1", "real-1").unwrap(), "there was a pending row to move");
+        let mut real = msg("real-1", "a@s.whatsapp.net", 1_000, "hi");
+        real.ack = joney_protocol::Ack::Sent;
+        s.upsert_message(&real).unwrap();
+
+        assert!(s.message("client-1").unwrap().is_none(), "the client id is gone");
+        assert_eq!(s.counts().unwrap().0, 1, "one row, not two");
+        assert!(!s.adopt_message("client-1", "real-2").unwrap(), "nothing left to move");
+    }
+
+    /// A pending row that became a real one is removed; the real one stays.
+    #[test]
+    fn a_pending_row_with_a_real_row_is_swept() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        let mut pending = msg("client-1", "a@s.whatsapp.net", 1_000, "hi");
+        pending.ack = joney_protocol::Ack::Pending;
+        s.upsert_message(&pending).unwrap();
+        let mut real = msg("real-1", "a@s.whatsapp.net", 31_000, "hi");
+        real.ack = joney_protocol::Ack::Sent;
+        s.upsert_message(&real).unwrap();
+
+        let swept = s.sweep_pending().unwrap();
+        assert_eq!(swept.duplicates_removed, 1, "the duplicate was found");
+        assert_eq!(swept.unconfirmed, 0);
+        assert!(s.message("client-1").unwrap().is_none(), "the pending row is gone");
+        assert!(s.message("real-1").unwrap().is_some(), "the real row survives");
+    }
+
+    /// A pending row with nothing to match is left alone and counted.
+    #[test]
+    fn a_pending_row_with_no_match_survives() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        let mut pending = msg("client-1", "a@s.whatsapp.net", 1_000, "hi");
+        pending.ack = joney_protocol::Ack::Pending;
+        s.upsert_message(&pending).unwrap();
+
+        let swept = s.sweep_pending().unwrap();
+        assert_eq!((swept.duplicates_removed, swept.unconfirmed), (0, 1));
+        assert!(s.message("client-1").unwrap().is_some(), "a row we cannot explain is not deleted");
+    }
+
+    /// The negative that makes the first one mean something: somebody else's message with the
+    /// same text is not the one this pending row became.
+    #[test]
+    fn a_row_from_somebody_else_is_not_a_match() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        let mut pending = msg("client-1", "a@s.whatsapp.net", 1_000, "hi");
+        pending.ack = joney_protocol::Ack::Pending;
+        s.upsert_message(&pending).unwrap();
+        let mut theirs = msg("theirs-1", "a@s.whatsapp.net", 1_000, "hi");
+        theirs.ack = joney_protocol::Ack::Sent;
+        theirs.from_me = false;
+        s.upsert_message(&theirs).unwrap();
+
+        let swept = s.sweep_pending().unwrap();
+        assert_eq!((swept.duplicates_removed, swept.unconfirmed), (0, 1));
+        assert!(s.message("client-1").unwrap().is_some());
+    }
+
+    /// Two pending rows cannot both claim one real row.
+    #[test]
+    fn two_pending_rows_cannot_claim_one_real_row() {
+        let s = Store::in_memory().unwrap();
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        for id in ["client-1", "client-2"] {
+            let mut pending = msg(id, "a@s.whatsapp.net", 1_000, "hi");
+            pending.ack = joney_protocol::Ack::Pending;
+            s.upsert_message(&pending).unwrap();
+        }
+        let mut real = msg("real-1", "a@s.whatsapp.net", 1_000, "hi");
+        real.ack = joney_protocol::Ack::Sent;
+        s.upsert_message(&real).unwrap();
+
+        let swept = s.sweep_pending().unwrap();
+        assert_eq!(swept.duplicates_removed, 1, "one of them is the duplicate");
+        assert_eq!(swept.unconfirmed, 1, "the other has no real row left to claim");
+        assert!(s.message("real-1").unwrap().is_some(), "the real row is never the one deleted");
+    }
+
     #[test]
     fn read_receipts_never_downgrade() {
         let s = Store::in_memory().unwrap();
