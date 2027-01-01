@@ -173,9 +173,14 @@ fn landed(daemon: &Daemon, jid: &str, fresh: &[Message], since: Option<Timestamp
     });
     if unread > 0 {
         let count = chat.unread_count.unwrap_or(0) + unread;
-        let _ = daemon
+        if let Err(err) = daemon
             .store
-            .set_chat_flags(jid, None, None, None, Some(true), Some(Some(count)), None);
+            .set_chat_flags(jid, None, None, None, Some(true), Some(Some(count)), None)
+        {
+            // The chat row is read back a few lines down and pushed to the screen,
+            // so a failed write here shows the old count rather than this one.
+            tracing::warn!(error = %err, chat = %jid, "an unread count could not be stored");
+        }
     }
     if let Some(chat) = daemon.store.chat(jid).ok().flatten() {
         daemon.emit(Event::ChatUpsert { chat });

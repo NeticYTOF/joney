@@ -844,7 +844,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // two questions to the bridge, and one screen
             let (info, members) = tokio::join!(client.group_info(&jid), client.group_participants(&jid));
             match (info, members) {
-                (Ok(g), members) => Reply::ok(id, group_info(g, members.unwrap_or_default())),
+                (Ok(g), members) => {
+                    if let Err(err) = &members {
+                        // An empty member list draws as a group of nobody, which is a
+                        // worse answer than one that says the list is missing.
+                        tracing::warn!(error = %err, group = %jid, "the member list could not be read; showing the group without it");
+                    }
+                    Reply::ok(id, group_info(g, members.unwrap_or_default()))
+                }
                 (Err(e), _) => refuse(id, e),
             }
         }
@@ -1622,7 +1629,11 @@ fn finish_send<F>(
             });
         }
         Err(err) => {
-            let _ = daemon.store.delete_message(client_id);
+            if let Err(why) = daemon.store.delete_message(client_id) {
+                // The row that said "pending" is still there and nothing will take
+                // it away now: the send failed and the message never existed.
+                tracing::warn!(error = %why, client_id = %client_id, "a failed send left its pending row in the store");
+            }
             let _ = chat_jid;
             daemon.emit(Event::SendResult {
                 client_id: client_id.to_string(),
