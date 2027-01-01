@@ -1028,8 +1028,12 @@ pub struct DaemonStatus {
     pub bridge_version: String,
     pub socket: String,
     pub accounts: Vec<Account>,
-    pub messages_stored: u64,
-    pub chats_stored: u64,
+    /// `None` when the store would not answer. A health reply has to say something even when the
+    /// store is ill, so these are optional rather than zero: zero on this screen reads as a daemon
+    /// holding no history, which is the most alarming thing it could say
+    /// (`docs/plan-zero-means-unknown.md`).
+    pub messages_stored: Option<u64>,
+    pub chats_stored: Option<u64>,
     pub ws_connected: bool,
     pub ws_reconnects: u64,
     pub last_frame_at: Option<Timestamp>,

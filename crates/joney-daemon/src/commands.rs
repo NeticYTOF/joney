@@ -797,7 +797,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // A sidecar session never calls the bridge, so its contact list comes
             // from the address book the sync brought in.
             if daemon.session.name() == "sidecar" {
-                let known = daemon.store.contacts().unwrap_or_default();
+                // A failed read is not an empty address book. Refused, the way `StorageInfo` refuses
+            // a count it could not read, because an empty list here looks like the truth.
+            let known = match daemon.store.contacts() {
+                Ok(known) => known,
+                Err(e) => {
+                    return Reply::err(id, ErrorCode::Store, format!("couldn't read that · {e}"));
+                }
+            };
                 let contacts: Vec<Contact> = known
                     .into_iter()
                     .map(|(jid, name)| Contact {
@@ -830,7 +837,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // the only thing that knows a name. Everything else stays unknown
             // rather than being filled with a guess.
             if daemon.session.name() == "sidecar" {
-                let name = daemon.store.contact_name(&jid).ok().flatten();
+                // A store that will not answer is not a contact with no name: the reply says the name
+            // is unknown either way, but the log should say which of the two it was.
+            let name = match daemon.store.contact_name(&jid) {
+                Ok(name) => name,
+                Err(err) => {
+                    tracing::warn!(error = %err, contact = %jid, "a contact name could not be read");
+                    None
+                }
+            };
                 return match name {
                     Some(name) => Reply::ok(
                         id,
@@ -1622,11 +1637,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // A store that will not answer is not a store with nothing in it, and this reply
     // goes straight to a diagnostics screen. The count cannot say unknown, so it says so
     // in the log at least; open-findings.md has the rest.
+    // `None`, not zero: this reply goes straight to a diagnostics screen, and a zero there reads
+    // as a daemon with no history rather than one that could not count it.
     let (messages, chats) = match daemon.store.counts() {
-        Ok(counts) => counts,
+        Ok((messages, chats)) => (Some(messages), Some(chats)),
         Err(err) => {
             tracing::warn!(error = %err, "the store counts could not be read for a status reply");
-            (0, 0)
+            (None, None)
         }
     };
             let status = daemon.bridge_status();
