@@ -100,6 +100,10 @@ pub enum BridgeError {
     /// it travels the same way: whoever asked for the file is the one who has to hear it.
     #[error("the file could not be saved: {0}")]
     Write(String),
+    /// A refusal whose meaning came from the bridge's `code`, not from the status. The sentence
+    /// is the whole error, because the status would have said something else.
+    #[error("{message}")]
+    Refused { message: String },
 }
 
 /// A transport failure, told apart: a bridge that never answered is not a bridge that is not
@@ -161,15 +165,34 @@ impl BridgeError {
             Some(said) if !said.is_empty() => said.to_string(),
             _ => raw.chars().take(300).collect(),
         };
-        match status {
-            StatusCode::UNAUTHORIZED => BridgeError::Unauthorized,
-            StatusCode::CONFLICT => BridgeError::DeviceNotReady { detail: body },
-            StatusCode::TOO_MANY_REQUESTS => BridgeError::RateLimited {
+        // A status code is a category; the `code` is the meaning, and anything that maps a status
+        // alone will eventually tell somebody the wrong thing. The bridge answers 409 for three
+        // different conditions and 429 for two, and says which in `code`
+        // (`pkg/error/whatsapp_error.go`, and the comment on `SendPacingError` there is explicit
+        // that the code is what tells a client the difference). So the pairs below are read
+        // together, and a code this build does not know keeps the bridge's own sentence rather
+        // than guessing which of its meanings it was.
+        let code = json["code"].as_str().unwrap_or_default();
+        match (status, code) {
+            (StatusCode::UNAUTHORIZED, _) => BridgeError::Unauthorized,
+            (StatusCode::CONFLICT, "DEVICE_NOT_READY") => BridgeError::DeviceNotReady { detail: body },
+            (StatusCode::CONFLICT, "DEVICE_ALREADY_EXISTS") => BridgeError::Refused {
+                message: String::from("That device slot is already in use."),
+            },
+            (StatusCode::CONFLICT, "CALL_STATE_CONFLICT") => BridgeError::Refused {
+                message: String::from("The call was not in a state that allows that."),
+            },
+            (StatusCode::TOO_MANY_REQUESTS, "SEND_PACING_LIMITED") => BridgeError::RateLimited {
                 retry_after: json["results"]["retry_after"].as_u64(),
                 message: body,
             },
-            StatusCode::GATEWAY_TIMEOUT => BridgeError::Timeout { detail: body },
-            other => BridgeError::Status {
+            (StatusCode::TOO_MANY_REQUESTS, "WA_REACHOUT_TIMELOCK") => BridgeError::Refused {
+                message: String::from(
+                    "WhatsApp is not accepting sends from this account right now. That is their limit, not joney's.",
+                ),
+            },
+            (StatusCode::GATEWAY_TIMEOUT, _) => BridgeError::Timeout { detail: body },
+            (other, _) => BridgeError::Status {
                 status: other.as_u16(),
                 body,
             },
@@ -1615,6 +1638,55 @@ pub(crate) fn base64_encode(input: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The status is a category and the `code` is the meaning. These four are the pairs the bridge
+    /// actually sends, and each one would read as something else if only the status were consulted.
+    #[test]
+    fn a_conflict_is_read_by_its_code_and_not_by_its_status() {
+        let body = |code: &str| format!(r#"{{"code":"{code}","message":"the bridge's own sentence"}}"#);
+
+        assert!(matches!(
+            BridgeError::from_status(StatusCode::CONFLICT, body("DEVICE_NOT_READY")),
+            BridgeError::DeviceNotReady { .. }
+        ));
+        match BridgeError::from_status(StatusCode::CONFLICT, body("DEVICE_ALREADY_EXISTS")) {
+            BridgeError::Refused { message } => {
+                assert_eq!(message, "That device slot is already in use.")
+            }
+            other => panic!("a taken slot is not a link problem: {other:?}"),
+        }
+        match BridgeError::from_status(StatusCode::CONFLICT, body("CALL_STATE_CONFLICT")) {
+            BridgeError::Refused { message } => {
+                assert_eq!(message, "The call was not in a state that allows that.")
+            }
+            other => panic!("a call conflict is not a link problem: {other:?}"),
+        }
+        // a code this build does not know keeps the bridge's own words rather than guessing
+        match BridgeError::from_status(StatusCode::CONFLICT, body("SOMETHING_NEW")) {
+            BridgeError::Status { status: 409, body } => {
+                assert_eq!(body, "the bridge's own sentence")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// 429 is two things: joney's own pacing, which says when to try again, and WhatsApp refusing
+    /// the account, which is not joney's limit at all.
+    #[test]
+    fn a_pacing_refusal_and_a_timelock_are_told_apart() {
+        let paced = r#"{"code":"SEND_PACING_LIMITED","message":"Send pacing: slow down. Retry in 90 seconds.","results":{"retry_after":90}}"#;
+        match BridgeError::from_status(StatusCode::TOO_MANY_REQUESTS, paced.into()) {
+            BridgeError::RateLimited { retry_after, .. } => assert_eq!(retry_after, Some(90)),
+            other => panic!("pacing keeps its retry time: {other:?}"),
+        }
+        let timelock = r#"{"code":"WA_REACHOUT_TIMELOCK","message":"reach-out timelock"}"#;
+        match BridgeError::from_status(StatusCode::TOO_MANY_REQUESTS, timelock.into()) {
+            BridgeError::Refused { message } => {
+                assert!(message.starts_with("WhatsApp is not accepting sends"), "{message}")
+            }
+            other => panic!("a timelock is not joney's pacing: {other:?}"),
+        }
+    }
 
     #[test]
     fn basic_auth_encoding() {
