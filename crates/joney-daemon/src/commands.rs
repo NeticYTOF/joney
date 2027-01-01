@@ -1734,6 +1734,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     db_bytes: db,
                     media_bytes,
                     media_files,
+                    media_cache_bytes: crate::cache::cap_bytes(&daemon),
                     messages,
                     chats,
                 },

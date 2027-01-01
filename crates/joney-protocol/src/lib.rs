@@ -989,6 +989,9 @@ pub struct StorageInfo {
     pub db_bytes: u64,
     pub media_bytes: u64,
     pub media_files: u64,
+    /// The cap the media cache is kept under. A screen showing "512 MB of 2 GB" needs both numbers,
+    /// and a cap the interface cannot see is one nobody can explain when the cache stops growing.
+    pub media_cache_bytes: u64,
     pub messages: u64,
     pub chats: u64,
 }

@@ -1601,7 +1601,9 @@ opens it as an overlay.
 - `daemon_status`: the daemon's own state, the store's path, the socket it is serving.
 - `hello{protocol}`: the handshake answer, including whether the interface and the daemon speak the
   same protocol version. A mismatch is a banner, not a dialog.
-- `storage_info`: bytes and counts for the store and the media cache.
+- `storage_info`: bytes and counts for the store and the media cache, and `media_cache_bytes`, the
+  cap the cache is kept under. Show them together - "412 MB of 512 MB" - because a cache that stops
+  growing with no number beside it reads as broken.
 - `clear_cache`: empties one cache. It is the only destructive one and needs a confirm.
 - `diagnostics`: `GET /metrics` and `GET /app/metrics` from the bridge, and which of the two this
   bridge does not serve.

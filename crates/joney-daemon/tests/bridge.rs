@@ -1174,7 +1174,11 @@ async fn every_question_and_setting_is_one_the_bridge_knows() {
     joney.get(Command::DownloadMedia { chat_jid: ana(), message_id: s("f"), want: MediaWant::Full }).await;
     let Event::MediaReady { media, .. } = joney.until(|e| matches!(e, Event::MediaReady { .. })).await else { panic!() };
     let file = media.local_path.unwrap();
-    assert!(joney.get(Command::StorageInfo).await["media_files"].as_u64().unwrap() >= 2);
+    let storage = joney.get(Command::StorageInfo).await;
+    assert!(storage["media_files"].as_u64().unwrap() >= 2);
+    // The cap travels with the numbers: a screen showing "512 MB of 2 GB" needs both, and a cap the
+    // interface cannot see is one nobody can explain when the cache stops growing.
+    assert!(storage["media_cache_bytes"].as_u64().unwrap() > 0, "the cache cap is reported: {storage}");
     let mine = joney.dir.join("media").join("mine.txt");
     std::fs::write(&mine, "not joney's").unwrap();
     assert_eq!(joney.get(Command::ClearCache { what: CacheKind::All }).await["files"], 2);
