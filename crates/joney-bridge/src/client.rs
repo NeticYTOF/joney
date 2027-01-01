@@ -474,6 +474,30 @@ impl Client {
         .await
     }
 
+    /// `GET /devices/{id}`: one slot, the same object the list holds.
+    pub async fn device_get(&self, device_id: &str) -> Result<serde_json::Value, BridgeError> {
+        self.get(&format!("/devices/{}", escape(device_id, "@")), &[]).await
+    }
+
+    /// `GET /group/participants/export`: the group's members as CSV, five columns.
+    ///
+    /// The bridge answers the file itself rather than a url to it, so this is the one read that
+    /// returns bytes and not JSON. The daemon writes them down; nothing here parses them.
+    pub async fn participants_export(&self, group_jid: &str) -> Result<Vec<u8>, BridgeError> {
+        let req = self
+            .request(reqwest::Method::GET, "/group/participants/export")?
+            .query(&[("group_id", group_jid)]);
+        let resp = req.send().await.map_err(transport)?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(BridgeError::from_status(
+                status,
+                resp.text().await.unwrap_or_default(),
+            ));
+        }
+        Ok(resp.bytes().await.map_err(transport)?.to_vec())
+    }
+
     pub async fn device_delete(&self, device_id: &str) -> Result<(), BridgeError> {
         let url = self.url(&format!("/devices/{}", escape(device_id, "@")))?;
         let resp = self

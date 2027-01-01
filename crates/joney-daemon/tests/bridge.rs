@@ -30,7 +30,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /app/metrics", "", ""),
     ("GET /devices", "", "limit offset"),
     ("POST /devices", "", "device_id"),
+    ("GET /devices/*", "", ""),
     ("GET /devices/*/status", "", ""),
+    ("GET /group/participants/export", "", "group_id"),
     ("GET /devices/*/passkey", "", ""),
     ("POST /devices/*/passkey/response", "", ""),
     ("POST /devices/*/passkey/confirm", "", ""),
@@ -491,6 +493,11 @@ impl Fake {
                 "voip": false, "voice_calls": false, "video_calls": false, "call_media": false}),
             // The device admin answers: each carries `results`, because the client treats a missing
             // one as a decode error rather than an empty answer.
+            "GET /devices/*" => json!({"id": "sales", "status": "connected"}),
+            // The export is CSV in the real bridge. This fake answers its usual JSON envelope, and
+            // the client reads whatever bytes come back: what the test proves is the route, the
+            // write and the path, not the CSV itself.
+            "GET /group/participants/export" => json!({"csv": "participant_jid,phone_number"}),
             "GET /devices/*/passkey" => json!({"device_id": "sales", "status": "pending",
                 "challenge": "", "code": "", "skip_handoff_ux": false}),
             "POST /devices/*/passkey/response" | "POST /devices/*/passkey/confirm" =>
@@ -2430,5 +2437,23 @@ async fn the_device_admin_routes_are_reachable() {
 
     joney.get(Command::DeviceProxyCheck { device_id: s("sales"), proxy_url: None }).await;
     assert_eq!(fake.asked("POST /devices/sales/proxy/check").len(), 1, "and checking it");
+    joney.end();
+}
+
+/// One device slot, and the participants export written down.
+#[tokio::test]
+async fn a_device_and_the_participants_export_are_reachable() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "device-export").await;
+
+    let device = joney.get(Command::DeviceGet { device_id: s("sales") }).await;
+    assert_eq!(fake.asked("GET /devices/sales").len(), 1, "the single device read");
+    assert_eq!(device["id"], json!("sales"), "the object the bridge answered: {device}");
+
+    let landed = joney.get(Command::GroupExport { jid: s(GROUP) }).await;
+    assert_eq!(fake.asked("GET /group/participants/export").len(), 1, "the export route");
+    let path = landed.as_str().expect("the reply says where the file landed");
+    let bytes = std::fs::read(path).expect("and the file is there");
+    assert!(!bytes.is_empty(), "with what the bridge answered in it");
     joney.end();
 }

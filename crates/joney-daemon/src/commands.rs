@@ -1765,6 +1765,33 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
             Reply::ok(id, Diagnostics { metrics, app_metrics, missing })
         }
+        Command::DeviceGet { device_id } => {
+            let client = daemon.bridge_client();
+            match client.device_get(&device_id).await {
+                Ok(v) => Reply::ok(id, v),
+                Err(e) => refuse(id, e),
+            }
+        }
+        Command::GroupExport { jid } => {
+            let client = daemon.bridge_client();
+            let bytes = match client.participants_export(&jid).await {
+                Ok(bytes) => bytes,
+                Err(e) => return refuse(id, e),
+            };
+            // The bridge answers the CSV itself, so it is written down and the reply says where,
+            // the same way a channel post's file is brought down.
+            let name = format!("{}.csv", sanitise(&jid));
+            let path = daemon_media_dir(&daemon).join("exports").join(name);
+            if let Some(parent) = path.parent() {
+                if let Err(e) = std::fs::create_dir_all(parent) {
+                    return Reply::err(id, ErrorCode::BridgeError, e.to_string());
+                }
+            }
+            if let Err(e) = std::fs::write(&path, &bytes) {
+                return Reply::err(id, ErrorCode::BridgeError, e.to_string());
+            }
+            Reply::ok(id, path.to_string_lossy().to_string())
+        }
         Command::DevicePasskey { device_id } => {
             let client = daemon.bridge_client();
             match client.device_passkey(&device_id).await {

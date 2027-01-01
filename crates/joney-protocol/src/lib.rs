@@ -692,6 +692,11 @@ impl ScheduleAction {
     /// Remove a device slot. `DELETE /devices/{id}`: the slot goes, the phone it was paired to is
     /// unlinked by the bridge. Nothing about the account changes on this side.
     DeviceRemove { device_id: String },
+    /// One device slot on its own, the same object the list holds.
+    DeviceGet { device_id: String },
+    /// The group's members as CSV. The bridge answers the file itself, so the daemon writes it down
+    /// and the reply says where it landed, the way a channel post's file does.
+    GroupExport { jid: String },
     /// The passkey challenge for a device slot, and where the pairing got to.
     DevicePasskey { device_id: String },
     /// The WebAuthn assertion the phone's passkey produced. The body is the browser's own shape, so
@@ -892,6 +897,8 @@ impl Command {
             Command::AccountReconnect { .. } => "account_reconnect",
             Command::DeviceRemove { .. } => "device_remove",
             Command::Diagnostics => "diagnostics",
+            Command::DeviceGet { .. } => "device_get",
+            Command::GroupExport { .. } => "group_export",
             Command::DevicePasskey { .. } => "device_passkey",
             Command::DevicePasskeyResponse { .. } => "device_passkey_response",
             Command::DevicePasskeyConfirm { .. } => "device_passkey_confirm",
@@ -1774,6 +1781,8 @@ mod tests {
             Command::AccountList,
             Command::DeviceRemove { device_id: String::new() },
             Command::Diagnostics,
+            Command::DeviceGet { device_id: String::new() },
+            Command::GroupExport { jid: String::new() },
             Command::DevicePasskey { device_id: String::new() },
             Command::DevicePasskeyResponse { device_id: String::new(), assertion: serde_json::Value::Null },
             Command::DevicePasskeyConfirm { device_id: String::new() },
