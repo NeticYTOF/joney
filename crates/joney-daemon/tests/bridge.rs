@@ -1134,6 +1134,43 @@ async fn a_refused_send_fails_with_the_bridges_sentence_and_leaves_no_row() {
     joney.end();
 }
 
+/// A 409 is the one refusal the client maps to its own error rather than a status and a body.
+///
+/// `BridgeError::from_status` turns it into `DeviceNotReady`, and the sentence the interface shows
+/// is the client's, with the bridge's detail after it. Nothing else in the suite checks that a
+/// status reaches the person as the right sentence.
+#[tokio::test]
+async fn a_conflict_says_the_account_is_not_ready() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "conflict").await;
+    fake.refuses("POST /send/message", 409, "DEVICE_NOT_READY", "WhatsApp is not logged in");
+
+    joney
+        .get(Command::SendText {
+            chat_jid: s(ANA),
+            text: s("hi"),
+            reply_to: None,
+            mentions: vec![],
+            client_id: s("client-9"),
+        })
+        .await;
+    let Event::SendResult { ok, error, .. } =
+        joney.until(|e| matches!(e, Event::SendResult { .. })).await
+    else {
+        panic!("a send always says what became of it")
+    };
+
+    assert!(!ok);
+    let said = error.unwrap_or_default();
+    assert!(
+        said.contains("not linked or not connected"),
+        "the client's own sentence for a 409: {said}"
+    );
+    assert!(said.contains("WhatsApp is not logged in"), "and the bridge's detail: {said}");
+    joney.end();
+}
+
 /// The pairing path, which had no fixture at all: the daemon asks the bridge for a QR, fetches the
 /// image the link points at, and hands the interface the bytes and the life of them.
 #[tokio::test]

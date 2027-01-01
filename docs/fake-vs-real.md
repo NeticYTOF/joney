@@ -235,3 +235,24 @@ which it already serves. `LoginDeviceWithCode` returns `{device_id, pair_code}`.
 
 A test now walks the whole path: ask for a QR, check the duration and the link, check the bytes came
 back, then ask for a pairing code and check it and the phone the bridge was given.
+
+## The error paths, which no test had ever walked
+
+The fake answered 200 to everything its table allowed. A client that never sees the bridge refuse is a
+client whose refusal handling has never run, and this one has real handling: `BridgeError::from_status`
+turns a 401 into `Unauthorized`, a 409 into `DeviceNotReady { detail }`, a 429 into
+`RateLimited { message, retry_after }`, and anything else into `Status { status, body }`, where the
+body is the `message` of the bridge's own `{code, message}` envelope.
+
+The fake can now refuse one route on demand - `refuses(route, status, code, message)` - with the body
+shape `ResponseData` really has. Two tests walk the paths:
+
+- **A 400 on a send.** The interface is told the bridge's own words, the status is in the sentence, and
+  no pending row is left behind. That last part matters: a pending row whose send was refused renders
+  as a message that never went anywhere, pending forever, on the next start.
+- **A 409 on a send.** The client maps it to `DeviceNotReady`, so the sentence a person sees is the
+  client's ("this account is not linked or not connected") with the bridge's detail after it - not a
+  bare status code. Nothing else in the suite checked that a status reaches a person as the right
+  sentence.
+
+The 404 and 429 paths are still unwalked: nothing in the suite makes the bridge return either.
