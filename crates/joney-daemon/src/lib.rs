@@ -20,6 +20,7 @@
 //! joney                 # the UI, which starts a daemon if none is listening
 //! ```
 
+pub mod cache;
 pub mod commands;
 pub mod config;
 pub mod history;

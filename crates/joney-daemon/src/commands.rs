@@ -1197,14 +1197,17 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 return Reply::err(id, ErrorCode::Io, e.to_string());
             }
             match client.fetch_to_file(&row.file_url, &path).await {
-                Ok(size) => Reply::ok(
-                    id,
-                    serde_json::json!({
-                        "path": path.to_string_lossy(),
-                        "size": size,
-                        "post": row,
-                    }),
-                ),
+                Ok(size) => {
+                    crate::cache::prune(&daemon);
+                    Reply::ok(
+                        id,
+                        serde_json::json!({
+                            "path": path.to_string_lossy(),
+                            "size": size,
+                            "post": row,
+                        }),
+                    )
+                }
                 Err(e) => refuse(id, e),
             }
         }
@@ -2563,6 +2566,10 @@ async fn download_media(
     }
     let _ = want;
     daemon.store.set_media(message_id, &media)?;
+    // The cache has a cap, and this is the moment it can have grown past it. The row is written
+    // first: a file with no row is the one case the sweep could delete too eagerly, so it never
+    // exists for longer than this line.
+    crate::cache::prune(daemon);
     daemon.emit(Event::MediaReady {
         message_id: message_id.to_string(),
         chat_jid: chat_jid.to_string(),

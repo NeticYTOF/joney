@@ -1300,6 +1300,26 @@ impl Store {
         })
     }
 
+    /// The paths of files this store still points at.
+    ///
+    /// A downloaded medium is a file plus a row that says where it is, so the cache sweep may only
+    /// delete a file no row mentions. Removing one would leave a message that claims to be downloaded
+    /// and opens nothing.
+    pub fn referenced_files(&self) -> Result<std::collections::HashSet<String>> {
+        self.with(|c| {
+            let mut st = c.prepare("SELECT media FROM messages WHERE media LIKE '%local_path%'")?;
+            let mut rows = st.query([])?;
+            let mut out = std::collections::HashSet::new();
+            while let Some(r) = rows.next()? {
+                let Some(media) = from_json::<Media>(r.get(0)?) else { continue };
+                if let Some(path) = media.local_path {
+                    out.insert(path);
+                }
+            }
+            Ok(out)
+        })
+    }
+
     // -- counters -------------------------------------------------------
 
     pub fn counts(&self) -> Result<(u64, u64)> {

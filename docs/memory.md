@@ -114,7 +114,7 @@ not it is bounded: the ones that are not are the point of the list.
 | Accounts | `Daemon::accounts` | one per device slot | the bridge's slots | bounded, single digits |
 | Store page cache | sqlite, `Store::open` | pages read | sqlite's default 2 MB: no `cache_size` pragma is set | bounded, and left low on purpose |
 | Store reads | every `Store` list function | the rows a query returns | every one takes a `limit` and truncates before returning | bounded, checked function by function |
-| Media cache | `daemon_media_dir`, one file per download | one file per photo, video or document | **none**: nothing evicts, `clear_cache` is manual | disk, not RAM |
+| Media cache | `daemon_media_dir`, one file per download | one file per photo, video or document | `media_cache_mb`, 512 by default: `cache::prune` takes the oldest files first and never one the store still points at | bounded on disk (was unbounded) |
 | Store file | sqlite, WAL | one row per message, forever | **none**: only `chat_clear` and `chat_delete` remove rows | disk, by design |
 | Bridge client pool | `Client` in `joney-bridge` | idle connections per host | reqwest's default pool | bounded |
 | Catch-up during a reconnect | `history::catch_up` | pages held while a chat is read | ten pages of 100, four chats at a time | transient |
@@ -140,16 +140,24 @@ ceiling in a process meant to be long-lived. The watcher stops when nothing is
 pending, and that is where it is cleared now: an empty list means no failed schedule
 can still be waiting to be announced.
 
-**The two that are unbounded on disk, and are not leaks.**
+**The media cache is capped; the store file is not, on purpose.**
 
-The media cache and the store both grow for as long as the account is used. That is
-the design: a message that was sent is not deleted by a memory policy, and a photo
-that was downloaded is not downloaded again. Neither is in the process's memory -
-media is streamed to a file, and sqlite pages are read on demand - so neither
-touches the 45 MB. They are listed here because "unbounded" in a memory audit
-should say which resource, and these are the two that would fill a disk rather than
-a heap. `StorageInfo` and `clear_cache` are how a person sees and empties the cache;
-nothing empties it for them.
+`cache::prune` runs after every download lands and trims the cache to
+`daemon.media_cache_mb` (512 MiB by default), oldest first. One rule decides what it
+may take: a file the store still points at is kept, whatever its age. A downloaded
+medium is a file plus a row that says where it is, so deleting the file and leaving
+the row would give a message that claims to be downloaded and opens nothing, which
+reads as a bug in the app rather than a cache eviction. The consequence is that a
+cache made entirely of referenced files stays over its cap: the cap is a target, not
+a promise to break the app to hit it. `sweep_plan` is pure so that both rules - the
+order and the exception - are tested without a disk.
+
+The store file is not trimmed at all. It holds every message the user has, which is
+their data and not a cache; a retention policy for it is their decision, and nothing
+here deletes a message to save space. It is not in the process's memory either -
+sqlite pages are read on demand and the page cache is its default 2 MB - so it does
+not touch the 45 MB. `StorageInfo` shows how big it is and `clear_cache` empties the
+media cache; neither touches a message.
 
 **What would break this.** Adding a `HashMap` keyed by message id, or a `Vec` that
 accumulates replies for a screen, in the daemon. The dedup window exists because a

@@ -84,7 +84,14 @@ pub struct DaemonSection {
     pub media_dir: String,
     /// The sqlite file. Empty means `<data dir>/joney.sqlite3`.
     pub db: String,
+    /// How much of the media cache to keep, in MiB. Oldest files go first, and a file the store still
+    /// points at is never removed. Zero means the default rather than "keep nothing": a setting that
+    /// silently deleted every download would be a worse surprise than a cache emptied by hand.
+    pub media_cache_mb: u64,
 }
+
+/// 512 MiB: a few hundred photos or a handful of videos, which is a cache rather than an archive.
+pub const DEFAULT_MEDIA_CACHE_MB: u64 = 512;
 
 impl Default for DaemonSection {
     fn default() -> Self {
@@ -92,6 +99,7 @@ impl Default for DaemonSection {
             socket: String::new(),
             media_dir: String::new(),
             db: String::new(),
+            media_cache_mb: DEFAULT_MEDIA_CACHE_MB,
         }
     }
 }
