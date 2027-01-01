@@ -43,9 +43,6 @@ const ANSWER_FIELDS: &[(&str, &str)] = &[
     ("GET /user/check", "is_on_whatsapp"),
     ("GET /user/info", "resolved_phone data.*.name"),
     ("GET /send/schedules", "data"),
-    ("POST /send/schedules/*/pause", "id status"),
-    ("POST /send/schedules/*/resume", "id status"),
-    ("POST /send/schedules/*/cancel", "id status"),
     ("GET /user/my/groups", "data.*.jid data.*.name data.*.participant_count"),
     ("GET /user/my/newsletters", "data"),
     ("GET /group/info", "jid name participant_count"),
@@ -740,18 +737,12 @@ impl Fake {
             "GET /send/schedules/*" => json!({"id": id, "message_type": "text", "phone": ANA,
                 "summary": "later", "status": "active", "scheduled_at": "2026-12-24T11:00:00Z",
                 "next_run_at": "2026-12-24T11:00:00Z", "last_error": ""}),
-            "POST /send/schedules/*/pause" => json!({"id": id, "message_type": "text",
-                "phone": ANA, "summary": "later", "status": "paused",
-                "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
-                "last_error": ""}),
-            "POST /send/schedules/*/resume" => json!({"id": id, "message_type": "text",
-                "phone": ANA, "summary": "later", "status": "active",
-                "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
-                "last_error": ""}),
-            "POST /send/schedules/*/cancel" => json!({"id": id, "message_type": "text",
-                "phone": ANA, "summary": "later", "status": "cancelled",
-                "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
-                "last_error": ""}),
+            // `ui/rest/schedule.go`: pause, resume and cancel answer `Results: nil`. They used to
+            // answer a whole row here, which the client parsed - so a decode error on the real
+            // bridge was invisible to every test.
+            "POST /send/schedules/*/pause" => Value::Null,
+            "POST /send/schedules/*/resume" => Value::Null,
+            "POST /send/schedules/*/cancel" => Value::Null,
             "GET /user/check" => json!({"is_on_whatsapp": true}),
             "POST /user/presence/subscribe" => json!({"subscribed": true, "jid": ANA}),
             "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c", "address": "",
@@ -2139,7 +2130,7 @@ async fn a_schedule_can_be_held_and_let_go() {
     let held = joney
         .get(Command::ScheduleChange { schedule_id: s("S1"), action: ScheduleAction::Pause })
         .await;
-    assert_eq!(held["status"], "paused", "the answer is the row as it now stands: {held}");
+    assert_eq!(held["ok"], true, "the answer is an ok and no row: {held}");
     assert_eq!(fake.asked("POST /send/schedules/*/pause").len(), 1, "the pause route");
     assert!(
         fake.asked("POST /send/schedules/*/resume").is_empty(),
@@ -2149,7 +2140,8 @@ async fn a_schedule_can_be_held_and_let_go() {
     let again = joney
         .get(Command::ScheduleChange { schedule_id: s("S1"), action: ScheduleAction::Resume })
         .await;
-    assert_eq!(again["status"], "active");
+    assert_eq!(again["ok"], true);
+    assert!(again.get("status").is_none(), "no row comes back from the pause routes: {again}");
     joney.end();
 }
 

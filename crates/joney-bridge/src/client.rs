@@ -875,8 +875,10 @@ impl Client {
     ///
     /// The answer is the schedule as it now stands; this reads it as one, so a bridge that answers
     /// something else is a decode error rather than a silent success.
-    pub async fn schedule_change(&self, id: &str, action: &str) -> Result<Schedule, BridgeError> {
-        self.post_json(
+    pub async fn schedule_change(&self, id: &str, action: &str) -> Result<(), BridgeError> {
+        // `ui/rest/schedule.go` answers `Results: nil` for pause, resume and cancel: the row is not
+        // in the answer, and a caller that parsed one got a decode error on every one of the three.
+        self.post_ok(
             &format!("/send/schedules/{}/{}", escape(id, ""), action),
             &serde_json::json!({}),
         )

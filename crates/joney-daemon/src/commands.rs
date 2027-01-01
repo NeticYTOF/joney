@@ -577,17 +577,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::ScheduleChange { schedule_id: schedule, action } => {
             let client = daemon.bridge_client();
-            match client.schedule_change(&schedule, action.route()).await {
-                Ok(row) => {
-                    // A resume puts something back on the pending list, so the watcher has work
-                    // again. Pause and cancel do not start one: they only take work away.
-                    if matches!(action, joney_protocol::ScheduleAction::Resume) {
-                        watch_schedules(&daemon);
-                    }
-                    Reply::ok(id, schedule(row))
-                }
-                Err(e) => refuse(id, e),
+            let result = client.schedule_change(&schedule, action.route()).await;
+            // A resume puts something back on the pending list, so the watcher has work again.
+            // Pause and cancel do not start one: they only take work away.
+            if result.is_ok() && matches!(action, joney_protocol::ScheduleAction::Resume) {
+                watch_schedules(&daemon);
             }
+            done(id, result)
         }
 
         Command::SchedulesList { status } => {
