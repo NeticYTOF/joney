@@ -171,9 +171,20 @@ impl Daemon {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .bridge_config();
-        cfg.device_id = device_id;
-        if let Ok(client) = Client::new(cfg) {
-            *self.client.write().unwrap_or_else(|e| e.into_inner()) = client;
+        cfg.device_id = device_id.clone();
+        match Client::new(cfg) {
+            Ok(client) => *self.client.write().unwrap_or_else(|e| e.into_inner()) = client,
+            Err(err) => {
+                // Keeping the old client is not a neutral fallback: every request
+                // from here on goes to the previous slot, which is another account's
+                // chats. That is the one thing a client must never quietly do, so it
+                // is said rather than dropped.
+                tracing::error!(error = %err, device = ?device_id, "the bridge client could not be pointed at this slot and still points at the previous one");
+                self.emit(Event::Notice {
+                    level: joney_protocol::NoticeLevel::Error,
+                    text: format!("could not switch to this device's connection · {err}"),
+                });
+            }
         }
     }
 
@@ -197,7 +208,12 @@ impl Daemon {
 
     pub fn set_accounts(&self, accounts: Vec<Account>) {
         for a in &accounts {
-            let _ = self.store.upsert_account(a);
+            if let Err(err) = self.store.upsert_account(a) {
+                // The memory copy is what everything reads, so the daemon keeps
+                // working; the disk copy is what the next start reads, so being
+                // behind it is worth a line in the log rather than silence.
+                tracing::warn!(error = %err, device = %a.device_id, "an account row could not be stored; the next start will not see it");
+            }
         }
         *self.accounts.write().unwrap_or_else(|e| e.into_inner()) = accounts;
     }
@@ -209,7 +225,9 @@ impl Daemon {
             None => guard.push(account.clone()),
         }
         drop(guard);
-        let _ = self.store.upsert_account(&account);
+        if let Err(err) = self.store.upsert_account(&account) {
+            tracing::warn!(error = %err, device = %account.device_id, "an account row could not be stored; the next start will not see it");
+        }
     }
 
     /// The slot to speak for: the configured one, else the first logged-in
