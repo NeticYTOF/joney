@@ -148,7 +148,7 @@ message (the bridge's own `docs/webhook-payload.md:1126-1138` lists them). So `k
 all the event can say today, and the fields the old payload promised were never going to
 be filled by anything.
 
-## The daemon log goes nowhere on the normal path
+## The daemon log goes nowhere on the normal path (fixed 1 Jan, unverified)
 
 `joney` with no argument runs the UI, which starts the daemon itself, and
 `spawn_daemon_process` (`lib.rs:104-112`) gives that child `Stdio::null()` for stdout and
@@ -160,12 +160,15 @@ device. Startup failures are covered, because `ensure_daemon` notices the child 
 says to run `joney daemon` to see why; anything that goes wrong after the daemon is up has
 nothing to read.
 
-Fix shape, no new dependency: `init_tracing` also opens `<config home>/joney.log`, renames
-it to `joney.log.1` past about a megabyte, and writes through a `Mutex<File>`, which
-`tracing_subscriber` already accepts as a writer. Then `joney doctor` prints that path and
-the last twenty lines. The default filter is `warn`, so the `debug!` line that reports an
-unhandled bridge event never shows even with a terminal attached; that line belongs at
-`info`, or the default does.
+Fixed in `crates/joney/src/main.rs`: `init_tracing` now writes two layers - the terminal at
+`warn` (still raisable with `JONEY_LOG`) and `<config home>/joney.log` at `info`, rotated to
+`joney.log.1` past a megabyte, through a `Mutex<File>` and no new dependency. `joney doctor`
+prints the path and the last twenty lines after the store counts, so a bridge that is down
+still shows the log before it fails. Not built or run.
+
+Still open: the `debug!` line for an unhandled bridge event stays invisible, because the
+file runs at `info` and `debug` is below it. That line has to move to `info` before anything
+reads it.
 
 Related, same file: the link and sidecar tasks are spawned with their handles dropped
 (`lib.rs:49`, `55`), so if either returns or panics the daemon keeps serving a socket with

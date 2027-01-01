@@ -62,12 +62,58 @@ fn main() -> anyhow::Result<()> {
 }
 
 fn init_tracing() {
-    use tracing_subscriber::{EnvFilter, fmt};
-    let filter = EnvFilter::try_from_env("JONEY_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
-    let _ = fmt()
-        .with_env_filter(filter)
-        .with_writer(std::io::stderr)
+    use tracing_subscriber::{
+        Layer as _, fmt, layer::SubscriberExt as _, util::SubscriberInitExt as _,
+    };
+    use tracing_subscriber::filter::EnvFilter;
+
+    // Two readers, so two writers. Somebody at a terminal is watching for trouble and
+    // wants only trouble: warn and up, which `JONEY_LOG` can still raise. The file is
+    // where the log goes when there is no terminal at all - the UI starts the daemon
+    // with a null device for stderr - so there the record is the point: info and up,
+    // and `joney doctor` prints the last of it.
+    let terminal = EnvFilter::try_from_env("JONEY_LOG").unwrap_or_else(|_| EnvFilter::new("warn"));
+    let file = log_file().map(|f| {
+        fmt::layer()
+            .with_ansi(false)
+            .with_writer(std::sync::Mutex::new(f))
+            .with_filter(EnvFilter::new("info"))
+    });
+
+    let _ = tracing_subscriber::registry()
+        .with(fmt::layer().with_writer(std::io::stderr).with_filter(terminal))
+        .with(file)
         .try_init();
+}
+
+/// The log file, or `None` if it cannot be opened - which is said on stderr and is not
+/// a reason to refuse to start.
+///
+/// One old copy is kept, and the file starts again once it passes a megabyte: the
+/// interesting lines are almost always the ones just before the trouble, and a log that
+/// grows without a ceiling on somebody's disk is a different bug.
+fn log_file() -> Option<std::fs::File> {
+    let path = joney_daemon::config::log_path();
+    if let Some(dir) = path.parent()
+        && let Err(e) = std::fs::create_dir_all(dir)
+    {
+        eprintln!("joney: cannot make {}: {e}", dir.display());
+        return None;
+    }
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 1_048_576) {
+        let old = path.with_extension("log.1");
+        let _ = std::fs::remove_file(&old);
+        if let Err(e) = std::fs::rename(&path, &old) {
+            eprintln!("joney: cannot rotate {}: {e}", path.display());
+        }
+    }
+    match std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+        Ok(f) => Some(f),
+        Err(e) => {
+            eprintln!("joney: cannot open {}: {e}", path.display());
+            None
+        }
+    }
 }
 
 /// Where the interface keeps its theme: beside the config.

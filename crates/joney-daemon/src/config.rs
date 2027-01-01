@@ -205,6 +205,14 @@ pub fn home() -> PathBuf {
     data_dir().join("joney")
 }
 
+/// The log file: beside the config, the store and the media.
+///
+/// The daemon the UI starts has no terminal to write to, so this file is the only place
+/// it can say anything at all. `joney doctor` prints its last lines.
+pub fn log_path() -> PathBuf {
+    home().join("joney.log")
+}
+
 fn data_dir() -> PathBuf {
     dirs::data_dir()
         .or_else(dirs::config_dir)

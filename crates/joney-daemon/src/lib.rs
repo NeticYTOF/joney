@@ -132,6 +132,20 @@ pub async fn doctor(config_path: PathBuf) -> anyhow::Result<()> {
     let (messages, chats) = store.counts()?;
     println!("stored      {messages} messages · {chats} chats");
 
+    // The daemon the UI starts has no terminal, so this file is the only place it has
+    // ever been able to say anything. Its last lines are usually the whole answer.
+    let log = config::log_path();
+    println!("log         {}", log.display());
+    match tail(&log, 20) {
+        Ok(lines) if lines.is_empty() => println!("            (empty)"),
+        Ok(lines) => {
+            for line in lines {
+                println!("  {line}");
+            }
+        }
+        Err(e) => println!("            could not read: {e}"),
+    }
+
     // A sidecar session has nothing to do with the bridge: asking the bridge
     // whether it is up would answer a question nobody asked.
     if host_name == "sidecar" {
@@ -186,6 +200,19 @@ pub async fn doctor(config_path: PathBuf) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// The last `count` lines of a file.
+///
+/// Reads the whole file, which is safe because the log is rotated at a megabyte: this is
+/// the one place that would have to change if that ceiling ever moved.
+fn tail(path: &std::path::Path, count: usize) -> std::io::Result<Vec<String>> {
+    let text = std::fs::read_to_string(path)?;
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    if lines.len() > count {
+        lines.drain(..lines.len() - count);
+    }
+    Ok(lines)
 }
 
 /// A convenience for tests and for the UI's "start a daemon if needed" path.
