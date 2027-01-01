@@ -291,14 +291,23 @@ impl Daemon {
     }
 
     /// The account the daemon speaks for.
+    ///
+    /// A configured slot that is not in the list is not an account, and this used to answer
+    /// with another one - the first row - which told the interface it was logged in as
+    /// somebody else. Every reaction, every "me" on a message and every profile lookup would
+    /// then carry the wrong jid, and nothing anywhere said so. `None` says the daemon does not
+    /// know, which the interface can show.
+    ///
+    /// With no slot configured the bridge speaks for the first logged-in one, so the first
+    /// row is the right answer there - that is the single-account setup, and it is the common
+    /// one.
     pub fn me(&self) -> Option<Account> {
         let device = self.bridge_client().config().device_id.clone();
         let accounts = self.accounts();
-        accounts
-            .iter()
-            .find(|a| Some(&a.device_id) == device.as_ref())
-            .or(accounts.first())
-            .cloned()
+        match device {
+            None => accounts.first().cloned(),
+            Some(wanted) => accounts.iter().find(|a| a.device_id == wanted).cloned(),
+        }
     }
 
     pub fn preview_chars(&self) -> usize {
