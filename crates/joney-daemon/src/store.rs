@@ -277,6 +277,12 @@ impl Store {
         if has_cleared == 0 {
             conn.execute_batch("ALTER TABLE chats ADD COLUMN cleared_at INTEGER NOT NULL DEFAULT 0")?;
         }
+        // Starred messages are rare and the list asks for them newest first, so the
+        // index has to start with the flag: without it sqlite walks the chat index
+        // looking for the few rows that match.
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS messages_by_starred ON messages(account, starred, ts DESC)",
+        )?;
         // The search index. Contentless, so it holds the index and not a second copy
         // of every message - this client is meant to be small - and keyed by the
         // message's rowid so nothing is joined on a string. Trigram rather than the
