@@ -8,6 +8,11 @@ until now those routes were read one at a time, for whatever a given feature nee
 This is not a fix list. It is the map, the method, and the first findings; anything that turns into
 a fix goes into the window queue.
 
+**It is not ours to change.** `git ls-files .bridge` returns nothing: the whole tree is untracked,
+vendored into his checkout and outside the repository. So every finding here is either (a) something
+joney's side must stop assuming, or (b) something to raise upstream - never a patch from us. That is
+worth knowing before the window, because the queue has no room for a fix that cannot be committed.
+
 ## The shape of it
 
     cmd/                 wiring: rest.go registers the routes, root.go the CLI, doctor.go the checks
