@@ -2288,17 +2288,21 @@ async fn reconnecting_and_creating_a_channel_are_their_own_routes() {
     joney.end();
 }
 
-/// A community is read through the group route it is made of.
+/// A community is refused, not routed.
 ///
-/// `CommunityLink` is not here: it takes a parent and a child, it links a group into a community
-/// rather than fetching a link, and a test written without knowing that would have asserted the
-/// wrong call and passed on nothing.
+/// The arm beside this in `commands.rs` answers `CommunityInfo`, `CommunityLink` and
+/// `CommunityUnlink` with `Unsupported` and one sentence, because the bridge only says whether a
+/// group belongs to a community. I had this test asserting `GET /group/info` before I read the arm:
+/// a community is not a group, and a test that asserts a call the daemon never makes fails the
+/// moment it is run. `CommunityLink` takes a parent and a child, so it links a group into a
+/// community rather than fetching a link.
 #[tokio::test]
-async fn a_community_is_read_through_the_group_route() {
+async fn a_community_is_refused_and_not_routed() {
     let fake = Fake::start(true).await;
     let mut joney = Joney::start(&fake, "community").await;
 
     joney.get(Command::CommunityInfo { jid: s("1@community") }).await;
-    assert_eq!(fake.asked("GET /group/info").len(), 1, "a community is a group under the hood");
+    assert!(fake.asked("GET /group/info").is_empty(), "a community is refused, not routed");
+    assert!(fake.asked("GET /group/invite-link").is_empty(), "and nothing fetches a link for it");
     joney.end();
 }
