@@ -122,3 +122,28 @@ The bridge sends two.
 `happens()` now sends each. The old union meant a `device_id` was available on a message event,
 which the real bridge never sends there - harmless today, because only the device events read it,
 and exactly the kind of fixture field that stops being harmless when someone starts reading it.
+
+## The request parameters, struct by struct
+
+The route table's third column is what the fake accepts. Read against every request struct in
+`domains/*/`, ten parameters the real handlers read were missing, so the fake would have refused a
+request the bridge accepts:
+
+| Route | Missing |
+|---|---|
+| `POST /send/message` | `allow_reshare` |
+| `POST /send/image` | `mentions`, `image_url`, `compress`, `hd`, `allow_reshare` |
+| `POST /send/video` | `mentions`, `video_url`, `compress`, `hd`, `allow_reshare` |
+| `POST /send/audio` | `audio_url`, `mime_type` |
+| `POST /send/file` | `file_url`, `mime_type`, `mentions` |
+| `POST /message/:id/forward` | `duration`, `force_reupload` |
+| `GET /user/avatar` | `is_community` |
+| `GET /group/participants` | `limit`, `offset` |
+| `POST /group/participants` | `invite_caption` |
+| `GET /newsletter/info` | `invite` |
+
+The two required-field sets held up: `read`, `muted`, `pinned`, `archived`, `timer_seconds`,
+`label_id`/`labeled`, `push_name`, `about`, `name`, `title`/`participants`, `group_id`,
+`newsletter_id`, `question`/`options`/`max_answer` and `phone` are all fields the real structs have.
+`color` on a new label is the one place the fake is looser than the struct, which marks it required -
+a missing colour is 0 to Go either way.
