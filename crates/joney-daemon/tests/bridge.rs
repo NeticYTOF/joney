@@ -2125,3 +2125,115 @@ async fn your_own_photo_can_be_taken_off() {
     assert_eq!(fake.asked("DELETE /user/avatar").len(), 1, "the delete route, once");
     joney.end();
 }
+
+// The shortlist from `scripts/test-gap.py`: commands the coverage table cites that no test named.
+// In the order a person touches them.
+
+/// Opening a chat asks the bridge for its messages and gets the chat's own row beside them.
+#[tokio::test]
+async fn opening_a_chat_asks_for_its_messages() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "chat-get").await;
+
+    let got = joney.get(Command::ChatGet { chat_jid: ana() }).await;
+    assert_eq!(got["chat_info"]["jid"], ANA, "the chat row comes with the page: {got}");
+    let asked = fake.asked("GET /chat/*/messages");
+    assert_eq!(asked.len(), 1, "one request");
+    assert_eq!(asked[0]["id"], ANA, "for the chat it was given");
+    joney.end();
+}
+
+/// Typing is a chat presence call, and it carries the state it was given.
+#[tokio::test]
+async fn typing_reaches_the_chat_presence_route() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "typing").await;
+
+    joney
+        .get(Command::Typing { chat_jid: ana(), state: TypingState::Typing })
+        .await;
+    let asked = fake.asked("POST /send/chat-presence");
+    assert_eq!(asked.len(), 1, "one call");
+    assert_eq!(asked[0]["action"], "start", "typing starts, it does not pause");
+    joney.end();
+}
+
+/// Marking a chat unread is this side's own flag: the bridge has no route that unsets a read.
+#[tokio::test]
+async fn marking_a_chat_unread_is_local() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "unread").await;
+
+    joney.get(Command::MarkUnread { chat_jid: ana() }).await;
+    assert!(
+        fake.asked("POST /chat/*/read").is_empty(),
+        "an unread is not a read: nothing goes to the bridge"
+    );
+    joney.end();
+}
+
+/// Deleting a status revokes a message on the status broadcast.
+#[tokio::test]
+async fn deleting_a_status_revokes_it_on_the_status_chat() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "status-delete").await;
+
+    joney.get(Command::DeleteStatus { post_id: s("P1") }).await;
+    let asked = fake.asked("POST /message/*/revoke");
+    assert_eq!(asked.len(), 1, "one revoke");
+    assert_eq!(asked[0]["id"], "P1", "for the post it was given");
+    joney.end();
+}
+
+/// The member list is read from the participants route, with the group and no page.
+#[tokio::test]
+async fn the_member_list_comes_from_the_participants_route() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "members").await;
+
+    let list = joney.get(Command::GroupParticipants { jid: group() }).await;
+    assert_eq!(list[0]["jid"], ME, "the first member: {list}");
+    let asked = fake.asked("GET /group/participants");
+    assert_eq!(asked[0]["group_id"], GROUP);
+    joney.end();
+}
+
+/// Removing, promoting and demoting are three routes on one command shape.
+#[tokio::test]
+async fn the_three_member_changes_go_to_their_own_routes() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "member-changes").await;
+
+    for (command, route) in [
+        (Command::GroupRemove { jid: group(), participants: vec![s("20")] }, "POST /group/participants/remove"),
+        (Command::GroupPromote { jid: group(), participants: vec![s("20")] }, "POST /group/participants/promote"),
+        (Command::GroupDemote { jid: group(), participants: vec![s("20")] }, "POST /group/participants/demote"),
+    ] {
+        joney.get(command).await;
+        let asked = fake.asked(route);
+        assert_eq!(asked.len(), 1, "{route} was asked once");
+        assert_eq!(asked[0]["participants"][0], "20", "{route} names the person");
+    }
+    assert!(fake.asked("POST /group/participants").is_empty(), "and none of them is an add");
+    joney.end();
+}
+
+/// Joining by link answers the group it joined, and revoking an invite asks for a new link.
+#[tokio::test]
+async fn joining_and_revoking_use_their_own_routes() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "join-revoke").await;
+
+    let joined = joney.get(Command::GroupJoin { link: s("https://chat.whatsapp.com/X") }).await;
+    assert_eq!(joined["group_id"], GROUP, "the group it joined: {joined}");
+    assert_eq!(fake.asked("POST /group/join-with-link")[0]["link"], "https://chat.whatsapp.com/X");
+
+    joney.get(Command::GroupRevokeInvite { jid: group() }).await;
+    let asked = fake.asked("GET /group/invite-link");
+    assert_eq!(asked.len(), 1, "one request");
+    assert_eq!(asked[0]["reset"], "true", "revoking is a reset, not a read");
+    joney.end();
+}
