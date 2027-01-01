@@ -93,14 +93,44 @@ impl SessionHost for BridgeHost {
         })
     }
 
+    /// Every conversation the bridge will list, page by page.
+    ///
+    /// This asked for 200 in one request, which is more than the bridge will answer - a
+    /// validation error waiting for its first caller, and nothing called it. A page is 100
+    /// now, which is what the bridge's own docs describe, and the pages are followed to the
+    /// end: a chat list that stopped at the first page would be a partial list with nothing
+    /// saying so, and this trait's whole rule is that a host which cannot answer says so
+    /// rather than answering with something plausible and short.
     fn list_chats(&self) -> SessionFuture<'_, Vec<SessionChat>> {
+        /// One page. The bridge documents a list page as `{limit, offset, total}` and
+        /// answers 25 by default; asking for more than the cap is what went wrong before.
+        const PAGE: u32 = 100;
+        /// A bridge that keeps saying there is more, for ever, is a bug worth naming
+        /// rather than a loop to sit in.
+        const MAX_PAGES: u32 = 1000;
+
         let client = self.client.clone();
         Box::pin(async move {
-            let page = client
-                .chats(None, None, None, 200, 0, false)
-                .await
-                .map_err(|e| SessionError::Transport(e.to_string()))?;
-            Ok(page.data.iter().map(chat_from_wire).collect())
+            let mut out: Vec<SessionChat> = Vec::new();
+            let mut offset: u32 = 0;
+            for _ in 0..MAX_PAGES {
+                let page = client
+                    .chats(None, None, None, PAGE, offset, false)
+                    .await
+                    .map_err(|e| SessionError::Transport(e.to_string()))?;
+                let got = page.data.len() as u32;
+                out.extend(page.data.iter().map(chat_from_wire));
+                offset += got;
+                // Done when the page was short, or when the bridge's own total says so.
+                // `total` of zero means it did not say, which a short page covers.
+                if got < PAGE || (page.pagination.total > 0 && i64::from(offset) >= page.pagination.total) {
+                    return Ok(out);
+                }
+            }
+            Err(SessionError::Refused {
+                what: String::from("the chat list"),
+                why: format!("the bridge kept saying there were more after {MAX_PAGES} pages"),
+            })
         })
     }
 
