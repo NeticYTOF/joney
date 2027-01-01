@@ -65,11 +65,11 @@ two things worth knowing before the next slice:
 ## The routes with no client method, re-counted late on 1 January
 
 Re-run, not remembered: `python3 scripts/route-diff.py` prints this list from the bridge's route table,
-the client's request paths and the fake's route table. It was 45 at the first pass and 31 at this one,
-because fourteen routes gained a client method tonight. Run it again before the window rather than
-trusting these numbers.
+the client's request paths and the fake's route table. It was 45 at the first pass, 31 at the second and
+**26 now**, because nineteen routes gained a client method tonight. Run it again before the window rather
+than trusting these numbers.
 
-125 bridge routes, 31 with no client method, 26 with no entry in the fake. The groups:
+125 bridge routes, 26 with no client method, 22 with no entry in the fake. The groups:
 
 - **`/call/*` (6 routes).** Deliberate, and the one refusal that says why: the bridge serves them when
   it was built with VoIP on, which `app/info` reports as `voip`, and this side has no call plumbing.

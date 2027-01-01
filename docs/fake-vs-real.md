@@ -263,7 +263,7 @@ answer is the struct the handler returns: the fields, the `omitempty`s, the `,st
 `pagination` blocks and the `Results: nil` cases. That took a night of reading the Go source, and it
 does not need repeating: start from the table, not from a fresh audit.
 
-The bridge serves 125 routes. 26 of them have no entry in the fake, and every one of those has no
+The bridge serves 125 routes. 22 of them have no entry in the fake, and every one of those has no
 client method either, so no test could reach it. `scripts/route-diff.py` prints both numbers from the
 sources rather than from memory, and `docs/command-roadmap.md` carries the list and what each group is
 for. Adding
