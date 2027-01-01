@@ -1559,6 +1559,38 @@ pub struct ProxyCheck {
     pub error: Option<String>,
 }
 
+/// What WhatsApp shows on a business account's card.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BusinessProfile {
+    pub jid: String,
+    pub email: String,
+    pub address: String,
+    pub categories: Vec<BusinessCategory>,
+    /// The bridge's own key/value options, passed through: they are labels it chose, not ours.
+    pub profile_options: std::collections::BTreeMap<String, String>,
+    #[serde(rename = "business_hours_timezone")]
+    pub hours_timezone: String,
+    #[serde(rename = "business_hours")]
+    pub hours: Vec<BusinessHours>,
+}
+
+/// One of a business's categories.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BusinessCategory {
+    pub id: String,
+    pub name: String,
+}
+
+/// One row of a business's opening hours.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BusinessHours {
+    pub day_of_week: String,
+    /// `open`, `close` or `appointment_only`, in the bridge's own words.
+    pub mode: String,
+    pub open_time: String,
+    pub close_time: String,
+}
+
 /// The daemon's answer to one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {

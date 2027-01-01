@@ -1474,7 +1474,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         ),
 
         Command::BusinessProfile { jid } => match daemon.bridge_client().business_profile(number(&jid)).await {
-            Ok(v) => Reply::ok(id, v),
+            Ok(v) => typed::<joney_protocol::BusinessProfile>(id, v),
             Err(e) => refuse(id, e),
         },
 
