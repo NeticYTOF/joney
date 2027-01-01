@@ -69,7 +69,7 @@ real data; **partly** and **missing** name what is not there.
 | Chat list, from the local store | yes | built | `Command::ChatsList`, `Command::ChatsList`; `store::chats` | code |
 | One chat's row | yes | built | `ChatGet`, `Command::ChatGet` | code |
 | A window of messages, newest first | yes | built | `LoadMessages`, `Command::LoadMessages` | code |
-| Older history from the phone | yes | built | `LoadOlder` `:120`; `history::ask_phone` | code |
+| Older history from the phone | yes | built | `Command::LoadOlder`; `history::ask_phone` | code |
 | Jump to a date | yes | built | `LoadAround`, `Command::LoadAround` | code |
 | Send text | yes | built | `SendText`, `Command::SendText` | code |
 | Reply, and mentions | yes | built | `reply_to` and `mentions` on `SendText`, `:147` | code |
@@ -77,7 +77,7 @@ real data; **partly** and **missing** name what is not there.
 | Delete for everyone | yes | built | `Revoke`, `Command::Revoke` | code |
 | Delete for me | yes | built | `DeleteLocal`, `Command::DeleteLocal` | code |
 | Forward | yes | built | `Forward`, `Command::Forward` | code |
-| Star | yes | built | `Star`, `Command::Star`; `StarredList` `:1353` | code |
+| Star | yes | built | `Star`, `Command::Star`; `Command::StarredList` | code |
 | Search inside a chat | yes | **built, but a full scan** | `SearchInChat`, `Command::SearchInChat`; `store::search` reads every message in the chat under the store lock (see `docs/open-findings.md`) | code |
 | Search across chats | yes | **built, but a full scan** | `SearchAll`, `Command::SearchAll`; the same `store::search` with no chat filter | code |
 | Pin a chat | yes | built | `Pin`, `Command::Pin` | code |
@@ -87,7 +87,7 @@ real data; **partly** and **missing** name what is not there.
 | Drafts | yes | built | `DraftSet`, `Command::DraftSet` | code |
 | Clear a chat's history | yes | built | `ChatClear`, `Command::ChatClear` | code |
 | Delete a chat | yes | built | `ChatDelete`, `Command::ChatDelete` | code |
-| Mark read, mark unread | yes | built | `MarkRead` `:513`, `MarkUnread` `:566` | code |
+| Mark read, mark unread | yes | built | `Command::MarkRead`, `Command::MarkUnread` | code |
 | Unread counts and previews | yes | built | `history::landed`, `link.rs` preview and unread writes | code |
 | Pin a message inside a chat | yes | **missing, no bridge route** | the route list has `/chat/{}/pin` (pinning a chat) and nothing that pins a message | code |
 | Keep a message when it would disappear ("keep in chat") | yes | **missing, no bridge route** | no route touches a disappearing message's retention; `/chat/{}/disappearing` only sets the timer | code |
@@ -116,10 +116,10 @@ real data; **partly** and **missing** name what is not there.
 | Group info | yes | built | `GroupInfo`, `Command::GroupInfo` | code |
 | Participant list | yes | built | `GroupParticipants`, `Command::GroupParticipants` | code |
 | Create a group | yes | built | `GroupCreate`, `Command::GroupCreate` | code |
-| Add, remove, promote, demote | yes | built | `GroupAdd` `:916`, `GroupRemove` `:919`, `GroupPromote` `:922`, `GroupDemote` `:925` | code |
-| Invite link, revoke it, join by link | yes | built | `GroupInvite` `:903`, `GroupRevokeInvite` `:955`, `GroupJoin` `:963` | code |
+| Add, remove, promote, demote | yes | built | `Command::GroupAdd`, `Command::GroupRemove`, `Command::GroupPromote`, `Command::GroupDemote` | code |
+| Invite link, revoke it, join by link | yes | built | `Command::GroupInvite`, `Command::GroupRevokeInvite`, `Command::GroupJoin` | code |
 | Leave a group | yes | built | `GroupLeave`, `Command::GroupLeave` | code |
-| Join requests, approve and reject | yes | built | `GroupRequests` `:968`, `GroupRequest` `:976` | code |
+| Join requests, approve and reject | yes | built | `Command::GroupRequests`, `Command::GroupRequest` | code |
 | Group name, topic, photo, locked, announce, member-add mode, join approval, disappearing | yes | built | `Command::GroupSet`, one arm over `GroupField`: Name, Topic, Photo, Locked, Announce, MemberAddMode, JoinApproval, Disappearing. **Corrected on 1 January:** this row named `GroupLeave`, `GroupAdd`, `GroupRemove`, `GroupPromote` - five arms that do not set a setting. | code |
 | Group photo | yes | built | `GroupPhoto`, `Command::GroupPhoto` | code |
 | Export the participant list | no (it is joney's) | built | `GroupExportParticipants`, `Command::GroupExportParticipants` | code |
@@ -137,7 +137,7 @@ real data; **partly** and **missing** name what is not there.
 | See other people's statuses | yes | **missing, and buildable** | **Inferred, not captured:** the posts arrive as messages on the `status@broadcast` chat, because the bridge has a setting to ignore their media (`WHATSAPP_IGNORE_STATUS_MEDIA`) and another that skips them when auto-marking read - both of which exist because they arrive - and `ChatKind::Status` already exists for that chat, so what arrives is stored. Nothing projects them as statuses: `status_list` refuses, and now says that instead of saying the platform hides them. The proof is one captured status message in the store; until then this row is an inference from the bridge's own settings | inferred |
 | Status privacy | yes | **partly** | not a status list at all: who may see yours is one of the privacy settings, and `PrivacyGet` (`Command::ProfileGet`) answers them read-only. `status_privacy` refuses with its own sentence now, and could be answered from `privacy_get` once that payload is mapped | code |
 | Channel info, create, follow, mute, messages, directory | yes | built | `Command::ChannelInfo`, `ChannelCreate`, `ChannelFollow`, `ChannelMute`, `ChannelMessages`, `ChannelDirectory` | code |
-| Change a channel's name or description | yes | **unsupported, by bridge** | `Command::PresenceSubscribe` | code |
+| Change a channel's name or description | yes | **unsupported, by bridge** | `Command::ChannelUpdate` answers `ErrorCode::Unsupported` in one sentence, and the bridge has no route that changes a channel's name or description. **Corrected on 1 January:** this row cited `Command::PresenceSubscribe`, an arm with nothing to do with channels. | code |
 | Labels: list, create, rename, delete, add to chat, remove | yes (Business) | built | `Command::LabelsList` answers from the store, which `link::refresh_labels` fills at connect and on every `LabelEdit`; `Command::LabelCreate`, `LabelRename` and `LabelDelete` go to the bridge and refresh it; `Command::LabelAdd` and `LabelRemove` change one chat's set through `label()`. **Corrected on 1 January:** this row named `Command::Disappearing` and left out list, rename and delete. | code |
 
 ## Polls, reactions, presence
@@ -147,7 +147,7 @@ real data; **partly** and **missing** name what is not there.
 | Create a poll | yes | built | `Command::SendPoll`, which refuses fewer than two options before it queues anything. **Corrected on 1 January:** this row named `Command::GroupJoin`, the arm above it. | code |
 | Vote, and withdraw a vote | yes | built | `PollVote`, `Command::PollVote` | code |
 | Poll results as they arrive | yes | built | a vote from the wire goes through `link.rs:747-775`, `store.rs:1366` recounts every option and fills `my_votes`, and `PollChanged` carries the whole poll; a vote that arrives before the options are known takes them from its own payload (`link.rs:755-762`), and one taken back is recounted as an empty pick | code |
-| React and unreact | yes | built | `React` `:320`, `Unreact` `:348` | code |
+| React and unreact | yes | built | `Command::React`, `Command::Unreact` | code |
 | Typing indicator | yes | built | `Typing`, `Command::Typing` | code |
 | Voice note played | yes | built | `MarkPlayed`, `Command::MarkPlayed` | code |
 | Presence subscription | yes | built | `PresenceSubscribe`, `Command::PresenceSubscribe` | code |
@@ -160,7 +160,7 @@ real data; **partly** and **missing** name what is not there.
 | Pair with a QR | yes | built | `AccountLoginQr`, `Command::AccountLoginQr`; drawn in the terminal | code |
 | Pair with a code | yes | built | `AccountLoginCode`, `Command::AccountLoginCode` | code |
 | List device slots | yes | built | `AccountList`, `Command::AccountList` | code |
-| Log out a device, reconnect | yes | built | `AccountLogout` `:1473`, `AccountReconnect` `:1494` | code |
+| Log out a device, reconnect | yes | built | `Command::AccountLogout`, `Command::AccountReconnect` | code |
 | Read the profile | yes | built | `ProfileGet`, `Command::ProfileGet` | code |
 | Change name, about, push name | yes | built | `ProfileSet`, `Command::ProfileSet` | code |
 | Read privacy settings | yes | **partly** | `PrivacyGet` (`Command::ProfileGet`) answers five settings from `GET /user/my/privacy` with `writable: false`, and `privacy_set` refuses because the bridge can only read them. `about` comes back empty because the client's model has no field for it (`models.rs:256-264`) - **not** because the bridge is known to leave it out; that claim was in a comment and nothing supports it, so a field the bridge may well send is dropped silently | inferred |
@@ -168,7 +168,7 @@ real data; **partly** and **missing** name what is not there.
 | Blocklist, block and unblock | yes | built | `Command::BlocklistList` reads `GET /blocklist` and keeps only the entries still `active`; `Command::Block { jid, on }` blocks or unblocks through the same arm. **Corrected on 1 January:** the row named a `Block` that was not on the line it cited and did not say where unblock lives. | code |
 | Business profile | yes | built | `BusinessProfile`, `Command::BusinessProfile` | code |
 | Catalog, products, orders | yes (Business) | **missing, no bridge route** | no catalog or product route in the list | code |
-| Contacts: list, info, check a number | yes | built | `ContactList` `:749`, `ContactInfo` `:781`, `ContactCheck` `:1318` | code |
+| Contacts: list, info, check a number | yes | built | `Command::ContactList`, `Command::ContactInfo`, `Command::ContactCheck` | code |
 | Profile photos | yes | built | `Avatar`, `Command::Avatar`, cached | code |
 | Linked devices other than joney | yes | **bridge limitation** | `/devices` is the bridge's own slots (`client.rs:277`), not the phone's linked devices; there is no route for those | code |
 
@@ -186,8 +186,8 @@ real data; **partly** and **missing** name what is not there.
 | --- | --- | --- |
 | Protocol handshake | built | `Hello`, `Command::Hello` |
 | Event subscription | built | `Subscribe`, `Command::Subscribe` |
-| Daemon health and diagnostics | built | `DaemonStatus`, `Command::DaemonStatus` |
-| Storage figures and cache clearing | built | `StorageInfo` `:1392`, `ClearCache` `:1234` |
+| Daemon health and diagnostics | yes | built | `Command::DaemonStatus`: store counts, bridge status, session name and the log path, in one reply | code |
+| Storage figures and cache clearing | built | `Command::StorageInfo`, `Command::ClearCache` |
 
 ## What this table says about what is next
 
