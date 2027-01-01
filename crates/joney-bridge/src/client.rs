@@ -1326,6 +1326,12 @@ impl Client {
             .await
     }
 
+    /// `DELETE /user/avatar`: take the profile photo off.
+    pub async fn remove_profile_photo(&self) -> Result<(), BridgeError> {
+        let req = self.request(reqwest::Method::DELETE, "/user/avatar")?;
+        self.send_ok(req).await
+    }
+
     pub async fn set_profile_photo(&self, bytes: Vec<u8>, filename: &str) -> Result<(), BridgeError> {
         let form = reqwest::multipart::Form::new().part(
             "avatar",

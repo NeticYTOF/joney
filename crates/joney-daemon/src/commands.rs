@@ -1232,6 +1232,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
+        Command::ProfilePhotoRemove => {
+            done(id, daemon.bridge_client().remove_profile_photo().await)
+        }
+
         Command::GroupsList => match daemon.bridge_client().groups_list().await {
             Ok(rows) => Reply::ok(id, rows),
             Err(e) => refuse(id, e),

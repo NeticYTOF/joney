@@ -79,6 +79,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /message/*/download", "phone", ""),
     ("GET /user/info", "phone", ""),
     ("GET /user/avatar", "phone", "is_preview is_community"),
+    ("DELETE /user/avatar", "", ""),
     ("GET /user/my/contacts", "", ""),
     ("GET /user/my/contacts/detailed", "", ""),
     ("GET /user/my/privacy", "", ""),
@@ -557,6 +558,8 @@ impl Fake {
                 "file_url": format!("{}/statics/media/a.jpg", self.url), "file_size": 10}),
             "GET /user/info" => json!({"data": [{"name": "Ana", "verified_name": "",
                 "status": "hi there", "picture_id": "", "devices": []}]}),
+            // `RemoveAvatar` answers a message and no results.
+            "DELETE /user/avatar" => Value::Null,
             "GET /user/avatar" => json!({"url": format!("{}/statics/face.jpg", self.url),
                 "id": "100", "type": "image"}),
             // `MyListContactsResponse` is `pagination.Page[MyListContactsResponseData]`
@@ -2108,5 +2111,17 @@ async fn a_channel_post_file_is_brought_down() {
     let path = got["path"].as_str().unwrap_or_default();
     assert!(path.ends_with("a.jpg"), "named after the bridge's file: {path}");
     assert_eq!(got["size"], 10, "and the bytes that came down");
+    joney.end();
+}
+
+/// Your own photo can come off, which is the one avatar route that had nothing calling it.
+#[tokio::test]
+async fn your_own_photo_can_be_taken_off() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "photo-off").await;
+
+    let reply = joney.ask(Command::ProfilePhotoRemove).await;
+    assert!(reply.ok, "the bridge took it: {:?}", reply.error);
+    assert_eq!(fake.asked("DELETE /user/avatar").len(), 1, "the delete route, once");
     joney.end();
 }

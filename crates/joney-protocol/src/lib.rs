@@ -656,6 +656,8 @@ impl ScheduleAction {
     GroupJoin { link: String },
     /// What a group link shows before anyone joins it.
     GroupInfoFromLink { link: String },
+    /// Take your own profile photo off. `DELETE /user/avatar`, which existed with nothing calling it.
+    ProfilePhotoRemove,
     /// Every group this account is in, from the bridge rather than from the chats seen so far.
     GroupsList,
     /// The channels this account follows.
@@ -832,6 +834,7 @@ impl Command {
             Command::GroupRevokeInvite { .. } => "group_revoke_invite",
             Command::GroupJoin { .. } => "group_join",
             Command::GroupInfoFromLink { .. } => "group_info_from_link",
+            Command::ProfilePhotoRemove => "profile_photo_remove",
             Command::GroupsList => "groups_list",
             Command::NewslettersList => "newsletters_list",
             Command::ChannelLiveUpdates => "channel_live_updates",
@@ -1770,7 +1773,7 @@ mod tests {
     fn every_command_name_this_crate_knows_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
             "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
-            "schedule_change", "group_info_from_link", "channel_live_updates",
+            "schedule_change", "profile_photo_remove", "group_info_from_link", "channel_live_updates",
             "channel_subscribe_live_updates", "channel_unsubscribe_live_updates",
             "channel_message_updates", "channel_download", "groups_list", "newsletters_list", "send_text", "send_media", "send_link", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
             "revoke", "delete_local", "forward", "star", "message_pin", "schedule_send", "schedules_list", "mark_read", "mark_unread",
@@ -1790,8 +1793,8 @@ mod tests {
         ];
         assert_eq!(
             NAMES.len(),
-            110,
-            "the document lists 95; the fifteen added since are named in the changelog"
+            111,
+            "the document lists 95; the sixteen added since are named in the changelog"
         );
         for name in NAMES {
             let wire = format!(r#"{{"cmd":"{name}"}}"#);

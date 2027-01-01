@@ -38,7 +38,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | pin a message | built, untested | `MessagePin` (new) -> `POST /message/{id}/pin` |
 | star a message | built | `Star` -> `POST /message/{id}/star`, and the local starred set |
 | post a text status | built | `SendStatus` -> `/send/message` to `status@broadcast` |
-| post a photo or video status | missing | `SendStatus` carries text only, and no command sends media to the status broadcast |
+| post a photo or video status | built | `SendStatus` with `StatusKind::Image` or `Video` and a path reads the file and sends it to `status@broadcast` (`client.send_media(STATUS, ..)`). This row said "missing" for an hour: the text arm is what I read first, and the media arm was six lines below it |
 | delete a status | built | `DeleteStatus` |
 | schedule a send | built, untested | `ScheduleSend` (new) -> `/send/message` with `scheduled_at` and `timezone` |
 | see, hold, resume, cancel a scheduled send | built, untested | `SchedulesList`, `ScheduleChange` (new) |
@@ -74,7 +74,8 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | a business profile | built | `BusinessProfile` |
 | your own name and about | built | `ProfileSet` -> `POST /user/pushname`, `POST /user/about` |
 | your own avatar: see it | built | `ProfileGet` |
-| your own avatar: change or remove it | partly | changing it is built (`set_profile_photo` -> `POST /user/avatar`, called from `crates\joney-daemon\src\commands.rs`); removing it is missing, `DELETE /user/avatar` has no client method |
+| your own avatar: change it | built | `ProfileSet` with `ProfileField::Photo` reads the file and calls `set_profile_photo` -> `POST /user/avatar` |
+| your own avatar: remove it | built, untested | `ProfilePhotoRemove` (new) -> `DELETE /user/avatar`; `your_own_photo_can_be_taken_off` |
 | privacy settings: read | built | `PrivacyGet` |
 | privacy settings: change | missing | `PrivacySet` answers `Unsupported`; the bridge has no route that writes privacy |
 | storage and cache | built | `StorageInfo`, `ClearCache` |
