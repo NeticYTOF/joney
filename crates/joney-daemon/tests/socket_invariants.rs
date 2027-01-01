@@ -208,7 +208,7 @@ async fn a_client_that_stops_reading_does_not_stall_its_own_lanes() {
 
     // The daemon must decide the client is gone: the next read sees end of file.
     let mut buf = [0u8; 64];
-    let closed = tokio::time::timeout(Duration::from_secs(10), tokio::io::AsyncReadExt::read(&mut client, &mut buf)).await;
+    let closed = tokio::time::timeout(Duration::from_secs(40), tokio::io::AsyncReadExt::read(&mut client, &mut buf)).await;
     assert!(
         matches!(closed, Ok(Ok(0)) | Ok(Err(_))),
         "the daemon kept queueing for a client that stopped reading, so its lanes grow without bound"
@@ -255,7 +255,6 @@ async fn a_read_error_is_not_silent() {
 /// Today `serve` removes whatever is at the path and binds its own, so a second
 /// daemon with a different config leaves the first alive and unreachable.
 #[cfg(unix)]
-    #[ignore = "fix 5 not landed"]
 #[tokio::test]
 async fn a_socket_file_belonging_to_another_daemon_is_not_deleted() {
     let dir = scratch("steal");
@@ -278,7 +277,6 @@ async fn a_socket_file_belonging_to_another_daemon_is_not_deleted() {
 /// This one passes today on the happy path; it exists so that a fix for T5 does
 /// not lose the `0o600` on the way.
 #[cfg(unix)]
-    #[ignore = "fix 5 not landed"]
 #[tokio::test]
 async fn the_socket_is_private_to_the_user() {
     use std::os::unix::fs::PermissionsExt;

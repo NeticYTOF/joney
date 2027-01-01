@@ -117,6 +117,10 @@ where
     // this long the connection is dropped, which closes the channel: the lanes
     // then fail their sends, the answers end, and nothing more is held for a
     // window that is not there.
+    //
+    // Thirty rather than ten: a slow network that is still reading must not have its connection
+    // killed under it, and a call that kills a working connection is worse than one that takes
+    // half a minute to kill a dead one. Do not lower this to make a test's deadline shorter.
     const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
     let writer = tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
@@ -192,7 +196,13 @@ where
             Ok(Some(line)) => line,
             Ok(None) => break,
             Err(err) => {
+                // The client cannot tell a broken connection from a daemon that has stopped
+                // answering, so the log line is not enough: the window says what happened.
                 tracing::warn!(error = %err, "a client's connection broke while reading; closing it");
+                daemon.emit(joney_protocol::Event::Notice {
+                    level: joney_protocol::NoticeLevel::Warn,
+                    text: "the connection to joney broke while it was reading; it is being closed".into(),
+                });
                 break;
             }
         };
