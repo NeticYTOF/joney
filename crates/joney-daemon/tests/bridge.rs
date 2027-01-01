@@ -832,6 +832,8 @@ async fn media_is_known_from_the_mime_type_the_bridge_actually_sends() {
         says(id, json!({"body": "x", "media_info": {"mime_type": mime}}));
         let Event::MessageNew { message } = joney.until(new).await else { panic!() };
         assert_eq!(message.kind, want, "{mime} should arrive as {want:?}");
+        assert!(message.media.is_some(), "{mime} should leave a media row, not only a kind");
+        assert_eq!(message.media.as_ref().unwrap().mime, mime, "the mime the bridge sent");
     }
 
     // A voice note is the same audio mime with the flag the bridge does send.
@@ -843,6 +845,7 @@ async fn media_is_known_from_the_mime_type_the_bridge_actually_sends() {
     says("N", json!({"body": "just words"}));
     let Event::MessageNew { message } = joney.until(new).await else { panic!() };
     assert_eq!(message.kind, MessageKind::Text);
+    assert!(message.media.is_none(), "no mime type is no media row, not an empty one");
 
     joney.end();
 }

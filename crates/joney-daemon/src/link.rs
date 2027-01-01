@@ -928,6 +928,21 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
     });
 }
 
+/// The media half of a message kind, for the row's `Media`. `None` for a kind with no file behind
+/// it, which is what keeps a text or a poll from carrying an empty media row.
+fn media_kind_of(kind: MessageKind) -> Option<MediaKind> {
+    match kind {
+        MessageKind::Image => Some(MediaKind::Image),
+        MessageKind::Video => Some(MediaKind::Video),
+        MessageKind::Gif => Some(MediaKind::Gif),
+        MessageKind::Audio => Some(MediaKind::Audio),
+        MessageKind::Voice => Some(MediaKind::Voice),
+        MessageKind::Document => Some(MediaKind::Document),
+        MessageKind::Sticker => Some(MediaKind::Sticker),
+        _ => None,
+    }
+}
+
 /// A bridge message payload, as the daemon's row.
 pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timestamp) -> Message {
     let info = p.media_info.clone().unwrap_or_default();
@@ -984,6 +999,11 @@ pub fn message_from_payload(p: &joney_bridge::models::MessagePayload, ts: Timest
             }
         }
     };
+
+    // The media row follows the same decision the kind did. It used to be built from the legacy
+    // keys alone, so a live payload - which sets none of them - got the right kind and no media
+    // row at all: no file name, no duration, and nothing for a download to fill in.
+    let media_kind = media_kind.or_else(|| media_kind_of(kind));
 
     let named = p.document.as_ref().and_then(|d| d["filename"].as_str());
     let media = media_kind.map(|kind| Media {
