@@ -491,7 +491,11 @@ pub struct BridgeCaps {
 /// tracks which of these the daemon actually serves today. An unimplemented
 /// command is answered with [`ErrorCode::Unsupported`], never silently ignored.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "cmd", rename_all = "snake_case")]
+// Asymmetric on purpose. A command is written by our own client against this spec, so a field
+// nobody knows is a typo and should fail at the seam rather than be dropped and leave the
+// command doing something slightly different from what was asked. An event comes from the
+// other side of the world and has to tolerate a field that side adds next month.
+#[serde(tag = "cmd", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     // --- reading ---------------------------------------------------------
     /// The chat list, from the store, never from the network.
@@ -1462,6 +1466,25 @@ mod tests {
     ///
     /// A name that is known but whose payload is missing is fine here: this asks whether the
     /// name exists, not whether an event can be built from an empty object.
+    /// The asymmetry, tested: a command with a field nobody knows is refused, and an event with
+    /// one is read. The command half is the interesting one - `Command` is an internally tagged
+    /// enum flattened into `Request`, and serde does not promise `deny_unknown_fields` works
+    /// through that. This test is what settles it; if it fails in the window, the check moves
+    /// into the daemon's request parsing rather than the attribute staying in and doing nothing.
+    #[test]
+    fn a_command_with_a_field_nobody_knows_is_refused() {
+        let bad = r#"{"id":"1","cmd":"subscribe","typo":true}"#;
+        let err = serde_json::from_str::<Request>(bad).expect_err("a field nobody knows");
+        assert!(err.to_string().contains("typo"), "{err}");
+    }
+
+    #[test]
+    fn an_event_with_a_field_nobody_knows_is_still_read() {
+        let wire = r#"{"event":"Notice","level":"info","text":"hi","from_the_future":1}"#;
+        let event: Event = serde_json::from_str(wire).expect("an event from a newer daemon");
+        assert!(matches!(event, Event::Notice { .. }));
+    }
+
     #[test]
     fn every_event_name_in_the_spec_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[

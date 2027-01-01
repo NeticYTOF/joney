@@ -28,6 +28,13 @@ A push has no id:
 {"event":"MessageNew","message":{…}}
 ```
 
+**Unknown fields are asymmetric, on purpose.** A command carries `deny_unknown_fields`: it is
+written by our own client against this document, so a field nobody knows is a typo, and dropping
+it silently would leave the command doing something slightly different from what was asked. An
+event carries no such rule: it comes from the other side, and a daemon has to read an event from a
+newer bridge or a newer interface without refusing it over a field it has not met yet. A command
+that fails says so at the seam; an event that carries extra says what it can.
+
 Event names are the spec's, in PascalCase. Command names are the spec's, in
 snake_case.
 
