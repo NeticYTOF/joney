@@ -188,7 +188,38 @@ privacy_get{}  privacy_set{field, value}
 call_start{jid}  call_answer{call_id}  call_reject{call_id}  call_hangup{call_id}  call_state{}
 account_login_qr{device_id}  account_login_code{device_id, phone}
 account_logout{device_id}  account_reconnect{device_id}  account_list{}
+device_get{device_id}  device_remove{device_id}
+device_passkey{device_id}  device_passkey_response{device_id, assertion}  device_passkey_confirm{device_id}
+device_webhook{device_id}  device_webhook_patch{device_id, patch}
+device_proxy{device_id}  device_proxy_set{device_id, proxy_url}  device_proxy_check{device_id, proxy_url?}
+diagnostics{}  daemon_status{}  hello{protocol}  storage_info{what}  clear_cache{what}
 ```
+
+**Added after the first draft of this spec.** These are in the daemon and answer today; a screen that
+was written against the block above alone would not know they exist. §10.29 to §10.33 cover what each
+one shows.
+
+```
+send_link{chat_jid, url, caption}  send_contact{chat_jid, name, phone?}  send_location{chat_jid, latitude, longitude, name?, address?}
+schedule_send{chat_jid, text, at, timezone}  schedules_list{status?}  schedule_change{id, action: pause|resume|cancel}
+chats_list{archived}  chat_get{chat_jid}  load_around{chat_jid, ts, limit}  message_info{chat_jid, message_id}
+message_pin{chat_jid, message_id, on}  starred_list{limit}
+search_all{query, chats}  search_in_chat{chat_jid, query, limit}
+chat_clear{chat_jid}  chat_delete{chat_jid}  draft_set{chat_jid, text}
+groups_list{}  group_create{name, participants[]}  group_photo{jid, path}
+group_export{jid}  group_info_from_link{link}
+newsletters_list{}
+channel_live_updates{}  channel_subscribe_live_updates{id}  channel_unsubscribe_live_updates{id}
+channel_message_updates{id, after, count?}  channel_download{id, server_id}
+block{jid, on}  blocklist_list{}  contact_check{phone}  business_profile{jid}  presence_set{available}
+profile_photo_remove{}  labels_list{}  status_list{}  status_privacy{}  diagnostics{}
+community_link{parent, child}  community_unlink{parent, child}
+```
+
+Four of these answer `Unsupported` on purpose and the reply says why: `community_link`,
+`community_unlink` (the bridge only reports whether a group belongs to a community), `privacy_set`
+(settings are changed on the phone) and the `call_*` family (the bridge serves `/call/*` only when
+built with VoIP). A screen should hide them rather than offer a button that always fails.
 
 ### 2.3 Rules the backend owes the UI
 
@@ -1462,11 +1493,181 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 `Ctrl-L`. One screen, read-only, for when something is wrong. Sections: session (sidecar state, paired JID, last event time, reconnects since start), backend (version, socket path, store size, media cache size, queue depth), UI (frame time p50 and p99, resident memory, decoded images held, LRU entries), and the last 20 errors with their times. `Ctrl-R` reconnects the session, `Ctrl-Shift-R` restarts the backend, `y` copies everything as text for a bug report.
 
-**Data.** `metrics`, the backend's own counters, the UI's counters.
+**Data.** `diagnostics`, which answers the bridge's own counters (`GET /metrics` and `GET /app/metrics`) and names any half this bridge does not serve; `daemon_status` and `storage_info` for this side's own numbers.
 
 ### 10.28 Keyboard help
 
 `?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, current pane's group first. `Esc` closes.
+
+### 10.29 Scheduled sends
+
+**Purpose.** Write a message now, send it later, and be told when it did not go.
+
+**Regions.** The composer grows a clock affordance that opens a small date and time field over the
+composer, defaulting to one hour from now, with the timezone shown. It has no key of its own yet:
+`Ctrl-S` is the sticker picker and `Ctrl-D` is half-page-down in a list, and §8 says not to bind
+`Ctrl-D` outside lists at all, so pick one from the spare set and add it to the table in §8 rather
+than reusing either. A scheduled message is not a
+message: it does not appear in the thread until it fires, because until then there is nothing in the
+conversation to draw. What the chat shows instead is a line in the header area - `⏱ 2 scheduled` -
+and the Scheduled view lists them.
+
+**Data.** `schedule_send{chat_jid, text, at, timezone}` answers a schedule id. `schedules_list{status?}`
+answers the rows: id, chat, text, when, status, last error. `schedule_change{id, action}` pauses,
+resumes or cancels one.
+
+**States.**
+
+| State | Shows |
+|---|---|
+| none | nothing: no header line, no affordance beyond the composer icon |
+| pending | `⏱ 2 scheduled`, the earliest one's time |
+| failed | the failure line below, and the row keeps its error |
+| empty list | no timer is running, because the daemon only watches while something is pending |
+
+**The failure line.** A send that fires arrives as an ordinary message, so the chat shows it with no
+help from this side. A send that fails arrives as nothing at all: the only place it exists is the
+schedule list. So the daemon writes one local `System` line into the chat it was meant for -
+"a scheduled message failed to send: <reason>" - and the row keeps the error. The interface draws that
+line like any other system line and must not treat it as a message from anyone.
+
+**What the interface needs.** Read `schedules_list` when the Scheduled view opens and when the daemon
+says it changed; never render a scheduled message in the thread before it fires; never poll the bridge
+itself - the daemon does that, every five minutes, and only while at least one schedule is pending.
+There is no bridge event for a schedule (`webhook_events.go` has 27 names and none is about them),
+which is why the failure is found by asking rather than announced.
+
+### 10.30 Devices
+
+**Purpose.** The slots this bridge serves, and the admin each one carries: pairing, the webhook its
+events are posted to, and the proxy it goes out through.
+
+**Regions.** Settings → Devices, and the account section of the rail. No key of its own: §8's list is
+full for the letters and forbids `Ctrl-D` outside lists, so this screen is reached by navigation.
+Left: the slot list - id, status, phone.
+Right: the selected slot's detail, in four groups: pairing, webhook, proxy, danger.
+
+**Data, and what each group shows.**
+
+| Group | Commands | Shows |
+|---|---|---|
+| slots | `account_list`, `device_get`, `device_remove` | id, status, paired phone; remove asks for the id typed back |
+| pairing | `account_login_qr`, `account_login_code`, `account_reconnect`, `account_logout` | QR or code, the reconnect state |
+| passkey | `device_passkey`, `device_passkey_response`, `device_passkey_confirm` | the challenge status, the code to type on the phone |
+| webhook | `device_webhook`, `device_webhook_patch` | url, whether a secret is set, the subscribed events |
+| proxy | `device_proxy`, `device_proxy_set`, `device_proxy_check` | the url, a check button, and the result |
+
+**What the interface needs.**
+
+- The passkey answer is the bridge's own object: `status`, `challenge`, `code`, `skip_handoff_ux`.
+  The screen shows the status and the code and does not try to answer a WebAuthn assertion itself -
+  that is the browser handoff's job, and a terminal cannot produce one.
+- Webhook credentials are write-only on every management route. The screen shows `webhook_secret_set`
+  as a boolean and never expects the secret back.
+- A webhook patch carries only the fields that changed; sending the whole object would clear a secret
+  the screen never had.
+- `device_proxy_set` with an empty url puts the device back on the bridge's own proxy. Empty is a
+  value here, not "unset", so the field must be allowed to be empty and the button must say so.
+- `device_proxy_check` with no url checks the one the device has; with a url it checks that one first.
+- Removing a device unlinks the phone. It is the one destructive control on this screen and needs the
+  same confirm-and-type-the-id treatment as deleting a chat.
+
+### 10.31 Lists that are not chats
+
+**Purpose.** Groups, channels, labels and stars are four lists the rail needs and none of them is the
+chat list.
+
+**Data.** `groups_list` (the groups this account is in), `newsletters_list` (channels followed or
+owned), `labels_list`, `starred_list{limit}`, `blocklist_list`.
+
+**What each shows.** Groups: name, member count, last activity, mute. Channels: name, subscribers,
+last post, mute. Labels: the colour dot and the count. Starred: the messages themselves, grouped by
+chat, each opening at its position. Blocked: the number, and unblocking is `block{jid, on: false}`.
+
+**What the interface needs.** These are sections in the rail, not filters on the chat list: a group is
+also a chat, so opening one from Groups goes to the same conversation screen. Starred is the one that
+is a query rather than a place - it has no rail row of its own in the default layout, and `Ctrl-*`
+opens it as an overlay.
+
+### 10.32 Cache, storage and what the bridge thinks of itself
+
+**Purpose.** The three read-only screens that answer "is this thing healthy".
+
+**Data.** `daemon_status`, `hello{protocol}`, `storage_info{what}`, `clear_cache{what}`,
+`diagnostics{}`.
+
+**What each shows.**
+
+- `daemon_status`: the daemon's own state, the store's path, the socket it is serving.
+- `hello{protocol}`: the handshake answer, including whether the interface and the daemon speak the
+  same protocol version. A mismatch is a banner, not a dialog.
+- `storage_info`: bytes and counts for the store and the media cache.
+- `clear_cache`: empties one cache. It is the only destructive one and needs a confirm.
+- `diagnostics`: `GET /metrics` and `GET /app/metrics` from the bridge, and which of the two this
+  bridge does not serve.
+
+**What the interface needs.** `diagnostics` never fails: a bridge built without the operations routes
+answers 404 on both, and the command answers `metrics: null`, `app_metrics: null` and a `missing` list
+naming them. The screen shows the halves it has and says "this bridge does not serve metrics" for the
+ones it does not. Do not treat that as an error state: it is the normal answer from a bridge built
+without those routes, and it is the one screen that has to open when everything else is wrong.
+
+### 10.33 Every command added after the first draft
+
+The block in §2.2 is the surface. This is the same surface with what each command puts on the screen
+and what the screen has to do to use it. A command whose row says "see 10.30" is covered there in
+full; the rest are one line each.
+
+| Command | What it shows | What the interface needs |
+|---|---|---|
+| `send_link` | a pasted link and its caption, as one message | the url comes from the composer's text; no preview is built here, so draw the link as a link |
+| `send_contact` | a contact card: name and number | name is required, phone is optional - the phone picks one when it is absent |
+| `send_location` | a pin with an optional label and address | there is no map in a terminal: take coordinates or a place name in a field, and show the label the bridge echoes |
+| `schedule_send` | the scheduled-send flow | see 10.29: the reply is a schedule id, not a message, and nothing is drawn in the thread |
+| `schedule_change` | pause, resume or cancel on one schedule | one command with an action; the row updates from the reply |
+| `schedules_list` | the pending and failed schedules | see 10.29 |
+| `chats_list` | the chat list, archived included or not | the first screen; `archived` decides whether archived chats sit in the list or behind the archive view |
+| `chat_get` | one chat's row | for a chat opened by id - a deep link, a notification - before the list has it |
+| `load_around` | the page of messages around a timestamp | jump-to-date; the reply is a page that need not touch what the thread already holds |
+| `search_all` | messages matching a query across chats | results grouped by chat with a count each; `chats` caps how many chats are searched, so say when the cap was hit |
+| `search_in_chat` | matches inside one chat | the in-conversation search; a result jumps to that message's position |
+| `starred_list` | starred messages | grouped by chat, newest first; the limit is the reply's, so say when it truncated |
+| `message_info` | ack, starred, edited_at and the message | the info panel; edits are a history - show the list, not just the last |
+| `message_pin` | pin or unpin one message | a pin bar in the conversation; the pinned set comes from the chat row, not from this reply |
+| `groups_list` | the groups this account is in | a rail section; a group row opens the same conversation as its chat row |
+| `group_create` | a new group | name plus a participant picker; the reply is the new group's id, so the screen can open it |
+| `group_photo` | a new group photo | a file picker; the photo is a path on this machine |
+| `group_export` | the member list as CSV | the reply is where the file was written: offer to reveal it, never render the CSV in the frame |
+| `group_export_participants` | the member list built here instead of fetched | for a bridge that cannot serve the CSV; prefer `group_export` when it can |
+| `group_info_from_link` | a preview of an invite before joining | show name, member count and inviter, then `group_join{link}`; never join on paste |
+| `newsletters_list` | channels followed or owned | a rail section; owned channels carry the admin controls |
+| `channel_live_updates` | which channels have live updates available | a badge in the channel list - availability, not a subscription |
+| `channel_subscribe_live_updates` | live updates on for one channel | a toggle in channel info; the bridge does not remember it for us |
+| `channel_unsubscribe_live_updates` | and off | the same toggle, the other way |
+| `channel_message_updates` | posts since a server id | the incremental read behind live updates; `after` is the last server id drawn |
+| `channel_download` | the file behind a post | the reply says where it landed; the same viewer as a message's media |
+| `chat_clear` | empties a chat, keeps the row | destructive, needs a confirm; the chat stays in the list |
+| `chat_delete` | removes a chat | destructive, needs a confirm; leave the conversation and return to the list |
+| `draft_set` | the unsent text in a chat | call it on blur and on switching chats, not on every keystroke |
+| `block` | block or unblock a person | contact info; a blocked person's messages still arrive and are marked |
+| `blocklist_list` | who is blocked | Settings; unblocking is `block{jid, on: false}` |
+| `contact_check` | whether a number is on WhatsApp | the new-chat field; it also answers the JID to send to |
+| `business_profile` | a business account's profile | contact info, when the account is a business |
+| `presence_set` | the account's own online state | Settings; turning it on stops the phone getting push notifications, so the copy has to say so |
+| `profile_photo_remove` | takes the profile photo off | the profile screen; the photo becomes the initials fallback |
+| `labels_list` | the labels and their colours | the rail's label section and the chips in the chat list |
+| `status_list` | status posts | the status screen; the viewer is 10.20 |
+| `status_privacy` | who can see statuses | read-only: `privacy_set` refuses, so do not draw an editable control |
+| `daemon_status` | the daemon's own state, store path, socket | diagnostics |
+| `hello` | the handshake and the protocol version | a version mismatch is a banner, not a dialog |
+| `diagnostics` | the bridge's counters and what it does not serve | see 10.32: it never fails, and a missing half is a normal answer |
+| `storage_info` | bytes and counts for the store and media cache | Settings, storage section |
+| `clear_cache` | empties one cache | the only destructive control there; needs a confirm |
+| `community_link`, `community_unlink` | refused | do not draw them: the bridge only says whether a group belongs to a community |
+| `device_get`, `device_remove` | one slot; removing it | see 10.30 |
+| `device_passkey`, `device_passkey_response`, `device_passkey_confirm` | the pairing challenge and its handoff | see 10.30: the terminal shows the status and the code, never answers an assertion |
+| `device_webhook`, `device_webhook_patch` | the webhook as it stands, and a partial change | see 10.30: credentials are write-only, a patch carries only what changed |
+| `device_proxy`, `device_proxy_set`, `device_proxy_check` | the proxy, setting it, checking it | see 10.30: an empty url means the global proxy |
 
 ---
 

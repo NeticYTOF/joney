@@ -72,6 +72,23 @@ for line in doc.split('\n'):
         named |= set(re.findall(r'`([a-z][a-z0-9_]+)`', line.split('tests:', 1)[1]))
 dead = sorted(n for n in named if n not in fn_names)
 
+# The UI spec is what someone builds a screen against. A command the spec never names is a command
+# no screen will offer, which is how a spec that stops at 95 commands happens: the surface grew and
+# the document did not.
+SPEC = os.path.join(ROOT, 'docs', 'ui-spec.md')
+if os.path.exists(SPEC):
+    spec = open(SPEC, encoding='utf-8', errors='replace').read()
+    proto = open(os.path.join(ROOT, 'crates', 'joney-protocol', 'src', 'lib.rs'),
+                 encoding='utf-8', errors='replace').read()
+    tags = dict(re.findall(r'Command::(\w+)(?:\s*\{[^}]*\})?\s*=>\s*"([a-z_]+)"', proto))
+    silent = sorted(t for v, t in tags.items() if t not in spec)
+    if silent:
+        print('commands the UI spec never names:', len(silent))
+        for name in silent:
+            print('  ', name)
+    else:
+        print(f'every command tag ({len(tags)}) appears in the UI spec')
+
 missing = sorted(c for c in cited if f'Command::{c}' not in corpus)
 if dead:
     print('proof cells naming a test that is not there:', len(dead))
