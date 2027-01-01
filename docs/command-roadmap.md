@@ -69,7 +69,10 @@ the client's request paths and the fake's route table. It was 45 at the first pa
 **26 now**, because nineteen routes gained a client method tonight. Run it again before the window rather
 than trusting these numbers.
 
-125 bridge routes, 26 with no client method, 22 with no entry in the fake. The groups:
+125 bridge routes, **19 with no client method**, 22 with no entry in the fake, and every one of the 19
+is deliberate. There is nothing left on this list that is waiting to be built; what is left is waiting
+on a decision (calls), on settings screens that do not exist (device proxy, passkeys, webhooks), or on
+being operations rather than chat (the two metrics routes). The groups:
 
 - **`/call/*` (6 routes).** Deliberate, and the one refusal that says why: the bridge serves them when
   it was built with VoIP on, which `app/info` reports as `voip`, and this side has no call plumbing.
@@ -84,12 +87,13 @@ than trusting these numbers.
   is the better path: it does not depend on the bridge's CSV columns, and the file lands where this side
   puts files.
 - **`/newsletter/live-updates` (3), `/newsletter/message-updates`, `/newsletter/messages/*/download`.**
-  Live updates are a subscription with an expiry; the message updates are the counters on posts this
-  side already lists. Both are channel features the interface has not asked for.
-- **`/send/schedules/*` (4).** Pause, resume, cancel and one schedule. The list and the send are built;
-  these four are the rest of the same feature, and `docs/open-findings.md` has the design decision.
-- **`/user/my/groups` and `/user/my/newsletters`.** Two lists the bridge serves and nothing asks for.
-  The group list is the interesting one: the interface builds its group list from chats.
+  Built, all five: the subscription with its expiry, the counters that moved, and the file behind a
+  post. They were left out before on the grounds that the interface had not asked for them, which is
+  the wrong reason: the brief is all of WhatsApp Web, and the wiring is the interface's job.
+- **`/send/schedules/*` (4).** Built: pause, resume, cancel and one schedule, on top of the list and the
+  send. `docs/open-findings.md` has the design decision they serve.
+- **`/user/my/groups` and `/user/my/newsletters`.** Built: both are one call, and both answer from the
+  bridge rather than from the chats this side happens to have seen.
 
 ## Scheduling, the two sizes, late on 1 January
 
