@@ -1748,6 +1748,23 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         ),
 
         // -- account ----------------------------------------------------
+        Command::Diagnostics => {
+            let client = daemon.bridge_client();
+            // A 404 from either route is not a failure: a bridge built without the operations
+            // routes answers nothing there, and a diagnostics screen that refuses to open on that
+            // is useless exactly when someone wants it. Each half is answered if it can be, and the
+            // half that is not is named in `missing`.
+            let metrics = client.metrics().await.ok();
+            let app_metrics = client.app_metrics().await.ok();
+            let mut missing = Vec::new();
+            if metrics.is_none() {
+                missing.push(String::from("metrics"));
+            }
+            if app_metrics.is_none() {
+                missing.push(String::from("app_metrics"));
+            }
+            Reply::ok(id, Diagnostics { metrics, app_metrics, missing })
+        }
         Command::DeviceRemove { device_id } => {
             let client = daemon.bridge_client();
             done(id, client.device_delete(&device_id).await)

@@ -358,6 +358,17 @@ impl Client {
         self.post_json("/devices", &DeviceAddBody { device_id }).await
     }
 
+    /// `GET /metrics`: the bridge's own counters. A bridge built without the operations routes
+    /// answers 404, which is the caller's to interpret: `Diagnostics` treats it as "not served".
+    pub async fn metrics(&self) -> Result<serde_json::Value, BridgeError> {
+        self.get("/metrics", &[]).await
+    }
+
+    /// `GET /app/metrics`, the same counters at the app level.
+    pub async fn app_metrics(&self) -> Result<serde_json::Value, BridgeError> {
+        self.get("/app/metrics", &[]).await
+    }
+
     pub async fn device_delete(&self, device_id: &str) -> Result<(), BridgeError> {
         let url = self.url(&format!("/devices/{}", escape(device_id, "@")))?;
         let resp = self

@@ -56,7 +56,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | search everywhere | built | `SearchAll` - tests: `a_pairing_code_is_asked_of_the_session_host_rather_than_the_bridge`, `a_search_across_chats_is_answered_rather_than_refused`, `deleting_for_me_takes_the_row_out_of_the_store` |
 | mark read and unread | built | `MarkRead`, `MarkUnread` - tests: `marking_a_chat_unread_is_local`, `reading_a_chat_turns_their_ticks_blue` |
 | typing indicator | built | `Typing` -> `POST /send/chat-presence` - tests: `typing_reaches_the_chat_presence_route` |
-| your own online state | partly | the daemon sets itself available when it connects (`link.rs` calls `send_presence(true)`), and no command lets the interface change it afterwards |
+| your own online state | built | `PresenceSet { available }` -> `POST /send/presence`, `type` of `available` or `unavailable`. Turning it on stops the phone getting push notifications, so the switch goes both ways - tests: `the_online_state_is_a_switch` |
 | pin a chat | built | `Pin` -> `POST /chat/{jid}/pin` - tests: `a_paced_command_is_the_rate_limited_code`, `a_timeout_is_the_timeout_code_and_not_a_send_warning`, `every_question_and_setting_is_one_the_bridge_knows` |
 | mute a chat | built | `Mute` -> `POST /chat/{jid}/mute`, with the end the mute actually has - tests: `a_mute_is_stored_for_the_length_it_actually_has`, `every_question_and_setting_is_one_the_bridge_knows` |
 | archive a chat | built | `Archive` - tests: `every_question_and_setting_is_one_the_bridge_knows` |
@@ -125,10 +125,10 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | log out | built | `AccountLogout` - tests: `every_question_and_setting_is_one_the_bridge_knows` |
 | reconnect | built | `AccountReconnect` - tests: `reconnecting_and_creating_a_channel_are_their_own_routes` |
 | list devices | built | `AccountList` -> `GET /devices` - tests: `a_commands_name_matches_the_tag_it_travels_under`, `a_new_bridge_gets_a_slot_and_a_linked_phone_gets_its_chats`, `events_use_the_spec_names`, `every_error_code_has_the_string_the_interface_branches_on` |
-| remove a device | **unproven** | `DELETE /devices/{id}` is in the route table; no command was found |
+| remove a device | built | `DeviceRemove { device_id }` -> `DELETE /devices/{id}`; the slot goes and the bridge unlinks the phone - tests: `removing_a_device_is_a_delete` |
 | what the bridge can do | built | `BridgeCaps` from `GET /app/info`, which the interface uses to hide what is not there |
 | a device's proxy, passkeys, webhook | missing | eight routes, no client method, and no settings screen to put them on |
-| metrics | missing | `GET /metrics`, `GET /app/metrics`; operations, not a chat |
+| metrics | built | `Diagnostics` -> `GET /metrics` and `GET /app/metrics`. A 404 means this bridge does not serve them: the command answers the half it has and names the half it does not, and never fails - tests: `diagnostics_answers_what_it_has` |
 
 ## Calls
 

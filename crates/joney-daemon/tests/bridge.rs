@@ -24,6 +24,10 @@ const GROUP: &str = "77@g.us";
 /// `method route`, the fields that must be there, and the ones that may be.
 const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /app/info", "", ""),
+    // Operations routes. Their shapes here are this fake's own: the daemon reads neither, it only
+    // reports which of the two answered.
+    ("GET /metrics", "", ""),
+    ("GET /app/metrics", "", ""),
     ("GET /devices", "", "limit offset"),
     ("POST /devices", "", "device_id"),
     ("GET /devices/*/status", "", ""),
@@ -455,6 +459,8 @@ impl Fake {
             "POST /devices/*/login/code" => "Login with code started",
             "POST /devices/*/reconnect" => "Reconnect requested",
             "DELETE /devices/*" => "Device removed",
+            "GET /metrics" => json!({"messages_sent": 0, "messages_received": 0}),
+            "GET /app/metrics" => json!({"devices": 1}),
             _ => "done",
         };
         let results = match *route {
@@ -2305,5 +2311,57 @@ async fn blocking_and_unblocking_are_two_routes() {
     let reply = joney.ask(Command::Block { jid: ana(), on: false }).await;
     assert!(reply.ok, "unblocking answers ok: {:?}", reply.error);
     assert_eq!(fake.asked("POST /user/unblock").len(), 1, "the unblock route");
+    joney.end();
+}
+
+/// Removing a device is the delete route, and the id goes in the path.
+#[tokio::test]
+async fn removing_a_device_is_a_delete() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "devices").await;
+
+    let reply = joney.ask(Command::DeviceRemove { device_id: s("sales") }).await;
+    assert!(reply.ok, "removing a device answers ok: {:?}", reply.error);
+    let asked = fake.asked("DELETE /devices");
+    assert_eq!(asked.len(), 1, "one delete");
+    assert!(fake.asked("POST /devices").is_empty(), "and not the create route");
+    joney.end();
+}
+
+/// The online state is a switch: on, and then off again.
+///
+/// Turning it on stops the phone getting push notifications, so the half that matters is the one
+/// that turns it back off. A command that could only set it on would be worse than none.
+#[tokio::test]
+async fn the_online_state_is_a_switch() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "presence").await;
+
+    let reply = joney.ask(Command::PresenceSet { available: true }).await;
+    assert!(reply.ok, "going online answers ok: {:?}", reply.error);
+    let reply = joney.ask(Command::PresenceSet { available: false }).await;
+    assert!(reply.ok, "and going offline too: {:?}", reply.error);
+
+    let asked = fake.asked("POST /send/presence");
+    assert_eq!(asked.len(), 2, "two requests, one for each state");
+    assert_eq!(asked[0]["type"], "available", "the first says available");
+    assert_eq!(asked[1]["type"], "unavailable", "and the second takes it back");
+    joney.end();
+}
+
+/// Diagnostics answers what the bridge serves, and names the half that it does not.
+#[tokio::test]
+async fn diagnostics_answers_what_it_has() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "diagnostics").await;
+
+    let reply = joney.ask(Command::Diagnostics).await;
+    assert!(reply.ok, "diagnostics never fails: {:?}", reply.error);
+    let value = reply.result.expect("diagnostics answers a body");
+    assert!(value.get("metrics").is_some(), "the metrics half is there: {value}");
+    assert!(value.get("app_metrics").is_some(), "and the app half: {value}");
+    assert_eq!(value["missing"], json!([]), "nothing is missing from this bridge: {value}");
+    assert_eq!(fake.asked("GET /metrics").len(), 1, "one call for the metrics");
+    assert_eq!(fake.asked("GET /app/metrics").len(), 1, "one for the app metrics");
     joney.end();
 }

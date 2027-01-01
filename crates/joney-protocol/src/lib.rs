@@ -692,6 +692,8 @@ impl ScheduleAction {
     /// Remove a device slot. `DELETE /devices/{id}`: the slot goes, the phone it was paired to is
     /// unlinked by the bridge. Nothing about the account changes on this side.
     DeviceRemove { device_id: String },
+    /// The bridge's own counters. Never fails: see `Diagnostics`.
+    Diagnostics,
     /// The account-wide online state. `POST /send/presence` with `available` or `unavailable`.
     ///
     /// A command rather than something the daemon does once at connect: turning this on stops the
@@ -872,6 +874,7 @@ impl Command {
             Command::AccountLogout { .. } => "account_logout",
             Command::AccountReconnect { .. } => "account_reconnect",
             Command::DeviceRemove { .. } => "device_remove",
+            Command::Diagnostics => "diagnostics",
             Command::PresenceSet { .. } => "presence_set",
             Command::ProfileSet { .. } => "profile_set",
             Command::SendStatus { .. } => "send_status",
@@ -956,6 +959,19 @@ pub struct StorageInfo {
     pub media_files: u64,
     pub messages: u64,
     pub chats: u64,
+}
+
+/// What the bridge says about itself, and which of it this bridge does not serve.
+///
+/// `GET /metrics` and `GET /app/metrics` are operations routes: a bridge built without them answers
+/// 404, and that is not a failure. It means this bridge does not serve them, so each half is `None`
+/// and `missing` names it. A diagnostics screen that refuses to open when half of it is absent is
+/// useless exactly when a person wants it, so this command has no error path.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Diagnostics {
+    pub metrics: Option<serde_json::Value>,
+    pub app_metrics: Option<serde_json::Value>,
+    pub missing: Vec<String>,
 }
 
 /// The linked account's own profile.
@@ -1732,6 +1748,7 @@ mod tests {
             Command::LabelsList,
             Command::AccountList,
             Command::DeviceRemove { device_id: String::new() },
+            Command::Diagnostics,
             Command::PresenceSet { available: true },
             Command::ProfileGet,
             Command::PrivacyGet,
