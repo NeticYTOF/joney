@@ -61,6 +61,10 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /send/sticker", "phone sticker", "reply_message_id sticker_url"),
     ("POST /send/presence", "type", "is_forwarded"),
     ("GET /send/schedules", "", "status search message_type limit offset"),
+    ("GET /send/schedules/*", "", ""),
+    ("POST /send/schedules/*/pause", "", ""),
+    ("POST /send/schedules/*/resume", "", ""),
+    ("POST /send/schedules/*/cancel", "", ""),
     ("POST /send/chat-presence", "phone action", ""),
     ("POST /message/*/read", "phone", ""),
     ("POST /message/*/reaction", "phone emoji", ""),
@@ -598,6 +602,24 @@ impl Fake {
                     .collect();
                 json!({"data": rows, "pagination": {"limit": 0, "offset": 0, "total": rows.len()}})
             }
+            // The pause/resume/cancel answers are a guess marked as one: the handler's shape was not
+            // read, and an updated `Schedule` is what the four routes most plausibly return. A bridge
+            // that answers something else turns this into a decode error, which is the loud failure.
+            "GET /send/schedules/*" => json!({"id": id, "message_type": "text", "phone": ANA,
+                "summary": "later", "status": "active", "scheduled_at": "2026-12-24T11:00:00Z",
+                "next_run_at": "2026-12-24T11:00:00Z", "last_error": ""}),
+            "POST /send/schedules/*/pause" => json!({"id": id, "message_type": "text",
+                "phone": ANA, "summary": "later", "status": "paused",
+                "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
+                "last_error": ""}),
+            "POST /send/schedules/*/resume" => json!({"id": id, "message_type": "text",
+                "phone": ANA, "summary": "later", "status": "active",
+                "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
+                "last_error": ""}),
+            "POST /send/schedules/*/cancel" => json!({"id": id, "message_type": "text",
+                "phone": ANA, "summary": "later", "status": "cancelled",
+                "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
+                "last_error": ""}),
             "GET /user/check" => json!({"is_on_whatsapp": true}),
             "POST /user/presence/subscribe" => json!({"subscribed": true, "jid": ANA}),
             "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c", "address": "",
@@ -1951,5 +1973,28 @@ async fn a_link_is_sent_without_a_guessed_preview() {
         "no preview fields: the bridge builds its own: {:?}",
         asked[0]
     );
+    joney.end();
+}
+
+/// Pausing a schedule goes to that schedule's pause route and answers the row it now is.
+#[tokio::test]
+async fn a_schedule_can_be_held_and_let_go() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "schedule-change").await;
+
+    let held = joney
+        .get(Command::ScheduleChange { id: s("S1"), action: ScheduleAction::Pause })
+        .await;
+    assert_eq!(held["status"], "paused", "the answer is the row as it now stands: {held}");
+    assert_eq!(fake.asked("POST /send/schedules/*/pause").len(), 1, "the pause route");
+    assert!(
+        fake.asked("POST /send/schedules/*/resume").is_empty(),
+        "and not the resume one"
+    );
+
+    let again = joney
+        .get(Command::ScheduleChange { id: s("S1"), action: ScheduleAction::Resume })
+        .await;
+    assert_eq!(again["status"], "active");
     joney.end();
 }

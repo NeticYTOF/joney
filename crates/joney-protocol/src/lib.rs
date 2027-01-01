@@ -549,7 +549,27 @@ pub enum Command {
     SendLink { chat_jid: String, url: String, caption: String },
     /// A contact card: a name, and the number if there is one.
     SendContact { chat_jid: String, name: String, phone: Option<String> },
-    /// A pin in the chat: a place, with the name and address it was known by if there were any.
+    /// What can be done to a scheduled send that has not fired.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleAction {
+    Pause,
+    Resume,
+    Cancel,
+}
+
+impl ScheduleAction {
+    /// The word the bridge's route uses.
+    pub fn route(self) -> &'static str {
+        match self {
+            ScheduleAction::Pause => "pause",
+            ScheduleAction::Resume => "resume",
+            ScheduleAction::Cancel => "cancel",
+        }
+    }
+}
+
+/// A pin in the chat: a place, with the name and address it was known by if there were any.
     SendLocation {
         chat_jid: String,
         latitude: f64,
@@ -581,6 +601,8 @@ pub enum Command {
     ScheduleSend { chat_jid: String, text: String, at: Timestamp, timezone: String },
     /// The scheduled sends this device has, optionally by status.
     SchedulesList { status: Option<String> },
+    /// Hold a scheduled send back, let it go again, or take it off the list.
+    ScheduleChange { id: String, action: ScheduleAction },
     /// One message pinned inside its chat. Not the chat pin: `Pin` puts the conversation at the top
     /// of the list, and the bridge serves them on different routes.
     MessagePin { chat_jid: String, message_id: String, on: bool },
@@ -766,6 +788,7 @@ impl Command {
             Command::MessagePin { .. } => "message_pin",
             Command::ScheduleSend { .. } => "schedule_send",
             Command::SchedulesList { .. } => "schedules_list",
+            Command::ScheduleChange { .. } => "schedule_change",
             Command::MarkRead { .. } => "mark_read",
             Command::MarkUnread { .. } => "mark_unread",
             Command::MarkPlayed { .. } => "mark_played",
@@ -1723,7 +1746,7 @@ mod tests {
     fn every_command_name_this_crate_knows_is_a_name_serde_knows() {
         const NAMES: &[&str] = &[
             "hello", "subscribe", "chats_list", "chat_get", "load_messages", "load_older",
-            "send_text", "send_media", "send_link", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
+            "schedule_change", "send_text", "send_media", "send_link", "send_contact", "send_location", "send_poll", "react", "unreact", "edit",
             "revoke", "delete_local", "forward", "star", "message_pin", "schedule_send", "schedules_list", "mark_read", "mark_unread",
             "mark_played", "typing", "pin", "mute", "archive", "disappearing",
             "label_add", "label_remove", "labels_list", "poll_vote", "download_media", "presence_subscribe",
@@ -1741,8 +1764,8 @@ mod tests {
         ];
         assert_eq!(
             NAMES.len(),
-            101,
-            "the document lists 95; the six added since are named in the changelog"
+            102,
+            "the document lists 95; the seven added since are named in the changelog"
         );
         for name in NAMES {
             let wire = format!(r#"{{"cmd":"{name}"}}"#);

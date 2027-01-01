@@ -726,6 +726,23 @@ impl Client {
         .await
     }
 
+    /// `GET /send/schedules/{id}`: one scheduled send.
+    pub async fn schedule(&self, id: &str) -> Result<Schedule, BridgeError> {
+        self.get(&format!("/send/schedules/{}", escape(id, "")), &[]).await
+    }
+
+    /// `POST /send/schedules/{id}/pause|resume|cancel`.
+    ///
+    /// The answer is the schedule as it now stands; this reads it as one, so a bridge that answers
+    /// something else is a decode error rather than a silent success.
+    pub async fn schedule_change(&self, id: &str, action: &str) -> Result<Schedule, BridgeError> {
+        self.post_json(
+            &format!("/send/schedules/{}/{}", escape(id, ""), action),
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
     pub async fn send_poll(
         &self,
         phone: &str,
