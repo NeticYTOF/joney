@@ -19,14 +19,52 @@ use joney_protocol::{BridgeConnState, NoticeLevel};
 use crate::history::{self, Behind};
 use crate::state::{Daemon, now_ms};
 
+/// How one attempt to hold the bridge ended.
+///
+/// The distinction that matters is not the close code - the bridge's codes are
+/// its own business and a clean close is what a restart looks like - but whether
+/// the socket ever carried anything. A socket that opens and closes without one
+/// event, twice in a row, is a session that will not work again; a socket that
+/// served and then closed is a network or a restart.
+#[derive(Debug, PartialEq, Eq)]
+enum Cycle {
+    /// The socket carried at least one event. Whether it then closed on its own
+    /// or is still open does not matter here: a session that served is a session
+    /// that works, and the next attempt is a network question, not a pairing one.
+    Served,
+    /// It connected and closed before a single event.
+    ClosedWithoutEvents,
+}
+
 /// Run the link forever. This is a task, not a function: it never returns except
 /// when the process is shutting down.
 pub async fn run(daemon: Arc<Daemon>) {
     let mut backoff = 1u64;
+    let mut refused = 0u32;
     loop {
         match connect_and_pump(daemon.clone()).await {
-            Ok(()) => {
+            Ok(Cycle::Served) => {
                 backoff = 1;
+                refused = 0;
+            }
+            Ok(Cycle::ClosedWithoutEvents) => {
+                refused += 1;
+                backoff = 1;
+                // A device slot that exists and is not logged in, and a socket
+                // that will not carry anything: the session is dead, and no
+                // amount of retrying will pair it. Say so, and hold the retry at
+                // the cap so this cannot turn into a once-a-second loop.
+                let logged_in =
+                    daemon.me().is_some_and(|a| a.state == AccountState::LoggedIn);
+                if refused >= 2 && !logged_in {
+                    daemon.emit(Event::BridgeState {
+                        state: BridgeConnState::LoggedOut,
+                        detail: Some(String::from(
+                            "the bridge is up and will not keep a session for this device; pair again",
+                        )),
+                    });
+                    backoff = 30;
+                }
             }
             Err(err) => {
                 tracing::warn!(error = %err, "bridge link failed");
@@ -51,7 +89,7 @@ pub async fn run(daemon: Arc<Daemon>) {
     }
 }
 
-async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
+async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<Cycle> {
     let client = daemon.bridge_client();
 
     // 1. Prove the bridge answers, and learn what it can do.
@@ -91,15 +129,22 @@ async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<()> {
         detail: None,
     });
 
-    // 5. Pump.
+    // 5. Pump. Whether anything came through decides how this cycle is read when
+    // it ends.
+    let mut served = false;
     while let Some(event) = socket.next_event().await {
+        served = true;
         apply(&daemon, event).await;
     }
     daemon.set_bridge_status(|s| {
         s.ws_connected = false;
         s.reconnects += 1;
     });
-    Ok(())
+    Ok(if served {
+        Cycle::Served
+    } else {
+        Cycle::ClosedWithoutEvents
+    })
 }
 
 /// Point everything at one slot. Every row from here on belongs to its account:
