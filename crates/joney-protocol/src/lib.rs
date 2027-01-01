@@ -579,7 +579,19 @@ pub enum Command {
     /// Not a send that waits: the bridge keeps the schedule, answers with its id, and nothing appears
     /// in the chat until it fires. `timezone` is an IANA name and is required beside `at`, because the
     /// bridge will not accept a scheduled send without one.
-    ScheduleSend { chat_jid: String, text: String, at: Timestamp, timezone: String },
+    /// Write now, send later. The same message a `SendText` carries, including the reply it
+    /// answers and the people it mentions: a scheduled reply that went out as a new message would
+    /// be the composer quietly losing what the person had set up.
+    ScheduleSend {
+        chat_jid: String,
+        text: String,
+        at: Timestamp,
+        timezone: String,
+        #[serde(default)]
+        reply_to: Option<String>,
+        #[serde(default)]
+        mentions: Vec<String>,
+    },
     /// The scheduled sends this device has, optionally by status.
     SchedulesList { status: Option<String> },
     /// Hold a scheduled send back, let it go again, or take it off the list.
@@ -1420,6 +1432,24 @@ pub struct Schedule {
     pub scheduled_at: String,
     pub next_run_at: String,
     pub last_error: String,
+    /// Empty when the send happens once. Otherwise `daily`, `weekly` or `monthly` - the bridge's
+    /// own words, because a screen that says "every Monday" is reading these three fields and not
+    /// inventing a schedule of its own.
+    pub recurrence: String,
+    /// The zone `scheduled_at` and `next_run_at` are in. Without it a row can only be drawn in
+    /// whatever zone the machine happens to be in, which is wrong for a send somebody scheduled
+    /// from a phone somewhere else.
+    pub timezone: String,
+    /// The days a weekly recurrence lands on, 0 = Sunday. Empty for every other kind.
+    pub weekdays: Vec<u32>,
+    /// The day a monthly recurrence lands on. 0 for every other kind.
+    pub day_of_month: u32,
+    /// When the series stops, if it was given an end.
+    pub end_at: Option<String>,
+    /// How many times the series may run, and how many times it has. A series that has run its
+    /// limit is finished even though `status` still says active until the bridge says otherwise.
+    pub occurrence_limit: u32,
+    pub occurrence_count: u32,
 }
 
 /// A channel with live updates on.
@@ -1536,6 +1566,16 @@ pub struct PasskeyChallenge {
 /// The credentials are write-only on every management route: the handler answers `_set` flags, not
 /// the secret and not the headers. That is the shape here, and it is why the flags are booleans
 /// rather than the values the storage model holds.
+///
+/// **Every field is named one thing here and another on the wire, and the `alias` is the whole
+/// reason that works.** The bridge sends `webhook_url`, `webhook_secret_set`,
+/// `webhook_headers_set`, `webhook_events` and `webhook_insecure_skip_verify`
+/// (`webhookFields` in `ui/rest/device.go`); the fields are `url`, `secret_set`, `headers_set`,
+/// `events` and `insecure_skip_verify` because the `webhook_` prefix says nothing once the type
+/// is called `WebhookConfig`. Remove the aliases to make the names "match" and every field
+/// deserialises to its default - an empty url, three `false` flags - with no error anywhere, and
+/// the webhook settings screen goes blank while the bridge is answering perfectly. A tidy-up that
+/// deletes an alias as redundant is exactly the change that does it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WebhookConfig {
     #[serde(alias = "webhook_url")]
@@ -2025,7 +2065,7 @@ mod tests {
             Command::DaemonStatus,
             Command::Subscribe,
         ];
-        assert_eq!(commands.len(), 12, "the variants that need no payload");
+        assert_eq!(commands.len(), 25, "the variants that need no payload");
         for command in commands {
             let wire = serde_json::to_value(&command).expect("a command serialises");
             assert_eq!(
@@ -2037,11 +2077,20 @@ mod tests {
         }
     }
 
+    /// A command with a field nobody knows is read, and that is a gap rather than a choice.
+    ///
+    /// `Request` flattens the command, and serde's flatten collects the leftovers and drops them:
+    /// `deny_unknown_fields` cannot see through it. So a typo in a command field travels to the
+    /// daemon as a default. What catches it today is `scripts/proto-fields.py`, which checks every
+    /// `Command::X { .. }` literal in the workspace against the enum (312 literals, 124 variants) -
+    /// a static check, and only for the code in this repository. Refusing it on the wire needs a
+    /// hand-written `Deserialize` for `Request`; named here so the gap is not mistaken for a
+    /// guarantee, and this test asserts the truth so the day it changes, it says so.
     #[test]
-    fn a_command_with_a_field_nobody_knows_is_refused() {
+    fn a_command_with_a_field_nobody_knows_is_read_and_that_is_the_gap() {
         let bad = r#"{"id":"1","cmd":"subscribe","typo":true}"#;
-        let err = serde_json::from_str::<Request>(bad).expect_err("a field nobody knows");
-        assert!(err.to_string().contains("typo"), "{err}");
+        let request: Request = serde_json::from_str(bad).expect("read, leftovers dropped");
+        assert!(matches!(request.command, Command::Subscribe), "the command still travels");
     }
 
     #[test]

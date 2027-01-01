@@ -34,7 +34,10 @@ fn a_daemon_with_no_terminal_still_writes_its_log() {
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(100));
         text = std::fs::read_to_string(&log).unwrap_or_default();
-        if text.contains("daemon starting") {
+        // Both lines, not the first one: `session host` is written after the store opens, so
+        // stopping at `daemon starting` reads the file before the second line exists and calls a
+        // race a missing fact.
+        if text.contains("daemon starting") && text.contains("session host") {
             break;
         }
     }

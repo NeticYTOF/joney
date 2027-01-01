@@ -1296,6 +1296,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.24",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1308,6 +1309,7 @@ dependencies = [
  "crossterm",
  "image",
  "joney-protocol",
+ "qrcode",
  "ratatui",
  "serde",
  "serde_json",

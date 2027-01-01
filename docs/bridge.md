@@ -97,6 +97,28 @@ And of REST:
   it **without** the bridge's password.
 - Mute takes 8 hours, a week, or forever, and nothing else.
 
+## Names that differ on purpose
+
+Two places where a field is called one thing in Rust and another on the wire. Both are load-bearing,
+and both look like untidiness to a reader who has not seen the Go.
+
+**`WebhookConfig` in `joney-protocol`.** The fields are `url`, `secret_set`, `headers_set`,
+`events`, `insecure_skip_verify`; the bridge sends `webhook_url`, `webhook_secret_set`,
+`webhook_headers_set`, `webhook_events`, `webhook_insecure_skip_verify` (`webhookFields` in
+`ui/rest/device.go`). Each field carries `#[serde(alias = "...")]` for the wire name. Delete the
+aliases so the two agree and the struct deserialises to all-defaults with no error: an empty url and
+three `false` flags, on a bridge that answered correctly. The settings screen then shows a device
+with no webhook configured, which is a lie nobody can see.
+
+**`GroupParticipantsPayload.action`.** The Rust field is `action`, the wire key is `type`, and
+`#[serde(rename = "type")]` is what joins them. The values are `join`, `leave`, `promote` and
+`demote` (`event_group.go`), which is what `link.rs` matches on.
+
+The rule that follows: a field name is not evidence. Before calling a name a mismatch, read the
+struct's serde attributes *and* the builder that produces the payload. Three of the four "findings"
+in the seam audit were this - a field hidden in an embedded `BaseRequest`, a `rename`, and these
+aliases - and every one of them would have been a wrong report.
+
 ## What the bridge does not give us
 
 This is the honest table. Each row is a thing WhatsApp Web shows that the bridge

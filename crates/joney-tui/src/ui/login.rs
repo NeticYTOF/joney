@@ -113,7 +113,16 @@ fn step(theme: &Theme, link: &Linking, width: usize, fits: bool) -> Vec<Block> {
     }
     out.push(air());
     if link.qr.is_none() {
-        out.push(about(theme, "Getting a code from WhatsApp\u{2026}", width));
+        if !link.expired {
+            out.push(about(theme, "Getting a code from WhatsApp\u{2026}", width));
+        } else {
+            out.push(about(theme, "That code expired, getting another.", width));
+            // A host that never answers is not a slow host: after a few seconds of nothing the
+            // screen says so instead of spinning, and the phone-number button is already there.
+            if link.asked.is_some_and(|at| at.elapsed().as_secs() >= 15) {
+                out.push(about(theme, "joney's helper has not sent another code yet. Use your phone number instead, or open joney again.", width));
+            }
+        }
     } else if !fits {
         out.push(head(theme, "This window is too small for the code. Make it bigger, or its letters smaller, or use your phone number", width, Token::Warn));
         // A code too small to scan is worse than no code. When the host sent the string rather

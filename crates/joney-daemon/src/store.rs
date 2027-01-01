@@ -1909,6 +1909,7 @@ mod tests {
         pending.ack = joney_protocol::Ack::Pending;
         s.upsert_message(&pending).unwrap();
         let mut real = msg("real-1", "a@s.whatsapp.net", 31_000, "hi");
+        real.from_me = true;
         real.ack = joney_protocol::Ack::Sent;
         s.upsert_message(&real).unwrap();
 
@@ -1963,6 +1964,9 @@ mod tests {
             s.upsert_message(&pending).unwrap();
         }
         let mut real = msg("real-1", "a@s.whatsapp.net", 1_000, "hi");
+        // A row you sent is `from_me`, and the sweep pairs a pending row only with one of yours:
+        // without this the setup is a stranger's message and the pair it asks for cannot exist.
+        real.from_me = true;
         real.ack = joney_protocol::Ack::Sent;
         s.upsert_message(&real).unwrap();
 
@@ -2010,7 +2014,6 @@ mod tests {
         assert!(s.message("m1").unwrap().unwrap().text.is_none(), "deleted stays deleted");
     }
 
-    #[test]
     /// A message with a body, in a chat, indexed by its own upsert.
     fn a_store_with_one_message() -> (Store, String, String) {
         let store = Store::in_memory().unwrap();
@@ -2431,7 +2434,7 @@ mod tests {
         let chats = store.chats(false).expect("the chat list reads");
         assert_eq!(chats.len(), 1, "the chat written before the upgrade is still there");
         assert_eq!(chats[0].name, "Ana");
-        assert_eq!(chats[0].unread, 0, "an added column gets its default on an old row");
+        assert!(!chats[0].unread, "an added column gets its default on an old row");
         let (messages, more) = store
             .messages("20@s.whatsapp.net", None, 10)
             .expect("the thread reads");

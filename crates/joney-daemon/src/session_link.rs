@@ -560,7 +560,7 @@ mod stream_tests {
             from_me: false,
             text: text.into(),
             ts,
-            push_name: None,
+            push_name: String::new(),
         }
     }
 

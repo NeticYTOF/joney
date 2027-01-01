@@ -271,7 +271,7 @@ mod tests {
                 Ok(SessionState {
                     paired: true,
                     connected: true,
-                    me: "9199@s.whatsapp.net".into(),
+                    me: Some("9199@s.whatsapp.net".into()),
                 })
             })
         }

@@ -218,6 +218,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // message still needs the bridge's richer call, so those fall through
             // to the path below.
             if daemon.session.name() == "sidecar" && reply_to.is_none() && !view_once {
+                // A voice note is a kind rather than a flag, and the sidecar reads it from the
+                // kind string (`sidecar/session.go`: `case "audio", "voice"`, and `PTT` is set
+                // from it). The bridge path below already did this; without it here, a voice note
+                // went out as an ordinary audio file on the path that carries most files - the
+                // same action through two doors, one of them not knowing what it was sending.
+                let kind = if voice_note { joney_protocol::MediaKind::Voice } else { kind };
                 let kind_str = serde_json::to_value(kind)
                     .ok()
                     .and_then(|v| v.as_str().map(str::to_string))
@@ -491,7 +497,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
 
-        Command::ScheduleSend { chat_jid, text, at, timezone } => {
+        Command::ScheduleSend { chat_jid, text, at, timezone, reply_to, mentions } => {
             // Not in the transcript until it fires: the bridge keeps the schedule, and what comes
             // back is a schedule id rather than a message.
             let client = daemon.bridge_client();
@@ -501,7 +507,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let Some(stamp) = stamp else {
                 return Reply::err(id, ErrorCode::BadRequest, String::from("that is not a time joney can read · give a date and time, and one still to come"));
             };
-            match client.send_text(&target, &text, None, Vec::new(), None, Some((&stamp, &timezone))).await {
+            match client
+                .send_text(&target, &text, reply_to.as_deref(), mentions, None, Some((&stamp, &timezone)))
+                .await
+            {
                 Ok(sent) => {
                     // Something is now pending, so the watcher has work to do. It stops itself when
                     // the list comes back with nothing pending.
@@ -2338,10 +2347,16 @@ fn number(jid: &str) -> &str {
 /// WhatsApp mutes for eight hours, a week, or for good, which is 0. A little
 /// over is still that length: the clock moved while the question was asked.
 fn mute_length(seconds: i64) -> i64 {
-    const SLACK: i64 = 60;
+    // WhatsApp snaps to the nearest of its three lengths, so the boundary between two of them is
+    // the midpoint, not the top of the shorter one. Fourteen hours is nearer eight hours than a
+    // week, and a row that says "a week" about an eight-hour mute claims a silence that ends six
+    // days after the phone's.
+    const EIGHT_HOURS: i64 = 28_800;
+    const WEEK: i64 = 604_800;
+    const YEAR: i64 = 31_536_000;
     match seconds {
-        s if s <= 28_800 + SLACK => 28_800,
-        s if s <= 604_800 + SLACK => 604_800,
+        s if s <= (EIGHT_HOURS + WEEK) / 2 => EIGHT_HOURS,
+        s if s <= (WEEK + YEAR) / 2 => WEEK,
         _ => 0,
     }
 }
@@ -2469,6 +2484,13 @@ fn schedule(s: joney_bridge::models::Schedule) -> joney_protocol::Schedule {
         scheduled_at: s.scheduled_at,
         next_run_at: s.next_run_at,
         last_error: s.last_error,
+        recurrence: s.recurrence,
+        timezone: s.timezone,
+        weekdays: s.weekdays,
+        day_of_month: s.day_of_month,
+        end_at: s.end_at,
+        occurrence_limit: s.occurrence_limit,
+        occurrence_count: s.occurrence_count,
     }
 }
 
