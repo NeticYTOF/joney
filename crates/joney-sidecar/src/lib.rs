@@ -109,6 +109,24 @@ pub enum Frame {
         #[serde(default)]
         push_name: String,
     },
+    /// A message arrived that the session could not read. Sent instead of the
+    /// message: it is on the phone and will never appear here, and without this
+    /// the backend could not tell that from nothing having arrived at all.
+    /// `unavailable` says the sender never sent a ciphertext to this device, which
+    /// is a different thing from one that would not open.
+    #[serde(rename = "undecryptable")]
+    Undecryptable {
+        #[serde(default)]
+        chat: String,
+        #[serde(default)]
+        id: String,
+        #[serde(default)]
+        from: String,
+        #[serde(default)]
+        ts: i64,
+        #[serde(default)]
+        unavailable: bool,
+    },
     /// A conversation the history sync mentioned. The backend stores it; the
     /// sidecar keeps only the name it needs to sort by.
     #[serde(rename = "conversation")]
@@ -755,3 +773,44 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod undecryptable_frame {
+    use super::*;
+
+    #[test]
+    fn an_undecryptable_frame_parses_and_says_which_kind() {
+        let frame: Frame = serde_json::from_str(
+            r#"{"t":"undecryptable","chat":"1@s.whatsapp.net","id":"A","from":"2@s.whatsapp.net","ts":7,"unavailable":true}"#,
+        )
+        .expect("an undecryptable frame");
+        match frame {
+            Frame::Undecryptable {
+                chat,
+                id,
+                unavailable,
+                ..
+            } => {
+                assert_eq!(chat, "1@s.whatsapp.net");
+                assert_eq!(id, "A");
+                assert!(unavailable, "the frame says the sender never sent it here");
+            }
+            other => panic!("parsed as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_undecryptable_frame_without_the_flag_is_still_readable() {
+        let frame: Frame =
+            serde_json::from_str(r#"{"t":"undecryptable","chat":"1@s.whatsapp.net","id":"A"}"#)
+                .expect("the flag is optional");
+        assert!(matches!(
+            frame,
+            Frame::Undecryptable {
+                unavailable: false,
+                ..
+            }
+        ));
+    }
+}
+

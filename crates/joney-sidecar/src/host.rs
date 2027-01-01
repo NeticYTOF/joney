@@ -16,6 +16,7 @@ use std::time::Duration;
 use joney_session::{
     Pairing, SentText, SessionChat, SessionError, SessionEvent, SessionFuture, SessionHost,
     SessionContact, SessionMedia, SessionMediaFile, SessionMessage, SessionReceipt, SessionState,
+    SessionUnreadable,
 };
 use tokio::sync::Mutex;
 
@@ -176,6 +177,19 @@ fn as_event(frame: Frame) -> Option<SessionEvent> {
             text,
             ts,
             push_name,
+        })),
+        Frame::Undecryptable {
+            chat,
+            id,
+            from,
+            ts,
+            unavailable,
+        } => Some(SessionEvent::Unreadable(SessionUnreadable {
+            chat,
+            id,
+            from,
+            ts,
+            unavailable,
         })),
         Frame::State {
             connected,

@@ -84,6 +84,21 @@ pub struct SessionMedia {
     pub ts: i64,
 }
 
+/// A message that arrived and could not be read.
+///
+/// It is on the phone and will never appear here, so the backend has to be told or
+/// the person sees a gap with no explanation. `unavailable` says the sender never
+/// sent a ciphertext to this device at all, which is a different thing from one
+/// that would not open.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SessionUnreadable {
+    pub chat: String,
+    pub id: String,
+    pub from: String,
+    pub ts: i64,
+    pub unavailable: bool,
+}
+
 /// Bytes that were fetched: where they landed, and how many.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SessionMediaFile {
@@ -111,6 +126,8 @@ pub enum SessionEvent {
     Media(SessionMedia),
     MediaFile(SessionMediaFile),
     Receipt(SessionReceipt),
+    /// A message arrived that the session could not read.
+    Unreadable(SessionUnreadable),
     State(SessionState),
     Paired { jid: String },
     Qr { code: String, expires_in: u32 },

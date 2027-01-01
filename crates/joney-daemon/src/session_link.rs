@@ -251,6 +251,29 @@ pub async fn run(daemon: Arc<Daemon>) {
                 }
             }
             Ok(Some(SessionEvent::Receipt(receipt))) => apply_receipt(&daemon, &receipt),
+            Ok(Some(SessionEvent::Unreadable(reported))) => {
+                // The message is on the phone and will never appear here. A gap with
+                // no explanation is the worst answer available, so it is said once,
+                // naming the chat the way the chat list does.
+                let where_ = daemon
+                    .store
+                    .chat(&reported.chat)
+                    .ok()
+                    .flatten()
+                    .map(|c| if c.name.is_empty() { c.jid } else { c.name })
+                    .unwrap_or_else(|| reported.chat.clone());
+                let what = if reported.unavailable {
+                    "was not sent to this device by the sender"
+                } else {
+                    "could not be decrypted"
+                };
+                daemon.emit(Event::Notice {
+                    level: NoticeLevel::Warn,
+                    text: format!(
+                        "a message in {where_} {what} - it is on the phone and will not appear here"
+                    ),
+                });
+            }
             Ok(Some(SessionEvent::Media(reported))) => apply_media(&daemon, &reported),
             Ok(Some(SessionEvent::MediaFile(file))) => apply_media_file(&daemon, &file),
             Ok(Some(SessionEvent::Contact(contact))) => {

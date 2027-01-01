@@ -27,6 +27,7 @@ type Frame struct {
 	JID       string `json:"jid,omitempty"`
 	PushName  string `json:"pushname,omitempty"`
 	Paired    bool   `json:"paired,omitempty"`
+	Unavailable bool `json:"unavailable,omitempty"`
 	Me        string `json:"me,omitempty"`
 	Store     string `json:"store,omitempty"`
 	Chats     []Chat `json:"chats,omitempty"`
@@ -497,6 +498,24 @@ func (s *session) emitMessage(v *events.Message) {
 	}
 }
 
+// emitUndecryptable says a message arrived that this device could not read.
+//
+// Without it the message simply does not exist here: it is on the phone, it will
+// never appear in joney, and nothing distinguishes that from no message having
+// arrived at all. IsUnavailable is the other half - the sender never sent a
+// ciphertext to this device, which is a different thing from one that would not
+// open, and a person can act on the difference.
+func (s *session) emitUndecryptable(v *events.UndecryptableMessage) {
+	s.out.send(Frame{
+		T:           "undecryptable",
+		Chat:        v.Info.Chat.String(),
+		ID:          v.Info.ID,
+		From:        v.Info.Sender.String(),
+		TS:          v.Info.Timestamp.UnixMilli(),
+		Unavailable: v.IsUnavailable,
+	})
+}
+
 // emitReceipt reports that WhatsApp told us a message was delivered, read or
 // played. It names the messages; the backend decides what a tick looks like.
 func (s *session) emitReceipt(v *events.Receipt) {
@@ -619,6 +638,8 @@ func (s *session) emitContacts() {
 
 func (s *session) handle(evt any) {
 	switch v := evt.(type) {
+	case *events.UndecryptableMessage:
+		s.emitUndecryptable(v)
 	case *events.Connected:
 		s.out.send(Frame{T: "state", Connected: true, LoggedIn: s.paired(), Me: s.me()})
 	case *events.Disconnected:
