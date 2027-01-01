@@ -357,7 +357,10 @@ impl Store {
         // a test: the store here is a few hundred rows.
         //
         // `sweep_pending` runs at every start looking for rows still pending, and `referenced_files`
-        // runs after every download looking for rows with a local path. On a real history those are
+        // runs after every download looking for rows with a local path. That second query reads only
+        // `media`, so the index is on `media` and not on `account`: keyed on `account` it could be
+        // found by the predicate and then cost a table lookup per row to fetch the one column the
+        // query asked for. On a real history those are
         // a full scan of every message he has, at start and at every photo. Both are partial
         // indexes, so the cost stays proportional to the rows they are about rather than to the
         // table: pending sends are a handful, downloaded files are thousands, messages are
@@ -373,7 +376,7 @@ impl Store {
             "CREATE INDEX IF NOT EXISTS messages_pending
                  ON messages(account, chat_jid) WHERE ack = 'pending';
              CREATE INDEX IF NOT EXISTS messages_with_local_file
-                 ON messages(account) WHERE media LIKE '%local_path%';
+                 ON messages(media) WHERE media LIKE '%local_path%';
              CREATE INDEX IF NOT EXISTS edits_by_message
                  ON edits(account, message_id, at DESC);",
         )?;
