@@ -34,7 +34,7 @@ the interface.
 | --- | --- | --- |
 | `typing` | "typing..." in the header while the other side is | the `ChatPresence` event exists; the screen needs a timeout so it does not stick |
 | `mark_played` | a voice note stops being new | nothing new |
-| `disappearing` | the timer in the header and on each message | `Chat.ephemeral_secs` already carries it, 0 for off, so the header has its number without a new field |
+| `disappearing` | the timer in the header and on each message | `Chat.ephemeral_secs` already carries it, 0 for off, so the header has its number without a new field. The reply is empty and no event carries the new value, so the screen sets it on its own row when the daemon answers ok |
 | `chat_get` | one chat, refetched | nothing new |
 | `chat_clear` | the chat empties, its row stays | a confirm, and it is local-only: say so on the button |
 | `chat_delete` | the chat disappears | a confirm; `ChatRemoved` already pushes it |
