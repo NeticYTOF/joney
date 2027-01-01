@@ -263,3 +263,32 @@ Same shape as `Chat.unread` above: the type cannot carry "unknown", so the value
 the most alarming possible number. Planned with it in `docs/plan-zero-means-unknown.md`; the fix is
 `Option<u64>` on both fields.
 
+## Announced before the write landed
+
+Found 1 January, third leg of the sweep. The shape is: a store write fails, the failure is logged,
+and the event or reply that says it happened goes out anyway. The interface then holds a state the
+store does not, and the next start puts it back the way it was - a chat that vanishes, a badge that
+returns, a reaction that undoes itself, a name that reverts.
+
+Twelve fixed in `5798e9c`: four `ChatUpsert`s emitted after a failed `upsert_chat` (a new chat from
+an incoming message, a group rename, a label change, a created group) now emit only on Ok, with a
+notice on Err, the way the conversation arm in `session_link.rs` already did it; eight more (mark
+read, pin/archive/mute, react, unreact, edit, revoke, a sent message that could not be saved, the
+label refresh) keep their announcement because the phone really was told, and add a warning notice
+saying this copy did not change.
+
+Two left, on purpose:
+
+- **The queued row in `SendText`.** `SendQueued` goes out whether or not the optimistic row stored,
+  and a comment gives the reason: the send is happening either way, and the row is what the next
+  start reads. That is a defensible call, but it means a message can be queued in memory only. If
+  the window ever shows a queued message surviving a restart while its row is missing, this is why.
+- **`delete_message` in `finish_send`.** Both branches log a failure and carry on. In the success
+  branch a failed delete leaves the pending row beside the real one, so the message renders twice
+  on the next start, one of them pending forever; in the failure branch the pending row stays with
+  nothing left to remove it. Both want a retry or a sweep of pending rows at startup, which is
+  store work rather than an announcement, so neither is a notice.
+
+The next time this class is swept, the cheap test is the order of three things inside one arm:
+`store.` write, `client.` call, `emit(`/`Reply::`. An emit or a reply before the write, or a write
+before a bridge call that can refuse it, is the thing to read closely.
