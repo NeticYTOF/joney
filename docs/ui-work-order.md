@@ -62,8 +62,8 @@ the interface.
 | command | the screen shows | needs |
 | --- | --- | --- |
 | `schedule_send` | the clock button in the composer, and the time it will go | the reply is the schedule's id and time, not a message: nothing appears in the transcript until it fires |
-| `schedules_list` | the scheduled list, with each one's state | nothing new |
-| `schedule_change` | pause, resume and cancel on one row | nothing new; a failed schedule already arrives as a line in its chat |
+| `schedules_list` | the scheduled list, with each one's state | answers the bridge's `Schedule` rows, so it needs a protocol type for the same reason `groups_list` does |
+| `schedule_change` | pause, resume and cancel on one row | the same `Schedule` row comes back, so the same missing type; a failed schedule already arrives as a line in its chat |
 
 ### 8. Groups (10.16)
 | command | the screen shows | needs |
@@ -164,8 +164,9 @@ screen either reads untyped JSON and drifts from the bridge, or the daemon maps 
 protocol type the way `channel_directory` already maps into `ChannelList`.
 
 - **A bridge model, as-is:** `groups_list` (`GroupSummary`), `newsletters_list` (`Newsletter`),
-  `channel_live_updates` (`LiveUpdates`), and every `device_*` command, `business_profile` and
-  `contact_check` (`serde_json::Value` straight from the bridge).
+  `channel_live_updates` (`LiveUpdates`), `schedules_list` and `schedule_change` (`Schedule`), and
+  every `device_*` command, `business_profile` and `contact_check` (`serde_json::Value` straight
+  from the bridge).
 - **An ad-hoc object built in the arm:** `contact_info` (`jid`, `name`, `phone`), `group_invite`
   and `group_revoke_invite` (`link`), `send_status` (`post_id`), `chat_clear` (`cleared`),
   `channel_download` (`path`, `size`, `post`), `schedule_send` (the schedule's id and time).
