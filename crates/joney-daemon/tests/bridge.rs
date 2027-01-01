@@ -111,9 +111,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
 //   were not read. The field names and types are the structs'; those sentences are not. The
 //   envelope `message` is the handler's own literal wherever it was read (`words` below); everything
 //   else says "done", which is this fake's word, not the bridge's;
-// - the per-participant array from `POST /group/participants`, and the mute-duration rule
-//   (0, 28800, 604800): the request struct documents those three values, but the handler's
-//   enforcement of them was not read;
+// - the words in a per-participant result from `POST /group/participants`. The array shape is the
+//   real `[]ParticipantStatus{participant, status, message}`; the status and message strings are not
+//   read from a handler;
 // - refusing an unknown query parameter at all. Fiber ignores one it does not read, so that check
 //   is this fake being stricter than the bridge on purpose, to catch a typo the real one would
 //   swallow.
@@ -272,8 +272,9 @@ impl Fake {
         // would swallow. See the notes at the top of `ROUTES`.
         let zero_page = given["limit"].as_str().or(given["count"].as_str())
             .is_some_and(|l| l.parse::<u32>().unwrap_or(1) == 0);
-        let length = given["duration_seconds"].as_i64().is_some_and(|d| ![0, 28800, 604800].contains(&d));
-        if missing.is_some() || extra.is_some() || zero_page || length {
+        // `duration_seconds` is not checked: the request struct documents 0, 28800 and 604800, and
+        // nothing in the bridge enforces them - the field is only ever read and passed on.
+        if missing.is_some() || extra.is_some() || zero_page {
             self.wrong.lock().unwrap().push(format!("{route} {given}: missing {missing:?}, unknown {extra:?}"));
             return (400, json!({"code": "VALIDATION_ERROR", "message": "that is not in the spec"}));
         }
