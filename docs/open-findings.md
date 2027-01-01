@@ -237,3 +237,19 @@ Not urgent, because the count is there and an interface that prefers it is right
 drop the bool when the interface next changes, or make it `Option<bool>`; either is a protocol
 change and neither is worth doing tonight.
 
+## `ChatsList` throws away the chats that are behind
+
+`link::refresh_chats` returns `Vec<Behind>` - the chats whose newest message on the phone is newer
+than the store's. The connect path uses it (`link.rs`, the `match refresh_chats(...)` arm, which
+hands it to `history::catch_up`), and the reconnect path binds it. The `ChatsList` arm drops it on
+the floor: it refreshes the store, answers with the list, and the chats it just learned are behind
+wait for the next connect to be caught up.
+
+So a person who opens the app on a connection that has been idle sees a chat list with stale
+previews until something else triggers a catch-up. Not wrong data - the store is the truth it has -
+but the code computed exactly what was missing and then did not use it.
+
+The fix is one line at the `ChatsList` arm: spawn `history::catch_up` with what the refresh
+returned, the way the connect path does. Not done tonight because it changes what a list command
+starts in the background, and nothing has been compiled to see it work.
+
