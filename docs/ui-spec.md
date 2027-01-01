@@ -227,6 +227,7 @@ built with VoIP). A screen should hide them rather than offer a button that alwa
 - **Never block the UI.** Every command returns within 50 ms with "accepted" or an error. Slow work reports through events.
 - **Local store first.** `load_messages` serves from disk instantly and reports `Backlog` when it has fetched more. The UI never waits on the network to draw a chat it has seen before.
 - **Own sends are not echoed.** A sent message is inserted locally at once and reconciled on `SendResult`.
+- **A refusal says what happened.** Every error from the bridge carries a `code` as well as an HTTP status, and the status alone is ambiguous: 409 is a taken device slot, an unlinked account or a call in the wrong state, and 429 is joney's own pacing or WhatsApp refusing the account outright. The backend reads the pair and answers with the meaning, so the UI shows the sentence it is handed instead of composing one from a status number. A status is a category; the code is the meaning.
 - **App state is real.** Pinned, muted, archived and unread come from the session's app-state sync, so they match the phone. If the sidecar cannot surface a given flag yet, the field falls back to local state and the UI labels it (3.4).
 - **Text is pre-truncated for single-line uses** (`preview`, `reply_preview`). The UI does not measure and slice strings for the list.
 
@@ -436,6 +437,7 @@ This is a hard rule, because it is the thing naive implementations get wrong: **
 | **Reconnecting** | Same banner, different text | `reconnecting · attempt 3 · next in 8s` | Same as offline |
 | **Logged out** | Banner, `danger` | `this account was logged out on the phone · Ctrl-L to pair again` | Everything cached stays visible, greyed |
 | **Permission denied** | Inside the dialog that asked, plus a toast | `only admins can add members here` | The dialog stays open with the control disabled and the reason under it |
+| **Refused by WhatsApp**, not by joney | Status bar right slot in `danger`, and a toast | `WhatsApp is not accepting sends from this account right now. That is their limit, not joney's.` | Nothing in the panes changes; the composer keeps the text so it can be sent somewhere else |
 | **Rate limited / pacing** | Status bar right slot, and on the composer's own row | `pacing · 2 queued · next in 6s` | Messages already sent show their tick state; queued ones show `queued` |
 
 ### 6.2 Rules
@@ -699,7 +701,12 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 └─────────────────────────────────────────────────────────────┘
 ```
 
-The QR is drawn with half blocks from the backend's QR image, decoded once at 33x33 modules and rendered at 2 cells per module, so it is scannable. It is re-fetched when `qr_duration` expires (default 30 s) and the countdown is shown.
+The code is drawn with half blocks, two modules to a cell, dark on white, with the quiet zone the
+standard asks for, sized to the pane. The bridge sends it one of two ways: as a PNG, decoded once into
+a module matrix, or - from a host that renders no images - as the raw pairing string, which is encoded
+here. Both arrive as the same matrix, so the screen draws them identically and neither path is a
+special case in the drawing code. It is re-fetched when its lifetime runs out, and the countdown is
+shown.
 
 **States.**
 
@@ -707,7 +714,10 @@ The QR is drawn with half blocks from the backend's QR image, decoded once at 33
 |---|---|
 | Loading QR | `getting a code…` |
 | QR ready | The code and a countdown |
-| QR expired | The code is replaced in place; a one-line note `code refreshed` in the status bar, no toast |
+| QR ready, sent as a string | The same code, encoded here from the pairing string because the host sent no image |
+| Window too small to scan | No code drawn: `the code itself:` and the string under it, rather than a smudge a phone cannot read |
+| QR expired | The code is cleared and the line says `That code expired, getting another.`; a fresh one is asked for at once |
+| Expired, and nothing has come | After 15 s with no new code: `joney's helper has not sent another code yet. Use your phone number instead, or open joney again.` |
 | Waiting for scan | `waiting for scan…` and the countdown |
 | Pairing code ready | `ABCD-1234`, the phone number it is for, and `enter this on your phone` |
 | Pairing accepted | `paired as +91 …` and a 1 s hold before moving on |
@@ -1513,7 +1523,11 @@ conversation to draw. What the chat shows instead is a line in the header area -
 and the Scheduled view lists them.
 
 **Data.** `schedule_send{chat_jid, text, at, timezone}` answers a schedule id. `schedules_list{status?}`
-answers the rows: id, chat, text, when, status, last error. `schedule_change{schedule_id, action}` pauses,
+answers the rows: id, chat, text, when, status, last error, and the recurrence - `recurrence`
+(`daily`, `weekly` or `monthly`, empty for a single send), `timezone`, `weekdays` (0 = Sunday),
+`day_of_month`, `end_at`, `occurrence_limit`, `occurrence_count`. A row that repeats has to say so:
+"every Mon, Wed, Fri at 09:00, 3 of 10 sent, ends 31 Jan" is the row; "09:00" alone is the same row
+lying about it, and the person finds out by receiving the message again. `schedule_change{schedule_id, action}` pauses,
 resumes or cancels one.
 
 **States.**
@@ -1523,6 +1537,7 @@ resumes or cancels one.
 | none | nothing: no header line, no affordance beyond the composer icon |
 | pending | `⏱ 2 scheduled`, the earliest one's time |
 | failed | the failure line below, and the row keeps its error |
+| repeating | `every Mon, Wed, Fri at 09:00` and `3 of 10 sent`, and `ends 31 Jan` when there is an end |
 | empty list | no timer is running, because the daemon only watches while something is pending |
 
 **The failure line.** A send that fires arrives as an ordinary message, so the chat shows it with no
@@ -1760,6 +1775,22 @@ These do not block the UI, but the UI assumes an answer:
 3. On reconnect, how much is refetched: the whole chat list, or a delta? The UI assumes the whole list plus the open chat's last page.
 4. Are receipt events reliable enough on a flaky link to drive ticks, or should the backend also reconcile own-message state after a reconnect?
 5. Does the local search index cover history the user has never opened? If it does not, the search overlay must state its scope in messages indexed, not in chats searched.
+
+**Answered since this was written**, because a spec that still asks is a spec that will be built
+twice:
+
+- 1. The backend keeps pinned, muted and unread itself and applies the phone's flags when app-state
+  sync delivers them (`ChatFlagChanged`), so the UI draws from local state. The dot-instead-of-count
+  rule still holds for a count that has not arrived yet.
+- 2. Stars are local. The bridge never lists a starred set - it only passes a star on to the phone -
+  so the starred view is joney's own, and its subtitle says so.
+- 3. The whole chat list, then a catch-up per chat that moved while the line was down
+  (`refresh_chats` then `history::catch_up`). Not a delta.
+- 4. Partly. A receipt that arrives is applied, and a store write that fails marks the chat to be
+  re-read from the phone on the next pass, so a lost tick repairs itself instead of waiting for
+  somebody to open the chat.
+- 5. Still open. The index covers what the store holds, which is what has been fetched, so the
+  overlay still states its scope in messages indexed.
 
 ### 12.3 Deliberately out of scope for v1
 
