@@ -147,3 +147,24 @@ The two required-field sets held up: `read`, `muted`, `pinned`, `archived`, `tim
 `newsletter_id`, `question`/`options`/`max_answer` and `phone` are all fields the real structs have.
 `color` on a new label is the one place the fake is looser than the struct, which marks it required -
 a missing colour is 0 to Go either way.
+
+## The error path, read at last
+
+`ui/rest/middleware/recovery.go` is the middleware that turns a panic into a response, and it settles
+what the fake was guessing at:
+
+- a plain panic becomes **500, `INTERNAL_SERVER_ERROR`**, with `fmt.Sprintf("%v", err)` as the message;
+- a bind failure becomes **400, `VALIDATION_ERROR`**, "Invalid request body" or "Invalid request query";
+- a `GenericError` - `ValidationError`, `DeviceStateError`, `notFoundError` and the rest - becomes its
+  own status and code, so a validation panic is 400 `VALIDATION_ERROR` and a missing label is 404
+  `NOT_FOUND`;
+- a context deadline becomes 504 `GATEWAY_TIMEOUT`, and `ErrRecipientNotOnWhatsApp` becomes the
+  `InvalidJID` status and code.
+
+The fake's 400 and 500 were already the right shapes; the 500's code is now the bridge's own.
+
+The same reading fixed a smaller thing. `pageQueryInt` rejects a zero `limit` or `count` only in the
+handlers that use it - the chat lists, the newsletter lists, calls, schedules and blasts - and
+`pagination_test.go` says the rest return everything for `limit=0`. The fake rejected a zero on every
+route with a `limit`, which would have refused a request `GET /labels` accepts. It rejects a zero only
+on the three routes here that really do.
