@@ -221,10 +221,10 @@ async fn a_client_that_stops_reading_does_not_stall_its_own_lanes() {
 
 /// A read error on a connection is not silent.
 ///
-/// **This one asks the fix for a decision the review did not make:** the daemon
-/// has to tell the interface, not only the log, or the client is left guessing
-/// why it went deaf. A `Notice` at warn or error is the smallest form of that.
-    #[ignore = "fix 6 not landed"]
+/// The daemon tells the interface, not only the log: a warn `Notice` goes out before the connection
+/// closes (`socket.rs`). The test is written and has not been executed - it is the one socket
+/// invariant with no green run behind it, which is what the ignore now says.
+#[ignore = "written, not yet executed"]
 #[tokio::test]
 async fn a_read_error_is_not_silent() {
     let dir = scratch("read-error");
