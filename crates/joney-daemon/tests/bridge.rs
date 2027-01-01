@@ -28,6 +28,8 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /devices", "", "device_id"),
     ("GET /devices/*/status", "", ""),
     ("POST /devices/*/logout", "", ""),
+    ("DELETE /devices/*", "", ""),
+    ("POST /devices/*/reconnect", "", ""),
     ("GET /chats", "", "limit offset search has_media archived label_id include_labels"),
     ("GET /chat/*/messages", "", "limit offset start_time end_time search media_only is_from_me include_labels"),
     ("POST /chat/*/history", "", "count"),
@@ -56,6 +58,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /message/*/update", "phone message", "media_type"),
     ("POST /message/*/revoke", "phone", ""),
     ("POST /message/*/star", "phone", ""),
+    ("POST /message/*/unstar", "phone", ""),
+    ("POST /message/*/delete", "phone", ""),
+    ("POST /message/*/played", "phone", ""),
     ("POST /message/*/forward", "phone", "duration force_reupload"),
     ("POST /message/*/poll-vote", "phone options", ""),
     ("GET /message/*/download", "phone", ""),
@@ -339,6 +344,8 @@ impl Fake {
             "POST /group/member-add-mode" => "Group member add mode updated",
             "POST /group/join-approval" => "Group join approval updated",
             "POST /devices/*/logout" => "Logout requested",
+            "POST /devices/*/reconnect" => "Reconnect requested",
+            "DELETE /devices/*" => "Device removed",
             _ => "done",
         };
         let results = match *route {
@@ -356,11 +363,18 @@ impl Fake {
                 "device_proxy": true, "webhook_headers": true, "login_code_body": true,
                 "labels": true, "ws_events": true,
                 "voip": false, "voice_calls": false, "video_calls": false, "call_media": false}),
-            "GET /devices" => json!({"data": self.slots.lock().unwrap().iter().map(slot).collect::<Vec<_>>()}),
+            "GET /devices" => {
+                // `ListDevices` answers a `pagination.Page`, so the rows come with the metadata.
+                let rows: Vec<Value> = self.slots.lock().unwrap().iter().map(slot).collect();
+                json!({"data": rows, "pagination": {"limit": 0, "offset": 0, "total": rows.len()}})
+            }
             "POST /devices" => {
-                let new = (given["device_id"].as_str().unwrap().to_string(), false);
-                let answer = slot(&new);
-                self.slots.lock().unwrap().push(new);
+                // `AddDevice` builds its own map rather than returning the `Device`: id,
+                // display_name, jid, state and created_at, with no phone_number.
+                let id = given["device_id"].as_str().unwrap().to_string();
+                let answer = json!({"id": id, "display_name": "Me", "jid": "",
+                                    "state": "disconnected", "created_at": "0001-01-01T00:00:00Z"});
+                self.slots.lock().unwrap().push((id, false));
                 answer
             }
             "GET /devices/*/status" => {
@@ -490,7 +504,12 @@ impl Fake {
             // `SetGroupPhotoResponse`.
             "POST /group/photo" => json!({"picture_id": "", "message": words}),
             // `{"device_id": ...}` and nothing else (`ui/rest/device.go`).
-            "POST /devices/*/logout" => json!({"device_id": id}),
+            "POST /devices/*/logout" | "POST /devices/*/reconnect" => json!({"device_id": id}),
+            // `POST /message/:id/played` answers a `GenericResponse`; unstar and delete answer with
+            // no results, like star.
+            "POST /message/*/played" => json!({"message_id": id, "status": "Message marked as played"}),
+            // `RemoveDevice` answers with no results.
+            "DELETE /devices/*" => return (200, json!({"code": "SUCCESS", "message": words})),
             // nothing to say, and the bridge does not say it
             _ => return (200, json!({"code": "SUCCESS", "message": words})),
         };
