@@ -279,9 +279,13 @@ pub async fn refresh_labels(daemon: &Daemon) {
         })
         .collect();
     if let Err(err) = daemon.store.replace_labels(&labels) {
-        // The event below tells the interface the label set changed. If the store did not
-        // take it, the panel shows labels the next start will not have.
+        // The event below tells the interface the label set changed. If the store did not take
+        // it, the panel shows labels the next start will not have, so it says so.
         tracing::warn!(error = %err, "the label set could not be stored");
+        daemon.emit(Event::Notice {
+            level: NoticeLevel::Warn,
+            text: "the labels changed on your phone but could not be saved here".into(),
+        });
     }
     daemon.emit(Event::LabelChanged { labels });
 }
@@ -588,10 +592,17 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
         BridgeEvent::GroupInfo(g) => {
             if let (Some(name), Ok(Some(mut chat))) = (g.name, daemon.store.chat(&g.chat_id)) {
                 chat.name = name;
-                if let Err(err) = daemon.store.upsert_chat(&chat) {
-                    tracing::warn!(error = %err, chat = %chat.jid, "a renamed group could not be stored");
+                match daemon.store.upsert_chat(&chat) {
+                    Ok(()) => daemon.emit(Event::ChatUpsert { chat }),
+                    Err(err) => {
+                        // not a chat to draw with a name the next start will not have.
+                        tracing::warn!(error = %err, chat = %chat.jid, "a renamed group could not be stored");
+                        daemon.emit(Event::Notice {
+                            level: NoticeLevel::Warn,
+                            text: format!("a group rename could not be stored: {err}"),
+                        });
+                    }
                 }
-                daemon.emit(Event::ChatUpsert { chat });
             }
             daemon.emit(Event::GroupInfoChanged {
                 group_jid: g.chat_id,
@@ -605,10 +616,17 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
                 if on {
                     chat.labels.push(label_id);
                 }
-                if let Err(err) = daemon.store.upsert_chat(&chat) {
-                    tracing::warn!(error = %err, chat = %chat.jid, "a label change could not be stored");
+                match daemon.store.upsert_chat(&chat) {
+                    Ok(()) => daemon.emit(Event::ChatUpsert { chat }),
+                    Err(err) => {
+                        // The same: the panel would show a label set the next start does not have.
+                        tracing::warn!(error = %err, chat = %chat.jid, "a label change could not be stored");
+                        daemon.emit(Event::Notice {
+                            level: NoticeLevel::Warn,
+                            text: format!("a label change could not be stored: {err}"),
+                        });
+                    }
                 }
-                daemon.emit(Event::ChatUpsert { chat });
             }
         }
         // Four channel events from the bridge, one event to the interface, and the
@@ -823,10 +841,17 @@ async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePay
             last_message_at: ts,
             ..Default::default()
         };
-        if let Err(err) = daemon.store.upsert_chat(&chat) {
-            tracing::warn!(error = %err, chat = %chat.jid, "a chat row could not be stored");
+        match daemon.store.upsert_chat(&chat) {
+            Ok(()) => daemon.emit(Event::ChatUpsert { chat }),
+            Err(err) => {
+                // Same shape as the conversation arm in session_link: a chat the store did not take is
+                tracing::warn!(error = %err, chat = %chat.jid, "a chat row could not be stored");
+                daemon.emit(Event::Notice {
+                    level: NoticeLevel::Warn,
+                    text: format!("a conversation could not be stored: {err}"),
+                });
+            }
         }
-        daemon.emit(Event::ChatUpsert { chat });
     }
 
     // `false` is a message that is here already, from the list or from sending it.
