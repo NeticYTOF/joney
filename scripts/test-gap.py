@@ -42,10 +42,20 @@ for line in doc.split('\n'):
 # that quietly drops rows reads exactly like a check with nothing to say.
 proto = open(os.path.join(ROOT, 'crates', 'joney-protocol', 'src', 'lib.rs'),
              encoding='utf-8', errors='replace').read()
-body = re.search(r'pub enum Command \{(.*?)\n\}', proto, re.S)
-if not body:
+start = proto.find('pub enum Command {')
+if start < 0:
     sys.exit('no `pub enum Command` in the protocol: this script would count every name as a command')
-variants = set(re.findall(r'(?m)^    ([A-Z]\w*)', body.group(1)))
+# Brace counting, not a non-greedy regex: the first version stopped at a `}` that was not the enum's
+# and read 11 variants out of 140, so the filter then dropped every real command and the list went
+# quiet. A count that is too small is worse than no count.
+i = proto.index('{', start); depth = 0; j = i
+while j < len(proto):
+    if proto[j] == '{': depth += 1
+    elif proto[j] == '}':
+        depth -= 1
+        if depth == 0: break
+    j += 1
+variants = set(re.findall(r'(?m)^    ([A-Z]\w*)', proto[i+1:j]))
 dropped = sorted(c for c in cited if c not in variants)
 cited = {c for c in cited if c in variants}
 if dropped:
