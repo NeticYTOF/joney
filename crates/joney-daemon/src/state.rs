@@ -116,7 +116,7 @@ impl Daemon {
                 Vec::new()
             }
         };
-        Ok(Arc::new(Daemon {
+        let daemon = Arc::new(Daemon {
             config: RwLock::new(config),
             store,
             client: RwLock::new(client),
@@ -128,7 +128,21 @@ impl Daemon {
             events_since_start: AtomicU64::new(0),
             dedup: Mutex::new(Dedup::default()),
             history: Mutex::new(History::default()),
-        }))
+        });
+        // A cache a previous run left over its cap shrinks now rather than waiting for the next
+        // download: a cap that only applies to files downloaded after the setting was added is not a
+        // cap on the disk a person is looking at. `try_current` because a daemon is also built in
+        // tests and in a bare context with no runtime, where there is nothing to spawn onto and the
+        // sweep will simply happen after the first download.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            let weak = Arc::downgrade(&daemon);
+            handle.spawn(async move {
+                if let Some(daemon) = weak.upgrade() {
+                    crate::cache::prune(&daemon).await;
+                }
+            });
+        }
+        Ok(daemon)
     }
 
     /// Send one event to every attached UI. No receiver is fine.
