@@ -21,6 +21,38 @@ const ME: &str = "10@s.whatsapp.net";
 const ANA: &str = "20@s.whatsapp.net";
 const GROUP: &str = "77@g.us";
 
+/// The fields an answer must carry, per route.
+///
+/// `ROUTES` says what a *request* must carry. This says what the *answer* must, and it exists
+/// because a fake that answers less than the bridge does is worse than no fake: the daemon fills in
+/// a default, the test asserts the default, and the test passes against a bridge that does not
+/// exist. Every route listed here is one where the daemon decodes named fields; a stub answer is a
+/// failure in `wrong`, which the harness already checks at the end of every test.
+const ANSWER_FIELDS: &[(&str, &str)] = &[
+    ("GET /devices/*", "id state created_at"),
+    ("GET /devices/*/passkey", "status challenge skip_handoff_ux"),
+    ("GET /devices/*/webhook", "webhook_url webhook_secret webhook_events webhook_headers"),
+    ("PATCH /devices/*/webhook", "webhook_url webhook_secret webhook_events webhook_headers"),
+    ("GET /devices/*/proxy", "device_id proxy_url effective_proxy_url reconnected"),
+    ("PUT /devices/*/proxy", "device_id proxy_url effective_proxy_url reconnected"),
+    ("POST /devices/*/proxy/check", "proxy_url reachable latency_ms"),
+    ("GET /newsletter/live-updates", "data"),
+    ("POST /newsletter/live-updates", "newsletter_id duration_seconds expires_at renewed_at last_error"),
+    ("GET /user/check", "is_on_whatsapp"),
+    ("GET /user/info", "data"),
+    ("GET /send/schedules", "data"),
+    ("POST /send/schedules/*/pause", "id status"),
+    ("POST /send/schedules/*/resume", "id status"),
+    ("POST /send/schedules/*/cancel", "id status"),
+    ("GET /user/my/groups", "data"),
+    ("GET /user/my/newsletters", "data"),
+    ("GET /group/info", "jid name participant_count"),
+    ("GET /group/invite-link", "invite_link"),
+    ("GET /newsletter/info", "id"),
+    ("GET /chats", "data"),
+    ("GET /chat/*/messages", "data"),
+];
+
 /// `method route`, the fields that must be there, and the ones that may be.
 const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /app/info", "", ""),
@@ -350,6 +382,30 @@ impl Fake {
             answer.len()
         );
         let _ = stream.write_all((head + &answer).as_bytes()).await;
+    }
+
+    /// Refuse an answer that is a stub rather than the bridge's shape.
+    ///
+    /// The check reads `results`, because that is what the daemon decodes: a page is `data`, and a
+    /// single object is the fields themselves. A route not named in `ANSWER_FIELDS` is not checked -
+    /// an empty body is the right answer for the twenty-seven routes whose arm is a `done()`.
+    fn check_answer(&self, route: &str, body: &Value) {
+        let Some((_, fields)) = ANSWER_FIELDS.iter().find(|(r, _)| *r == route) else { return };
+        let results = &body["results"];
+        // A page carries its rows under `data`; the fields named for a page route are the page's
+        // own, and `data` is one of them. A single object is checked field by field.
+        let mut missing: Vec<&str> = Vec::new();
+        for field in fields.split_whitespace() {
+            if results.get(field).is_none() {
+                missing.push(field);
+            }
+        }
+        if !missing.is_empty() {
+            self.wrong.lock().unwrap().push(format!(
+                "the answer to {route} is a stub: it has no {}",
+                missing.join(", ")
+            ));
+        }
     }
 
     fn answer(&self, method: &str, path: &str, given: Value) -> (u16, Value) {
@@ -835,7 +891,9 @@ impl Fake {
         // difference is invisible today. A method that started reading `results` there would pass
         // here and fail against a live bridge. That is a limit of this fixture, named rather than
         // hidden.
-        (200, json!({"code": "SUCCESS", "message": words, "results": results}))
+        let body = json!({"code": "SUCCESS", "message": words, "results": results});
+        self.check_answer(route.0, &body);
+        (200, body)
     }
 }
 
