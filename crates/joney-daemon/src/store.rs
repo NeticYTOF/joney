@@ -1850,6 +1850,79 @@ mod tests {
         assert_eq!(tables, 1, "an open store has no messages_fts table");
     }
 
+    /// The rule the search path exists for: a search never holds the store's lock for its
+    /// length. A write on another thread has to make progress while a search runs.
+    ///
+    /// The wait is bounded everywhere, so a regression fails here instead of hanging the
+    /// suite. The negative is worth proving in the window: make `search` hold the lock for
+    /// its whole length and this must fail with `during == 0`.
+    #[test]
+    fn a_write_during_a_search_still_finishes() {
+        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let s = std::sync::Arc::new(Store::in_memory().unwrap());
+        s.upsert_chat(&chat("a@s.whatsapp.net")).unwrap();
+        for i in 0..2000 {
+            s.upsert_message(&msg(
+                &format!("m{i}"),
+                "a@s.whatsapp.net",
+                i,
+                "the quick brown fox",
+            ))
+            .unwrap();
+        }
+
+        let go = std::sync::Arc::new(AtomicBool::new(false));
+        let writes = std::sync::Arc::new(AtomicU64::new(0));
+        let (tx, rx) = mpsc::channel::<()>();
+        {
+            let s = s.clone();
+            let go = go.clone();
+            let writes = writes.clone();
+            std::thread::spawn(move || {
+                while !go.load(Ordering::SeqCst) {
+                    std::thread::yield_now();
+                }
+                for i in 0..2000 {
+                    if s.upsert_message(&msg(
+                        &format!("during{i}"),
+                        "a@s.whatsapp.net",
+                        1_000_000 + i,
+                        "written while a search is running",
+                    ))
+                    .is_err()
+                    {
+                        return;
+                    }
+                    writes.fetch_add(1, Ordering::SeqCst);
+                    let _ = tx.send(());
+                }
+            });
+        }
+
+        go.store(true, Ordering::SeqCst);
+        // Let the writer get going, so the measurement below is about the search and not
+        // about how long a thread takes to start.
+        std::thread::sleep(Duration::from_millis(50));
+        let before = writes.load(Ordering::SeqCst);
+        let hits = s.search(None, "quick", 2000).unwrap();
+        let during = writes.load(Ordering::SeqCst) - before;
+
+        assert!(
+            !hits.is_empty(),
+            "the search found the messages it was searching for"
+        );
+        assert!(
+            during > 0,
+            "no write landed while the search ran, so it held the lock for its length \
+             ({before} writes had landed before it started)"
+        );
+        // Drain what the writer sent, so it is never blocked on a full channel.
+        while rx.try_recv().is_ok() {}
+    }
+
     #[test]
     fn search_ignores_case_in_any_alphabet() {
         let s = Store::in_memory().unwrap();
