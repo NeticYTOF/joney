@@ -1453,6 +1453,48 @@ pub struct ContactInfo {
     pub is_business: Option<bool>,
 }
 
+/// A group's invite link.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GroupInvite {
+    pub link: String,
+}
+
+/// How many local rows a clear took out. The chat stays; only its messages go.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChatCleared {
+    pub cleared: u64,
+}
+
+/// A status that was posted: the bridge's id for it, which is what deletes it later.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StatusPosted {
+    pub post_id: String,
+}
+
+/// A channel post's file, where it landed here.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChannelFile {
+    pub path: String,
+    pub size: u64,
+}
+
+/// A scheduled send the bridge accepted: the schedule, not a message.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ScheduleSent {
+    pub schedule_id: String,
+    pub scheduled_at: String,
+    pub next_run_at: String,
+    /// The time the client asked for, in milliseconds, echoed so a screen can redraw the row it
+    /// drew optimistically without trusting its own clock again.
+    pub at: i64,
+}
+
+/// Whether a number is on WhatsApp. The only thing the bridge answers, so the only thing here.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct PhoneCheck {
+    pub is_on_whatsapp: bool,
+}
+
 /// The daemon's answer to one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {

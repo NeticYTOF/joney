@@ -499,12 +499,12 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     watch_schedules(&daemon);
                     Reply::ok(
                         id,
-                        serde_json::json!({
-                            "schedule_id": sent.schedule_id,
-                        "scheduled_at": sent.scheduled_at,
-                            "next_run_at": sent.next_run_at,
-                            "at": at,
-                        }),
+                        joney_protocol::ScheduleSent {
+                            schedule_id: sent.schedule_id,
+                            scheduled_at: sent.scheduled_at,
+                            next_run_at: sent.next_run_at,
+                            at,
+                        },
                     )
                 }
                 Err(e) => refuse(id, e),
@@ -1116,7 +1116,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::GroupInvite { jid } => {
             let client = daemon.bridge_client();
             match client.group_invite_link(&jid, false).await {
-                Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
+                Ok(link) => Reply::ok(id, joney_protocol::GroupInvite { link }),
                 Err(e) => refuse(id, e),
             }
         }
@@ -1168,7 +1168,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::GroupRevokeInvite { jid } => {
             let client = daemon.bridge_client();
             match client.group_invite_link(&jid, true).await {
-                Ok(link) => Reply::ok(id, serde_json::json!({ "link": link })),
+                Ok(link) => Reply::ok(id, joney_protocol::GroupInvite { link }),
                 Err(e) => refuse(id, e),
             }
         }
@@ -1202,13 +1202,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             match client.fetch_to_file(&row.file_url, &path).await {
                 Ok(size) => {
                     crate::cache::prune(&daemon).await;
+                    // The bridge's own post row is not carried: the channel's list already has
+                    // it, and a second copy of a model this side does not own is a shape to keep
+                    // in step for nothing.
                     Reply::ok(
                         id,
-                        serde_json::json!({
-                            "path": path.to_string_lossy(),
-                            "size": size,
-                            "post": row,
-                        }),
+                        joney_protocol::ChannelFile {
+                            path: path.to_string_lossy().to_string(),
+                            size,
+                        },
                     )
                 }
                 Err(e) => refuse(id, e),
@@ -1445,7 +1447,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 error: result.as_ref().err().map(|e| e.to_string()),
             });
             match result {
-                Ok(sent) => Reply::ok(id, serde_json::json!({ "post_id": sent.message_id })),
+                Ok(sent) => Reply::ok(id, joney_protocol::StatusPosted { post_id: sent.message_id }),
                 Err(e) => refuse(id, e),
             }
         }
@@ -1621,7 +1623,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     unread: Some(false),
                     unread_count: Some(Some(0)),
                 });
-                Reply::ok(id, serde_json::json!({ "cleared": n }))
+                Reply::ok(id, joney_protocol::ChatCleared { cleared: n as u64 })
             }
             Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
         },
@@ -1653,7 +1655,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::ContactCheck { phone } => {
             let client = daemon.bridge_client();
             match client.user_check(&phone).await {
-                Ok(v) => Reply::ok(id, v),
+                Ok(v) => Reply::ok(id, joney_protocol::PhoneCheck { is_on_whatsapp: v.is_on_whatsapp }),
                 Err(e) => refuse(id, e),
             }
         }
