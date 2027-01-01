@@ -75,6 +75,10 @@ pub enum BridgeError {
     /// 429 from WhatsApp's own pacing, with the bridge's advice.
     #[error("sending is paced: {message}")]
     RateLimited { message: String, retry_after: Option<u64> },
+    /// 504 `GATEWAY_TIMEOUT`, or this client's own deadline: the bridge was there and WhatsApp was
+    /// not, or was too slow to answer. A different thing from a bridge that is not running.
+    #[error("WhatsApp did not answer in time: {detail}")]
+    Timeout { detail: String },
     #[error("the bridge answered {status}: {body}")]
     Status { status: u16, body: String },
     /// A 200 with a body this client could not read. Almost always a bridge
@@ -85,6 +89,19 @@ pub enum BridgeError {
     NoDevice,
     #[error("bad bridge url: {0}")]
     Url(String),
+}
+
+/// A transport failure, told apart: a bridge that never answered is not a bridge that is not
+/// there. Both used to arrive as "not reachable", which sends a person to check a process that is
+/// running fine.
+fn transport(e: reqwest::Error) -> BridgeError {
+    if e.is_timeout() {
+        BridgeError::Timeout {
+            detail: e.to_string(),
+        }
+    } else {
+        BridgeError::Unreachable(e.to_string())
+    }
 }
 
 impl BridgeError {
@@ -106,7 +123,24 @@ impl BridgeError {
                 let reason = message.strip_suffix(tail.as_str()).unwrap_or(message);
                 format!("{reason}. WhatsApp will take sends again in about {secs} seconds.")
             }
+            // The bridge's own 504 sentence is about its side of it ("Request timed out waiting
+            // for WhatsApp server response"); the person waiting needs the plain fact.
+            BridgeError::Timeout { .. } => String::from("WhatsApp did not answer in time."),
             other => other.to_string(),
+        }
+    }
+
+    /// The sentence for a send that failed.
+    ///
+    /// A timeout is the one failure that does not say whether the message went out: the bridge gave
+    /// up waiting, and WhatsApp may have taken the message anyway. So the sentence says that,
+    /// instead of inviting a second copy of something that already landed.
+    pub fn send_plain(&self) -> String {
+        match self {
+            BridgeError::Timeout { .. } => String::from(
+                "WhatsApp did not answer in time. The message may still have gone out, so check the chat before sending it again.",
+            ),
+            other => other.plain(),
         }
     }
 
@@ -123,6 +157,7 @@ impl BridgeError {
                 retry_after: json["results"]["retry_after"].as_u64(),
                 message: body,
             },
+            StatusCode::GATEWAY_TIMEOUT => BridgeError::Timeout { detail: body },
             other => BridgeError::Status {
                 status: other.as_u16(),
                 body,
@@ -157,11 +192,11 @@ impl Client {
             .user_agent(concat!("joney/", env!("CARGO_PKG_VERSION")))
             .default_headers(headers)
             .build()
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         let outside = reqwest::Client::builder()
             .timeout(cfg.timeout)
             .build()
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         Ok(Client { http, outside, cfg })
     }
 
@@ -192,12 +227,12 @@ impl Client {
         let resp = req
             .send()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         let status = resp.status();
         let body = resp
             .text()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         if !status.is_success() {
             return Err(BridgeError::from_status(status, body));
         }
@@ -216,7 +251,7 @@ impl Client {
         let resp = req
             .send()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         let status = resp.status();
         if status.is_success() {
             return Ok(());
@@ -274,7 +309,7 @@ impl Client {
             .get(url)
             .send()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -309,7 +344,7 @@ impl Client {
             .delete(url)
             .send()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         if resp.status().is_success() {
             Ok(())
         } else {
@@ -365,7 +400,7 @@ impl Client {
             .timeout(FILE_TIMEOUT)
             .send()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         let status = resp.status();
         if !status.is_success() {
             return Err(BridgeError::from_status(
@@ -376,7 +411,7 @@ impl Client {
         let bytes = resp
             .bytes()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         Ok(bytes.to_vec())
     }
 
@@ -405,7 +440,7 @@ impl Client {
             .timeout(FILE_TIMEOUT)
             .send()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         let status = resp.status();
         if !status.is_success() {
             return Err(BridgeError::from_status(
@@ -415,21 +450,21 @@ impl Client {
         }
         let mut file = tokio::fs::File::create(path)
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         let mut written = 0u64;
         while let Some(chunk) = resp
             .chunk()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?
+            .map_err(|e| transport(e))?
         {
             file.write_all(&chunk)
                 .await
-                .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+                .map_err(|e| transport(e))?;
             written += chunk.len() as u64;
         }
         file.flush()
             .await
-            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            .map_err(|e| transport(e))?;
         Ok(written)
     }
 

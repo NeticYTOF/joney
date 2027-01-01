@@ -185,7 +185,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             } else {
                 let client = daemon.bridge_client();
                 let target = joney_bridge::as_send_target(&chat_jid);
-                from_bridge(
+                from_bridge_send(
                     client
                         .send_text(&target, &text, reply_to.as_deref(), mentions, None)
                         .await,
@@ -295,7 +295,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let cap = caption.clone();
             let fname = filename.clone();
             let row_jid = chat_jid.clone();
-            finish_send(&daemon, &client_id, &chat_jid, from_bridge(result), move |sent, ts| {
+            finish_send(&daemon, &client_id, &chat_jid, from_bridge_send(result), move |sent, ts| {
                 let mut m = Message::new(sent.id.clone(), row_jid.clone(), ts);
                 m.from_me = true;
                 m.text = cap.clone();
@@ -1063,7 +1063,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 .send_poll(&target, &question, options.clone(), max_answers)
                 .await;
             let row_jid = chat_jid.clone();
-            finish_send(&daemon, &client_id, &chat_jid, from_bridge(result), move |sent, ts| {
+            finish_send(&daemon, &client_id, &chat_jid, from_bridge_send(result), move |sent, ts| {
                 let mut m = Message::new(sent.id.clone(), row_jid.clone(), ts);
                 m.from_me = true;
                 m.kind = joney_protocol::MessageKind::Poll;
@@ -1724,6 +1724,17 @@ fn from_bridge(
         .map_err(|e| e.plain())
 }
 
+/// The same, for a send: a timeout does not say whether the message went out.
+fn from_bridge_send(
+    result: Result<joney_bridge::models::SendResult, joney_bridge::BridgeError>,
+) -> Result<SentId, String> {
+    result
+        .map(|sent| SentId {
+            id: sent.message_id,
+        })
+        .map_err(|e| e.send_plain())
+}
+
 fn finish_send<F>(
     daemon: &Arc<Daemon>,
     client_id: &str,
@@ -1822,6 +1833,7 @@ fn refuse(id: String, err: joney_bridge::BridgeError) -> Reply {
         E::Unreachable(_) => ErrorCode::BridgeUnavailable,
         E::DeviceNotReady { .. } | E::NoDevice => ErrorCode::NotPaired,
         E::RateLimited { .. } => ErrorCode::RateLimited,
+        E::Timeout { .. } => ErrorCode::Timeout,
         _ => ErrorCode::BridgeError,
     };
     Reply::err(id, code, err.plain())

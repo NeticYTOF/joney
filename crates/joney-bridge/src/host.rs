@@ -214,7 +214,7 @@ impl SessionHost for BridgeHost {
                     },
                 )
                 .await
-                .map_err(|e| SessionError::Transport(e.plain()))?;
+                .map_err(|e| SessionError::Transport(e.send_plain()))?;
             Ok(SentText {
                 id: sent.message_id,
                 jid: to,
@@ -250,7 +250,7 @@ impl SessionHost for BridgeHost {
             let sent = client
                 .send_text(&target, &text, None, Vec::new(), None)
                 .await
-                .map_err(|e| SessionError::Transport(e.plain()))?;
+                .map_err(|e| SessionError::Transport(e.send_plain()))?;
             Ok(SentText {
                 id: sent.message_id,
                 jid: to,
