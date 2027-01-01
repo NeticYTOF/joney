@@ -119,10 +119,19 @@ async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<Cycle> {
     daemon.forget_history();
 
     // 4. The chat list, because events missed while we were away are not replayed.
-    // `Ok` is announced only once the refetch has landed, so a UI that sees it
-    // knows its view is current rather than merely connected.
-    if daemon.me().is_some_and(|a| a.state == AccountState::LoggedIn) {
-        settle(&daemon).await;
+    // It is read on every connect, not only when the account row already says
+    // `LoggedIn`: a bridge that restarted with its account row empty is exactly
+    // when the interface would be told `Ok` over a list nobody had fetched, and a
+    // connected screen with nothing on it reads as lost chats rather than as a
+    // connection. `Ok` is announced only once the rows are in the store, so a
+    // screen that sees it knows its view is current rather than merely connected.
+    if !settle(&daemon).await {
+        let paired = daemon
+            .me()
+            .is_some_and(|a| a.state != AccountState::Disconnected || !a.jid.is_empty());
+        if paired {
+            anyhow::bail!("the chat list could not be read, so the interface would look connected and empty");
+        }
     }
     daemon.emit(Event::BridgeState {
         state: BridgeConnState::Ok,
@@ -158,13 +167,12 @@ fn speak_for(daemon: &Daemon, device: &str) {
 
 /// Everything a linked account needs once: its chats, what was missed, its
 /// labels, and being seen online if that was asked for.
-async fn settle(daemon: &Arc<Daemon>) {
-    match refresh_chats(daemon).await {
-        Ok(behind) => {
-            tokio::spawn(history::catch_up(daemon.clone(), behind));
-        }
-        Err(err) => tracing::warn!(error = %err, "chat refresh failed"),
-    }
+///
+/// Says whether the chat list landed, because that is the whole of what `Ok`
+/// means to the interface: connected *and* current. The rest of it - labels,
+/// presence - is not what the screen is made of and does not hold `Ok` back.
+async fn settle(daemon: &Arc<Daemon>) -> bool {
+    let landed = read_chats(daemon).await;
     let daemon = daemon.clone();
     tokio::spawn(async move {
         refresh_labels(&daemon).await;
@@ -172,6 +180,27 @@ async fn settle(daemon: &Arc<Daemon>) {
             let _ = daemon.bridge_client().send_presence(true).await;
         }
     });
+    landed
+}
+
+/// The rows the interface draws. Three attempts, because a bridge that has just
+/// restarted is briefly not ready to answer this, and because the alternative -
+/// giving up and showing a connected screen with nothing on it - is the one
+/// outcome that reads as "my chats are gone".
+async fn read_chats(daemon: &Arc<Daemon>) -> bool {
+    for attempt in 0..3u32 {
+        if attempt > 0 {
+            tokio::time::sleep(Duration::from_secs(u64::from(attempt) * 2)).await;
+        }
+        match refresh_chats(daemon).await {
+            Ok(behind) => {
+                tokio::spawn(history::catch_up(daemon.clone(), behind));
+                return true;
+            }
+            Err(err) => tracing::warn!(error = %err, attempt, "chat refresh failed"),
+        }
+    }
+    false
 }
 
 /// A phone was just linked. It sends its history over the next minute or two and
@@ -640,7 +669,9 @@ async fn apply_device(daemon: &Arc<Daemon>, kind: &str, p: joney_bridge::models:
             tokio::spawn(settle_in(daemon.clone()));
         }
         // whatever arrived while the bridge itself was cut off
-        "device.connected" if fresh => settle(daemon).await,
+        "device.connected" if fresh => {
+            settle(daemon).await;
+        }
         "device.logged_out" => daemon.emit(Event::BridgeState {
             state: BridgeConnState::LoggedOut,
             detail: Some(format!("this account was logged out{why}")),

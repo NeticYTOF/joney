@@ -92,6 +92,9 @@ struct Fake {
     asked: Mutex<Vec<(String, Value)>>,
     /// Everything that was asked wrongly. Always empty at the end of a test.
     wrong: Mutex<Vec<String>>,
+    /// How many chat-list reads to refuse, to stand in for a bridge that is not
+    /// ready to answer one yet.
+    chats_fail: Mutex<u32>,
     socket: broadcast::Sender<Value>,
 }
 
@@ -106,6 +109,7 @@ impl Fake {
             phone: Mutex::default(),
             asked: Mutex::default(),
             wrong: Mutex::default(),
+            chats_fail: Mutex::default(),
             socket: broadcast::channel(64).0,
         });
         let f = fake.clone();
@@ -253,6 +257,11 @@ impl Fake {
                 json!({"device_id": id, "is_logged_in": linked, "jid": if linked { "10:3@s.whatsapp.net" } else { "" }})
             }
             "GET /chats" => {
+                if *self.chats_fail.lock().unwrap() > 0 {
+                    let mut left = self.chats_fail.lock().unwrap();
+                    *left -= 1;
+                    return (500, json!({"code": "INTERNAL", "message": "not ready"}));
+                }
                 let chats = self.chats.lock().unwrap();
                 let skip = given["offset"].as_str().unwrap().parse().unwrap();
                 json!({"data": chats.iter().skip(skip).take(100).collect::<Vec<_>>(), "pagination": {"total": chats.len()}})
@@ -326,7 +335,9 @@ struct Joney {
 }
 
 impl Joney {
-    async fn start(fake: &Arc<Fake>, name: &str) -> Joney {
+    /// The daemon and the link, without waiting for anything: for tests that are
+    /// about what the interface is told and when.
+    async fn spawn(fake: &Arc<Fake>, name: &str) -> Joney {
         let dir = std::env::temp_dir().join(format!("joney-test-{}-{name}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let mut config = Config::default();
@@ -337,6 +348,11 @@ impl Joney {
         let events = daemon.events.subscribe();
         let mut joney = Joney { daemon: daemon.clone(), events, fake: fake.clone(), dir };
         tokio::spawn(link::run(daemon));
+        joney
+    }
+
+    async fn start(fake: &Arc<Fake>, name: &str) -> Joney {
+        let mut joney = Joney::spawn(fake, name).await;
         joney.until(|e| matches!(e, Event::BridgeState { state: BridgeConnState::Ok, .. })).await;
         joney
     }
@@ -712,4 +728,46 @@ async fn a_question_does_not_wait_for_a_send() {
     }
     answered.sort();
     assert_eq!(answered, ["ask", "draft"]);
+}
+
+
+#[tokio::test]
+async fn connected_is_not_said_until_the_list_it_draws_has_been_fetched() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 10);
+    // The socket will be up and the chat list will not come, which is what a
+    // bridge that has just restarted looks like for a moment.
+    *fake.chats_fail.lock().unwrap() = 1000;
+    let mut joney = Joney::spawn(&fake, "blank").await;
+
+    // Long enough to outlast the refetch's own retries: the list will not come
+    // while the bridge is refusing it, so nothing may be said as connected.
+    let mut told_connected = false;
+    let mut said_reconnecting = false;
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(9);
+    while tokio::time::Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(200), joney.events.recv()).await {
+            Ok(Ok(Event::BridgeState { state: BridgeConnState::Ok, .. })) => {
+                told_connected = true;
+                break;
+            }
+            Ok(Ok(Event::BridgeState { state: BridgeConnState::Reconnecting, .. })) => {
+                said_reconnecting = true;
+            }
+            _ => {}
+        }
+    }
+    assert!(!told_connected, "the interface was told connected with an empty list to draw");
+    assert!(said_reconnecting, "it should have said reconnecting rather than connected");
+    assert!(!fake.asked("GET /chats").is_empty(), "the list was never even asked for");
+    assert!(joney.daemon.store.chat(ANA).unwrap().is_none(), "nothing was fetched, so nothing can be drawn");
+
+    // and the moment the list does come, the rows are there before `Ok` is said
+    *fake.chats_fail.lock().unwrap() = 0;
+    joney.until(|e| matches!(e, Event::BridgeState { state: BridgeConnState::Ok, .. })).await;
+    assert!(
+        joney.daemon.store.chat(ANA).unwrap().is_some(),
+        "connected before the chat list landed, so the screen would be blank"
+    );
+    joney.end();
 }
