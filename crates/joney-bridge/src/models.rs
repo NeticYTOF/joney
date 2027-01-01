@@ -224,7 +224,7 @@ pub struct SendResult {
 /// The status is one of `active`, `running`, `paused`, `completed`, `failed`, `cancelled`
 /// (`validations/schedule_validation.go`). The recurrence fields are not read yet: nothing here
 /// repeats a send.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, serde::Serialize)]
 #[serde(default)]
 pub struct Schedule {
     pub id: String,

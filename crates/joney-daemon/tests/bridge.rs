@@ -57,6 +57,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /send/poll", "phone question options max_answer", ""),
     ("POST /send/sticker", "phone sticker", "reply_message_id sticker_url"),
     ("POST /send/presence", "type", "is_forwarded"),
+    ("GET /send/schedules", "", "status search message_type limit offset"),
     ("POST /send/chat-presence", "phone action", ""),
     ("POST /message/*/read", "phone", ""),
     ("POST /message/*/reaction", "phone emoji", ""),
@@ -580,6 +581,20 @@ impl Fake {
             // `,string` in Go, so they are strings here, and `name`/`description` are `Text`.
             "GET /user/my/newsletters" => json!({"data": [channel("5@newsletter")],
                 "pagination": {"limit": 0, "offset": 0, "total": 1}}),
+            // `GET /send/schedules` answers a page of `send.Schedule`; the statuses are the ones
+            // `validations/schedule_validation.go` accepts.
+            "GET /send/schedules" => {
+                let wanted = given["status"].as_str().unwrap_or("");
+                let rows: Vec<Value> = [("S1", "active"), ("S2", "failed")]
+                    .into_iter()
+                    .filter(|(_, status)| wanted.is_empty() || *status == wanted)
+                    .map(|(id, status)| json!({"id": id, "message_type": "text",
+                        "phone": ANA, "summary": "later", "status": status,
+                        "scheduled_at": "2026-12-24T11:00:00Z", "next_run_at": "2026-12-24T11:00:00Z",
+                        "last_error": if status == "failed" { "the phone was offline" } else { "" }}))
+                    .collect();
+                json!({"data": rows, "pagination": {"limit": 0, "offset": 0, "total": rows.len()}})
+            }
             "GET /user/check" => json!({"is_on_whatsapp": true}),
             "POST /user/presence/subscribe" => json!({"subscribed": true, "jid": ANA}),
             "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c", "address": "",
@@ -1842,5 +1857,25 @@ async fn a_scheduled_send_is_a_schedule_and_not_a_message() {
         "RFC 3339 in UTC, not milliseconds: {stamp}"
     );
     assert_eq!(asked[0]["timezone"], "Asia/Kolkata", "the zone the bridge requires beside it");
+    joney.end();
+}
+
+/// The schedule list is a page of rows with the statuses the bridge validates.
+#[tokio::test]
+async fn the_schedule_list_is_read_and_filtered() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "schedules").await;
+
+    let all = joney.get(Command::SchedulesList { status: None }).await;
+    assert_eq!(all.as_array().map(Vec::len), Some(2), "both rows: {all}");
+    assert_eq!(all[1]["status"], "failed");
+    assert_eq!(all[1]["last_error"], "the phone was offline", "the error travels with the row");
+
+    let failed = joney.get(Command::SchedulesList { status: Some(s("failed")) }).await;
+    assert_eq!(failed.as_array().map(Vec::len), Some(1), "one row when filtered: {failed}");
+    assert_eq!(
+        fake.asked("GET /send/schedules").last().unwrap()["status"], "failed",
+        "the filter is sent, not applied here"
+    );
     joney.end();
 }
