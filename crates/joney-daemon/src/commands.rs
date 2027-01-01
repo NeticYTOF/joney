@@ -12,8 +12,9 @@
 use std::sync::Arc;
 
 use joney_protocol::{
-    AccountState, ChatKind, ChatList, Command, Contact, DaemonStatus, ErrorCode, Event, GroupInfo,
-    GroupParticipant, MediaState, MediaWant, Message, MessagePage, Pairing, Reply, Timestamp,
+    AccountState, ChatKind, ChatList, Command, Contact, DaemonStatus, Diagnostics, ErrorCode, Event,
+    GroupInfo, GroupParticipant, MediaState, MediaWant, Message, MessagePage, NoticeLevel, Pairing,
+    Reply, Timestamp,
 };
 
 use joney_bridge::models::GroupAction;
@@ -532,6 +533,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 m.ack = joney_protocol::Ack::Sent;
                 m
             });
+            Reply::ok_empty(id)
         }
 
         Command::SendContact { chat_jid, name, phone } => {
@@ -551,6 +553,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 m.ack = joney_protocol::Ack::Sent;
                 m
             });
+            Reply::ok_empty(id)
         }
 
         Command::SendLocation { chat_jid, latitude, longitude, name, address } => {
@@ -581,6 +584,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 m.ack = joney_protocol::Ack::Sent;
                 m
             });
+            Reply::ok_empty(id)
         }
 
         Command::ScheduleChange { schedule_id: schedule, action } => {
@@ -994,16 +998,23 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 }
             };
                 return match name {
-                    Some(name) => Reply::ok(
-                        id,
-                        joney_protocol::ContactInfo {
-                            jid,
-                            name: Some(name),
-                            phone: Some(joney_bridge::phone_of(&jid)).filter(|p| !p.is_empty()),
-                            about: None,
-                            is_business: None,
-                        },
-                    ),
+                    Some(name) => {
+                        // Read the number before the jid is moved into the answer: a struct
+                        // literal fills its fields in the order they are written.
+                        let phone = Some(joney_bridge::phone_of(&jid))
+                            .filter(|p| !p.is_empty())
+                            .map(str::to_string);
+                        Reply::ok(
+                            id,
+                            joney_protocol::ContactInfo {
+                                jid,
+                                name: Some(name),
+                                phone,
+                                about: None,
+                                is_business: None,
+                            },
+                        )
+                    }
                     None => Reply::err(
                         id,
                         ErrorCode::NotFound,
@@ -1014,23 +1025,27 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let client = daemon.bridge_client();
             let phone = number(&jid);
             match client.user_info(phone).await {
-                Ok(info) => Reply::ok(
-                    id,
-                    joney_protocol::ContactInfo {
-                        jid,
-                        name: Some(info.name).filter(|n| !n.is_empty()),
-                        // An LID hides the number: `phone_of` is empty for one, and the bridge's
-                        // `resolved_phone` is the only place the real number appears.
-                        phone: Some(if joney_bridge::phone_of(&jid).is_empty() {
-                            info.resolved_phone.clone()
-                        } else {
-                            joney_bridge::phone_of(&jid).to_string()
-                        })
-                        .filter(|p| !p.is_empty()),
-                        about: Some(info.status).filter(|a| !a.is_empty()),
-                        is_business: Some(!info.verified_name.is_empty()),
-                    },
-                ),
+                Ok(info) => {
+                    // An LID hides the number: `phone_of` is empty for one, and the bridge's
+                    // `resolved_phone` is the only place the real number appears. Read before the
+                    // jid moves into the answer.
+                    let phone = Some(if joney_bridge::phone_of(&jid).is_empty() {
+                        info.resolved_phone.clone()
+                    } else {
+                        joney_bridge::phone_of(&jid).to_string()
+                    })
+                    .filter(|p| !p.is_empty());
+                    Reply::ok(
+                        id,
+                        joney_protocol::ContactInfo {
+                            jid,
+                            name: Some(info.name).filter(|n| !n.is_empty()),
+                            phone,
+                            about: Some(info.status).filter(|a| !a.is_empty()),
+                            is_business: Some(!info.verified_name.is_empty()),
+                        },
+                    )
+                }
                 Err(e) => refuse(id, e),
             }
         }

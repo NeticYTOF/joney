@@ -453,7 +453,11 @@ impl SessionHost for SidecarHost {
                             return Ok(SessionState {
                                 paired: logged_in,
                                 connected,
-                                me,
+                                // The frame carries a string that is empty when the
+                                // sidecar has nothing to say. `SessionState.me` is
+                                // `Option` precisely so that "nobody knows" cannot
+                                // arrive as an empty account.
+                                me: (!me.is_empty()).then_some(me),
                             });
                         }
                         Frame::Error { what, why, .. } => {

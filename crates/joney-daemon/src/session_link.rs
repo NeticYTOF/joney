@@ -168,7 +168,7 @@ fn account_for(daemon: &Daemon) -> Account {
         device_id: daemon.active_device().unwrap_or_default(),
         jid: String::new(),
         phone: String::new(),
-        display_name: None,
+        display_name: String::new(),
         state: AccountState::Disconnected,
         is_business: false,
     }

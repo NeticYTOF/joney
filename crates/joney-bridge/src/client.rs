@@ -96,6 +96,10 @@ pub enum BridgeError {
     NoDevice,
     #[error("bad bridge url: {0}")]
     Url(String),
+    /// The bytes came back and could not be written where they belong. Not a bridge failure, but
+    /// it travels the same way: whoever asked for the file is the one who has to hear it.
+    #[error("the file could not be saved: {0}")]
+    Write(String),
 }
 
 /// A transport failure, told apart: a bridge that never answered is not a bridge that is not
@@ -611,7 +615,7 @@ impl Client {
         }
         let mut file = tokio::fs::File::create(path)
             .await
-            .map_err(transport)?;
+            .map_err(|e| BridgeError::Write(e.to_string()))?;
         let mut written = 0u64;
         while let Some(chunk) = resp
             .chunk()
@@ -620,12 +624,12 @@ impl Client {
         {
             file.write_all(&chunk)
                 .await
-                .map_err(transport)?;
+                .map_err(|e| BridgeError::Write(e.to_string()))?;
             written += chunk.len() as u64;
         }
         file.flush()
             .await
-            .map_err(transport)?;
+            .map_err(|e| BridgeError::Write(e.to_string()))?;
         Ok(written)
     }
 
@@ -1212,9 +1216,9 @@ impl Client {
         Ok(list
             .data
             .into_iter()
-            .map(|c| WireContact {
-                jid: c.jid,
-                name: c.best_name(),
+            .map(|c| {
+                let name = c.best_name();
+                WireContact { jid: c.jid, name }
             })
             .collect())
     }

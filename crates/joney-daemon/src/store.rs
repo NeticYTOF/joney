@@ -32,6 +32,11 @@ pub enum StoreError {
     Sqlite(#[from] rusqlite::Error),
     #[error("json: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("file: {0}")]
+    Io(#[from] std::io::Error),
+    /// The store was told to refuse this call. Only a test turns this on.
+    #[error("the store was told to refuse this call")]
+    Refused,
 }
 
 type Result<T> = std::result::Result<T, StoreError>;
@@ -46,6 +51,12 @@ pub struct Store {
     /// currently speaking for. Adding this column now costs a line; adding it
     /// after a hundred thousand rows costs a migration and a week of bugs.
     account: Arc<std::sync::RwLock<String>>,
+    /// A test knob: while this is on, every store call fails.
+    ///
+    /// There is one funnel (`with`), so this cannot refuse only the writes. A test that needs a
+    /// write to fail turns it on for the one call that must fail and off again, which is enough to
+    /// drive the path where the copy here cannot be saved and the phone has the truth.
+    refuse: Arc<std::sync::atomic::AtomicBool>,
 }
 
 thread_local! {
@@ -191,6 +202,7 @@ impl Store {
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
             account: Arc::new(std::sync::RwLock::new(String::new())),
+            refuse: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -201,6 +213,7 @@ impl Store {
         Ok(Store {
             conn: Arc::new(Mutex::new(conn)),
             account: Arc::new(std::sync::RwLock::new(String::new())),
+            refuse: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -514,7 +527,15 @@ impl Store {
         self.meta_set("fts_state", state)
     }
 
+    /// Make every store call fail, for a test that needs one to. `false` puts it back.
+    pub fn refuse_store(&self, on: bool) {
+        self.refuse.store(on, std::sync::atomic::Ordering::Relaxed);
+    }
+
     fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
+        if self.refuse.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(StoreError::Refused);
+        }
         INSIDE_STORE.with(|inside| {
             assert!(
                 !inside.get(),
