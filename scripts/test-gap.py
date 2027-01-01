@@ -3,7 +3,7 @@
 Run from the repo root: python3 scripts/test-gap.py. A command in the table with no test naming it is
 the shortlist that stands between a green build and a build that means something.
 """
-import os, re
+import os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DOC = os.path.join(ROOT, 'docs', 'whatsapp-web-coverage.md')
@@ -35,6 +35,21 @@ for line in doc.split('\n'):
     proof = cells[2]
     for m in re.finditer(r'`([A-Z][A-Za-z]+)`', proof):
         cited.add(m.group(1))
+
+# Only a `Command` variant is a command. The proof cells also name enum values and error codes in
+# backticks (`GroupField`, `Unsupported`, `Video`), and counting those as commands invented eight
+# gaps that no amount of test writing could close. The filter is printed rather than silent: a check
+# that quietly drops rows reads exactly like a check with nothing to say.
+proto = open(os.path.join(ROOT, 'crates', 'joney-protocol', 'src', 'lib.rs'),
+             encoding='utf-8', errors='replace').read()
+body = re.search(r'pub enum Command \{(.*?)\n\}', proto, re.S)
+if not body:
+    sys.exit('no `pub enum Command` in the protocol: this script would count every name as a command')
+variants = set(re.findall(r'(?m)^    ([A-Z]\w*)', body.group(1)))
+dropped = sorted(c for c in cited if c not in variants)
+cited = {c for c in cited if c in variants}
+if dropped:
+    print('not commands, dropped:', ', '.join(dropped))
 
 missing = sorted(c for c in cited if f'Command::{c}' not in corpus)
 print('cited commands:', len(cited))
