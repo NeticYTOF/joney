@@ -717,7 +717,7 @@ async fn apply_device(daemon: &Arc<Daemon>, kind: &str, p: joney_bridge::models:
             if p.is_active != Some(false) {
                 daemon.emit(Event::Notice {
                     level: NoticeLevel::Warn,
-                    text: "WhatsApp is not letting this account start new chats for a while".into(),
+                    text: "WhatsApp is not letting this account start new chats for a while · it usually lifts on its own".into(),
                 });
             }
             return;
@@ -758,7 +758,7 @@ async fn apply_device(daemon: &Arc<Daemon>, kind: &str, p: joney_bridge::models:
         }),
         "device.temporary_ban" => daemon.emit(Event::Notice {
             level: NoticeLevel::Error,
-            text: format!("WhatsApp has banned this account for a while{why}"),
+            text: format!("WhatsApp has banned this account for a while{why} · waiting it out is the only thing that lifts it"),
         }),
         _ => {}
     }

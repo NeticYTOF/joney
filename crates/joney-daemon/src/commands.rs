@@ -111,7 +111,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         d.not_opened(&jid);
                         d.emit(Event::Notice {
                             level: joney_protocol::NoticeLevel::Error,
-                            text: format!("couldn't load messages · {err}"),
+                            text: format!("couldn't load messages · {err} · the phone may be offline; try again"),
                         });
                     }
                 });
@@ -339,7 +339,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         tracing::warn!(error = %err, "a reaction could not be stored");
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
-                            text: "your reaction reached your phone but could not be saved here".into(),
+                            text: "your reaction reached your phone but could not be saved here · it will be gone from this window after a refresh".into(),
                         });
                     }
                     if let Ok(reactions) = daemon.store.reactions(&message_id) {
@@ -370,7 +370,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         tracing::warn!(error = %err, "a reaction could not be stored");
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
-                            text: "your reaction reached your phone but could not be saved here".into(),
+                            text: "your reaction reached your phone but could not be saved here · it will be gone from this window after a refresh".into(),
                         });
                     }
                     if let Ok(reactions) = daemon.store.reactions(&message_id) {
@@ -406,7 +406,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         tracing::warn!(error = %err, "an edit could not be stored");
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
-                            text: "the edit reached your phone but this copy still has the old text".into(),
+                            text: "the edit reached your phone but this copy still has the old text · it will read unedited here until joney restarts".into(),
                         });
                     }
                     daemon.emit(Event::MessageEdit {
@@ -436,7 +436,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         tracing::warn!(error = %err, message = %message_id, "the revoked mark could not be stored");
                         daemon.emit(Event::Notice {
                             level: NoticeLevel::Warn,
-                            text: "the message was deleted on your phone but this copy still has it".into(),
+                            text: "the message was deleted on your phone but this copy still has it · it will go when joney next reads the chat".into(),
                         });
                     }
                     daemon.emit(Event::MessageRevoked {
@@ -777,7 +777,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 tracing::warn!(error = %err, "a chat flag could not be stored");
                 daemon.emit(Event::Notice {
                     level: NoticeLevel::Warn,
-                    text: "that change reached your phone but could not be saved here".into(),
+                    text: "that change reached your phone but could not be saved here · it will be undone in this window after a refresh".into(),
                 });
             }
             daemon.emit(Event::ChatFlagChanged {
@@ -914,7 +914,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 if let Err(err) = download_media(&d, &jid, &mid, want).await {
                     d.emit(Event::Notice {
                         level: joney_protocol::NoticeLevel::Error,
-                        text: format!("couldn't download that file · {err}"),
+                        text: format!("couldn't download that file · {err} · try again; the phone may be offline"),
                     });
                 }
             });

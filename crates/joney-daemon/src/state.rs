@@ -220,7 +220,7 @@ impl Daemon {
                 tracing::error!(error = %err, device = ?device_id, "the bridge client could not be pointed at this slot and still points at the previous one");
                 self.emit(Event::Notice {
                     level: joney_protocol::NoticeLevel::Error,
-                    text: format!("could not switch to this device's connection · {err}"),
+                    text: format!("could not switch to this device's connection · {err} · joney is still on the previous one"),
                 });
             }
         }
