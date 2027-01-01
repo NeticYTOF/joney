@@ -105,7 +105,9 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /group/announce", "group_id announce", ""),
     ("POST /group/leave", "group_id", ""),
     ("POST /group/join-with-link", "link", ""),
-    ("GET /group/info-from-link", "link", ""),
+    // `Link` is allowed as well as `link`: the bridge's request struct has no `query` tag on that
+    // field, so the client sends both spellings rather than guess which one Fiber reads.
+    ("GET /group/info-from-link", "link", "Link"),
     ("GET /group/info-from-link", "link", ""),
     ("GET /group/participant-requests", "group_id", "limit offset"),
     ("POST /group/participant-requests/approve", "group_id participants", ""),
