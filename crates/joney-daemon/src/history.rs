@@ -73,13 +73,27 @@ fn say_lost(daemon: &Daemon, lost: usize) {
 
 /// The newest messages of a chat, back to `newest` if there is one, or a single
 /// page of `limit` if there is not.
-async fn newest(daemon: &Daemon, jid: &str, newest: Option<Timestamp>, limit: u32) -> Result<Vec<Message>, BridgeError> {
+/// The rows are returned whether or not a later page failed: they are in the store
+/// either way, and a caller that drops them on the error leaves the interface
+/// believing a chat is empty while the store has the messages.
+async fn newest(
+    daemon: &Daemon,
+    jid: &str,
+    newest: Option<Timestamp>,
+    limit: u32,
+) -> (Vec<Message>, Result<(), BridgeError>) {
     let client = daemon.bridge_client();
     let size = if newest.is_some() { PAGE } else { limit.clamp(1, PAGE) };
     let mut fresh = Vec::new();
     let mut lost = 0usize;
     for n in 0..PAGES {
-        let page = client.messages(jid, size, n * size, None, None).await?;
+        let page = match client.messages(jid, size, n * size, None, None).await {
+            Ok(page) => page,
+            Err(err) => {
+                say_lost(daemon, lost);
+                return (fresh, Err(err));
+            }
+        };
         let oldest = page.data.iter().map(|w| wire_to_message(w).ts).min();
         let (mut stored, missed) = take_in(daemon, &page.data);
         fresh.append(&mut stored);
@@ -93,7 +107,7 @@ async fn newest(daemon: &Daemon, jid: &str, newest: Option<Timestamp>, limit: u3
         }
     }
     say_lost(daemon, lost);
-    Ok(fresh)
+    (fresh, Ok(()))
 }
 
 /// Fill in what was missed. Runs beside everything else and never fails loudly:
@@ -112,9 +126,13 @@ pub async fn catch_up(daemon: Arc<Daemon>, behind: Vec<Behind>) {
         let (daemon, slots) = (daemon.clone(), slots.clone());
         work.spawn(async move {
             let _slot = slots.acquire_owned().await;
-            match newest(&daemon, &chat.jid, chat.newest, 1).await {
-                Ok(fresh) => landed(&daemon, &chat.jid, &fresh, chat.newest),
-                Err(err) => tracing::warn!(error = %err, chat = %chat.jid, "could not catch up"),
+            let (fresh, outcome) = newest(&daemon, &chat.jid, chat.newest, 1).await;
+            // What did land is said even when a later page failed, because those
+            // rows are in the store and a chat that grows without the interface
+            // hearing about it is the state this file exists to prevent.
+            landed(&daemon, &chat.jid, &fresh, chat.newest);
+            if let Err(err) = outcome {
+                tracing::warn!(error = %err, chat = %chat.jid, "could not catch up");
             }
         });
     }
@@ -158,16 +176,20 @@ fn landed(daemon: &Daemon, jid: &str, fresh: &[Message], since: Option<Timestamp
 
 /// The newest page of a chat somebody just opened.
 pub async fn open(daemon: &Daemon, jid: &str, limit: u32) -> Result<(), BridgeError> {
-    let fresh = newest(daemon, jid, None, limit).await?;
+    let (fresh, outcome) = newest(daemon, jid, None, limit).await;
+    // A chat that was opened gets drawn from whatever arrived, and the failure is
+    // reported after that rather than instead of it.
     landed(daemon, jid, &fresh, None);
-    Ok(())
+    outcome
 }
 
 /// The page before the oldest message here. Says how many were new; none means
 /// the bridge has nothing older.
 pub async fn older(daemon: &Daemon, jid: &str, limit: u32) -> Result<u32, BridgeError> {
     let Some((oldest, _)) = daemon.store.span(jid).ok().flatten() else {
-        return Ok(newest(daemon, jid, None, limit).await?.len() as u32);
+        let (fresh, outcome) = newest(daemon, jid, None, limit).await;
+        outcome?;
+        return Ok(fresh.len() as u32);
     };
     let client = daemon.bridge_client();
     let size = limit.clamp(20, PAGE);
