@@ -156,19 +156,18 @@ A screen that stays open needs a refresh, not a subscription, until there is a `
 | `diagnostics` | the diagnostics screen: the bridge's own metrics and the app's | each half can be missing; the reply names which, and the screen has to draw that rather than fail |
 | `storage_info` | how much the store and the media cache take | `media_cache_bytes` is the cap, not the current size: label it as the cap |
 
-## Replies that are still not a protocol type
+## Replies that are not a protocol type
 
-The ones that were bridge models are mapped now: `Schedule`, `ChannelSubscription`, `GroupSummary`,
-`ChannelList` for the channel tab, and `ContactInfo` with its optional fields. What is left:
+One, on purpose: `PasskeyChallenge.challenge` is the bridge's WebAuthn public-key request, kept as
+JSON because the platform authenticator consumes it verbatim and nothing on this side reads inside
+it. `hello` answers a small object built in the arm, which is the daemon's own answer rather than
+the bridge's.
 
-- **`serde_json::Value` straight from the bridge:** the eleven `device_*` commands,
-  `business_profile` and `contact_check`. Each answers whatever the bridge's own model holds, and
-  the interface reads it untyped. Typing them means reading those bridge models first and deciding
-  which fields a screen is allowed to depend on - one commit per model, and none of them invented.
-- **A small object built in the arm:** `group_invite` and `group_revoke_invite` (`link`),
-  `send_status` (`post_id`), `chat_clear` (`cleared`), `channel_download` (`path`, `size`, `post`),
-  `schedule_send` (the schedule's id and time). A `{"link": ...}` is fine to read; it is the
-  decision to leave it that way that has not been made.
+Everything else the daemon answers is a type in `joney-protocol`. The ones this work order needed
+and did not have are now there: `Schedule`, `ChannelSubscription`, `ChannelList`, `GroupSummary`,
+`ContactInfo`, `GroupInvite`, `ChatCleared`, `StatusPosted`, `ChannelFile`, `ScheduleSent`,
+`PhoneCheck`, `DeviceInfo`, `PasskeyChallenge`, `WebhookConfig`, `DeviceProxy`, `ProxyCheck` and
+`BusinessProfile`, each mapped in the daemon from the bridge's own Go model.
 
 ## What this order is not
 
