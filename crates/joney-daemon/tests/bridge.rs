@@ -2693,3 +2693,46 @@ async fn a_cleared_chat_says_how_many_rows_went() {
     assert!(cleared["cleared"].is_number(), "a count, not a bare ok: {cleared}");
     joney.end();
 }
+
+#[tokio::test]
+async fn a_device_proxy_is_typed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-device-proxy").await;
+    let proxy = joney.get(Command::DeviceProxy { device_id: s("sales") }).await;
+    assert_eq!(proxy["device_id"], "sales");
+    assert_eq!(proxy["proxy_url"], "", "the device's own proxy, empty for none");
+    assert_eq!(proxy["effective_proxy_url"], "", "and what the connection actually uses");
+    assert_eq!(proxy["reconnected"], false);
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_scheduled_send_answers_the_schedule_it_made() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-scheduled-send").await;
+    let made = joney
+        .get(Command::ScheduleSend {
+            chat_jid: s(ANA),
+            text: s("later"),
+            at: 1_800_000_000_000,
+            timezone: s("Asia/Calcutta"),
+        })
+        .await;
+    assert!(made["schedule_id"].is_string(), "a schedule id, not a message id: {made}");
+    assert_eq!(made["at"], 1_800_000_000_000i64, "the time that was asked for, echoed back");
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_channel_file_says_where_it_landed() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-channel-file").await;
+    let file = joney
+        .get(Command::ChannelDownload { channel_id: s("5@newsletter"), server_id: 7 })
+        .await;
+    let path = file["path"].as_str().unwrap_or_default();
+    assert!(path.ends_with("a.jpg"), "the path, as a string the screen can open: {file}");
+    assert!(file["size"].is_number(), "and how much came down");
+    assert!(file.get("post").is_none(), "the bridge's post row is not carried: the list has it");
+    joney.end();
+}
