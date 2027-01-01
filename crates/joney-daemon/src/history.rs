@@ -98,6 +98,18 @@ async fn newest(
         let (mut stored, missed) = take_in(daemon, &page.data);
         fresh.append(&mut stored);
         lost += missed;
+        // An empty page says the bridge has nothing right now, which is also what a
+        // bridge that has just restarted says; only a short page is evidence that
+        // the chat has no more. Marking the chat exhausted on an empty answer hid
+        // the rest of a history for the life of the process, because nothing clears
+        // the mark except asking the phone.
+        if page.data.is_empty() {
+            break;
+        }
+        if newest.is_none() && fresh.len() >= limit as usize {
+            // Enough for what was asked: a preview wants one line.
+            break;
+        }
         if (page.data.len() as u32) < size {
             daemon.mark_exhausted(jid, true);
             break;
@@ -203,8 +215,10 @@ pub async fn older(daemon: &Daemon, jid: &str, limit: u32) -> Result<u32, Bridge
         let (stored, lost) = take_in(daemon, &page.data);
         say_lost(daemon, lost);
         let fresh = stored.len() as u32;
+        // The same rule as the newest page: a short page is the end of the
+        // history, an empty one is only the end of what the bridge can answer now.
         let end = (page.data.len() as u32) < size;
-        if end {
+        if end && !page.data.is_empty() {
             daemon.mark_exhausted(jid, true);
         }
         if fresh > 0 || end {
