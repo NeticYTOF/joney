@@ -1046,6 +1046,25 @@ where
     Option::<T>::deserialize(d).map(Some)
 }
 
+/// Which of the four channel things happened.
+///
+/// The bridge reports four - a post, a follow, an unfollow, a mute change - and the
+/// daemon sends one event carrying this, so the interface switches on one name and
+/// reads which it was. The bridge gives the channel's jid and nothing else, so this
+/// is everything the event can say beyond which channel it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum NewsletterKind {
+    /// A live counter update for a post: something new in the channel.
+    Message,
+    /// We started following the channel.
+    Joined,
+    /// We stopped following the channel.
+    Left,
+    /// The channel's mute setting changed, in either direction.
+    Mute,
+}
+
 /// Everything the daemon pushes.
 ///
 /// The names are the spec's, and the UI switches on them. An event the daemon
@@ -1132,9 +1151,7 @@ pub enum Event {
     },
     NewsletterUpdate {
         jid: String,
-        reactions: Option<u32>,
-        views: Option<u32>,
-        forwards: Option<u32>,
+        kind: NewsletterKind,
     },
     CallOffer {
         call_id: String,

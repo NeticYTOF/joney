@@ -71,13 +71,18 @@ the list below because nothing emits them yet - the plan for them is
 
 ### 6. `NewsletterUpdate` - a channel got a post, or was joined, left or muted
 
-- Emitted: `crates/joney-daemon/src/link.rs:475`, `483` and `491` (message, join
-  or leave, mute).
-- Missing: a channel's unread badge and last-post line do not move while the
-  client is open. The message itself is stored, so opening the channel shows it -
-  the list just never says there is anything new.
-- What the interface needs: update the channel's row from the payload, or refetch
-  that chat. This one is the least urgent of the seven: nothing is lost, it is
+- Emitted: `crates/joney-daemon/src/link.rs:613-616`, one line per bridge event, through
+  the `newsletter` helper just below them.
+- Shape: `{ jid, kind }`, where `kind` is `message`, `joined`, `left` or `mute`. It used
+  to be three arms emitting the same payload with `reactions`, `views` and `forwards` on
+  it, all three always `None`; those fields are gone rather than left looking like data
+  that might arrive.
+- Missing: a channel's unread badge and last-post line do not move while the client is
+  open. The message itself is stored, so opening the channel shows it - the list just
+  never says there is anything new.
+- What the interface needs: switch on `kind`. `message` means refetch that channel's
+  posts; `joined` and `left` mean the channel belongs in or out of the list; `mute` means
+  refetch its flags. This one is the least urgent of the seven: nothing is lost, it is
   only quiet.
 
 ### 7. `SendQueued` - a message is waiting to go

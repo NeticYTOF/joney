@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use joney_bridge::BridgeEvent;
 use joney_protocol::{
+    NewsletterKind,
     Account, AccountState, Ack, Chat, ChatKind, ChatPresenceState, Event, Media, MediaKind,
     MediaState, Message, MessageKind, PresenceState, Timestamp,
 };
@@ -606,30 +607,13 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
                 daemon.emit(Event::ChatUpsert { chat });
             }
         }
-        BridgeEvent::NewsletterMessage { id } => {
-            daemon.emit(Event::NewsletterUpdate {
-                jid: id,
-                reactions: None,
-                views: None,
-                forwards: None,
-            });
-        }
-        BridgeEvent::NewsletterJoined { id } | BridgeEvent::NewsletterLeft { id } => {
-            daemon.emit(Event::NewsletterUpdate {
-                jid: id,
-                reactions: None,
-                views: None,
-                forwards: None,
-            });
-        }
-        BridgeEvent::NewsletterMute { id } => {
-            daemon.emit(Event::NewsletterUpdate {
-                jid: id,
-                reactions: None,
-                views: None,
-                forwards: None,
-            });
-        }
+        // Four channel events from the bridge, one event to the interface, and the
+        // kind says which of the four it was: "a new post" reads differently from
+        // "muted", and the payload the bridge gives is only ever the jid.
+        BridgeEvent::NewsletterMessage { id } => newsletter(daemon, id, NewsletterKind::Message),
+        BridgeEvent::NewsletterJoined { id } => newsletter(daemon, id, NewsletterKind::Joined),
+        BridgeEvent::NewsletterLeft { id } => newsletter(daemon, id, NewsletterKind::Left),
+        BridgeEvent::NewsletterMute { id } => newsletter(daemon, id, NewsletterKind::Mute),
         BridgeEvent::CallOffer(c) => {
             daemon.emit(Event::CallOffer {
                 call_id: c.call_id,
@@ -648,6 +632,11 @@ pub async fn apply(daemon: &Arc<Daemon>, event: BridgeEvent) {
             tracing::debug!(event = %event, "bridge event with no handler yet");
         }
     }
+}
+
+/// One channel event, whatever the bridge called it.
+fn newsletter(daemon: &Daemon, jid: String, kind: NewsletterKind) {
+    daemon.emit(Event::NewsletterUpdate { jid, kind });
 }
 
 fn call_state(daemon: &Daemon, call_id: String, state: String) {

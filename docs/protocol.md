@@ -126,6 +126,12 @@ something different from the person who typed the next.
 `SendQueued`, `SendResult`, `MediaProgress`, `MediaReady`, `Backlog`,
 `BridgeState`, `QueueDepth`, `Notice`.
 
+`NewsletterUpdate` is one event with a `kind` of `message`, `joined`, `left` or `mute`.
+The bridge reports four separate channel things; they arrive as one shape and the kind
+says which it was, so the interface switches on one event name and labels the row from
+the kind. The event carries nothing else beyond the channel's `jid`: the bridge does not
+pass on the name, the role or the mute state that the webhook carries.
+
 ## Socket lifecycle
 
 - The daemon starts, binds the socket, and serves.

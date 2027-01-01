@@ -133,3 +133,18 @@ is dropped rather than invented.
 message, keep-in-chat, broadcast lists, location and contact cards, sticker packs,
 catalogs, group history on add, and the phone's other linked devices. None can be
 built against the bridge host as it stands.
+
+## Channel events: four names for one nothing (fixed 1 Jan, unverified)
+
+`NewsletterMessage`, `NewsletterJoined`, `NewsletterLeft` and `NewsletterMute` all emitted
+the same `NewsletterUpdate` payload, with `reactions`, `views` and `forwards` set to
+`None` (`link.rs:609-632`), so the interface could not tell a new post from a mute change
+from a leave, and every one of them had to refetch the channel. One event now carries a
+`kind` of `message`, `joined`, `left` or `mute` (`NewsletterKind` in the protocol crate),
+emitted from one helper. Written in the no-compile window; not built.
+
+Still open behind it: the bridge drops the rest of what the webhook carries - `name` and
+`description` on a join, `role` on a leave, `mute` on a mute change, the posts on a
+message (the bridge's own `docs/webhook-payload.md:1126-1138` lists them). So `kind` is
+all the event can say today, and the fields the old payload promised were never going to
+be filled by anything.
