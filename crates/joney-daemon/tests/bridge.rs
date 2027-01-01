@@ -662,8 +662,10 @@ impl Fake {
             "GET /message/*/download" => json!({"message_id": id, "status": "downloaded",
                 "media_type": "image", "filename": "a.jpg", "file_path": "statics/media/a.jpg",
                 "file_url": format!("{}/statics/media/a.jpg", self.url), "file_size": 10}),
+            // `InfoResponse`: the resolved number is a sibling of `data`, not a field of the row.
             "GET /user/info" => json!({"data": [{"name": "Ana", "verified_name": "",
-                "status": "hi there", "picture_id": "", "devices": []}]}),
+                "status": "hi there", "picture_id": "", "devices": []}],
+                "resolved_phone": "20"}),
             // `RemoveAvatar` answers a message and no results.
             "DELETE /user/avatar" => Value::Null,
             "GET /user/avatar" => json!({"url": format!("{}/statics/face.jpg", self.url),
@@ -2808,5 +2810,15 @@ async fn a_passkey_response_answers_the_device_and_not_a_step() {
         .await;
     assert_eq!(ack["device_id"], "sales", "the route answers the device: {ack}");
     assert!(ack.get("status").is_none(), "and no step: the next one comes from device_passkey");
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_resolved_number_is_read_where_the_bridge_puts_it() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-resolved").await;
+    // A LID-addressed chat is the case this field exists for: `phone_of` cannot see the number.
+    let card = joney.get(Command::ContactInfo { jid: s("251556368777322@lid") }).await;
+    assert_eq!(card["phone"], "20", "resolved_phone is a sibling of the rows: {card}");
     joney.end();
 }

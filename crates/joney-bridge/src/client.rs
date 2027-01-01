@@ -1139,8 +1139,19 @@ impl Client {
 
     /// `GET /user/info`. The bridge answers with a list, even for one person.
     pub async fn user_info(&self, phone: &str) -> Result<UserInfo, BridgeError> {
-        let list: Rows<UserInfo> = self.get("/user/info", &[("phone", phone.to_string())]).await?;
-        Ok(list.data.into_iter().next().unwrap_or_default())
+        // `InfoResponse` in `domains/user/account.go` is `{data: [...], resolved_phone, resolved_lid}`:
+        // the resolved number is a sibling of the rows, not a field of one. Reading only `data` left
+        // it empty for every LID-addressed chat, which is the one case it exists for.
+        #[derive(serde::Deserialize, Default)]
+        #[serde(default)]
+        struct Info {
+            data: Vec<UserInfo>,
+            resolved_phone: String,
+        }
+        let answer: Info = self.get("/user/info", &[("phone", phone.to_string())]).await?;
+        let mut row = answer.data.into_iter().next().unwrap_or_default();
+        row.resolved_phone = answer.resolved_phone;
+        Ok(row)
     }
 
     /// `GET /user/avatar`: where the picture is, not the picture. Empty when
