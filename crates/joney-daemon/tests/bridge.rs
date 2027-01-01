@@ -34,7 +34,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("GET /devices/*/status", "", ""),
     ("GET /group/participants/export", "", "group_id"),
     ("GET /devices/*/passkey", "", ""),
-    ("POST /devices/*/passkey/response", "", ""),
+    ("POST /devices/*/passkey/response", "", "id type challenge response client_extension_results"),
     ("POST /devices/*/passkey/confirm", "", ""),
     ("GET /devices/*/webhook", "", ""),
     ("PATCH /devices/*/webhook", "", "webhook_url webhook_secret webhook_headers webhook_events webhook_insecure_skip_verify"),
@@ -2355,8 +2355,11 @@ async fn removing_a_device_is_a_delete() {
 
     let reply = joney.ask(Command::DeviceRemove { device_id: s("sales") }).await;
     assert!(reply.ok, "removing a device answers ok: {:?}", reply.error);
-    let asked = fake.asked("DELETE /devices");
+    // The fake records the pattern it matched and the id it took from the path, so the lookup is by
+    // pattern and the assertion is on the id: `asked("DELETE /devices")` finds nothing at all.
+    let asked = fake.asked("DELETE /devices/*");
     assert_eq!(asked.len(), 1, "one delete");
+    assert_eq!(asked[0]["id"], json!("sales"), "of the slot that was asked for");
     assert!(fake.asked("POST /devices").is_empty(), "and not the create route");
     joney.end();
 }
@@ -2409,38 +2412,58 @@ async fn the_device_admin_routes_are_reachable() {
     let fake = Fake::start(true).await;
     let mut joney = Joney::start(&fake, "device-admin").await;
 
+    // The fake records the route pattern it matched, not the path, so each lookup is by pattern and
+    // each assertion is on the id it took from the path - and on the body where the body is the
+    // point. A lookup by literal path finds nothing, which is how three of tonight's tests would
+    // have failed with the fix in place.
+    let one = |route: &str| {
+        let asked = fake.asked(route);
+        assert_eq!(asked.len(), 1, "{route} was asked for once");
+        assert_eq!(asked[0]["id"], json!("sales"), "{route} named the right slot");
+        asked.remove(0)
+    };
+
     joney.get(Command::DevicePasskey { device_id: s("sales") }).await;
-    assert_eq!(fake.asked("GET /devices/sales/passkey").len(), 1, "the challenge");
+    one("GET /devices/*/passkey");
 
     joney.get(Command::DevicePasskeyResponse {
         device_id: s("sales"),
         assertion: json!({"id": "assertion-1", "type": "public-key"}),
     }).await;
-    assert_eq!(fake.asked("POST /devices/sales/passkey/response").len(), 1, "the assertion");
+    let sent = one("POST /devices/*/passkey/response");
+    assert_eq!(sent["id"], json!("assertion-1"), "the assertion is what was sent");
 
     joney.get(Command::DevicePasskeyConfirm { device_id: s("sales") }).await;
-    assert_eq!(fake.asked("POST /devices/sales/passkey/confirm").len(), 1, "the confirmation");
+    one("POST /devices/*/passkey/confirm");
 
     joney.get(Command::DeviceWebhook { device_id: s("sales") }).await;
-    assert_eq!(fake.asked("GET /devices/sales/webhook").len(), 1, "the webhook as it stands");
+    one("GET /devices/*/webhook");
 
     joney.get(Command::DeviceWebhookPatch {
         device_id: s("sales"),
         patch: json!({"webhook_url": "https://example.com/hook"}),
     }).await;
-    assert_eq!(fake.asked("PATCH /devices/sales/webhook").len(), 1, "and the patch");
+    let sent = one("PATCH /devices/*/webhook");
+    assert_eq!(
+        sent["webhook_url"],
+        json!("https://example.com/hook"),
+        "a patch carries the field that changed and nothing else"
+    );
+    assert!(sent.get("webhook_secret").is_none(), "and never a secret it does not have");
 
     joney.get(Command::DeviceProxy { device_id: s("sales") }).await;
-    assert_eq!(fake.asked("GET /devices/sales/proxy").len(), 1, "the proxy as it stands");
+    one("GET /devices/*/proxy");
 
     joney.get(Command::DeviceProxySet {
         device_id: s("sales"),
         proxy_url: String::new(),
     }).await;
-    assert_eq!(fake.asked("PUT /devices/sales/proxy").len(), 1, "setting it, empty meaning the global one");
+    let sent = one("PUT /devices/*/proxy");
+    assert_eq!(sent["proxy_url"], json!(""), "an empty url means the bridge's own proxy");
 
     joney.get(Command::DeviceProxyCheck { device_id: s("sales"), proxy_url: None }).await;
-    assert_eq!(fake.asked("POST /devices/sales/proxy/check").len(), 1, "and checking it");
+    let sent = one("POST /devices/*/proxy/check");
+    assert!(sent.get("proxy_url").is_none(), "checking the device's own proxy sends no url");
     joney.end();
 }
 
@@ -2451,7 +2474,9 @@ async fn a_device_and_the_participants_export_are_reachable() {
     let mut joney = Joney::start(&fake, "device-export").await;
 
     let device = joney.get(Command::DeviceGet { device_id: s("sales") }).await;
-    assert_eq!(fake.asked("GET /devices/sales").len(), 1, "the single device read");
+    let asked = fake.asked("GET /devices/*");
+    assert_eq!(asked.len(), 1, "the single device read");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the slot that was asked for");
     assert_eq!(device["id"], json!("sales"), "the object the bridge answered: {device}");
 
     let landed = joney.get(Command::GroupExport { jid: s(GROUP) }).await;
@@ -2459,5 +2484,26 @@ async fn a_device_and_the_participants_export_are_reachable() {
     let path = landed.as_str().expect("the reply says where the file landed");
     let bytes = std::fs::read(path).expect("and the file is there");
     assert!(!bytes.is_empty(), "with what the bridge answered in it");
+    joney.end();
+}
+
+/// Diagnostics names the half a bridge does not serve, and still answers ok.
+///
+/// A bridge built without the operations routes answers 404 on both. That is the normal answer from
+/// such a bridge rather than a failure, which is the whole point of the command: a diagnostics screen
+/// that will not open when half of it is absent is useless exactly when someone wants it. The test
+/// removes one half and checks the other still arrives.
+#[tokio::test]
+async fn diagnostics_names_the_half_a_bridge_does_not_serve() {
+    let fake = Fake::start(true).await;
+    fake.refuses("GET /metrics", 404, json!({"code": "NOT_FOUND", "message": "no such route"}));
+    let mut joney = Joney::start(&fake, "diagnostics-missing").await;
+
+    let reply = joney.ask(Command::Diagnostics).await;
+    assert!(reply.ok, "a missing half is not an error: {:?}", reply.error);
+    let value = reply.result.expect("diagnostics answers a body");
+    assert!(value["metrics"].is_null(), "the half that answered 404 is absent: {value}");
+    assert!(value["app_metrics"].is_object(), "the half that answered is there: {value}");
+    assert_eq!(value["missing"], json!(["metrics"]), "and the absent half is named: {value}");
     joney.end();
 }
