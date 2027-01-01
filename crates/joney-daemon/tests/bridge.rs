@@ -105,10 +105,12 @@ const ROUTES: &[(&str, &str, &str)] = &[
 //   `SESSION_SAVED_ERROR`, `DEVICE_NOT_READY`, `ALREADY_LOGGED_IN`, ...) and the code a recovered
 //   panic carries was not traced;
 // - the 404 body. Fiber's default is a plain-text `Cannot GET /path`, not JSON;
-// - the `status` and `message` sentences: on a send, a download, and each chat mutation. A send's
-//   real value is built as `"<action> <phone> (server timestamp: <ts>)"` (`usecase/send.go`), and the
-//   mutations' sentences were not read at all. The field names and types are the structs'; the
-//   sentences are not. Nothing here reads them;
+// - the `status` and `message` sentences that are not quoted from a handler: on a send, a download,
+//   each chat mutation, and the message actions' `GenericResponse`. A send's real value is built as
+//   `"<action> <phone> (server timestamp: <ts>)"` (`usecase/send.go`), and the mutations' sentences
+//   were not read. The field names and types are the structs'; those sentences are not. The
+//   envelope `message` is the handler's own literal wherever it was read (`words` below); everything
+//   else says "done", which is this fake's word, not the bridge's;
 // - the per-participant array from `POST /group/participants`, and the mute-duration rule
 //   (0, 28800, 604800): the request struct documents those three values, but the handler's
 //   enforcement of them was not read;
@@ -291,6 +293,22 @@ impl Fake {
         let number_of = |k: &str| {
             given[k].as_i64().or_else(|| given[k].as_str().and_then(|v| v.parse().ok())).unwrap_or(0)
         };
+        // The `message` of the envelope, where the real handler's literal was read. The rest say
+        // "done", which is this fake's own word and is named in the guesses at the top.
+        let words = match *route {
+            "GET /chats" => "Success get chat list",
+            "GET /chat/*/messages" => "Success get chat messages",
+            "POST /chat/*/delete" => "Chat deleted",
+            "GET /user/my/blocklist" => "Success get blocklist",
+            "POST /message/*/star" => "Starred message successfully",
+            "POST /user/about" => "Profile About updated",
+            "POST /user/pushname" => "Success change push name",
+            "POST /newsletter/follow" => "Success follow newsletter",
+            "POST /group/member-add-mode" => "Group member add mode updated",
+            "POST /group/join-approval" => "Group join approval updated",
+            "POST /devices/*/logout" => "Logout requested",
+            _ => "done",
+        };
         let results = match *route {
             "GET /app/info" => json!({"version": "v10.9.0"}),
             "GET /devices" => json!({"data": self.slots.lock().unwrap().iter().map(slot).collect::<Vec<_>>()}),
@@ -417,10 +435,20 @@ impl Fake {
                 "timer_seconds": number_of("timer_seconds")}),
             "POST /chat/*/label" => json!({"chat_jid": id, "label_id": given["label_id"],
                 "labeled": said("labeled")}),
+            // The message actions that answer with a `GenericResponse{message_id, status}`
+            // (`ui/rest/message.go`). Star, unstar and delete answer with no results at all, which
+            // is what the catch-all below already does for them.
+            "POST /message/*/revoke" | "POST /message/*/read" | "POST /message/*/update"
+            | "POST /message/*/poll-vote" | "POST /message/*/reaction" =>
+                json!({"message_id": id, "status": "Message updated"}),
+            // `SetGroupPhotoResponse`.
+            "POST /group/photo" => json!({"picture_id": "", "message": words}),
+            // `{"device_id": ...}` and nothing else (`ui/rest/device.go`).
+            "POST /devices/*/logout" => json!({"device_id": id}),
             // nothing to say, and the bridge does not say it
-            _ => return (200, json!({"code": "SUCCESS", "message": "done"})),
+            _ => return (200, json!({"code": "SUCCESS", "message": words})),
         };
-        (200, json!({"code": "SUCCESS", "message": "done", "results": results}))
+        (200, json!({"code": "SUCCESS", "message": words, "results": results}))
     }
 }
 
