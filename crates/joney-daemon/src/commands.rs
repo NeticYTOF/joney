@@ -538,8 +538,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 });
                 m.ack = joney_protocol::Ack::Sent;
                 m
-            })
-            .await
+            });
         }
 
         Command::SchedulesList { status } => {
