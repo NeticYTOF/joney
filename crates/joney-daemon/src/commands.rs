@@ -1151,6 +1151,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         // -- status -----------------------------------------------------
         Command::SendStatus { kind, text, path, background, font, client_id } => {
+            // The bridge parses this colour with `strconv.ParseUint` and drops the error, so a
+            // string it cannot read posts black rather than failing. Refused here instead, by the
+            // same check the label colours use, because this side is the one that can say no.
+            if let Some(bg) = background.as_deref()
+                && let Err(why) = colour(bg)
+            {
+                return Reply::err(id, ErrorCode::BadRequest, why);
+            }
             let client = daemon.bridge_client();
             let result = match (kind, text, path) {
                 (joney_protocol::StatusKind::Text, Some(text), None) if !text.trim().is_empty() => {
@@ -1518,9 +1526,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::AccountLoginQr { device_id: _ } => {
-            // Pairing goes through whichever host holds the session. A device
-            // slot is the bridge's idea; a sidecar has exactly one session, so
-            // the slot is not passed on.
+            // Pairing goes through whichever host holds the session. A device slot is the
+            // bridge's idea; a sidecar has exactly one session, so the slot is not passed on.
+            //
+            // A pairing offer is a request accepted, not a state: the bridge can report the
+            // offer and then fail to connect, and its own `ErrSessionSaved` path does exactly
+            // that (`usecase/app.go`, `docs/bridge-review.md`). The account list is the state,
+            // so it is refreshed here and the interface reads `AccountState` from that.
             match daemon.session.pair_start().await {
                 Ok(joney_session::Pairing::Code { code, expires_in }) => {
                     Reply::ok(id, Pairing::QrCode { code, expires_in })
@@ -1835,6 +1847,20 @@ fn colour(raw: Option<String>) -> Result<Option<i64>, String> {
     match raw {
         Some(c) => c.trim().parse().map(Some).map_err(|_| format!("a label's colour is a number, not {c:?}")),
         None => Ok(None),
+    }
+}
+
+#[cfg(test)]
+mod colour_tests {
+    use super::colour;
+
+    /// The bridge drops the parse error and posts black, so a bad value has to stop here.
+    #[test]
+    fn a_background_that_is_not_a_colour_is_refused() {
+        assert!(colour("#1a2b3c").is_ok());
+        assert!(colour("red").is_err());
+        assert!(colour("#12345").is_err());
+        assert!(colour("").is_err());
     }
 }
 
