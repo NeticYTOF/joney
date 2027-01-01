@@ -39,6 +39,9 @@ enum Cycle {
 /// Run the link forever. This is a task, not a function: it never returns except
 /// when the process is shutting down.
 pub async fn run(daemon: Arc<Daemon>) {
+    // Before the first connection, and beside it: index what was in the store before
+    // the search index existed. One batch at a time, so the client keeps answering.
+    tokio::spawn(backfill_search(daemon.clone()));
     let mut backoff = 1u64;
     let mut refused = 0u32;
     loop {
@@ -86,6 +89,52 @@ pub async fn run(daemon: Arc<Daemon>) {
         });
         tokio::time::sleep(wait).await;
         backoff = (backoff * 2).min(30);
+    }
+}
+
+/// Build the search index over a store that predates it.
+///
+/// A store with nothing to do returns at once. Otherwise this walks the messages in
+/// batches of five hundred, writing its place into `meta` after each one, so a daemon
+/// that is killed mid-backfill resumes from where it stopped rather than starting
+/// over. The person is told once when it starts and once when it finishes, because a
+/// search that finds less than it should for a few minutes is worth one sentence.
+async fn backfill_search(daemon: Arc<Daemon>) {
+    let Ok(Some(state)) = daemon.store.fts_state() else {
+        return;
+    };
+    if state == "done" {
+        return;
+    }
+    let mut from = state
+        .strip_prefix("to:")
+        .and_then(|n| n.parse::<i64>().ok())
+        .unwrap_or(0);
+    daemon.emit(Event::Notice {
+        level: NoticeLevel::Info,
+        text: String::from("indexing messages for search · results are incomplete until it finishes"),
+    });
+    loop {
+        match daemon.store.index_batch(from, 500) {
+            Ok(Some(last)) => {
+                from = last;
+                // Between batches the store is free, which is the whole point of
+                // doing this in batches rather than in one pass at startup.
+                tokio::task::yield_now().await;
+            }
+            Ok(None) => {
+                let _ = daemon.store.set_fts_state("done");
+                daemon.emit(Event::Notice {
+                    level: NoticeLevel::Info,
+                    text: String::from("search is indexed"),
+                });
+                return;
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "the search backfill stopped; it will start again next time");
+                return;
+            }
+        }
     }
 }
 

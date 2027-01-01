@@ -277,6 +277,35 @@ impl Store {
         if has_cleared == 0 {
             conn.execute_batch("ALTER TABLE chats ADD COLUMN cleared_at INTEGER NOT NULL DEFAULT 0")?;
         }
+        // The search index. Contentless, so it holds the index and not a second copy
+        // of every message - this client is meant to be small - and keyed by the
+        // message's rowid so nothing is joined on a string. Trigram rather than the
+        // default tokeniser because the search this replaces is a substring match:
+        // an index that stopped finding half a word would read as a regression to
+        // whoever used it, and nobody would connect it to this change.
+        let had_fts: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'messages_fts'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        conn.execute_batch(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+                 text, filename, content='', contentless_delete=1, tokenize='trigram'
+             );",
+        )?;
+        if had_fts == 0 {
+            // A store that has been here a while has messages this index has never
+            // seen. The backfill walks them a batch at a time; until it is done, the
+            // state says so, and a search that finds less than it should is honest
+            // about why.
+            conn.execute(
+                "INSERT INTO meta (key, value) VALUES ('fts_state', 'empty')
+                 ON CONFLICT(key) DO NOTHING",
+                [],
+            )?;
+        }
         Ok(())
     }
 
@@ -328,6 +357,58 @@ impl Store {
                 None => Ok(None),
             }
         })
+    }
+
+    /// Index one batch of messages that were written before the index existed.
+    ///
+    /// Answers the last rowid it covered, or `None` when it has reached the end. The
+    /// caller does one batch at a time and keeps the store free in between: this is a
+    /// background pass, not a startup cost, and a message written while it runs is
+    /// indexed by its own upsert, so no range is left with a hole.
+    pub fn index_batch(&self, from_rowid: i64, limit: u32) -> Result<Option<i64>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT rowid, COALESCE(text, ''), media FROM messages
+                 WHERE rowid > ?1 ORDER BY rowid LIMIT ?2",
+            )?;
+            let rows: Vec<(i64, String, Option<String>)> = st
+                .query_map(params![from_rowid, limit], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })?
+                .collect::<rusqlite::Result<_>>()?;
+            let Some(last) = rows.last().map(|r| r.0) else {
+                return Ok(None);
+            };
+            for (rowid, text, media) in rows {
+                let filename = media
+                    .and_then(|raw| serde_json::from_str::<Media>(&raw).ok())
+                    .and_then(|m| m.filename)
+                    .unwrap_or_default();
+                c.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![rowid])?;
+                if text.trim().is_empty() && filename.trim().is_empty() {
+                    continue;
+                }
+                c.execute(
+                    "INSERT INTO messages_fts (rowid, text, filename) VALUES (?1, ?2, ?3)",
+                    params![rowid, text, filename],
+                )?;
+            }
+            c.execute(
+                "INSERT INTO meta (key, value) VALUES ('fts_state', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![format!("to:{last}")],
+            )?;
+            Ok(Some(last))
+        })
+    }
+
+    /// How far the search index has been built: `empty`, `to:<rowid>`, or `done`.
+    pub fn fts_state(&self) -> Result<Option<String>> {
+        self.meta_get("fts_state")
+    }
+
+    pub fn set_fts_state(&self, state: &str) -> Result<()> {
+        self.meta_set("fts_state", state)
     }
 
     fn with<T>(&self, f: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
@@ -586,6 +667,7 @@ impl Store {
     pub fn remove_chat(&self, jid: &str) -> Result<()> {
         self.with(|c| {
             let account = self.account();
+            forget_index_for_chat(c, &account, jid)?;
             forget_messages(c, &account, jid)?;
             c.execute("DELETE FROM chats WHERE account = ?1 AND jid = ?2", params![account, jid])?;
             Ok(())
@@ -616,7 +698,9 @@ impl Store {
                 return Ok(false);
             }
             let known = one_message(c, &account, &m.id)?;
-            write_message(c, &account, &known.as_ref().map_or_else(|| m.clone(), |old| learn(old, m)))?;
+            let stored = known.as_ref().map_or_else(|| m.clone(), |old| learn(old, m));
+            write_message(c, &account, &stored)?;
+            reindex(c, &account, &stored.id)?;
             for r in &m.reactions {
                 put_reaction(c, &account, &m.id, r)?;
             }
@@ -824,6 +908,8 @@ impl Store {
                 "UPDATE messages SET text = ?2, edited_at = ?3 WHERE account = ?4 AND id = ?1",
                 params![id, text, at, self.account()],
             )?;
+            // The old text must stop matching and the new one start.
+            reindex(c, &self.account(), id)?;
             Ok(())
         })
     }
@@ -847,6 +933,7 @@ impl Store {
         self.with(|c| {
             let account = self.account();
             c.execute("DELETE FROM reactions WHERE account = ?1 AND message_id = ?2", params![account, id])?;
+            forget_index(c, &account, id)?;
             c.execute("DELETE FROM messages WHERE account = ?1 AND id = ?2", params![account, id])?;
             Ok(())
         })
@@ -865,6 +952,9 @@ impl Store {
                  WHERE account = ?3 AND id = ?1",
                 params![id, kind, self.account()],
             )?;
+            // A revoked message has no text and no file name left: its index row goes
+            // with them, or a search would still find what was deleted for everyone.
+            reindex(c, &self.account(), id)?;
             Ok(())
         })
     }
@@ -975,6 +1065,7 @@ impl Store {
                  WHERE account = ?1 AND jid = ?2",
                 params![account, jid],
             )?;
+            forget_index_for_chat(c, &account, jid)?;
             let n = forget_messages(c, &account, jid)?;
             c.execute(
                 "UPDATE chats SET preview = NULL, preview_kind = NULL, unread = 0,
@@ -1069,6 +1160,60 @@ impl Store {
 const COLUMNS: &str = "id, chat_jid, sender_jid, sender_name, ts, from_me, kind, text, reply_to,
     reply_preview, media, edited_at, starred, forwarded, view_once, expires_at, ack, poll,
     location, contacts";
+
+/// Put one message into the search index, or take it out.
+///
+/// Called from inside a `with`, on the connection it is given, so the index write
+/// lands in the same transaction as the row write: the index can never be a step
+/// ahead of the store or behind it. A message with neither text nor a file name has
+/// nothing to find, so it gets no index row at all.
+fn reindex(c: &Connection, account: &str, id: &str) -> Result<()> {
+    let found: Option<(i64, String, Option<String>)> = c
+        .query_row(
+            "SELECT rowid, COALESCE(text, ''), media FROM messages WHERE account = ?1 AND id = ?2",
+            params![account, id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((rowid, text, media)) = found else {
+        return Ok(());
+    };
+    let filename = media
+        .and_then(|raw| serde_json::from_str::<Media>(&raw).ok())
+        .and_then(|m| m.filename)
+        .unwrap_or_default();
+    c.execute("DELETE FROM messages_fts WHERE rowid = ?1", params![rowid])?;
+    if text.trim().is_empty() && filename.trim().is_empty() {
+        return Ok(());
+    }
+    c.execute(
+        "INSERT INTO messages_fts (rowid, text, filename) VALUES (?1, ?2, ?3)",
+        params![rowid, text, filename],
+    )?;
+    Ok(())
+}
+
+/// Take one message out of the index, before its row is deleted.
+fn forget_index(c: &Connection, account: &str, id: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM messages_fts WHERE rowid IN
+            (SELECT rowid FROM messages WHERE account = ?1 AND id = ?2)",
+        params![account, id],
+    )?;
+    Ok(())
+}
+
+/// Take a whole chat out of the index. Called before the rows go, because a
+/// contentless index cannot be pruned afterwards by a subquery that no longer finds
+/// anything - which is exactly how a cleared chat keeps answering searches.
+fn forget_index_for_chat(c: &Connection, account: &str, jid: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM messages_fts WHERE rowid IN
+            (SELECT rowid FROM messages WHERE account = ?1 AND chat_jid = ?2)",
+        params![account, jid],
+    )?;
+    Ok(())
+}
 
 fn pick(c: &Connection, rest: &str, with: impl rusqlite::Params) -> Result<Vec<Message>> {
     let mut st = c.prepare(&format!("SELECT {COLUMNS} FROM messages WHERE {rest}"))?;
