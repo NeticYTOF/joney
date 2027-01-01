@@ -98,6 +98,36 @@ def literals(path):
         line = src.count('\n', 0, hit.start()) + 1
         yield line, name, got
 
+if '--selftest' in sys.argv:
+    # The proof that this check can fail, kept next to the check. A gate that has never been shown
+    # to fail is worth less than nothing: it reads as coverage.
+    cases = [
+        ('Command::CallAnswer { id: s("x") }', True, 'call_id, written as id'),
+        ('Command::CommunityInfo { jid: s("1") }', False, 'the right field'),
+        ('Command::SendLink { chat_jid: s("a"), url: s("https://e.com/a"), caption: s("c") }',
+         False, 'a // inside a string is not a comment'),
+        ('Command::ChatGet { chat_jid: s("a"), ..base }', False, 'a spread is not a missing field'),
+    ]
+    fails = 0
+    for lit, should_flag, why in cases:
+        name = re.match(r'Command::(\w+)', lit).group(1)
+        kind, fields = V[name]
+        segs = [s.strip() for s in lit[lit.index('{')+1:lit.rindex('}')].split(',')]
+        if any(s == '..' or s.startswith('..') for s in segs):
+            got = None
+        else:
+            got = set()
+            for s in segs:
+                m = re.match(r'^(\w+)\s*:(?!:)', s)
+                if m: got.add(m.group(1))
+                elif re.match(r'^\w+$', s): got.add(s)
+        flagged = got is not None and got != fields
+        ok = flagged == should_flag
+        fails += 0 if ok else 1
+        print(f'  {"ok  " if ok else "FAIL"}  {"flagged" if flagged else "passed ":8} {why}')
+    print('selftest', 'passes' if not fails else f'FAILS ({fails})')
+    sys.exit(1 if fails else 0)
+
 bad = 0; checked = 0
 for root, dirs, files in os.walk(os.path.join(repo, 'crates')):
     dirs[:] = [d for d in dirs if d not in ('target', '.git')]

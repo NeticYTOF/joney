@@ -2256,6 +2256,9 @@ async fn the_refused_commands_say_why() {
         Command::CallHangup { call_id: s("call-1") },
         Command::CallAnswer { call_id: s("call-1") },
         Command::CallReject { call_id: s("call-1") },
+        Command::CommunityInfo { jid: s("1@community") },
+        Command::CommunityLink { parent: s("1@community"), child: s("2@g.us") },
+        Command::CommunityUnlink { parent: s("1@community"), child: s("2@g.us") },
     ] {
         let reply = joney.ask(command).await;
         assert!(!reply.ok, "a refused command is not ok");
@@ -2285,24 +2288,5 @@ async fn reconnecting_and_creating_a_channel_are_their_own_routes() {
     assert_eq!(made["id"], "6@newsletter", "the channel it made: {made}");
     let asked = fake.asked("POST /newsletter/create");
     assert_eq!(asked[0]["name"], "News", "the name it was given");
-    joney.end();
-}
-
-/// A community is refused, not routed.
-///
-/// The arm beside this in `commands.rs` answers `CommunityInfo`, `CommunityLink` and
-/// `CommunityUnlink` with `Unsupported` and one sentence, because the bridge only says whether a
-/// group belongs to a community. I had this test asserting `GET /group/info` before I read the arm:
-/// a community is not a group, and a test that asserts a call the daemon never makes fails the
-/// moment it is run. `CommunityLink` takes a parent and a child, so it links a group into a
-/// community rather than fetching a link.
-#[tokio::test]
-async fn a_community_is_refused_and_not_routed() {
-    let fake = Fake::start(true).await;
-    let mut joney = Joney::start(&fake, "community").await;
-
-    joney.get(Command::CommunityInfo { jid: s("1@community") }).await;
-    assert!(fake.asked("GET /group/info").is_empty(), "a community is refused, not routed");
-    assert!(fake.asked("GET /group/invite-link").is_empty(), "and nothing fetches a link for it");
     joney.end();
 }
