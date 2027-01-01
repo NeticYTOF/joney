@@ -802,3 +802,47 @@ async fn the_chat_list_is_paged_and_never_asks_for_more_than_the_bridge_allows()
     }
     j.end();
 }
+
+/// The payload a real bridge sends: `media_info` and nothing that names the kind.
+///
+/// `ExtractMediaMetadata` puts only file metadata in `media_info`, and no payload carries an
+/// `image`, `audio`, `video`, `document` or `sticker` key (`docs/bridge-review.md`, chunk 4). The
+/// test above sends those keys because the code used to read them - so it passed while the live
+/// path was broken. This one sends what actually arrives, and it is the case that failed before
+/// `kind_of_message` learned to read a mime type.
+#[tokio::test]
+async fn media_is_known_from_the_mime_type_the_bridge_actually_sends() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "mime").await;
+    let says = |id: &str, more: Value| {
+        let mut p = json!({"id": id, "chat_id": ANA, "from": ANA, "timestamp": "2026-12-24T10:00:00Z", "is_from_me": false});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        fake.happens("message", p);
+    };
+    let new = |e: &Event| matches!(e, Event::MessageNew { .. });
+
+    for (id, mime, want) in [
+        ("I", "image/jpeg", MessageKind::Image),
+        ("V", "video/mp4", MessageKind::Video),
+        ("A", "audio/mpeg", MessageKind::Audio),
+        ("D", "application/pdf", MessageKind::Document),
+        ("S", "image/webp", MessageKind::Sticker),
+    ] {
+        says(id, json!({"body": "x", "media_info": {"mime_type": mime}}));
+        let Event::MessageNew { message } = joney.until(new).await else { panic!() };
+        assert_eq!(message.kind, want, "{mime} should arrive as {want:?}");
+    }
+
+    // A voice note is the same audio mime with the flag the bridge does send.
+    says("P", json!({"media_info": {"mime_type": "audio/ogg", "ptt": true}}));
+    let Event::MessageNew { message } = joney.until(new).await else { panic!() };
+    assert_eq!(message.kind, MessageKind::Voice);
+
+    // And a payload with no mime type says nothing: text, not a document.
+    says("N", json!({"body": "just words"}));
+    let Event::MessageNew { message } = joney.until(new).await else { panic!() };
+    assert_eq!(message.kind, MessageKind::Text);
+
+    joney.end();
+}
