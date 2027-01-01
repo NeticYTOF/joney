@@ -109,3 +109,82 @@ other); both want the same treatment.
 3. `pkg/utils/whatsapp.go`: the payload builders, because a field joney expects to read but the
    builder never fills is a silent absence on our side, the same way the `about` field was.
 4. Then the remaining 76 routes joney calls, checked against the handlers this pass mapped.
+
+## Second pass: the send path
+
+`usecase/send.go`, 2,166 lines. Every send verb is a thin wrapper over one function,
+`sendAndStore` (`:340`), and that function decides what a send's 200 actually promises.
+
+**6. The response goes out before the message is stored or forwarded.**
+
+```go
+service.pending.Go(func() {
+    ...
+    err := store(ts, content, msg)          // local chat storage
+    if err != nil { logrus.Warnf("Failed to store sent message %s to %s: %v", ts.ID, ..., err) }
+    if mirror != nil { mirror() }
+    if hook == nil { return }
+    if err := hook.ForwardSentMessage(...); err != nil {
+        logrus.Warnf("Failed to forward sent message %s to webhook: %v", ts.ID, err)
+    }
+})
+writing = true
+return ts, pollErr
+```
+
+The send itself is acknowledged before this - whatsmeow's `SendMessage` returns a timestamp, and the
+comment at `:368` says an in-flight send waits for its acknowledgement under the request deadline.
+What is deferred is everything joney reads back: the row in the bridge's own chat storage, and the
+webhook that tells our daemon the message exists. Both failures are log lines and nothing else.
+
+So a `200` from `POST /send/message` means "WhatsApp took it", not "the bridge has it" and not "your
+webhook will hear about it". The window between the response and the store write is a window in
+which `GET /chat/:chat_jid/messages` does not have the message the client just sent.
+
+**7. A malformed status colour is silently black.** `statusColor` (`:650`):
+
+```go
+rgb, _ := strconv.ParseUint(color[1:], 16, 24)
+return proto.Uint32(0xff000000 | uint32(rgb))
+```
+
+A colour that will not parse leaves `rgb` at zero, so the status posts black rather than failing.
+joney sends the background colour on a text status, so a bad value on our side is a status that
+goes out looking wrong with no error anywhere.
+
+**8. The store is retried once, and only when there is a mirror.** `:504-510`: `if err != nil &&
+mirror != nil { err = store(...) }`. Not a bug, but a retry that depends on an unrelated argument is
+worth knowing before anyone reasons about store reliability from this code.
+
+**9. `ParseJID` does not report failure.** `normalizeStoredSender` (`:539`) documents it: a malformed
+value is passed through untouched, so a stored sender that will not parse is carried into the quote
+rather than dropped or flagged.
+
+## What joney should do from our side
+
+We cannot patch the vendored tree, so each finding above turns into a rule for our side.
+
+**On the connect finding (1).** `usecase/app.go:80` drops the connect error and falls through to
+`ErrSessionSaved`. That is an error return, not a success - but it is indistinguishable from
+"connected and already logged in", and the login route's 200 says "Login success" regardless. Our
+client does not mention either error code anywhere (`ErrSessionSaved`, `AlreadyLoggedIn` have no
+match in `crates/`), so today both arrive as a generic bridge error and nothing on our side checks
+what the device is actually doing.
+
+The rule: **treat the login response as a request accepted, not as a state.** After `POST
+/devices/:id/login` or `/login/code`, and after any `ErrSessionSaved`, poll `GET
+/devices/:device_id/status` and only let the interface say "paired" when that answer says the device
+is logged in. That endpoint exists for exactly this (`ui/rest/device.go:190`, `GetStatus`), it reads
+the client's own state rather than a flow's intent, and it is one request. The daemon already reads
+device status for `AccountList`; the login path should use the same read instead of its own.
+
+**On the send path (6).** Our own row is the only guaranteed record of a message we sent - already
+the design, and this is the reason for it, now with a line to point at. Two consequences worth
+writing into the send path's comments: a refetch immediately after sending may not find the message,
+and the sent-message webhook may never arrive even when the send succeeded.
+
+**On the colour (7).** Validate the background colour on our side before it goes over the wire. A
+string that is not `#rrggbb` should be refused by the daemon, because the bridge will not refuse it.
+
+**On the webhook forwarder** - next pass. `ForwardSentMessage` failing is a log line here; what our
+daemon does when a webhook is dropped is the other half of that.
