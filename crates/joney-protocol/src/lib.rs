@@ -689,6 +689,15 @@ impl ScheduleAction {
     AccountLoginCode { device_id: String, phone: String },
     AccountLogout { device_id: String },
     AccountReconnect { device_id: String },
+    /// Remove a device slot. `DELETE /devices/{id}`: the slot goes, the phone it was paired to is
+    /// unlinked by the bridge. Nothing about the account changes on this side.
+    DeviceRemove { device_id: String },
+    /// The account-wide online state. `POST /send/presence` with `available` or `unavailable`.
+    ///
+    /// A command rather than something the daemon does once at connect: turning this on stops the
+    /// phone getting push notifications, so it is the user's to switch, and they have to be able to
+    /// switch it back.
+    PresenceSet { available: bool },
     ProfileSet { field: ProfileField, value: String },
 
     // --- sending the rest ------------------------------------------------
@@ -862,6 +871,8 @@ impl Command {
             Command::AccountLoginCode { .. } => "account_login_code",
             Command::AccountLogout { .. } => "account_logout",
             Command::AccountReconnect { .. } => "account_reconnect",
+            Command::DeviceRemove { .. } => "device_remove",
+            Command::PresenceSet { .. } => "presence_set",
             Command::ProfileSet { .. } => "profile_set",
             Command::SendStatus { .. } => "send_status",
             Command::DeleteStatus { .. } => "delete_status",
@@ -1720,6 +1731,8 @@ mod tests {
             Command::ContactList,
             Command::LabelsList,
             Command::AccountList,
+            Command::DeviceRemove { device_id: String::new() },
+            Command::PresenceSet { available: true },
             Command::ProfileGet,
             Command::PrivacyGet,
             Command::BlocklistList,

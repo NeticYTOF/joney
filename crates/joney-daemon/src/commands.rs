@@ -1748,6 +1748,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         ),
 
         // -- account ----------------------------------------------------
+        Command::DeviceRemove { device_id } => {
+            let client = daemon.bridge_client();
+            done(id, client.device_delete(&device_id).await)
+        }
+        Command::PresenceSet { available } => {
+            let client = daemon.bridge_client();
+            done(id, client.send_presence(available).await)
+        }
         Command::AccountList => {
             let accounts = daemon.accounts();
             if accounts.is_empty() {
