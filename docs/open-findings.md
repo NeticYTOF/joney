@@ -14,10 +14,11 @@ agent's work (`config-review.md`, `commands-review.md`, `state-review.md`,
 
 **Search reads every message, under the store's lock.** *Fixed in `4fd16f6` and
 `4e595ed`, unverified: the index, the maintenance, the resumable backfill, and the
-query that loads rows a batch at a time. The runtime confirmation is written (`this_sqlite_can_do_fts5`, `ac02b45`): the build
-reports `ENABLE_FTS5`, and an open store has the `messages_fts` table. One thing is still
-owed - the timing test where a write during a search must finish while the search
-runs.* `store.rs:717-748` prepares
+query that loads rows a batch at a time. Both are written now. `this_sqlite_can_do_fts5` (`ac02b45`) asks the build directly and checks
+the table exists. `a_write_during_a_search_still_finishes` starts a writer thread, snapshots
+its count, runs a search over two thousand messages and asserts the count moved while the
+search ran, with every wait bounded so a regression fails rather than hangs. Neither is proven:
+the timing test's negative needs a run with the lock held.* `store.rs:717-748` prepares
 `SELECT ... FROM messages WHERE account = ?1 AND (?2 IS NULL OR chat_jid = ?2) AND
 (text IS NOT NULL OR media IS NOT NULL) ORDER BY ts DESC, id DESC` with no `LIMIT`,
 then walks every row in Rust, lowercases the text, parses each row's media JSON
