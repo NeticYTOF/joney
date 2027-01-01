@@ -24,7 +24,7 @@ use crate::state::{Daemon, now_ms};
 
 /// What calls would actually cost. Kept as one string so every place that
 /// declares them says the same thing, and so the claim is reviewable in one spot.
-const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call needs WhatsApp's call signalling and an SRTP/DTLS media path, neither of which any library in this stack implements; whatsmeow parses incoming call events and can reject, and that is all. Weeks to months for 1:1 audio, with real risk to the account.";
+const CALLS_NOT_BUILT: &str = "calls are declared and not built. A real call needs WhatsApp's call signalling and an SRTP/DTLS media path, neither of which any library in this stack implements; whatsmeow parses incoming call events and can reject, and that is all. Weeks to months for 1:1 audio, with real risk to the account. The bridge does serve `/call/*` - start, answer, reject, hangup, media, recording, status, logs - when it was built with VoIP on, which is what `app/info` reports as `voip`; this refusal is about this side having no call plumbing, not about the bridge lacking the routes.";
 
 /// Answer one command.
 pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply {

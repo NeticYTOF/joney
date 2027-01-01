@@ -91,6 +91,22 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("POST /group/photo", "group_id photo", ""),
     ("POST /group/member-add-mode", "group_id member_add_mode", ""),
     ("POST /group/join-approval", "group_id join_approval", ""),
+    ("POST /group/name", "group_id name", ""),
+    ("POST /group/topic", "group_id topic", ""),
+    ("POST /group/locked", "group_id locked", ""),
+    ("POST /group/announce", "group_id announce", ""),
+    ("POST /group/leave", "group_id", ""),
+    ("POST /group/join-with-link", "link", ""),
+    ("GET /group/info-from-link", "link", ""),
+    ("GET /group/participant-requests", "group_id", "limit offset"),
+    ("POST /group/participant-requests/approve", "group_id participants", ""),
+    ("POST /group/participant-requests/reject", "group_id participants", ""),
+    ("POST /group/participants/promote", "group_id participants", "send_invite invite_caption"),
+    ("POST /group/participants/demote", "group_id participants", "send_invite invite_caption"),
+    ("POST /group/participants/remove", "group_id participants", "send_invite invite_caption"),
+    ("GET /group/participants/export", "group_id", ""),
+    ("POST /message/*/pin", "phone", ""),
+    ("POST /message/*/unpin", "phone", ""),
     ("GET /group/invite-link", "group_id reset", ""),
     ("GET /newsletter/info", "newsletter_id", "invite"),
     ("POST /newsletter/follow", "newsletter_id", ""),
@@ -573,6 +589,41 @@ impl Fake {
                 "member_add_mode": "", "addressing_mode": "", "is_parent": false,
                 "is_default_sub_group": false, "is_suspended": false}),
             "POST /group" => json!({"group_id": "88@g.us"}),
+            // The group settings answer a message and no results, the way `setMute` does: a null is
+            // the honest shape for them.
+            "POST /group/name" => Value::Null,
+            "POST /group/topic" => Value::Null,
+            "POST /group/locked" => Value::Null,
+            "POST /group/announce" => Value::Null,
+            "POST /group/leave" => Value::Null,
+            "POST /group/join-with-link" => json!({"group_id": GROUP}),
+            // `GetGroupInfoFromLinkResponse`: what the link shows before anyone joins.
+            "GET /group/info-from-link" => json!({"group_id": GROUP, "name": "Trip",
+                "topic": "", "created_at": "2024-01-02T03:04:05Z", "participant_count": 2,
+                "is_locked": false, "is_announce": false, "is_ephemeral": false,
+                "description": ""}),
+            // `GroupJoinRequestsResponse` is a page of `GetGroupRequestParticipantsResponse`.
+            "GET /group/participant-requests" => json!({"data": [
+                {"jid": ANA, "phone_number": "20", "display_name": "Ana",
+                 "requested_at": "2026-12-24T10:00:00Z"}],
+                "pagination": {"limit": 0, "offset": 0, "total": 1}}),
+            // Every participant mutation answers `[]ParticipantStatus`.
+            "POST /group/participant-requests/approve" => json!([
+                {"participant": ANA, "status": "success", "message": ""}]),
+            "POST /group/participant-requests/reject" => json!([
+                {"participant": ANA, "status": "success", "message": ""}]),
+            "POST /group/participants/promote" => json!([
+                {"participant": ANA, "status": "success", "message": ""}]),
+            "POST /group/participants/demote" => json!([
+                {"participant": ANA, "status": "success", "message": ""}]),
+            "POST /group/participants/remove" => json!([
+                {"participant": ANA, "status": "success", "message": ""}]),
+            "GET /group/participants/export" => json!({"group_id": GROUP, "participants": [
+                {"jid": ME, "phone_number": "10", "display_name": "Me", "is_admin": true,
+                 "is_super_admin": false}]}),
+            // `POST /message/*/pin` answers a `GenericResponse` like the other message actions.
+            "POST /message/*/pin" => json!({"message_id": id, "status": "Message pinned"}),
+            "POST /message/*/unpin" => json!({"message_id": id, "status": "Message unpinned"}),
             // `GetGroupParticipantsResponse` embeds `pagination.Page`, so the reply carries the page
             // metadata and the group's name beside the rows.
             "GET /group/participants" => json!({"group_id": GROUP, "name": "Trip",
@@ -1607,5 +1658,50 @@ async fn a_mute_is_stored_for_the_length_it_actually_has() {
         (said - eight_hours).abs() < 60_000,
         "eight hours from now, not the fourteen that were asked for: {said} vs {eight_hours}"
     );
+    joney.end();
+}
+
+/// A group setting goes to the route that setting belongs to, with the value it was given.
+///
+/// `GroupSet` is one command over six routes (`client.rs`, `set_group_*`), and the fake had none of
+/// them: the command was implemented and unreachable by any test, which is the quiet version of
+/// untested.
+#[tokio::test]
+async fn a_group_setting_reaches_the_route_it_belongs_to() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "group-set").await;
+
+    let reply = joney
+        .ask(Command::GroupSet {
+            jid: group(),
+            field: GroupField::Name,
+            value: s("Trip 2"),
+        })
+        .await;
+    assert!(reply.ok, "the bridge took it: {:?}", reply.error);
+    let asked = fake.asked("POST /group/name");
+    assert_eq!(asked[0]["group_id"], GROUP, "the group the setting belongs to");
+    assert_eq!(asked[0]["name"], "Trip 2", "and the value it was given");
+
+    // The boolean fields go to their own routes, and a string "true" is a truthy, not a string.
+    joney
+        .ask(Command::GroupSet { jid: group(), field: GroupField::Locked, value: s("true") })
+        .await;
+    assert_eq!(
+        fake.asked("POST /group/locked")[0]["locked"], true,
+        "locked is a bool on the wire, whatever the command carried"
+    );
+    joney.end();
+}
+
+/// Leaving a group is the leave route and nothing else.
+#[tokio::test]
+async fn leaving_a_group_asks_the_leave_route() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "group-leave").await;
+
+    let reply = joney.ask(Command::GroupLeave { jid: group() }).await;
+    assert!(reply.ok, "the bridge took it: {:?}", reply.error);
+    assert_eq!(fake.asked("POST /group/leave")[0]["group_id"], GROUP);
     joney.end();
 }
