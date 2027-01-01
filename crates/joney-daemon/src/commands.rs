@@ -1890,7 +1890,6 @@ async fn download_media(
         percent: 5,
     });
     let info = client.download_media(message_id, &target).await?;
-    let bytes = client.fetch_bytes(&info.file_url).await?;
     let dir = daemon_media_dir(daemon).join(sanitise(chat_jid));
     tokio::fs::create_dir_all(&dir).await?;
     // The message id leads the name: two people sending "photo.jpg" must not
@@ -1901,11 +1900,22 @@ async fn download_media(
         format!("{}-{}", sanitise(message_id), sanitise(&info.filename))
     };
     let path = dir.join(filename);
-    // The same write the rest of the daemon uses: beside the name, then renamed
-    // onto it. A direct write here left a truncated file at the final path after a
-    // crash, which the store would later treat as the whole of it - the store
-    // review found that for `save` and this path was missed.
-    save(&path, &bytes).await?;
+    // Streamed into a temporary beside the name and renamed when it is whole, so a
+    // download that stops halfway leaves nothing that looks like a whole file. It
+    // goes to disk as it arrives rather than through memory: a video is not a chat
+    // message, and holding one whole is the largest allocation the daemon would
+    // ever make.
+    let mut temp = path.as_os_str().to_owned();
+    temp.push(".part");
+    let temp = std::path::PathBuf::from(temp);
+    let written = match client.fetch_to_file(&info.file_url, &temp).await {
+        Ok(written) => written,
+        Err(err) => {
+            let _ = tokio::fs::remove_file(&temp).await;
+            return Err(err.into());
+        }
+    };
+    tokio::fs::rename(&temp, &path).await?;
 
     let mut media = daemon
         .store
@@ -1913,7 +1923,7 @@ async fn download_media(
         .and_then(|m| m.media)
         .unwrap_or_default();
     media.state = MediaState::Ready;
-    media.bytes = bytes.len() as u64;
+    media.bytes = written;
     media.local_path = Some(path.to_string_lossy().to_string());
     if media.mime.is_empty() {
         media.mime = info.media_type.clone();

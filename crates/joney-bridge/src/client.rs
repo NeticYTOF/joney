@@ -358,6 +358,59 @@ impl Client {
         Ok(bytes.to_vec())
     }
 
+    /// Fetch a file straight to disk, a chunk at a time, and answer with its size.
+    ///
+    /// `fetch_bytes` holds the whole file in memory. For a QR image that is
+    /// nothing; for a video it is the largest allocation the daemon ever makes, and
+    /// this client exists to be small. The caller names a temporary file and renames
+    /// it when this returns, so a download that stops halfway leaves nothing that
+    /// looks like a whole file.
+    pub async fn fetch_to_file(
+        &self,
+        url: &str,
+        path: &std::path::Path,
+    ) -> Result<u64, BridgeError> {
+        use tokio::io::AsyncWriteExt;
+        let link = Url::parse(url).map_err(|e| BridgeError::Url(e.to_string()))?;
+        // the bridge's password goes to the bridge and nobody else
+        let client = if link.origin() == self.cfg.base_url.origin() {
+            &self.http
+        } else {
+            &self.outside
+        };
+        let mut resp = client
+            .get(link)
+            .timeout(FILE_TIMEOUT)
+            .send()
+            .await
+            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+        let status = resp.status();
+        if !status.is_success() {
+            return Err(BridgeError::from_status(
+                status,
+                resp.text().await.unwrap_or_default(),
+            ));
+        }
+        let mut file = tokio::fs::File::create(path)
+            .await
+            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+        let mut written = 0u64;
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| BridgeError::Unreachable(e.to_string()))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+            written += chunk.len() as u64;
+        }
+        file.flush()
+            .await
+            .map_err(|e| BridgeError::Unreachable(e.to_string()))?;
+        Ok(written)
+    }
+
     // -- chats ----------------------------------------------------------
 
     /// `GET /chats`. `archived` filters both ways; `label_id` is how the built-in
