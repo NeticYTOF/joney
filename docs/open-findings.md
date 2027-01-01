@@ -207,9 +207,12 @@ defects, in the order they would bite:
 - **A signal stops the context but not the process**: `signal.NotifyContext` swallows
   SIGTERM and only `sess.run` watches the context, so the read loop keeps waiting on stdin.
 
-Its diagnostics are two `Fprintf(os.Stderr)` lines and `waLog.Noop` for whatsmeow, and its
-stderr is inherited from the daemon - which is a null device when the UI started it. So the
-sidecar has no log on the normal path, and pairing is exactly when that hurts.
+Its diagnostics were two `Fprintf(os.Stderr)` lines and `waLog.Noop` for whatsmeow, and its
+stderr was inherited from the daemon - a null device when the UI started it. **Fixed, unverified
+(`d39becc`, `97ecbbd`):** the daemon pipes the sidecar's stderr and forwards every line into its
+own log with a `sidecar` field, and the sidecar gives whatsmeow a logger of its own that writes
+to stderr at WARN (`JONEY_SIDECAR_LOG=DEBUG` raises it) - not `waLog.Stdout`, which writes to
+stdout where the frames go.
 
 **Fixed, unverified:** the pairing flag (`a21d5e6`), a logout clearing the chat list
 (`a21d5e6`), `scanner.Err` and the dropped encode error (`a21d5e6`), and an undecryptable
