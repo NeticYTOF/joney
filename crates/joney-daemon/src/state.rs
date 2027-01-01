@@ -75,7 +75,20 @@ impl Daemon {
         config: Config,
         session: std::sync::Arc<dyn joney_session::SessionHost>,
     ) -> anyhow::Result<Arc<Daemon>> {
-        let store = Store::open(config.db_path())?;
+        let store = Store::open(config.db_path()).map_err(|err| {
+            // A store that will not open used to stop the daemon with a sqlite
+            // sentence and no way forward. Everything in it came from the phone, so
+            // it is a cache: starting over costs a re-download, not the history.
+            // The file to move and the fact that moving it is the fix belong in the
+            // sentence that stops the client.
+            let path = config.db_path();
+            anyhow::anyhow!(
+                "the local store at {path:?} could not be opened: {err}. It is a cache - every \
+                 message in it is still on the phone - so nothing is lost by starting it over: \
+                 move {path:?} somewhere else and start joney again, and it will build a fresh \
+                 one and fetch what it needs."
+            )
+        })?;
         let client = Client::new(config.bridge_config())?;
         let (events, _) = tokio::sync::broadcast::channel(512);
         let accounts = store.accounts().unwrap_or_default();
