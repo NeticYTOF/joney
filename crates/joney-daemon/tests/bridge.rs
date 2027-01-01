@@ -114,6 +114,8 @@ const ROUTES: &[(&str, &str, &str)] = &[
 // - the words in a per-participant result from `POST /group/participants`. The array shape is the
 //   real `[]ParticipantStatus{participant, status, message}`; the status and message strings are not
 //   read from a handler;
+// - the values behind `/app/info`'s capability flags: the key set is the handler's, the answers are a
+//   bridge with VoIP off;
 // - refusing an unknown query parameter at all. Fiber ignores one it does not read, so that check
 //   is this fake being stricter than the bridge on purpose, to catch a typo the real one would
 //   swallow.
@@ -311,7 +313,20 @@ impl Fake {
             _ => "done",
         };
         let results = match *route {
-            "GET /app/info" => json!({"version": "v10.9.0"}),
+            // The key set `AppInfo` in `ui/rest/app.go` sends, with the values a bridge built
+            // without VoIP would give the call flags. The daemon reads `version`; the rest are here
+            // so a client that asks a capability question gets the same answer the real one would.
+            "GET /app/info" => json!({
+                "version": "v10.9.0", "os": "", "base_path": "", "statics_require_auth": false,
+                "max_file_size": 0, "max_video_size": 0, "max_image_size": 0,
+                "chatwoot_enabled": false, "chatwoot_device_auto_create": false,
+                "scheduled_sends": true, "blast_sends": true, "remove_avatar": true,
+                "newsletter_management": true, "profile_about": true,
+                "group_membership_settings": true, "poll_vote": true, "chat_mute": true,
+                "delete_chat": true, "status_styling": true, "custom_link_preview": true,
+                "device_proxy": true, "webhook_headers": true, "login_code_body": true,
+                "labels": true, "ws_events": true,
+                "voip": false, "voice_calls": false, "video_calls": false, "call_media": false}),
             "GET /devices" => json!({"data": self.slots.lock().unwrap().iter().map(slot).collect::<Vec<_>>()}),
             "POST /devices" => {
                 let new = (given["device_id"].as_str().unwrap().to_string(), false);
