@@ -464,9 +464,12 @@ impl Fake {
                 json!({"status": "requested", "chat_jid": id, "requested_count": asked,
                        "anchor_message_id": "", "anchor_timestamp": ""})
             }
+            // `ListLabels` answers `pagination.Page[Label]` (`domains/chat/interfaces.go`), and
+            // `MyBlocklistResponse` is a page too (`domains/user/account.go`): both carry it.
             "GET /labels" => json!({"data": [
                 {"id": "1", "name": "Unread", "color": 0, "type": "UNREAD"},
-                {"id": "5", "name": "VIP", "color": 1, "type": "CUSTOM"}]}),
+                {"id": "5", "name": "VIP", "color": 1, "type": "CUSTOM"}],
+                "pagination": {"limit": 0, "offset": 0, "total": 2}}),
             "POST /labels" => json!({"id": "6", "name": given["name"], "color": 2, "type": "CUSTOM"}),
             // `SendPresence` says what it did with the state it was given, not "message sent".
             "POST /send/presence" => json!({"status": format!("Send presence success {}", given["type"].as_str().unwrap_or(""))}),
@@ -484,7 +487,8 @@ impl Fake {
             "GET /user/my/contacts" => json!({"data": [{"jid": ANA, "name": "Ana"}],
                 "pagination": {"limit": 0, "offset": 0, "total": 1}}),
             "GET /user/my/privacy" => json!({"group_add": "all", "last_seen": "none", "status": "contacts", "profile": "all", "read_receipts": "all"}),
-            "GET /user/my/blocklist" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net", "active": true}, {"lid": "8@lid", "active": false}]}),
+            "GET /user/my/blocklist" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net", "active": true}, {"lid": "8@lid", "active": false}],
+                "pagination": {"limit": 0, "offset": 0, "total": 2}}),
             "GET /user/business-profile" => json!({"jid": ANA, "email": "a@b.c", "address": "",
                 "categories": [], "profile_options": {}, "business_hours_timezone": "",
                 "business_hours": []}),
