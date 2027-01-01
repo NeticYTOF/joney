@@ -13,6 +13,11 @@ For each: the event, where it is emitted, what a person would notice missing, an
 what the interface would have to do about it. None of this is built here. The
 interface belongs to Opus; this file is a handover.
 
+Two more events are being added and are handed over separately, in
+`docs/ui-handover-pin-and-keep.md`: `MessagePinned` and `MessageKept`. They are not on
+the list below because nothing emits them yet - the plan for them is
+`docs/plan-pin-and-keep.md`.
+
 ## The seven
 
 ### 1. `CallOffer` - someone is calling
