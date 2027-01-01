@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
-use joney_daemon::{Daemon, commands, config::Config, link};
+use joney_daemon::{Daemon, commands, config::Config, history, link};
 use joney_protocol::*;
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -94,7 +94,7 @@ const ROUTES: &[(&str, &str, &str)] = &[
     ("PATCH /labels/*", "", "name color"),
     ("DELETE /labels/*", "", ""),
     ("POST /send/message", "phone message",
-     "reply_message_id mentions background_color text_color font allow_reshare" scheduled_at timezone),
+     "reply_message_id mentions background_color text_color font allow_reshare scheduled_at timezone"),
     ("POST /send/image", "phone image",
      "caption reply_message_id view_once mentions image_url compress hd allow_reshare"),
     ("POST /send/video", "phone video",
@@ -531,11 +531,11 @@ impl Fake {
             "GET /user/my/blocklist" => "Success get blocklist",
             "POST /message/*/star" => "Starred message successfully",
             "POST /user/about" => "Profile About updated",
-            // `changeBlocklist` answers a `BlocklistResponse` holding the row it changed.
-            "POST /user/block" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net",
-                "active": true}]}),
-            "POST /user/unblock" => json!({"data": [{"lid": "9@lid", "pn": "30@s.whatsapp.net",
-                "active": false}]}),
+            // `changeBlocklist` answers a `BlocklistResponse`, and the daemon reads none of it:
+            // these two routes are `post_ok`, which never looks at the body. The words are what
+            // this table is for.
+            "POST /user/block" => "Blocked",
+            "POST /user/unblock" => "Unblocked",
             "POST /user/pushname" => "Success change push name",
             "POST /newsletter/follow" => "Success follow newsletter",
             "POST /group/member-add-mode" => "Group member add mode updated",
@@ -545,11 +545,15 @@ impl Fake {
             "POST /devices/*/login/code" => "Login with code started",
             "POST /devices/*/reconnect" => "Reconnect requested",
             "DELETE /devices/*" => "Device removed",
-            "GET /metrics" => json!({"messages_sent": 0, "messages_received": 0}),
-            "GET /app/metrics" => json!({"devices": 1}),
+            "GET /metrics" => "Metrics",
+            "GET /app/metrics" => "App metrics",
             _ => "done",
         };
         let results = match *route {
+            // The two metrics routes answer a body and no words worth quoting. They are values,
+            // so they belong here and not in the match above, which is a sentence per route.
+            "GET /metrics" => json!({"messages_sent": 0, "messages_received": 0}),
+            "GET /app/metrics" => json!({"devices": 1}),
             // The key set `AppInfo` in `ui/rest/app.go` sends, with the values a bridge built
             // without VoIP would give the call flags. The daemon reads `version`; the rest are here
             // so a client that asks a capability question gets the same answer the real one would.
@@ -906,7 +910,7 @@ impl Fake {
         // here and fail against a live bridge. That is a limit of this fixture, named rather than
         // hidden.
         let body = json!({"code": "SUCCESS", "message": words, "results": results});
-        self.check_answer(route.0, &body);
+        self.check_answer(route, &body);
         (200, body)
     }
 }
@@ -944,7 +948,7 @@ impl Joney {
         config.daemon.media_dir = dir.join("media").to_string_lossy().into();
         let daemon = Daemon::new(config).unwrap();
         let events = daemon.events.subscribe();
-        let mut joney = Joney { daemon: daemon.clone(), events, fake: fake.clone(), dir };
+        let joney = Joney { daemon: daemon.clone(), events, fake: fake.clone(), dir };
         tokio::spawn(link::run(daemon));
         joney
     }
@@ -998,6 +1002,16 @@ impl Joney {
 
 fn s(x: &str) -> String {
     x.into()
+}
+
+/// The chat the tests speak as, as a command takes it.
+fn ana() -> String {
+    s(ANA)
+}
+
+/// The group, the same way.
+fn group() -> String {
+    s(GROUP)
 }
 
 #[tokio::test]
@@ -1217,7 +1231,7 @@ async fn every_question_and_setting_is_one_the_bridge_knows() {
 
     joney.get(Command::Mute { chat_jid: ana(), until: Some(chrono::Utc::now().timestamp_millis() + 8 * 3_600_000) }).await;
     joney.get(Command::Mute { chat_jid: ana(), until: None }).await;
-    joney.get(Command::Pin { chat_jid: ana(), on: true }).await;
+    joney.get(Command::Pin { chat_jid: s(ANA), on: true }).await;
     joney.get(Command::Archive { chat_jid: ana(), on: false }).await;
     joney.get(Command::Disappearing { chat_jid: ana(), secs: 86400 }).await;
     joney.get(Command::ProfileSet { field: ProfileField::Pushname, value: s("Me") }).await;
@@ -1597,7 +1611,7 @@ async fn a_paced_command_is_the_rate_limited_code() {
         json!({"code": "SEND_PACING_LIMITED", "message": "Send pacing: slow down", "results": {"retry_after": 90}}),
     );
 
-    let reply = joney.ask(Command::Pin { chat_jid: ana(), on: true }).await;
+    let reply = joney.ask(Command::Pin { chat_jid: s(ANA), on: true }).await;
     assert!(!reply.ok, "the bridge refused it");
     let err = reply.error.expect("a refusal carries a code");
     assert!(matches!(err.code, ErrorCode::RateLimited), "got {:?}", err.code);
@@ -1608,7 +1622,7 @@ async fn a_paced_command_is_the_rate_limited_code() {
         404,
         json!({"code": "NOT_FOUND", "message": "label not found"}),
     );
-    let reply = joney.ask(Command::Pin { chat_jid: ana(), on: true }).await;
+    let reply = joney.ask(Command::Pin { chat_jid: s(ANA), on: true }).await;
     let err = reply.error.expect("a refusal carries a code");
     assert!(matches!(err.code, ErrorCode::BridgeError), "got {:?}", err.code);
     assert!(err.message.contains("label not found"), "the bridge's words: {}", err.message);
@@ -1740,7 +1754,7 @@ async fn a_timeout_is_the_timeout_code_and_not_a_send_warning() {
                "message": "Request timed out waiting for WhatsApp server response"}),
     );
 
-    let reply = joney.ask(Command::Pin { chat_jid: ana(), on: true }).await;
+    let reply = joney.ask(Command::Pin { chat_jid: s(ANA), on: true }).await;
     assert!(!reply.ok, "the bridge gave up waiting");
     let err = reply.error.expect("a refusal carries a code");
     assert!(matches!(err.code, ErrorCode::Timeout), "got {:?}", err.code);
@@ -2830,5 +2844,43 @@ async fn a_resolved_number_is_read_where_the_bridge_puts_it() {
     // A LID-addressed chat is the case this field exists for: `phone_of` cannot see the number.
     let card = joney.get(Command::ContactInfo { jid: s("251556368777322@lid") }).await;
     assert_eq!(card["phone"], "20", "resolved_phone is a sibling of the rows: {card}");
+    joney.end();
+}
+
+/// The reconciler, driven: a store write fails, the chat is marked, the next pass re-reads it.
+///
+/// Without the mark the failed write is invisible to the pass - the local copy stays behind the
+/// phone until somebody opens that chat, which for a chat nobody opens is forever. Without the pass
+/// the mark is a set nobody drains. This walks the whole chain and asserts the thing a person can
+/// observe at the end of it: the bridge was asked for that chat again.
+#[tokio::test]
+async fn a_write_that_fails_marks_the_chat_and_the_next_pass_re_reads_it() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 300);
+    *fake.messages.lock().unwrap() = rows(ANA, 300, 2);
+    let joney = Joney::start(&fake, "refetch").await;
+
+    // The store cannot save anything here, so the reaction reaches the phone and fails at home.
+    joney.daemon.store.refuse_store(true);
+    let reply = joney
+        .ask(Command::React {
+            chat_jid: s(ANA),
+            message_id: "m300".into(),
+            emoji: "\u{1f44d}".into(),
+        })
+        .await;
+    assert!(reply.ok, "the phone took it; only the copy here failed: {:?}", reply.error);
+    assert!(!fake.asked("POST /message/*/reaction").is_empty(), "the reaction never left");
+    joney.daemon.store.refuse_store(false);
+
+    // The pass asks the phone for that chat again, unprompted.
+    let before = fake.asked("GET /chat/*/messages").len();
+    history::reconcile(&joney.daemon).await;
+    let after = fake.asked("GET /chat/*/messages").len();
+    assert!(after > before, "the chat was marked and never re-read");
+
+    // And it does not ask twice: the mark is taken, not read.
+    history::reconcile(&joney.daemon).await;
+    assert_eq!(fake.asked("GET /chat/*/messages").len(), after, "a chat was re-read again for nothing");
     joney.end();
 }
