@@ -356,6 +356,27 @@ impl Fake {
         // timestamp it cannot know; the words and the shape are the bridge's.
         let stamp = "2026-12-24T10:00:00Z";
         let phone = given["phone"].as_str().unwrap_or("").to_string();
+        // `newsletter.Metadata` as the bridge sends it (`domains/newsletter/metadata.go`): `state`,
+        // `thread_metadata` and `preview` are values, not pointers, so every answer carries them;
+        // only `viewer_metadata` is a pointer. `creation_time` and `subscribers_count` are
+        // `,string`, `name` and `description` are `Text`, and a nil `hash` marshals as null. The
+        // directory and the list answer rows of this shape, so a client that reads a name out of one
+        // gets a name here and not the default it would have got from a bare id.
+        let channel = |id: &str| {
+            json!({"id": id,
+                "state": {"type": "ACTIVE"},
+                "thread_metadata": {
+                    "creation_time": "1700000000",
+                    "invite": "X",
+                    "name": {"text": "News", "id": "", "update_time": "0"},
+                    "description": {"text": "", "id": "", "update_time": "0"},
+                    "subscribers_count": "1200",
+                    "verification": "verified",
+                    "picture": {"url": "", "id": "", "type": "", "direct_path": "", "hash": null},
+                    "preview": {"url": "", "id": "", "type": "", "direct_path": "", "hash": null},
+                    "settings": {"reaction_codes": {"value": ""}}},
+                "viewer_metadata": {"mute": "OFF", "role": "SUBSCRIBER"}})
+        };
         let sent = json!({"message_id": format!("S{}", self.asked.lock().unwrap().len()),
                           "status": format!("Message sent to {phone} (server timestamp: {stamp})")});
         // The fake's own parameters arrive as strings from a query and as typed JSON from a body.
@@ -516,12 +537,7 @@ impl Fake {
                 "pagination": {"limit": 0, "offset": 0, "total": 1}}),
             // `pagination.Page[newsletter.Metadata]`. `creation_time` and `subscribers_count` are
             // `,string` in Go, so they are strings here, and `name`/`description` are `Text`.
-            "GET /user/my/newsletters" => json!({"data": [{"id": "5@newsletter",
-                "state": {"type": "ACTIVE"},
-                "thread_metadata": {"creation_time": "1700000000", "invite": "X",
-                    "name": {"text": "News"}, "description": {"text": ""},
-                    "subscribers_count": "1200"},
-                "viewer_metadata": {"mute": "OFF", "role": "SUBSCRIBER"}}],
+            "GET /user/my/newsletters" => json!({"data": [channel("5@newsletter")],
                 "pagination": {"limit": 0, "offset": 0, "total": 1}}),
             "GET /user/check" => json!({"is_on_whatsapp": true}),
             "POST /user/presence/subscribe" => json!({"subscribed": true, "jid": ANA}),
@@ -554,11 +570,17 @@ impl Fake {
             "POST /group/participants" => json!([{"participant": ANA, "status": "error", "message": "not allowed"}]),
             "GET /group/invite-link" => json!({"invite_link": "https://chat.whatsapp.com/X",
                 "group_id": GROUP}),
-            "GET /newsletter/info" => json!({"id": "5@newsletter", "thread_metadata": {
+            "GET /newsletter/info" => channel("5@newsletter"),
                 "name": {"text": "News"}, "subscribers_count": "1200", "verification": "verified"}, "viewer_metadata": null}),
-            "GET /newsletter/messages" => json!({"data": [{"server_id": 7, "message_id": "N", "type": "text",
+            // `views_count` and `forwards_count` have no `omitempty`, so the real answer always
+            // carries them; `next_after` does have one and is left out.
+            "GET /newsletter/messages" => json!({"data": [{"server_id": 7, "message_id": "N",
+                "type": "text", "timestamp": time(5), "text": "post",
+                "views_count": 3, "forwards_count": 1, "reaction_counts": {"👍": 3}}],
+                "next_before": 7}),
                 "timestamp": time(5), "text": "post", "reaction_counts": {"👍": 3}}], "next_before": 7}),
-            "GET /newsletter/directory" => json!({"data": [{"id": "5@newsletter"}], "next_cursor": "c", "has_more": true}),
+            "GET /newsletter/directory" => json!({"data": [channel("5@newsletter")],
+                "next_cursor": "c", "has_more": true}),
             // The chat mutations the real API answers with a domain response (`domains/chat/chat.go`).
             // The fake used to answer all of these with no `results` at all, which the real bridge
             // never does for them. The field names and types are the structs'; the sentences are not

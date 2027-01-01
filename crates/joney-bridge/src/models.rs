@@ -177,6 +177,9 @@ pub struct WireMessage {
     pub reactions: Vec<WireReaction>,
     pub call_metadata: Option<String>,
     pub context_metadata: Option<String>,
+    /// Set when the message came from a link's referral (`MessageInfo.ReferralMetadata`). Nothing
+    /// renders it yet; it is here so the field is not dropped between the bridge and this side.
+    pub referral_metadata: Option<String>,
     pub filename: Option<String>,
     pub url: Option<String>,
     pub file_length: Option<u64>,
