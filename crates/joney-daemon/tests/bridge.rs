@@ -2237,3 +2237,69 @@ async fn joining_and_revoking_use_their_own_routes() {
     assert_eq!(asked[0]["reset"], "true", "revoking is a reset, not a read");
     joney.end();
 }
+
+/// The commands that refuse say why, and the reason is a sentence rather than a code.
+///
+/// Each of these is a feature this side has decided not to build or cannot build yet. A test on the
+/// refusal is worth more than it looks: it is the only place the reason is checked at all, and a
+/// refusal that lost its sentence would read as "not supported" with no way to know what changed.
+#[tokio::test]
+async fn the_refused_commands_say_why() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "refusals").await;
+
+    for command in [
+        Command::PrivacySet { field: s("last_seen"), value: s("nobody") },
+        Command::ChannelUpdate { id: s("5@newsletter"), name: None, description: None },
+        Command::CommunityUnlink { id: s("1@community") },
+        Command::CallState,
+        Command::CallStart { jid: ana() },
+        Command::CallHangup { id: s("call-1") },
+        Command::CallAnswer { id: s("call-1") },
+        Command::CallReject { id: s("call-1") },
+    ] {
+        let reply = joney.ask(command).await;
+        assert!(!reply.ok, "a refused command is not ok");
+        let err = reply.error.expect("a refusal carries a code");
+        assert!(matches!(err.code, ErrorCode::Unsupported), "got {:?}", err.code);
+        assert!(
+            err.message.split_whitespace().count() > 3,
+            "the refusal says why, in a sentence: {}",
+            err.message
+        );
+    }
+    joney.end();
+}
+
+/// Reconnecting and creating a channel go to their own routes.
+#[tokio::test]
+async fn reconnecting_and_creating_a_channel_are_their_own_routes() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "reconnect-create").await;
+
+    joney.get(Command::AccountReconnect).await;
+    assert_eq!(fake.asked("POST /devices/*/reconnect").len(), 1, "one reconnect");
+
+    let made = joney
+        .get(Command::ChannelCreate { name: s("News"), description: s("the news") })
+        .await;
+    assert_eq!(made["id"], "6@newsletter", "the channel it made: {made}");
+    let asked = fake.asked("POST /newsletter/create");
+    assert_eq!(asked[0]["name"], "News", "the name it was given");
+    joney.end();
+}
+
+/// A community's info and its link are two routes, and neither is the group one.
+#[tokio::test]
+async fn a_community_is_read_from_its_own_routes() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "community").await;
+
+    joney.get(Command::CommunityInfo { id: s("1@community") }).await;
+    assert_eq!(fake.asked("GET /group/info").len(), 1, "a community is a group under the hood");
+    assert!(fake.asked("GET /group/invite-link").is_empty(), "and its link is a second call");
+
+    joney.get(Command::CommunityLink { id: s("1@community") }).await;
+    assert_eq!(fake.asked("GET /group/invite-link").len(), 1, "the link call");
+    joney.end();
+}
