@@ -1966,7 +1966,12 @@ fn channel_info(n: joney_bridge::models::Newsletter) -> joney_protocol::ChannelI
         id: n.id,
         name: t.name.text,
         description: t.description.text,
-        subscribers: t.subscribers_count.parse().unwrap_or(0),
+        subscribers: t.subscribers_count.parse().unwrap_or_else(|_| {
+                            // A count that will not parse is not zero subscribers, but the field
+                            // is a number; the log is where the difference can be seen.
+                            tracing::warn!(count = %t.subscribers_count, "a subscriber count did not parse");
+                            0
+                        }),
         verified: t.verification.eq_ignore_ascii_case("verified"),
         invite: Some(t.invite).filter(|i| !i.is_empty()),
     }

@@ -71,3 +71,37 @@ in this tree has been compiled since `5a00c83`. It goes on the after-green list 
 3. `ContactList`: refuse instead of defaulting.
 4. Then the re-grep, and read each new compile error as a decision.
 
+## The re-grep, after the change landed
+
+The plan said to run it once the fields became optional, because each site that collapses a read to
+a default is a decision to make on purpose. Here is what it found, classified.
+
+**Landed and fixed:** `DaemonStatus`'s two counts are `Option<u64>`; `ContactList` refuses on a
+sidecar session instead of answering with an empty address book; `ContactInfo` logs a store error
+rather than folding it into "no name known".
+
+**Fixed by this grep:** two more of the same family, both cheap.
+
+- `Daemon::with_session` read `store.accounts().unwrap_or_default()`, so a store error at startup
+  arrived as a daemon with no slots - "no phone linked" to somebody whose phone is linked. It logs
+  and starts with an empty list.
+- A channel's `subscribers_count` is a string that has to parse, and `unwrap_or(0)` made an
+  unparseable count into "0 subscribers". It logs the value now.
+
+**Deliberately left, with the reason:**
+
+- `session_link.rs`'s `unread: reported.unread.map(|c| c > 0).unwrap_or(false)` - **this one cannot
+  be changed from here.** `crates/joney-tui` reads `Chat.unread` in about ten places (`app.rs`,
+  `demo.rs`, `popup.rs`, `ui/side.rs`), and dropping the field or changing its type breaks a crate
+  this side does not write in. The interface has to move first, or the change goes in with the
+  interface owner.
+- `commands.rs`'s `incoming_since(...).unwrap_or_default()` in `MarkRead`: a store error means no
+  receipts are sent. The chat is still marked read on the phone, so the announcement is true about
+  the phone and incomplete about the receipts - the same shape as the eight fixed in `5798e9c`,
+  and a notice rather than a refusal would be the right answer when it is next touched.
+- `link.rs`'s `chats(archived).unwrap_or_default()` when computing what is behind: a store error
+  makes every chat look new, which costs a re-fetch rather than telling anybody something false.
+
+**The rule the grep was for, stated once:** `.ok().flatten()` and `unwrap_or_default()` are fine
+where absence means "there is nothing to do". They are not fine where the default is then said out
+loud as a fact - a count, a list, a flag - because the reader cannot tell it from the truth.

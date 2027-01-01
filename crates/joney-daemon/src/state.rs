@@ -107,7 +107,15 @@ impl Daemon {
         }
         let client = Client::new(config.bridge_config())?;
         let (events, _) = tokio::sync::broadcast::channel(512);
-        let accounts = store.accounts().unwrap_or_default();
+        // An account list that could not be read is not a daemon with no slots: the interface
+        // would show "no phone linked" to somebody whose phone is linked.
+        let accounts = match store.accounts() {
+            Ok(accounts) => accounts,
+            Err(err) => {
+                tracing::warn!(error = %err, "the account slots could not be read at startup");
+                Vec::new()
+            }
+        };
         Ok(Arc::new(Daemon {
             config: RwLock::new(config),
             store,
