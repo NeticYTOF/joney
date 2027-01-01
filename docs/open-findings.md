@@ -375,6 +375,15 @@ with its own arithmetic, and until now that arithmetic was wrong in the same dir
 request - `mute_length` snaps fourteen hours to eight, and the row stored fourteen. Fixed by storing
 the snapped length (`a_mute_is_stored_for_the_length_it_actually_has`).
 
-What is still open: the bridge's own `muted_until` is the truth, and reading it needs an RFC 3339
-parse on the daemon side that nothing does yet. The same answer says `muted`, so a bridge that
-refused a mute would still read as a mute here.
+The bridge's own `muted_until` stays unread, on purpose: WhatsApp has three mute lengths and this
+side snaps to them, so the stored end is right for every value the mute can take, and reading back a
+number this side just computed would cost a date parse to learn nothing. What that answer also
+carries and nothing reads is `muted`: a bridge that refused the mute would still read here as a mute
+that happened. That one is a real gap, and it is the next thing in this file to look at.
+
+**A channel answer is a whole channel.** `newsletter.Metadata` is a value in every field but
+`viewer_metadata`, so the info, list and directory answers all carry `state`, the full
+`thread_metadata` and the settings. The directory answered a bare `{"id": ...}`, so a client reading a
+channel's name out of a directory page got the default here and a real name against a live bridge
+(`e1dbda1`). The messages answer was missing `views_count` and `forwards_count`, which have no
+`omitempty`. `MessageInfo.referral_metadata` is modelled now rather than dropped; nothing renders it.
