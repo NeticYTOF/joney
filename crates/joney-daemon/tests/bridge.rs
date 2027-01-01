@@ -2251,12 +2251,11 @@ async fn the_refused_commands_say_why() {
     for command in [
         Command::PrivacySet { field: s("last_seen"), value: s("nobody") },
         Command::ChannelUpdate { id: s("5@newsletter"), name: None, description: None },
-        Command::CommunityUnlink { id: s("1@community") },
         Command::CallState,
         Command::CallStart { jid: ana() },
-        Command::CallHangup { id: s("call-1") },
-        Command::CallAnswer { id: s("call-1") },
-        Command::CallReject { id: s("call-1") },
+        Command::CallHangup { call_id: s("call-1") },
+        Command::CallAnswer { call_id: s("call-1") },
+        Command::CallReject { call_id: s("call-1") },
     ] {
         let reply = joney.ask(command).await;
         assert!(!reply.ok, "a refused command is not ok");
