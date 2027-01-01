@@ -329,9 +329,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     // Reflect it locally at once; the bridge's own event will
                     // arrive later and overwrite the same row.
                     let me = daemon.me().map(|a| a.jid).unwrap_or_default();
-                    let _ = daemon
+                    if let Err(err) = daemon
                         .store
-                        .set_reaction(&message_id, &me, "you", &emoji, now_ms());
+                        .set_reaction(&message_id, &me, "you", &emoji, now_ms()) {
+                        tracing::warn!(error = %err, "a reaction could not be stored");
+                    }
                     if let Ok(reactions) = daemon.store.reactions(&message_id) {
                         daemon.emit(Event::ReactionChanged {
                             message_id,
@@ -354,9 +356,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             match client.message_react(&message_id, &target, "").await {
                 Ok(()) => {
                     let me = daemon.me().map(|a| a.jid).unwrap_or_default();
-                    let _ = daemon
+                    if let Err(err) = daemon
                         .store
-                        .set_reaction(&message_id, &me, "you", "", now_ms());
+                        .set_reaction(&message_id, &me, "you", "", now_ms()) {
+                        tracing::warn!(error = %err, "a reaction could not be stored");
+                    }
                     if let Ok(reactions) = daemon.store.reactions(&message_id) {
                         daemon.emit(Event::ReactionChanged {
                             message_id,
@@ -386,7 +390,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             match client.message_edit(&message_id, &target, &text, captioned).await {
                 Ok(()) => {
                     let at = now_ms();
-                    let _ = daemon.store.edit_text(&message_id, &text, at);
+                    if let Err(err) = daemon.store.edit_text(&message_id, &text, at) {
+                        tracing::warn!(error = %err, "an edit could not be stored");
+                    }
                     daemon.emit(Event::MessageEdit {
                         id: message_id,
                         chat_jid,
@@ -543,7 +549,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             });
             // up to the newest message here: the clocks of the two ends differ
             let newest = daemon.store.span(&chat_jid).ok().flatten().map_or(0, |(_, newest)| newest);
-            let _ = daemon.store.set_chat_flags(
+            if let Err(err) = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,
                 None,
@@ -551,7 +557,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Some(false),
                 Some(Some(0)),
                 Some(newest.max(since)),
-            );
+            ) {
+                tracing::warn!(error = %err, "a chat flag could not be stored");
+            }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
                 archived: None,
@@ -567,7 +575,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let client = daemon.bridge_client();
             let target = joney_bridge::as_send_target(&chat_jid);
             let _ = client.chat_read(&target, false).await;
-            let _ = daemon.store.set_chat_flags(
+            if let Err(err) = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,
                 None,
@@ -575,7 +583,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Some(true),
                 None,
                 None,
-            );
+            ) {
+                tracing::warn!(error = %err, "a chat flag could not be stored");
+            }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
                 archived: None,
@@ -616,9 +626,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if let Err(e) = client.chat_pin(&target, on).await {
                 return refuse(id, e);
             }
-            let _ = daemon
+            if let Err(err) = daemon
                 .store
-                .set_chat_flags(&chat_jid, None, Some(on), None, None, None, None);
+                .set_chat_flags(&chat_jid, None, Some(on), None, None, None, None) {
+                tracing::warn!(error = %err, "a chat flag could not be stored");
+            }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
                 archived: None,
@@ -638,7 +650,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             if let Err(e) = client.chat_mute(&target, muted, duration).await {
                 return refuse(id, e);
             }
-            let _ = daemon.store.set_chat_flags(
+            if let Err(err) = daemon.store.set_chat_flags(
                 &chat_jid,
                 None,
                 None,
@@ -646,7 +658,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 None,
                 None,
                 None,
-            );
+            ) {
+                tracing::warn!(error = %err, "a chat flag could not be stored");
+            }
             daemon.emit(Event::ChatFlagChanged {
                 jid: chat_jid,
                 archived: None,
@@ -663,7 +677,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let target = joney_bridge::as_send_target(&chat_jid);
             match client.chat_archive(&target, on).await {
                 Ok(()) => {
-                    let _ = daemon.store.set_chat_flags(
+                    if let Err(err) = daemon.store.set_chat_flags(
                         &chat_jid,
                         Some(on),
                         None,
@@ -671,7 +685,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         None,
                         None,
                         None,
-                    );
+                    ) {
+                        tracing::warn!(error = %err, "a chat flag could not be stored");
+                    }
                     daemon.emit(Event::ChatFlagChanged {
                         jid: chat_jid,
                         archived: Some(on),
@@ -874,7 +890,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                         last_message_at: now_ms(),
                         ..Default::default()
                     };
-                    let _ = daemon.store.upsert_chat(&chat);
+                    if let Err(err) = daemon.store.upsert_chat(&chat) {
+                        tracing::warn!(error = %err, "a chat row could not be stored");
+                    }
                     daemon.emit(Event::ChatUpsert { chat });
                     Reply::ok(id, serde_json::json!({ "jid": jid }))
                 }
@@ -1635,7 +1653,9 @@ fn finish_send<F>(
             // The bridge does not echo what we send through it, so this row is
             // the only record until someone refetches.
             let message = build(&sent, now_ms());
-            let _ = daemon.store.delete_message(client_id);
+            if let Err(err) = daemon.store.delete_message(client_id) {
+                tracing::warn!(error = %err, "the pending row could not be removed");
+            }
             let message = keep_sent(daemon, message);
             daemon.emit(Event::SendResult {
                 client_id: client_id.to_string(),
@@ -1676,18 +1696,24 @@ fn keep_sent(daemon: &Arc<Daemon>, mut message: Message) -> Message {
     }
     if daemon.store.chat(&message.chat_jid).is_ok_and(|c| c.is_none()) {
         // the first thing ever said to somebody
-        let _ = daemon.store.upsert_chat(&joney_protocol::Chat {
+        if let Err(err) = daemon.store.upsert_chat(&joney_protocol::Chat {
             jid: message.chat_jid.clone(),
             kind: ChatKind::of_jid(&message.chat_jid),
             name: link::display_fallback(&message.chat_jid),
             ..Default::default()
-        });
+        }) {
+            tracing::warn!(error = %err, "a chat row could not be stored");
+        }
     }
-    let _ = daemon.store.upsert_message(&message);
+    if let Err(err) = daemon.store.upsert_message(&message) {
+        tracing::warn!(error = %err, "a message could not be stored");
+    }
     let text = link::preview_for(&message, daemon.preview_chars());
-    let _ = daemon
+    if let Err(err) = daemon
         .store
-        .set_chat_preview(&message.chat_jid, &text, link::preview_kind_of(&message), message.ts);
+        .set_chat_preview(&message.chat_jid, &text, link::preview_kind_of(&message), message.ts) {
+        tracing::warn!(error = %err, "a preview could not be stored");
+    }
     if let Ok(Some(chat)) = daemon.store.chat(&message.chat_jid) {
         daemon.emit(Event::ChatUpsert { chat });
     }
