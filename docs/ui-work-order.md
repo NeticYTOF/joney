@@ -34,7 +34,7 @@ the interface.
 | --- | --- | --- |
 | `typing` | "typing..." in the header while the other side is | the `ChatPresence` event exists; the screen needs a timeout so it does not stick |
 | `mark_played` | a voice note stops being new | nothing new |
-| `disappearing` | the timer in the header and on each message | the chat payload needs the current timer to draw it; check `Chat` before starting |
+| `disappearing` | the timer in the header and on each message | `Chat.ephemeral_secs` already carries it, 0 for off, so the header has its number without a new field |
 | `chat_get` | one chat, refetched | nothing new |
 | `chat_clear` | the chat empties, its row stays | a confirm, and it is local-only: say so on the button |
 | `chat_delete` | the chat disappears | a confirm; `ChatRemoved` already pushes it |
@@ -50,7 +50,7 @@ the interface.
 ### 5. Message actions (10.12)
 | command | the screen shows | needs |
 | --- | --- | --- |
-| `message_info` | the info sheet: delivered and read by whom, and when | nothing new |
+| `message_info` | the info sheet: one message's status and its edit history | the reply is `MessageInfo { message, ack, starred, edited_at, edits }` - a single ack, not a per-person list. "Read by whom" needs a field and a bridge route that do not exist, so build the sheet on what is there or say what it cannot show |
 
 ### 6. Search (10.13)
 | command | the screen shows | needs |
