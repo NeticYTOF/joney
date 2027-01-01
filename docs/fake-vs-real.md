@@ -179,3 +179,34 @@ The fake never looks at a value's shape.
 That is written into the file now. It is the one class of mistake this fixture cannot catch, and it is
 worth knowing before trusting a green run: everything above is about which keys exist, and nothing is
 about whether the values are the right kind.
+
+## The daemon's own requests, against the same structs
+
+The fixture cannot catch a wrong-typed body (see the limit above), so the only way to know is to read
+the client and the structs together. `crates/joney-bridge/src/client.rs` makes 29 calls with a path.
+
+**Three send routes the fake did not answer.** `send_media` posts to `/send/{kind}`, and the kind can
+be `sticker`; the client also posts to `/send/presence` and `/send/chat-presence`. None of the three
+was in the table, so each would have come back 404 with "no such route" recorded. All three answer
+`Message: response.Status, Results: response` in their handlers, which is the shape the fake's send
+arm already gives.
+
+**The body fields hold up.** `SendTextBody` is `phone, message, reply_message_id, mentions, duration,
+background_color, text_color, font`, all of which `MessageRequest` has, with the optional ones
+skipped rather than sent as null. `duration` is `*int` on the Go side and `Option<i64>` here, so a
+missing one is nothing on both. `SendPollBody` matches `PollRequest`. `ReadBody`, `PinBody`,
+`MuteBody`, `ArchiveBody`, `DisappearingBody`, `LabelBody` and `LabelEditBody` match their structs
+field for field. `read` and `muted` are sent as plain bools, which is what the pointers want - always
+present, never a null.
+
+**One field name differs, deliberately.** `PresenceBody` sends `kind` and renames it to `type`, which
+is what `PresenceRequest` calls it. That is the only place the two names disagree, and the rename is
+in the struct.
+
+**Media is multipart, not JSON.** `send_media` sends `phone`, the file under the field name its kind
+maps to (`image`, `video`, `audio`, `sticker`, `file`), and then `caption`, `reply_message_id`,
+`view_once`, `ptt` or `gif_playback` where they apply. Every one of those is a field on the request
+struct for that route.
+
+**Still unmodelled:** `GET /devices/:id/login` and `POST /devices/:id/login/code`. The daemon's login
+path has no fixture, so nothing in the suite exercises it.
