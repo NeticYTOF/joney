@@ -96,7 +96,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | name, topic, locked, announce-only | built | `GroupSet` with `GroupField`; `a_group_setting_reaches_the_route_it_belongs_to` - tests: `a_group_setting_reaches_the_route_it_belongs_to`, `every_question_and_setting_is_one_the_bridge_knows` |
 | who may add members, join approval | built | `GroupSet` with `MemberAddMode`, `JoinApproval` - tests: `a_group_setting_reaches_the_route_it_belongs_to`, `every_question_and_setting_is_one_the_bridge_knows` |
 | the group photo | built | `GroupPhoto` -> `POST /group/photo` - tests: `every_question_and_setting_is_one_the_bridge_knows` |
-| export the member list | built | `GroupExportParticipants`, written here from the participant list rather than fetched as the bridge's CSV - tests: `every_question_and_setting_is_one_the_bridge_knows` |
+| export the member list | built | `GroupExport` -> `GET /group/participants/export`, the bridge's own CSV: the client returns bytes and the daemon writes them under `exports/` and replies with the path - tests: `a_device_and_the_participants_export_are_reachable` |
 | every group the account is in | built | `GroupsList` (new) -> `GET /user/my/groups` - tests: `the_group_and_channel_lists_are_read_from_the_bridge` |
 | communities: info and link | built | `CommunityInfo`, `CommunityLink` - tests: `the_refused_commands_say_why` |
 | unlink a community | refused | `CommunityUnlink` answers `Unsupported` - tests: `the_refused_commands_say_why` |
@@ -127,7 +127,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | list devices | built | `AccountList` -> `GET /devices` - tests: `a_commands_name_matches_the_tag_it_travels_under`, `a_new_bridge_gets_a_slot_and_a_linked_phone_gets_its_chats`, `events_use_the_spec_names`, `every_error_code_has_the_string_the_interface_branches_on` |
 | remove a device | built | `DeviceRemove { device_id }` -> `DELETE /devices/{id}`; the slot goes and the bridge unlinks the phone - tests: `removing_a_device_is_a_delete` |
 | what the bridge can do | built | `BridgeCaps` from `GET /app/info`, which the interface uses to hide what is not there |
-| a device's proxy, passkeys, webhook | missing | eight routes, no client method, and no settings screen to put them on |
+| a device's proxy, passkeys, webhook | built | eight routes behind eight commands: `DevicePasskey`, `DevicePasskeyResponse`, `DevicePasskeyConfirm`, `DeviceWebhook`, `DeviceWebhookPatch`, `DeviceProxy`, `DeviceProxySet`, `DeviceProxyCheck`. The answers are JSON because their shape is the bridge's; no screen yet - tests: `the_device_admin_routes_are_reachable` |
 | metrics | built | `Diagnostics` -> `GET /metrics` and `GET /app/metrics`. A 404 means this bridge does not serve them: the command answers the half it has and names the half it does not, and never fails - tests: `diagnostics_answers_what_it_has` |
 
 ## Calls
