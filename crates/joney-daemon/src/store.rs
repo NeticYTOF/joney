@@ -1909,6 +1909,7 @@ mod tests {
         pending.ack = joney_protocol::Ack::Pending;
         s.upsert_message(&pending).unwrap();
         let mut real = msg("real-1", "a@s.whatsapp.net", 31_000, "hi");
+        real.from_me = true;
         real.ack = joney_protocol::Ack::Sent;
         s.upsert_message(&real).unwrap();
 
@@ -1963,6 +1964,9 @@ mod tests {
             s.upsert_message(&pending).unwrap();
         }
         let mut real = msg("real-1", "a@s.whatsapp.net", 1_000, "hi");
+        // A row you sent is `from_me`, and the sweep pairs a pending row only with one of yours:
+        // without this the setup is a stranger's message and the pair it asks for cannot exist.
+        real.from_me = true;
         real.ack = joney_protocol::Ack::Sent;
         s.upsert_message(&real).unwrap();
 

@@ -146,10 +146,13 @@ impl Config {
         // It is refused here instead, naming what the file says and where the file is.
         match url::Url::parse(&cfg.bridge.url) {
             Ok(u) if matches!(u.scheme(), "http" | "https") => {}
-            Ok(u) => anyhow::bail!(
-                "{}: bridge.url is {} - joney speaks http or https to the bridge",
+            // The value as the file wrote it, not `u.scheme()`: `localhost:3000` parses, with
+            // `localhost` as the scheme, so the scheme says `localhost` about a file that says
+            // `localhost:3000` - a message that names something the file never said.
+            Ok(_) => anyhow::bail!(
+                "{}: bridge.url is {:?} - joney speaks http or https to the bridge",
                 path.display(),
-                u.scheme()
+                cfg.bridge.url
             ),
             Err(e) => anyhow::bail!(
                 "{}: bridge.url = {:?} is not a URL ({e}) - it wants something like \
