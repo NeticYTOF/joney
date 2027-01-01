@@ -115,6 +115,13 @@ fn keep_an_old_store_aside(path: &Path) -> Result<()> {
     Ok(())
 }
 
+/// What a startup sweep did, for the line it logs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Swept {
+    pub duplicates_removed: usize,
+    pub unconfirmed: usize,
+}
+
 impl Store {
     /// Open (or create) the store at `path`. `:memory:` works for tests.
     pub fn open(path: impl AsRef<Path>) -> Result<Store> {
@@ -1034,13 +1041,6 @@ impl Store {
             tx.commit()?;
             Ok(moved > 0)
         })
-    }
-
-    /// What a startup sweep did, for the line it logs.
-    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-    pub struct Swept {
-        pub duplicates_removed: usize,
-        pub unconfirmed: usize,
     }
 
     /// Clear the rows a crashed or interrupted send left behind.
