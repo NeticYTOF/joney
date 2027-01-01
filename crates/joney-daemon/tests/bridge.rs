@@ -2280,7 +2280,7 @@ async fn reconnecting_and_creating_a_channel_are_their_own_routes() {
     assert_eq!(fake.asked("POST /devices/*/reconnect").len(), 1, "one reconnect");
 
     let made = joney
-        .get(Command::ChannelCreate { name: s("News"), description: s("the news") })
+        .get(Command::ChannelCreate { name: s("News"), description: Some(s("the news")) })
         .await;
     assert_eq!(made["id"], "6@newsletter", "the channel it made: {made}");
     let asked = fake.asked("POST /newsletter/create");
@@ -2288,17 +2288,17 @@ async fn reconnecting_and_creating_a_channel_are_their_own_routes() {
     joney.end();
 }
 
-/// A community's info and its link are two routes, and neither is the group one.
+/// A community is read through the group route it is made of.
+///
+/// `CommunityLink` is not here: it takes a parent and a child, it links a group into a community
+/// rather than fetching a link, and a test written without knowing that would have asserted the
+/// wrong call and passed on nothing.
 #[tokio::test]
-async fn a_community_is_read_from_its_own_routes() {
+async fn a_community_is_read_through_the_group_route() {
     let fake = Fake::start(true).await;
     let mut joney = Joney::start(&fake, "community").await;
 
-    joney.get(Command::CommunityInfo { id: s("1@community") }).await;
+    joney.get(Command::CommunityInfo { jid: s("1@community") }).await;
     assert_eq!(fake.asked("GET /group/info").len(), 1, "a community is a group under the hood");
-    assert!(fake.asked("GET /group/invite-link").is_empty(), "and its link is a second call");
-
-    joney.get(Command::CommunityLink { id: s("1@community") }).await;
-    assert_eq!(fake.asked("GET /group/invite-link").len(), 1, "the link call");
     joney.end();
 }
