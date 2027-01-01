@@ -2010,7 +2010,6 @@ mod tests {
         assert!(s.message("m1").unwrap().unwrap().text.is_none(), "deleted stays deleted");
     }
 
-    #[test]
     /// A message with a body, in a chat, indexed by its own upsert.
     fn a_store_with_one_message() -> (Store, String, String) {
         let store = Store::in_memory().unwrap();
@@ -2431,7 +2430,7 @@ mod tests {
         let chats = store.chats(false).expect("the chat list reads");
         assert_eq!(chats.len(), 1, "the chat written before the upgrade is still there");
         assert_eq!(chats[0].name, "Ana");
-        assert_eq!(chats[0].unread, 0, "an added column gets its default on an old row");
+        assert!(!chats[0].unread, "an added column gets its default on an old row");
         let (messages, more) = store
             .messages("20@s.whatsapp.net", None, 10)
             .expect("the thread reads");

@@ -60,7 +60,7 @@ async fn a_paired_host_reports_paired_and_gives_chats_with_a_real_unread_count()
     );
     let state = host.state().await.expect("state");
     assert!(state.paired);
-    assert_eq!(state.me, "919999999999@s.whatsapp.net");
+    assert_eq!(state.me.as_deref(), Some("919999999999@s.whatsapp.net"));
 
     let chats = host.list_chats().await.expect("chats");
     assert_eq!(chats.len(), 2);

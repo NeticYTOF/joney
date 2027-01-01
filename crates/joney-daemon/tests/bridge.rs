@@ -807,9 +807,6 @@ impl Fake {
                 {"participant": ANA, "status": "success", "message": ""}]),
             "POST /group/participants/remove" => json!([
                 {"participant": ANA, "status": "success", "message": ""}]),
-            "GET /group/participants/export" => json!({"group_id": GROUP, "participants": [
-                {"jid": ME, "phone_number": "10", "display_name": "Me", "is_admin": true,
-                 "is_super_admin": false}]}),
             // `POST /message/*/pin` answers a `GenericResponse` like the other message actions.
             "POST /message/*/pin" => json!({"message_id": id, "status": "Message pinned"}),
             "POST /message/*/unpin" => json!({"message_id": id, "status": "Message unpinned"}),
@@ -2306,7 +2303,7 @@ async fn typing_reaches_the_chat_presence_route() {
     let mut joney = Joney::start(&fake, "typing").await;
 
     joney
-        .get(Command::Typing { chat_jid: ana(), state: TypingState::Typing })
+        .get(Command::Typing { chat_jid: ana(), state: TypingState::Start })
         .await;
     let asked = fake.asked("POST /send/chat-presence");
     assert_eq!(asked.len(), 1, "one call");
@@ -2433,7 +2430,7 @@ async fn reconnecting_and_creating_a_channel_are_their_own_routes() {
     let fake = Fake::start(true).await;
     let mut joney = Joney::start(&fake, "reconnect-create").await;
 
-    joney.get(Command::AccountReconnect).await;
+    joney.get(Command::AccountReconnect { device_id: s("sales") }).await;
     assert_eq!(fake.asked("POST /devices/*/reconnect").len(), 1, "one reconnect");
 
     let made = joney
@@ -2848,7 +2845,7 @@ async fn a_passkey_response_answers_the_device_and_not_a_step() {
     let fake = Fake::start(true).await;
     let mut joney = Joney::start(&fake, "types-passkey-ack").await;
     let ack = joney
-        .get(Command::DevicePasskeyResponse { device_id: s("sales"), assertion: s("{}") })
+        .get(Command::DevicePasskeyResponse { device_id: s("sales"), assertion: json!({}) })
         .await;
     assert_eq!(ack["device_id"], "sales", "the route answers the device: {ack}");
     assert!(ack.get("status").is_none(), "and no step: the next one comes from device_passkey");
