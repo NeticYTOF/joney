@@ -6,6 +6,10 @@ where joney is in it, and what is deliberately not done.
 Nothing on the "done" list is claimed because it compiles. Each line says how it
 was checked.
 
+`docs/coverage.md` is the feature-by-feature table next to this file: what WhatsApp
+Web has, what joney answers, and the line that proves each row, with the rows read
+from the code marked apart from the ones recalled.
+
 ## Done
 
 **The workspace.** Seven crates plus the sidecar, `cargo test` green on Windows
