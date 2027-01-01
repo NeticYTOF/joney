@@ -1422,6 +1422,16 @@ pub struct Schedule {
     pub last_error: String,
 }
 
+/// A channel with live updates on.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ChannelSubscription {
+    pub channel_id: String,
+    pub duration_seconds: u32,
+    pub expires_at: String,
+    pub renewed_at: String,
+    pub last_error: String,
+}
+
 /// The daemon's answer to one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {

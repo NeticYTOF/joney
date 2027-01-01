@@ -1213,13 +1213,13 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::ChannelLiveUpdates => match daemon.bridge_client().channel_live_updates().await {
-            Ok(rows) => Reply::ok(id, rows),
+            Ok(rows) => Reply::ok(id, rows.into_iter().map(channel_subscription).collect::<Vec<_>>()),
             Err(e) => refuse(id, e),
         },
 
         Command::ChannelSubscribeLiveUpdates { channel_id: channel } => {
             match daemon.bridge_client().channel_subscribe_live_updates(&channel).await {
-                Ok(rows) => Reply::ok(id, rows),
+                Ok(row) => Reply::ok(id, channel_subscription(row)),
                 Err(e) => refuse(id, e),
             }
         }
@@ -1245,7 +1245,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         },
 
         Command::NewslettersList => match daemon.bridge_client().newsletters().await {
-            Ok(rows) => Reply::ok(id, rows),
+            // The same mapping the directory uses, so the tab and the directory draw one shape.
+            Ok(rows) => Reply::ok(
+                id,
+                joney_protocol::ChannelList {
+                    channels: rows.into_iter().map(channel_info).collect(),
+                    next_cursor: None,
+                },
+            ),
             Err(e) => refuse(id, e),
         },
 
@@ -2411,6 +2418,16 @@ fn schedule(s: joney_bridge::models::Schedule) -> joney_protocol::Schedule {
         status: s.status,
         scheduled_at: s.scheduled_at,
         next_run_at: s.next_run_at,
+        last_error: s.last_error,
+    }
+}
+
+fn channel_subscription(s: joney_bridge::models::LiveUpdates) -> joney_protocol::ChannelSubscription {
+    joney_protocol::ChannelSubscription {
+        channel_id: s.newsletter_id,
+        duration_seconds: s.duration_seconds,
+        expires_at: s.expires_at,
+        renewed_at: s.renewed_at,
         last_error: s.last_error,
     }
 }
