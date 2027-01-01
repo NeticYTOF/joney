@@ -1317,3 +1317,87 @@ async fn a_sent_message_leaves_one_row() {
     );
     joney.end();
 }
+
+/// A timed-out send says what a person needs and nothing it does not know.
+///
+/// A 504 means the bridge stopped waiting for WhatsApp. It does not mean the message was not sent:
+/// WhatsApp may have taken it before the answer was lost. So the sentence says the message may have
+/// gone out, and it does not repeat the bridge's own 504 words at a person who cannot act on them.
+#[tokio::test]
+async fn a_timed_out_send_says_it_may_have_gone_out() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "timed-out").await;
+    fake.refuses(
+        "POST /send/message",
+        504,
+        json!({"code": "GATEWAY_TIMEOUT",
+               "message": "Request timed out waiting for WhatsApp server response"}),
+    );
+
+    joney
+        .get(Command::SendText {
+            chat_jid: s(ANA),
+            text: s("hi"),
+            reply_to: None,
+            mentions: vec![],
+            client_id: s("client-3"),
+        })
+        .await;
+    let Event::SendResult { ok, error, .. } =
+        joney.until(|e| matches!(e, Event::SendResult { .. })).await
+    else {
+        panic!("a send always says what became of it")
+    };
+
+    assert!(!ok, "a timeout is not a send that worked");
+    let said = error.unwrap_or_default();
+    assert!(
+        said.contains("may still have gone out"),
+        "a timed-out send does not know it failed: {said}"
+    );
+    assert!(
+        said.contains("did not answer in time"),
+        "and says what happened instead: {said}"
+    );
+    assert!(!said.contains("504"), "no status number at a person: {said}");
+    assert!(
+        !said.contains("Request timed out waiting for WhatsApp"),
+        "and not the bridge's own words about its own side: {said}"
+    );
+    joney.end();
+}
+
+/// A timeout is `ErrorCode::Timeout`, a code the protocol has had with nothing producing it.
+///
+/// The same 504 on a command that is not a send gets the plain sentence, with no claim about a
+/// message that was never being sent.
+#[tokio::test]
+async fn a_timeout_is_the_timeout_code_and_not_a_send_warning() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "timeout-code").await;
+    fake.refuses(
+        "POST /chat/*/pin",
+        504,
+        json!({"code": "GATEWAY_TIMEOUT",
+               "message": "Request timed out waiting for WhatsApp server response"}),
+    );
+
+    let reply = joney.ask(Command::Pin { chat_jid: ana(), on: true }).await;
+    assert!(!reply.ok, "the bridge gave up waiting");
+    let err = reply.error.expect("a refusal carries a code");
+    assert!(matches!(err.code, ErrorCode::Timeout), "got {:?}", err.code);
+    assert!(
+        err.message.contains("did not answer in time"),
+        "the plain fact: {}",
+        err.message
+    );
+    assert!(
+        !err.message.contains("may still have gone out"),
+        "nothing was being sent, so nothing may have gone out: {}",
+        err.message
+    );
+    assert!(!err.message.contains("not reachable"), "the bridge answered: {}", err.message);
+    joney.end();
+}
