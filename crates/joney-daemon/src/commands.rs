@@ -2221,6 +2221,9 @@ fn watch_schedules(daemon: &Arc<Daemon>) {
                 .iter()
                 .any(|s| s.status == "active" || s.status == "running");
             if !any_pending {
+                // Nothing is pending, so no failed schedule can still be waiting to be announced:
+                // the set is cleared rather than left to grow for the life of the process.
+                announced.lock().expect("announced mutex poisoned").clear();
                 break;
             }
         }

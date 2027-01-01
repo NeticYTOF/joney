@@ -94,7 +94,68 @@ that runs only while something is genuinely in flight.
 The daemon is a separate process, so its memory is not the UI's budget, but it
 follows the same rules: sqlite with WAL, one row per message, one file per
 downloaded medium, and a bounded dedup window (1,024 keys) so a burst of
-redelivery cannot grow it without bound.
+redelivery cannot grow it without bound. Every container it does hold is in §9,
+with the bound and what would cross it, because "it is a separate process" is how
+a leak goes unnoticed.
+
+## 9. Every container in the daemon and the store, and what bounds it
+
+Audited once, at the end of a night of building. A container is listed whether or
+not it is bounded: the ones that are not are the point of the list.
+
+| Container | Where | Grows by | Bound | Verdict |
+|---|---|---|---|---|
+| Event fan-out | `Daemon::events`, `broadcast::channel(512)` in `Daemon::with_session` | one slot per event until the ring wraps | 512 events, and a slow subscriber lags rather than buffering | bounded by count, not by size: the payload is what makes it big |
+| Duplicate suppression | `Dedup` in `state.rs` | one key per event | `CAP = 1024`, oldest evicted with its key | bounded |
+| Outbound socket queue | `socket.rs`, `mpsc::channel::<String>(512)` | one string per reply the UI has not read | 512, then the writer waits | bounded, and the backpressure is deliberate |
+| Per-connection lane | `lane()` in `socket.rs`, `mpsc::channel(LANE_DEPTH)` | one entry per request that arrives faster than the daemon answers | 64, then the read loop waits | bounded (was unbounded) |
+| Announced schedule failures | `ANNOUNCED` in `commands.rs` | one id per failed schedule | cleared when the schedule list has nothing pending | bounded (was unbounded) |
+| History bookkeeping | `History { opened, exhausted }` in `state.rs` | one entry per chat the daemon has read | number of chats on the account | bounded by the account, never pruned |
+| Accounts | `Daemon::accounts` | one per device slot | the bridge's slots | bounded, single digits |
+| Store page cache | sqlite, `Store::open` | pages read | sqlite's default 2 MB: no `cache_size` pragma is set | bounded, and left low on purpose |
+| Store reads | every `Store` list function | the rows a query returns | every one takes a `limit` and truncates before returning | bounded, checked function by function |
+| Media cache | `daemon_media_dir`, one file per download | one file per photo, video or document | **none**: nothing evicts, `clear_cache` is manual | disk, not RAM |
+| Store file | sqlite, WAL | one row per message, forever | **none**: only `chat_clear` and `chat_delete` remove rows | disk, by design |
+| Bridge client pool | `Client` in `joney-bridge` | idle connections per host | reqwest's default pool | bounded |
+| Catch-up during a reconnect | `history::catch_up` | pages held while a chat is read | ten pages of 100, four chats at a time | transient |
+
+**The two that were unbounded, and are not any more.**
+
+`lane()` gave each UI connection an `unbounded_channel`. One connection's requests
+are carried out in order, and nothing limited how many could be waiting: a UI that
+retried a command in a loop, or a client that wrote faster than the daemon answered,
+grew that queue for as long as it kept writing. It is bounded now, at 64, and a full
+lane makes the read loop wait - the connection stops accepting work rather than the
+process holding it. Waiting rather than dropping matters: a dropped request is a
+command the user gave that nothing carried out, and the ordering the lane exists for
+would be lost.
+
+The `Ask` kind was never exposed to this: those go through a semaphore that caps how
+many are in flight, so the unbounded lane only ever held sends and changes.
+
+`ANNOUNCED` keeps the id of every schedule it has reported as failed, so a failure is
+said once, and nothing removed an id. A daemon that ran for weeks and saw many failed
+schedules accumulated them: tens of bytes each, trivial in memory but a set with no
+ceiling in a process meant to be long-lived. The watcher stops when nothing is
+pending, and that is where it is cleared now: an empty list means no failed schedule
+can still be waiting to be announced.
+
+**The two that are unbounded on disk, and are not leaks.**
+
+The media cache and the store both grow for as long as the account is used. That is
+the design: a message that was sent is not deleted by a memory policy, and a photo
+that was downloaded is not downloaded again. Neither is in the process's memory -
+media is streamed to a file, and sqlite pages are read on demand - so neither
+touches the 45 MB. They are listed here because "unbounded" in a memory audit
+should say which resource, and these are the two that would fill a disk rather than
+a heap. `StorageInfo` and `clear_cache` are how a person sees and empties the cache;
+nothing empties it for them.
+
+**What would break this.** Adding a `HashMap` keyed by message id, or a `Vec` that
+accumulates replies for a screen, in the daemon. The dedup window exists because a
+`HashSet` keyed by message id is the obvious thing to write and it never stops
+growing. If a container is added here, it gets a row in this table or it does not
+ship.
 
 ## What is not built yet
 

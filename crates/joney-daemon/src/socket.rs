@@ -228,8 +228,11 @@ where
             subscribed.notify_one();
         }
         let gone = match kind_of(&request.command) {
-            Kind::Send => sending.send(request).is_err(),
-            Kind::Change => changing.send(request).is_err(),
+            // `.await` on a full lane is the backpressure: the read loop stops taking work until
+            // the lane has room, so a client that writes faster than the daemon answers slows down
+            // instead of growing a queue.
+            Kind::Send => sending.send(request).await.is_err(),
+            Kind::Change => changing.send(request).await.is_err(),
             Kind::Ask => {
                 let Ok(permit) = asks.clone().acquire_owned().await else {
                     break;
@@ -256,9 +259,17 @@ where
     let _ = writer.await;
 }
 
+/// How many requests one lane will hold before the reader waits.
+///
+/// The lane was unbounded, which meant a client that wrote faster than the daemon answered grew a
+/// queue with no ceiling - a retry loop in a UI is exactly that. Sixty-four is far more than a person
+/// can produce and far less than a leak; when it is full the read loop waits, which is the right
+/// answer: the connection stops accepting work instead of the process holding it.
+const LANE_DEPTH: usize = 64;
+
 /// Requests that are carried out one after the other.
-fn lane(daemon: &Arc<Daemon>, tx: &mpsc::Sender<String>) -> mpsc::UnboundedSender<Request> {
-    let (lane, mut waiting) = mpsc::unbounded_channel::<Request>();
+fn lane(daemon: &Arc<Daemon>, tx: &mpsc::Sender<String>) -> mpsc::Sender<Request> {
+    let (lane, mut waiting) = mpsc::channel::<Request>(LANE_DEPTH);
     let (daemon, tx) = (daemon.clone(), tx.clone());
     tokio::spawn(async move {
         while let Some(request) = waiting.recv().await {
