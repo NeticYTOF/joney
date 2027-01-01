@@ -27,7 +27,6 @@ import (
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store/sqlstore"
-	waLog "go.mau.fi/whatsmeow/util/log"
 
 	_ "modernc.org/sqlite"
 )
@@ -194,12 +193,12 @@ func openSession(ctx context.Context, dbPath string, out *writer) (*session, err
 	if err != nil {
 		return nil, err
 	}
-	container := sqlstore.NewWithDB(db, "sqlite3", waLog.Noop)
+	container := sqlstore.NewWithDB(db, "sqlite3", newLog("sqlstore"))
 	if err := container.Upgrade(ctx); err != nil {
 		return nil, fmt.Errorf("upgrade store: %w", err)
 	}
 	// NewDevice returns a fresh device on an empty store, and the stored one on
 	// a store that has been paired before.
-	client := whatsmeow.NewClient(container.NewDevice(), waLog.Noop)
+	client := whatsmeow.NewClient(container.NewDevice(), newLog("whatsmeow"))
 	return newSession(client, out), nil
 }
