@@ -152,6 +152,10 @@ struct Fake {
     /// How many chat-list reads to refuse, to stand in for a bridge that is not
     /// ready to answer one yet.
     chats_fail: Mutex<u32>,
+    /// One route's next request is refused with this status and body, then the refusal is spent.
+    /// A real bridge refuses for its own reasons - an empty phone, a group id that is not a group -
+    /// and a client that never sees a refusal in a test has never handled one.
+    refusal: Mutex<Option<(String, u16, String, String)>>,
     socket: broadcast::Sender<Value>,
 }
 
@@ -167,6 +171,7 @@ impl Fake {
             asked: Mutex::default(),
             wrong: Mutex::default(),
             chats_fail: Mutex::default(),
+            refusal: Mutex::default(),
             socket: broadcast::channel(64).0,
         });
         let f = fake.clone();
@@ -200,6 +205,11 @@ impl Fake {
         self.socket
             .send(json!({"code": "WEBHOOK_EVENT", "message": event, "result": body}))
             .expect("joney is listening");
+    }
+
+    /// Refuse the next request to `route`, the way the real bridge refuses a bad one.
+    fn refuses(&self, route: &str, status: u16, code: &str, message: &str) {
+        *self.refusal.lock().unwrap() = Some((route.into(), status, code.into(), message.into()));
     }
 
     fn chat(&self, jid: &str, last: i64) {
@@ -295,6 +305,13 @@ impl Fake {
             self.wrong.lock().unwrap().push(format!("no such route: {method} {path}"));
             return (404, json!({"code": "NOT_FOUND", "message": "no such route"}));
         };
+        let refusal = self.refusal.lock().unwrap().clone();
+        if let Some((refused, status, code, message)) = refusal
+            && refused == *route
+        {
+            self.refusal.lock().unwrap().take();
+            return (status, json!({"code": code, "message": message}));
+        }
         let keys = given.as_object().unwrap();
         let missing = must.split_whitespace().find(|m| !keys.contains_key(*m));
         let extra = keys.keys().find(|k| !must.split(' ').chain(may.split(' ')).any(|m| m == *k));
@@ -1075,6 +1092,45 @@ async fn media_is_known_from_the_mime_type_the_bridge_actually_sends() {
     assert_eq!(message.kind, MessageKind::Text);
     assert!(message.media.is_none(), "no mime type is no media row, not an empty one");
 
+    joney.end();
+}
+
+/// A bridge that refuses a send says why, and the interface is told the same sentence.
+///
+/// The error path a person meets most: a send the bridge will not take. `finish_send` must fail the
+/// send with the bridge's own words and leave no pending row behind, or the next start renders a
+/// message that never went anywhere as pending forever.
+#[tokio::test]
+async fn a_refused_send_fails_with_the_bridges_sentence_and_leaves_no_row() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "refuse").await;
+    fake.refuses("POST /send/message", 400, "VALIDATION_ERROR", "phone: cannot be blank");
+
+    joney
+        .get(Command::SendText {
+            chat_jid: s(ANA),
+            text: s("hi"),
+            reply_to: None,
+            mentions: vec![],
+            client_id: s("client-1"),
+        })
+        .await;
+    let Event::SendResult { client_id, ok, error, .. } =
+        joney.until(|e| matches!(e, Event::SendResult { .. })).await
+    else {
+        panic!("a send always says what became of it")
+    };
+
+    assert_eq!(client_id, "client-1");
+    assert!(!ok, "the bridge refused it");
+    let said = error.unwrap_or_default();
+    assert!(said.contains("400"), "the status the bridge gave: {said}");
+    assert!(said.contains("phone: cannot be blank"), "the bridge's own words: {said}");
+    assert!(
+        joney.daemon.store.message("client-1").unwrap().is_none(),
+        "a refused send leaves no pending row"
+    );
     joney.end();
 }
 
