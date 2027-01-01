@@ -1508,6 +1508,16 @@ pub struct DeviceInfo {
     pub created_at: String,
 }
 
+/// What the passkey response and confirm routes answer: the device, and nothing else.
+///
+/// The next step is not in this answer - `ui/rest/device.go` returns `{"device_id": ...}` and the
+/// bridge broadcasts the confirmation as an event. A client that wants the next step asks
+/// `device_passkey` again.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DeviceAck {
+    pub device_id: String,
+}
+
 /// A passkey step the bridge wants the user to take.
 ///
 /// `challenge` stays JSON on purpose: it is a WebAuthn public-key request, the platform
@@ -1521,21 +1531,23 @@ pub struct PasskeyChallenge {
     pub challenge: Option<serde_json::Value>,
 }
 
-/// A device's webhook, as the bridge holds it. The secret is masked by the bridge, so it reads as
-/// present rather than as a value to show.
+/// A device's webhook as `ui/rest/device.go` answers it.
+///
+/// The credentials are write-only on every management route: the handler answers `_set` flags, not
+/// the secret and not the headers. That is the shape here, and it is why the flags are booleans
+/// rather than the values the storage model holds.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct WebhookConfig {
-    // `alias`, not `rename`: the bridge calls it `webhook_url` and the interface reads `url`.
     #[serde(alias = "webhook_url")]
-    pub url: Option<String>,
-    #[serde(alias = "webhook_secret")]
-    pub secret: String,
+    pub url: String,
+    #[serde(alias = "webhook_secret_set")]
+    pub secret_set: bool,
+    #[serde(alias = "webhook_headers_set")]
+    pub headers_set: bool,
     #[serde(alias = "webhook_events")]
     pub events: String,
     #[serde(alias = "webhook_insecure_skip_verify")]
     pub insecure_skip_verify: bool,
-    #[serde(alias = "webhook_headers")]
-    pub headers: std::collections::BTreeMap<String, String>,
 }
 
 /// Which proxy a device uses, and which one the connection actually took.

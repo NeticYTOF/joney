@@ -31,8 +31,10 @@ const GROUP: &str = "77@g.us";
 const ANSWER_FIELDS: &[(&str, &str)] = &[
     ("GET /devices/*", "id state created_at"),
     ("GET /devices/*/passkey", "status challenge skip_handoff_ux"),
-    ("GET /devices/*/webhook", "webhook_url webhook_secret webhook_events webhook_headers"),
-    ("PATCH /devices/*/webhook", "webhook_url webhook_secret webhook_events webhook_headers"),
+    ("GET /devices/*/webhook", "webhook_url webhook_secret_set webhook_headers_set webhook_events"),
+    ("PATCH /devices/*/webhook", "webhook_url webhook_secret_set webhook_headers_set webhook_events"),
+    ("POST /devices/*/passkey/response", "device_id"),
+    ("POST /devices/*/passkey/confirm", "device_id"),
     ("GET /devices/*/proxy", "device_id proxy_url effective_proxy_url reconnected"),
     ("PUT /devices/*/proxy", "device_id proxy_url effective_proxy_url reconnected"),
     ("POST /devices/*/proxy/check", "proxy_url reachable latency_ms"),
@@ -562,12 +564,13 @@ impl Fake {
                 "challenge": "", "code": "", "skip_handoff_ux": false}),
             "POST /devices/*/passkey/response" | "POST /devices/*/passkey/confirm" =>
                 json!({"device_id": "sales"}),
-            // `chatstorage.DeviceWebhookConfig`: the secret and the headers come back as values,
-            // and the headers as a map rather than a flag.
+            // `ui/rest/device.go`, `webhookFields`: the credentials are write-only on every
+            // management route, so the answer carries `_set` flags rather than the secret and the
+            // headers. The storage model has the values; the handler does not send them.
             "GET /devices/*/webhook" | "PATCH /devices/*/webhook" => json!({
-                "webhook_url": "https://example.com/hook", "webhook_secret": "",
-                "webhook_events": "message", "webhook_insecure_skip_verify": false,
-                "webhook_headers": {}}),
+                "device_id": "sales", "webhook_url": "https://example.com/hook",
+                "webhook_secret_set": false, "webhook_headers_set": false,
+                "webhook_events": "message", "webhook_insecure_skip_verify": false}),
             // `ProxySettings` and `ProxyCheck` from `domains/device/interfaces.go`. The check
             // answers a different struct from the settings, so the two are not the same answer.
             "GET /devices/*/proxy" | "PUT /devices/*/proxy" => json!({
@@ -2682,7 +2685,8 @@ async fn a_webhook_config_is_typed() {
     let hook = joney.get(Command::DeviceWebhook { device_id: s("sales") }).await;
     assert_eq!(hook["url"], "https://example.com/hook", "the bridge's webhook_url is our url");
     assert_eq!(hook["events"], "message", "webhook_events is one string, not a list");
-    assert!(hook["headers"].is_object(), "webhook_headers is a map");
+    assert_eq!(hook["secret_set"], false, "the secret is write-only: the answer says whether one is set");
+    assert_eq!(hook["headers_set"], false);
     assert_eq!(hook["insecure_skip_verify"], false);
     joney.end();
 }
@@ -2792,5 +2796,17 @@ async fn a_channel_file_says_where_it_landed() {
     assert!(path.ends_with("a.jpg"), "the path, as a string the screen can open: {file}");
     assert!(file["size"].is_number(), "and how much came down");
     assert!(file.get("post").is_none(), "the bridge's post row is not carried: the list has it");
+    joney.end();
+}
+
+#[tokio::test]
+async fn a_passkey_response_answers_the_device_and_not_a_step() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "types-passkey-ack").await;
+    let ack = joney
+        .get(Command::DevicePasskeyResponse { device_id: s("sales"), assertion: s("{}") })
+        .await;
+    assert_eq!(ack["device_id"], "sales", "the route answers the device: {ack}");
+    assert!(ack.get("status").is_none(), "and no step: the next one comes from device_passkey");
     joney.end();
 }

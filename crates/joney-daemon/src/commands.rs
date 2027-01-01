@@ -1818,14 +1818,14 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         Command::DevicePasskeyResponse { device_id, assertion } => {
             let client = daemon.bridge_client();
             match client.device_passkey_response(&device_id, &assertion).await {
-                Ok(v) => typed::<joney_protocol::PasskeyChallenge>(id, v),
+                Ok(v) => typed::<joney_protocol::DeviceAck>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
         Command::DevicePasskeyConfirm { device_id } => {
             let client = daemon.bridge_client();
             match client.device_passkey_confirm(&device_id).await {
-                Ok(v) => typed::<joney_protocol::PasskeyChallenge>(id, v),
+                Ok(v) => typed::<joney_protocol::DeviceAck>(id, v),
                 Err(e) => refuse(id, e),
             }
         }
