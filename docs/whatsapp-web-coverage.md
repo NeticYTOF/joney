@@ -56,7 +56,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | search everywhere | built | `SearchAll` |
 | mark read and unread | built | `MarkRead`, `MarkUnread` |
 | typing indicator | built | `Typing` -> `POST /send/chat-presence` |
-| your own online state | **unproven** | `send_presence` exists on the client; no command was found that calls it, and `POST /send/presence` is in the route table |
+| your own online state | partly | the daemon sets itself available when it connects (`link.rs` calls `send_presence(true)`), and no command lets the interface change it afterwards |
 | pin a chat | built | `Pin` -> `POST /chat/{jid}/pin` |
 | mute a chat | built | `Mute` -> `POST /chat/{jid}/mute`, with the end the mute actually has |
 | archive a chat | built | `Archive` |
@@ -74,7 +74,7 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 | a business profile | built | `BusinessProfile` |
 | your own name and about | built | `ProfileSet` -> `POST /user/pushname`, `POST /user/about` |
 | your own avatar: see it | built | `ProfileGet` |
-| your own avatar: change or remove it | **unproven** | `POST /user/avatar` and `DELETE /user/avatar` are in the route table; whether a command reaches them was not checked |
+| your own avatar: change or remove it | partly | changing it is built (`set_profile_photo` -> `POST /user/avatar`, called from `crates\joney-daemon\src\commands.rs`); removing it is missing, `DELETE /user/avatar` has no client method |
 | privacy settings: read | built | `PrivacyGet` |
 | privacy settings: change | missing | `PrivacySet` answers `Unsupported`; the bridge has no route that writes privacy |
 | storage and cache | built | `StorageInfo`, `ClearCache` |
@@ -141,5 +141,7 @@ It is not a test report: no row has been run. It is also not a design: a row tha
 command exists and the route is reached, not that the interface draws it. The interface's own coverage
 is Opus's side of the handover, and `docs/ui-handover-check.md` is where that was written down.
 
-The two rows marked **unproven** are the ones to settle before this table can be called complete, and
-both are a grep away rather than a build away.
+There are no **unproven** rows left: the two that were have been settled by reading, and both came out
+as "partly" rather than "built". The count the route diff prints is 22, and it is larger than it was
+before the script learned to compare methods: `DELETE /user/avatar` was hidden behind the `GET` on the
+same path, which is exactly the kind of thing a count of routes hides and a table of features shows.

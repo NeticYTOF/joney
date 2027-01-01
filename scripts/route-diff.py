@@ -56,10 +56,11 @@ def client_paths():
                 if hit:
                     method = hit.group(1)
                     break
-                if re.search(r'self\.get\(', window):
+                # `self` is often on the line above the call, so the shapes are matched without it.
+                if re.search(r'\.get\(', window):
                     method = 'GET'
                     break
-                if re.search(r'self\.(post_ok|post_json|post_json_send)\(', window):
+                if re.search(r'\.(post_ok|post_json|post_json_send)\(', window):
                     method = 'POST'
                     break
             out.add(f'{method or "GET"} {norm(m.group(1))}')
@@ -82,9 +83,15 @@ def covered(route, client):
     """A route is covered when a client path matches it segment by segment, `*` on either side
     matching anything. `send_media` builds `format!("/send/{field}")`, so the client's own wildcard
     covers five bridge routes and a literal comparison would call them missing."""
-    want = route.split(' ', 1)[1].strip('/').split('/')
+    want_method, want_path = route.split(' ', 1)
+    want = want_path.strip('/').split('/')
     for have in client:
-        have = have.split(' ', 1)[1] if ' ' in have else have
+        have_method, have_path = have.split(' ', 1)
+        # A path is not a route: `POST /user/avatar` and `GET /user/avatar` are different questions, and
+        # comparing paths alone called the write covered by the read.
+        if have_method != want_method:
+            continue
+        have = have_path
         got = have.strip('/').split('/')
         if len(got) != len(want):
             continue
@@ -93,9 +100,24 @@ def covered(route, client):
     return False
 
 
+# Paths the client builds in a variable and sends through one call. A static scan cannot see the
+# method beside the literal, so they are named here rather than silently counted as missing: each one
+# is a `match` on an action in `group_update_participants` or `group_request`.
+BUILT_IN_VARIABLES = {
+    'POST /group/participants',
+    'POST /group/participants/remove',
+    'POST /group/participants/promote',
+    'POST /group/participants/demote',
+    'POST /group/participant-requests/approve',
+    'POST /group/participant-requests/reject',
+}
+
+
 def main():
     real, client, fake = go_routes(), client_paths(), fake_routes()
-    no_client = sorted(r for r in real if not covered(norm(r), client))
+    no_client = sorted(
+        r for r in real if r not in BUILT_IN_VARIABLES and not covered(norm(r), client)
+    )
     no_fake = sorted(r for r in real if r not in fake)
     print(f'bridge routes: {len(real)}')
     print(f'client calls:  {len(client)}')
