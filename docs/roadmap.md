@@ -8,8 +8,13 @@ was checked.
 
 ## Done
 
-**The workspace.** Six crates plus the sidecar, `cargo test` green on Windows
-with rustc 1.98.1 (80 tests). Unit tests cover the protocol's wire shapes, the
+**The workspace.** Seven crates plus the sidecar, `cargo test` green on Windows
+with rustc 1.98.1. The daemon's own tests were measured again on 1 January:
+52 unit tests and 9 against the stand-in bridge, 61 in all, 0 failed, 3.20 s for
+the bridge file and 2.57 s for the unit file. The 80 in this line was the whole
+workspace before the session seam and the sidecar landed, so it is a floor now
+rather than a count, and the rest of the workspace has not been re-measured since
+the merge. Unit tests cover the protocol's wire shapes, the
 store's paging and flag rules, the bridge's event parsing (including the four
 payload shapes that are easy to get wrong), the sidecar's frame codec, the
 config's defaults, and the UI's sorting, window cap and key handling.
