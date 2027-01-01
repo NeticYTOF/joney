@@ -1197,9 +1197,10 @@ mod tests {
 
     #[test]
     fn a_voice_note_is_a_voice_note_not_an_audio_file() {
+        // What the bridge actually sends: `media_info` and no `audio` key (`docs/bridge-review.md`,
+        // chunk 4). The legacy key is what let this test pass while the live path dropped the row.
         let mut p = payload();
         p.body = String::new();
-        p.audio = Some("statics/media/1.ogg".into());
         p.media_info = Some(joney_bridge::models::MediaInfo {
             mime_type: Some("audio/ogg".into()),
             ptt: Some(true),
@@ -1208,14 +1209,22 @@ mod tests {
         });
         let m = message_from_payload(&p, 1000);
         assert_eq!(m.kind, MessageKind::Voice);
-        assert_eq!(m.media.as_ref().unwrap().seconds, Some(12));
+        let media = m.media.expect("a voice note with no media row has nothing to play");
+        assert_eq!(media.seconds, Some(12));
+        assert_eq!(media.mime, "audio/ogg");
         assert!(m.text.is_none());
     }
 
     #[test]
     fn a_document_keeps_its_name() {
+        // The name arrives in `media_info.file_name`, not in a `document` key, and the caption
+        // stays the message's own text.
         let mut p = payload();
-        p.document = Some(serde_json::json!({"url": "https://mmg.whatsapp.net/x", "filename": "report.pdf"}));
+        p.media_info = Some(joney_bridge::models::MediaInfo {
+            mime_type: Some("application/pdf".into()),
+            file_name: Some("report.pdf".into()),
+            ..Default::default()
+        });
         let m = message_from_payload(&p, 1000);
         assert_eq!(m.kind, MessageKind::Document);
         assert_eq!(m.media.unwrap().filename.as_deref(), Some("report.pdf"));
