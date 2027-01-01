@@ -2190,7 +2190,13 @@ fn watch_schedules(daemon: &Arc<Daemon>) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(SCHEDULE_POLL).await;
-            let Some(daemon) = weak.upgrade() else { break };
+            let Some(daemon) = weak.upgrade() else {
+                // The daemon is gone, so the flag has to come back down: it is what stops a second
+                // watcher starting, and leaving it set would mean the next daemon in this process
+                // never gets one. Production runs one daemon, tests run several.
+                WATCHING.store(false, Ordering::SeqCst);
+                break;
+            };
             let client = daemon.bridge_client();
             let pending = match client.schedules(None).await {
                 Ok(rows) => rows,
