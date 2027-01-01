@@ -1261,7 +1261,15 @@ impl Client {
     /// `GET /group/info-from-link`: what a link shows before anyone joins. Not the same as
     /// `group_info`, which needs the group to exist on this device.
     pub async fn group_info_from_link(&self, link: &str) -> Result<GroupFromLink, BridgeError> {
-        self.get("/group/info-from-link", &[("link", link.to_string())]).await
+        // The bridge binds this from the query string into a struct whose `Link` field carries
+        // `json` and `form` tags but no `query` tag, while every sibling request in that package has
+        // one. Which key Fiber reads is therefore the fallback rather than a promise, so both are
+        // sent: an extra query parameter is ignored, a missing one is an empty link.
+        self.get(
+            "/group/info-from-link",
+            &[("link", link.to_string()), ("Link", link.to_string())],
+        )
+        .await
     }
 
     pub async fn group_invite_link(&self, group_jid: &str, reset: bool) -> Result<String, BridgeError> {

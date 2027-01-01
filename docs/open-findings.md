@@ -430,3 +430,12 @@ while at least one schedule is pending - an empty list means no timer and nothin
 `day_of_month`, `end_at`, `occurrence_limit`, `occurrence_count`, `next_run_at`, `attempts` and
 `last_error`: the bridge will repeat a message on a calendar. A chat client that offers that has to
 answer what a repeating message is in the transcript, and that is the question before the command.
+## The group link's query key, late on 1 January
+
+`GetGroupInfoFromLinkRequest` is `Link string ` + "`json:\"link\" form:\"link\"`" + ` and the handler binds it with
+`c.Bind().Query` (`ui/rest/group.go`). Every sibling request in `domains/group` that is bound from the
+query string carries an explicit `query:` tag - `GetGroupParticipantsRequest`, `GetGroupInfoRequest`,
+`GetGroupInviteLinkRequest` - so this one looks like an oversight rather than a different convention.
+If Fiber falls back to the field name, the key is `Link`; if it falls back to the form tag, it is
+`link`. The client sends both and says why. That is not a fix on this side, it is a way of not being
+wrong about the other side's bug.
