@@ -1240,7 +1240,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::GroupsList => match daemon.bridge_client().groups_list().await {
-            Ok(rows) => Reply::ok(id, rows),
+            Ok(rows) => Reply::ok(id, rows.into_iter().map(group_summary).collect::<Vec<_>>()),
             Err(e) => refuse(id, e),
         },
 
@@ -2429,6 +2429,14 @@ fn channel_subscription(s: joney_bridge::models::LiveUpdates) -> joney_protocol:
         expires_at: s.expires_at,
         renewed_at: s.renewed_at,
         last_error: s.last_error,
+    }
+}
+
+fn group_summary(g: joney_bridge::models::GroupSummary) -> joney_protocol::GroupSummary {
+    joney_protocol::GroupSummary {
+        jid: g.jid,
+        name: g.name,
+        participant_count: g.participant_count,
     }
 }
 

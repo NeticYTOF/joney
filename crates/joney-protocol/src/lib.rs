@@ -1432,6 +1432,14 @@ pub struct ChannelSubscription {
     pub last_error: String,
 }
 
+/// A group, as the groups list draws it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GroupSummary {
+    pub jid: String,
+    pub name: String,
+    pub participant_count: u32,
+}
+
 /// The daemon's answer to one request.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Reply {
