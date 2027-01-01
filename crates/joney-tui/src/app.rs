@@ -120,6 +120,18 @@ pub struct Linking {
     pub until: Option<Instant>,
     pub code: Option<(String, String)>,
     pub problem: Option<String>,
+    /// A code was drawn and its time ran out. It is not drawn any more, and the screen says
+    /// what happened rather than starting again from nothing.
+    pub expired: bool,
+    /// When the fresh code was asked for, so a host that never answers can be said to be
+    /// quiet instead of leaving a spinner that looks like progress.
+    pub asked: Option<Instant>,
+}
+
+impl Default for Linking {
+    fn default() -> Linking {
+        Linking { qr: None, until: None, code: None, problem: None, expired: false, asked: None }
+    }
 }
 
 pub struct App {
@@ -398,6 +410,8 @@ impl App {
     fn on_pairing(&mut self, pairing: Pairing) {
         let Some(linking) = &mut self.linking else { return };
         linking.problem = None;
+        // whatever was asked for has come, or something better has
+        (linking.expired, linking.asked) = (false, None);
         match pairing {
             Pairing::Qr { png, expires_in, .. } => match crate::pictures::Qr::read(&png) {
                 Some(qr) => {
@@ -426,7 +440,7 @@ impl App {
         };
         self.out.push(Command::AccountLoginQr { device_id: account.device_id.clone() });
         self.popup = None;
-        self.linking = Some(Linking { qr: None, until: None, code: None, problem: None });
+        self.linking = Some(Linking::default());
     }
 
     /// Things that happen because time went by.
@@ -442,10 +456,11 @@ impl App {
             self.out.push(Command::AccountLoginQr { device_id: account.device_id.clone() });
             if let Some(l) = &mut self.linking {
                 l.until = None;
-                // A code past its time is not a code any more. The screen goes back to saying
-                // it is getting one until the fresh one arrives, rather than showing a phone
-                // will refuse.
+                // A code past its time is not a code any more: it is not drawn again, and the
+                // screen says it expired rather than showing something a phone will refuse.
                 l.qr = None;
+                l.expired = true;
+                l.asked = Some(now);
             }
         }
     }
@@ -1618,7 +1633,7 @@ mod tests {
 
     #[test]
     fn linking_a_phone_can_be_left() {
-        let mut app = App { linking: Some(Linking { qr: None, until: None, code: None, problem: None }), ..App::default() };
+        let mut app = App { linking: Some(Linking::default()), ..App::default() };
         app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
         assert!(app.quit);
     }
