@@ -1008,6 +1008,101 @@ impl Store {
         })
     }
 
+    /// Move a pending row onto the id the bridge gave the message, so there is one row from the
+    /// moment the send is confirmed rather than a delete and an insert that can fail apart.
+    ///
+    /// Returns false when there was no pending row - the send's own row never stored, or this is a
+    /// second attempt at the same id. Either way the caller's upsert still runs.
+    pub fn adopt_message(&self, client_id: &str, real_id: &str) -> Result<bool> {
+        if client_id == real_id {
+            return Ok(false);
+        }
+        self.with(|c| {
+            let account = self.account();
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "UPDATE reactions SET message_id = ?3 WHERE account = ?1 AND message_id = ?2",
+                params![account, client_id, real_id],
+            )?;
+            let moved = tx.execute(
+                "UPDATE messages SET id = ?3 WHERE account = ?1 AND id = ?2",
+                params![account, client_id, real_id],
+            )?;
+            // The index entry under the old id goes here; the row is reindexed when it is written
+            // under the new one.
+            forget_index(&tx, &account, client_id)?;
+            tx.commit()?;
+            Ok(moved > 0)
+        })
+    }
+
+    /// What a startup sweep did, for the line it logs.
+    #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+    pub struct Swept {
+        pub duplicates_removed: usize,
+        pub unconfirmed: usize,
+    }
+
+    /// Clear the rows a crashed or interrupted send left behind.
+    ///
+    /// A send that was confirmed but whose pending row was never removed leaves two rows for one
+    /// message: the pending one, and the real one the bridge named. That renders twice on the next
+    /// start, one of them pending forever. `adopt_message` stops new ones; this clears the history.
+    ///
+    /// A pending row with no real row to match is left alone and counted: `Ack` has no `Failed`,
+    /// and "we do not know whether this was sent" is what pending already says.
+    pub fn sweep_pending(&self) -> Result<Swept> {
+        let pending: Vec<(String, String, i64, String, Option<String>)> = self.with(|c| {
+            let account = self.account();
+            let mut st = c.prepare(
+                "SELECT id, chat_jid, ts, kind, text FROM messages
+                 WHERE account = ?1 AND ack = 'pending'",
+            )?;
+            let rows = st.query_map(params![account], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?;
+            let mut out = Vec::new();
+            for row in rows {
+                out.push(row?);
+            }
+            Ok(out)
+        })?;
+
+        let mut swept = Swept::default();
+        let mut claimed: Vec<String> = Vec::new();
+        for (id, chat_jid, ts, kind, text) in pending {
+            let real: Option<String> = self.with(|c| {
+                let account = self.account();
+                let mut st = c.prepare(
+                    "SELECT id FROM messages
+                     WHERE account = ?1 AND chat_jid = ?2 AND from_me = 1 AND ack <> 'pending'
+                       AND kind = ?3 AND text IS ?4 AND abs(ts - ?5) <= 120000
+                     ORDER BY abs(ts - ?5) LIMIT 16",
+                )?;
+                let rows = st.query_map(params![account, chat_jid, kind, text, ts], |r| {
+                    r.get::<_, String>(0)
+                })?;
+                for row in rows {
+                    let candidate = row?;
+                    // One real row cannot be the answer for two pending ones.
+                    if !claimed.contains(&candidate) {
+                        return Ok(Some(candidate));
+                    }
+                }
+                Ok(None)
+            })?;
+            match real {
+                Some(candidate) => {
+                    self.delete_message(&id)?;
+                    claimed.push(candidate);
+                    swept.duplicates_removed += 1;
+                }
+                None => swept.unconfirmed += 1,
+            }
+        }
+        Ok(swept)
+    }
+
     /// Mark a message as revoked: the row stays in place, saying it was deleted,
     /// because that is what the other side sees too.
     pub fn mark_revoked(&self, id: &str) -> Result<()> {

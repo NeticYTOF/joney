@@ -1721,8 +1721,11 @@ fn finish_send<F>(
             // The bridge does not echo what we send through it, so this row is
             // the only record until someone refetches.
             let message = build(&sent, now_ms());
-            if let Err(err) = daemon.store.delete_message(client_id) {
-                tracing::warn!(error = %err, "the pending row could not be removed");
+            // The pending row becomes the real one rather than being deleted beside it: two
+            // operations that fail apart leave the message rendered twice on the next start
+            // (`docs/plan-pending-rows.md`). `keep_sent` then updates the same row in place.
+            if let Err(err) = daemon.store.adopt_message(client_id, &message.id) {
+                tracing::warn!(error = %err, client_id = %client_id, "a pending row could not be moved to its real id");
             }
             let message = keep_sent(daemon, message);
             daemon.emit(Event::SendResult {

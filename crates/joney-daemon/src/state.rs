@@ -89,6 +89,22 @@ impl Daemon {
                  one and fetch what it needs."
             )
         })?;
+        // Before anything can send: a pending row whose message was confirmed but never had its
+        // pending twin removed renders twice on this start, one of them pending forever.
+        // `adopt_message` stops new ones; this clears what is already there.
+        match store.sweep_pending() {
+            Ok(swept) if swept.duplicates_removed > 0 || swept.unconfirmed > 0 => {
+                tracing::warn!(
+                    duplicates_removed = swept.duplicates_removed,
+                    unconfirmed = swept.unconfirmed,
+                    "pending rows swept at startup"
+                );
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(error = %err, "the pending rows could not be swept at startup");
+            }
+        }
         let client = Client::new(config.bridge_config())?;
         let (events, _) = tokio::sync::broadcast::channel(512);
         let accounts = store.accounts().unwrap_or_default();
