@@ -846,3 +846,36 @@ async fn media_is_known_from_the_mime_type_the_bridge_actually_sends() {
 
     joney.end();
 }
+
+/// A confirmed send is one row, and it carries the bridge's id rather than the client's.
+///
+/// Before `adopt_message` this was a delete and an insert: when the delete failed, both rows
+/// stayed and the message rendered twice on the next start, one of them pending forever
+/// (`docs/plan-pending-rows.md`).
+#[tokio::test]
+async fn a_sent_message_leaves_one_row() {
+    let fake = Fake::start(true).await;
+    fake.chat(ANA, 0);
+    let mut joney = Joney::start(&fake, "adopt").await;
+
+    joney
+        .get(Command::SendText {
+            chat_jid: s(ANA),
+            text: s("hi"),
+            reply_to: None,
+            mentions: vec![],
+            client_id: s("client-1"),
+        })
+        .await;
+    let Event::MessageNew { message } = joney.until(|e| matches!(e, Event::MessageNew { .. })).await else {
+        panic!("a send should say what became of it")
+    };
+
+    assert_ne!(message.id, "client-1", "the row carries the bridge's id");
+    assert_eq!(joney.daemon.store.counts().unwrap().0, 1, "one row for one send");
+    assert!(
+        joney.daemon.store.message("client-1").unwrap().is_none(),
+        "the pending row was moved onto the real id, not left beside it"
+    );
+    joney.end();
+}
