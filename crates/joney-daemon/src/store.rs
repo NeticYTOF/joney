@@ -48,6 +48,55 @@ pub struct Store {
     account: Arc<std::sync::RwLock<String>>,
 }
 
+/// Move a store written by a build that did not scope rows to an account out of
+/// the way, so this one can start beside it.
+///
+/// The columns themselves could be added with `ALTER TABLE ... ADD COLUMN`, and
+/// that is exactly what a missing `cleared_at` gets below. `account` is different:
+/// it is part of every row's primary key, and sqlite cannot change a primary key.
+/// A store with the column bolted on would be one the code could not upsert into -
+/// every write failing at runtime - which is a worse failure than a fresh store.
+///
+/// Neither choice deletes anything: the old file is kept under a name that says
+/// what it is, so anybody who wants those rows can still open them.
+fn keep_an_old_store_aside(path: &Path) -> Result<()> {
+    if !path.exists() {
+        return Ok(());
+    }
+    // A file that will not open at all is not this function's business: it is
+    // reported by the open that follows, with the path in hand.
+    let Ok(conn) = Connection::open(path) else {
+        return Ok(());
+    };
+    let has_chats: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'chats'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let has_account: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'account'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap_or(1);
+    drop(conn);
+    if has_chats == 0 || has_account != 0 {
+        return Ok(());
+    }
+    let mut kept = path.as_os_str().to_owned();
+    kept.push(".before-accounts");
+    let kept = std::path::PathBuf::from(kept);
+    std::fs::rename(path, &kept)?;
+    tracing::warn!(
+        store = %kept.display(),
+        "this store was written by an older joney that did not scope rows to an account, and this build cannot use it; it has been kept under that name and a fresh store started"
+    );
+    Ok(())
+}
+
 impl Store {
     /// Open (or create) the store at `path`. `:memory:` works for tests.
     pub fn open(path: impl AsRef<Path>) -> Result<Store> {
@@ -57,6 +106,7 @@ impl Store {
         {
             let _ = std::fs::create_dir_all(dir);
         }
+        keep_an_old_store_aside(path)?;
         let conn = Connection::open(path)?;
         Self::init(&conn)?;
         Ok(Store {
@@ -84,23 +134,12 @@ impl Store {
         // SQLITE_BUSY immediately and the person reads "database is locked" for a
         // condition that would have cleared in milliseconds.
         conn.pragma_update(None, "busy_timeout", 5_000)?;
-        // There is no shipped data yet, so a schema change is handled by
-        // starting the local store over rather than by a migration. Once joney
-        // is in someone's hands this becomes a real migration step, keyed on the
-        // version in `meta`.
-        let has_account: i64 = conn
-            .query_row(
-                "SELECT COUNT(*) FROM pragma_table_info('chats') WHERE name = 'account'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap_or(1);
-        if has_account == 0 {
-            conn.execute_batch(
-                "DROP TABLE IF EXISTS messages; DROP TABLE IF EXISTS chats;
-                 DROP TABLE IF EXISTS reactions; DROP TABLE IF EXISTS edits;",
-            )?;
-        }
+        // Nothing here drops a table, and nothing added here may. A schema change
+        // is either additive - the `cleared_at` column at the end of this function
+        // is the pattern - or it is one sqlite cannot make in place, in which case
+        // the store has already been kept aside by `keep_an_old_store_aside` and
+        // this one is new. Taking somebody's history with a DROP is not a
+        // migration, and the interface would not even be able to say it happened.
         conn.execute_batch(
             r#"
             CREATE TABLE IF NOT EXISTS meta (
