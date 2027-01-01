@@ -340,9 +340,32 @@ impl Sidecar {
         }
         let mut child = command
             .stdin(Stdio::piped())
-            .stderr(Stdio::inherit())
+            .stderr(Stdio::piped())
             .spawn()
             .map_err(|e| SidecarError::Spawn(format!("{}: {e}", exe.display())))?;
+
+        // The sidecar's log is its stderr, and there was nowhere for it to go: the daemon
+        // the UI starts has a null device there, so the two lines the sidecar writes and
+        // anything whatsmeow is told to say were thrown away. Piped and forwarded instead,
+        // into the daemon's log with a `sidecar` field.
+        if let Some(stderr) = child.stderr.take() {
+            std::thread::spawn(move || {
+                for line in BufReader::new(stderr).lines() {
+                    match line {
+                        Ok(line) if !line.trim().is_empty() => {
+                            tracing::info!(sidecar = %line, "sidecar");
+                        }
+                        Ok(_) => {}
+                        Err(err) => {
+                            // The pipe is gone, which means the child is. Nothing to say
+                            // about it: the frame reader reports the exit.
+                            tracing::debug!(error = %err, "the sidecar's stderr ended");
+                            break;
+                        }
+                    }
+                }
+            });
+        }
 
         let (writer, reader): (Box<dyn Write + Send>, Box<dyn BufRead + Send>) = match transport {
             Transport::Stdio => {
