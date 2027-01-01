@@ -1455,6 +1455,57 @@ mod tests {
         assert!(s.contains(r#""event":"MessageRevoked""#), "{s}");
     }
 
+    /// Every event name in `docs/protocol.md` has to be a name serde knows. The interface
+    /// switches on these strings and nothing else checks them, so a rename that missed the
+    /// document would surface as an event the UI never receives, which looks like a daemon
+    /// that stopped sending rather than a protocol that changed.
+    ///
+    /// A name that is known but whose payload is missing is fine here: this asks whether the
+    /// name exists, not whether an event can be built from an empty object.
+    #[test]
+    fn every_event_name_in_the_spec_is_a_name_serde_knows() {
+        const NAMES: &[&str] = &[
+            "MessageNew",
+            "MessageEdit",
+            "MessageRevoked",
+            "MessageDeleted",
+            "ReactionChanged",
+            "PollChanged",
+            "Receipt",
+            "ChatUpsert",
+            "ChatRemoved",
+            "ChatFlagChanged",
+            "Presence",
+            "ChatPresence",
+            "GroupParticipantsChanged",
+            "GroupInfoChanged",
+            "LabelChanged",
+            "NewsletterUpdate",
+            "CallOffer",
+            "CallState",
+            "AccountState",
+            "SendQueued",
+            "SendResult",
+            "MediaProgress",
+            "MediaReady",
+            "Backlog",
+            "BridgeState",
+            "QueueDepth",
+            "Notice",
+        ];
+        for name in NAMES {
+            let wire = format!(r#"{{"event":"{name}"}}"#);
+            let said = match serde_json::from_str::<Event>(&wire) {
+                Ok(_) => continue,
+                Err(e) => e.to_string(),
+            };
+            assert!(
+                !said.contains("unknown variant"),
+                "{name} is in the spec and serde does not know it: {said}"
+            );
+        }
+    }
+
     #[test]
     fn an_unmute_is_not_silence() {
         let flags = |muted_until| Event::ChatFlagChanged {
