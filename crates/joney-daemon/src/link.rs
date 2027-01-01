@@ -1272,3 +1272,31 @@ mod tests {
         assert_eq!(display_fallback("status@broadcast"), "Status");
     }
 }
+
+#[cfg(test)]
+mod media_kind_from_mime_tests {
+    use super::media_kind_from_mime;
+    use joney_protocol::MediaKind;
+
+    /// The bridge sends a mime type and nothing that names the kind, so these cases are the
+    /// whole of what decides how an incoming picture is drawn.
+    #[test]
+    fn a_mime_type_is_enough_to_say_what_it_is() {
+        assert_eq!(media_kind_from_mime(Some("image/jpeg"), None, None), Some(MediaKind::Image));
+        assert_eq!(media_kind_from_mime(Some("IMAGE/PNG"), None, None), Some(MediaKind::Image));
+        assert_eq!(media_kind_from_mime(Some("image/webp"), None, None), Some(MediaKind::Sticker));
+        assert_eq!(media_kind_from_mime(Some("video/mp4"), None, None), Some(MediaKind::Video));
+        assert_eq!(media_kind_from_mime(Some("video/mp4"), None, Some(true)), Some(MediaKind::Gif));
+        assert_eq!(media_kind_from_mime(Some("audio/ogg"), Some(true), None), Some(MediaKind::Voice));
+        assert_eq!(media_kind_from_mime(Some("audio/mpeg"), None, None), Some(MediaKind::Audio));
+        assert_eq!(media_kind_from_mime(Some("application/pdf"), None, None), Some(MediaKind::Document));
+    }
+
+    /// No mime type is not a document. Nothing said what this is, so nothing is claimed.
+    #[test]
+    fn a_payload_with_no_mime_type_says_nothing() {
+        assert_eq!(media_kind_from_mime(None, None, None), None);
+        assert_eq!(media_kind_from_mime(Some(""), None, None), None);
+        assert_eq!(media_kind_from_mime(Some("   "), None, None), None);
+    }
+}
