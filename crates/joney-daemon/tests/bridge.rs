@@ -2420,56 +2420,68 @@ async fn the_device_admin_routes_are_reachable() {
 
     // The fake records the route pattern it matched, not the path, so each lookup is by pattern and
     // each assertion is on the id it took from the path - and on the body where the body is the
-    // point. A lookup by literal path finds nothing, which is how three of tonight's tests would
-    // have failed with the fix in place.
-    let one = |route: &str| {
-        let asked = fake.asked(route);
-        assert_eq!(asked.len(), 1, "{route} was asked for once");
-        assert_eq!(asked[0]["id"], json!("sales"), "{route} named the right slot");
-        asked.remove(0)
-    };
-
+    // point. A lookup by literal path finds nothing, which is how three of tonight's tests would have
+    // failed with the fix in place. Written out one route at a time rather than through a helper, so
+    // `scripts/fake-routes.py` can see every route this test asks about.
     joney.get(Command::DevicePasskey { device_id: s("sales") }).await;
-    one("GET /devices/*/passkey");
+    let asked = fake.asked("GET /devices/*/passkey");
+    assert_eq!(asked.len(), 1, "the passkey challenge, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the slot that was asked for");
 
     joney.get(Command::DevicePasskeyResponse {
         device_id: s("sales"),
         assertion: json!({"id": "assertion-1", "type": "public-key"}),
     }).await;
-    let sent = one("POST /devices/*/passkey/response");
-    assert_eq!(sent["id"], json!("assertion-1"), "the assertion is what was sent");
+    let asked = fake.asked("POST /devices/*/passkey/response");
+    assert_eq!(asked.len(), 1, "the assertion, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the right slot");
+    // The fake overwrites `id` with the path segment it matched, so the body's own id is gone by the
+    // time this reads it; `type` is the field that proves the assertion travelled as it was sent.
+    assert_eq!(asked[0]["type"], json!("public-key"), "the assertion is what was sent");
 
     joney.get(Command::DevicePasskeyConfirm { device_id: s("sales") }).await;
-    one("POST /devices/*/passkey/confirm");
+    let asked = fake.asked("POST /devices/*/passkey/confirm");
+    assert_eq!(asked.len(), 1, "the confirmation, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the right slot");
 
     joney.get(Command::DeviceWebhook { device_id: s("sales") }).await;
-    one("GET /devices/*/webhook");
+    let asked = fake.asked("GET /devices/*/webhook");
+    assert_eq!(asked.len(), 1, "the webhook as it stands, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the right slot");
 
     joney.get(Command::DeviceWebhookPatch {
         device_id: s("sales"),
         patch: json!({"webhook_url": "https://example.com/hook"}),
     }).await;
-    let sent = one("PATCH /devices/*/webhook");
+    let asked = fake.asked("PATCH /devices/*/webhook");
+    assert_eq!(asked.len(), 1, "the patch, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the right slot");
     assert_eq!(
-        sent["webhook_url"],
+        asked[0]["webhook_url"],
         json!("https://example.com/hook"),
         "a patch carries the field that changed and nothing else"
     );
-    assert!(sent.get("webhook_secret").is_none(), "and never a secret it does not have");
+    assert!(asked[0].get("webhook_secret").is_none(), "and never a secret it does not have");
 
     joney.get(Command::DeviceProxy { device_id: s("sales") }).await;
-    one("GET /devices/*/proxy");
+    let asked = fake.asked("GET /devices/*/proxy");
+    assert_eq!(asked.len(), 1, "the proxy as it stands, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the right slot");
 
     joney.get(Command::DeviceProxySet {
         device_id: s("sales"),
         proxy_url: String::new(),
     }).await;
-    let sent = one("PUT /devices/*/proxy");
-    assert_eq!(sent["proxy_url"], json!(""), "an empty url means the bridge's own proxy");
+    let asked = fake.asked("PUT /devices/*/proxy");
+    assert_eq!(asked.len(), 1, "setting the proxy, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the right slot");
+    assert_eq!(asked[0]["proxy_url"], json!(""), "an empty url means the bridge's own proxy");
 
     joney.get(Command::DeviceProxyCheck { device_id: s("sales"), proxy_url: None }).await;
-    let sent = one("POST /devices/*/proxy/check");
-    assert!(sent.get("proxy_url").is_none(), "checking the device's own proxy sends no url");
+    let asked = fake.asked("POST /devices/*/proxy/check");
+    assert_eq!(asked.len(), 1, "checking the proxy, once");
+    assert_eq!(asked[0]["id"], json!("sales"), "for the right slot");
+    assert!(asked[0].get("proxy_url").is_none(), "checking the device's own proxy sends no url");
     joney.end();
 }
 
