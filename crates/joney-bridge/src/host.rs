@@ -248,7 +248,7 @@ impl SessionHost for BridgeHost {
         let text = text.to_string();
         Box::pin(async move {
             let sent = client
-                .send_text(&target, &text, None, Vec::new(), None)
+                .send_text(&target, &text, None, Vec::new(), None, None)
                 .await
                 .map_err(|e| SessionError::Transport(e.send_plain()))?;
             Ok(SentText {

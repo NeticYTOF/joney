@@ -187,7 +187,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 let target = joney_bridge::as_send_target(&chat_jid);
                 from_bridge_send(
                     client
-                        .send_text(&target, &text, reply_to.as_deref(), mentions, None)
+                        .send_text(&target, &text, reply_to.as_deref(), mentions, None, None)
                         .await,
                 )
             };
@@ -479,6 +479,30 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     Reply::ok_empty(id)
                 }
                 Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't save that · {e}")),
+            }
+        }
+
+        Command::ScheduleSend { chat_jid, text, at, timezone } => {
+            // Not in the transcript until it fires: the bridge keeps the schedule, and what comes
+            // back is a schedule id rather than a message.
+            let client = daemon.bridge_client();
+            let target = joney_bridge::as_send_target(&chat_jid);
+            let stamp = chrono::DateTime::from_timestamp_millis(at)
+                .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+            let Some(stamp) = stamp else {
+                return Reply::err(id, ErrorCode::BadRequest, String::from("that is not a time"));
+            };
+            match client.send_text(&target, &text, None, Vec::new(), None, Some((&stamp, &timezone))).await {
+                Ok(sent) => Reply::ok(
+                    id,
+                    serde_json::json!({
+                        "schedule_id": sent.schedule_id,
+                        "scheduled_at": sent.scheduled_at,
+                        "next_run_at": sent.next_run_at,
+                        "at": at,
+                    }),
+                ),
+                Err(e) => refuse(id, e),
             }
         }
 

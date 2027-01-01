@@ -413,7 +413,13 @@ and drops the other two, and `finish_send` records `message_id`, which a schedul
 A scheduled send would therefore be stored here as a send with no id. Nothing sends one today, so
 nothing is broken yet, and the field is the first thing to add when something does.
 
-**The repeating part is the design question.** `Schedule` has `recurrence`, `weekdays`,
+**The decision, 1 January: a scheduled send is not in the transcript until it fires.** It lives in
+the schedules list and nowhere else. When it fires it is an ordinary message in its chat, and a repeat
+is simply the next ordinary message. When one fails while nobody is looking, the chat it was meant for
+gets one local line saying the scheduled message failed and why, and the schedule row keeps the error.
+Never a message that silently did not happen.
+
+**The repeating part was the design question.** `Schedule` has `recurrence`, `weekdays`,
 `day_of_month`, `end_at`, `occurrence_limit`, `occurrence_count`, `next_run_at`, `attempts` and
 `last_error`: the bridge will repeat a message on a calendar. A chat client that offers that has to
 answer what a repeating message is in the transcript, and that is the question before the command.

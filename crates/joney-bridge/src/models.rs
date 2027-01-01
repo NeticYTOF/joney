@@ -213,6 +213,10 @@ pub struct SendResult {
     pub message_id: String,
     pub status: String,
     pub schedule_id: String,
+    /// Set when the send was scheduled: when it will run, and when it runs next if it repeats
+    /// (`send.GenericResponse`).
+    pub scheduled_at: String,
+    pub next_run_at: String,
 }
 
 /// `GET /message/{id}/download`.
@@ -604,6 +608,11 @@ pub struct SendTextBody<'a> {
     pub mentions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub duration: Option<i64>,
+    /// RFC 3339. The bridge requires `timezone` beside it (`validations.ParseScheduleOptions`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scheduled_at: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timezone: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub background_color: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]

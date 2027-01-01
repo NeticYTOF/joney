@@ -640,6 +640,7 @@ impl Client {
         reply_to: Option<&str>,
         mentions: Vec<String>,
         duration: Option<i64>,
+        schedule: Option<(&str, &str)>,
     ) -> Result<SendResult, BridgeError> {
         self.post_json_send(
             "/send/message",
@@ -649,6 +650,8 @@ impl Client {
                 reply_message_id: reply_to,
                 mentions,
                 duration,
+                scheduled_at: schedule.map(|(at, _)| at),
+                timezone: schedule.map(|(_, zone)| zone),
                 background_color: None,
                 text_color: None,
                 font: None,
@@ -728,6 +731,8 @@ impl Client {
             reply_message_id: None,
             mentions: Vec::new(),
             duration: None,
+            scheduled_at: None,
+            timezone: None,
             background_color: background,
             text_color: None,
             font,
