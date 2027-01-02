@@ -1700,8 +1700,6 @@ which is why the failure is found by asking rather than announced.
 
 ### 10.30 Devices
 
-**States.** Loading (`reading the slots…`), no slots (`no devices · p to pair one`), a slot that needs a scan (`not linked · p to pair`), and bridge unreachable (`the bridge is not running`, the whole screen, since every row here comes from it). A refused command keeps its row and shows the bridge's sentence under it; removing a slot is a confirmation, not a state.
-
 **Purpose.** The slots this bridge serves, and the admin each one carries: pairing, the webhook its
 events are posted to, and the proxy it goes out through.
 
@@ -1734,6 +1732,15 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 - `device_proxy_check` with no url checks the one the device has; with a url it checks that one first.
 - Removing a device unlinks the phone. It is the one destructive control on this screen and needs the
   same confirm-and-type-the-id treatment as deleting a chat.
+
+**Telling the states apart.** Four of these look alike from a distance and send the user to different places.
+
+- **A slot that is not linked, and a slot whose phone is offline, are different.** `GET /devices/{id}/login` answers 404 when the slot is not there at all and 403 when it is there and not logged in. 404 means the list is stale: re-read it, because the slot was removed somewhere else. 403 means the slot is real and wants pairing: show `not linked · p to pair`, not an error.
+- **The QR expires.** The code is good for about a minute. The screen counts it down (`expires in 42s`), and when it runs out it says `code expired · p for a new one` and stops showing a dead code. Nothing refreshes it behind the user's back: a QR that changes while it is being scanned is worse than one that expired.
+- **A successful remove takes the row with it.** The daemon re-reads the slots after `device_remove`, so the row leaves without a manual refresh. A device that was removed and stays on the screen is a device the user will try to remove again.
+- **Every row here comes from the bridge.** When the bridge is unreachable the screen is not empty and not an error toast: it says `the bridge is not running` once, in place of the rows, and `Ctrl-R` re-reads when it is back.
+
+**States.** Loading (`reading the slots…`), no slots (`no devices · p to pair one`), not linked (`not linked · p to pair`), code expired (`code expired · p for a new one`), bridge unreachable (`the bridge is not running`, in place of every row). A refused command keeps its row and shows the bridge's sentence under it; removing a slot is a confirmation, not a state.
 
 ### 10.31 Lists that are not chats
 
