@@ -843,16 +843,22 @@ impl Store {
             }
             let known = one_message(c, &account, &m.id)?;
             let stored = known.as_ref().map_or_else(|| m.clone(), |old| learn(old, m));
-            write_message(c, &account, &stored)?;
-            reindex(c, &account, &stored.id)?;
+            // One message is four statements: the row, its index entry, its reactions, and the chat's
+            // newest-message mark. Apart, a failure in the middle leaves a message that is here and
+            // cannot be found by searching, or a chat ordered by a timestamp that never landed - and
+            // the caller is told the message was lost when part of it was stored.
+            let tx = c.unchecked_transaction()?;
+            write_message(&tx, &account, &stored)?;
+            reindex(&tx, &account, &stored.id)?;
             for r in &m.reactions {
-                put_reaction(c, &account, &m.id, r)?;
+                put_reaction(&tx, &account, &m.id, r)?;
             }
-            c.execute(
+            tx.execute(
                 "UPDATE chats SET last_message_at = MAX(last_message_at, ?3)
                  WHERE account = ?1 AND jid = ?2",
                 params![account, m.chat_jid, m.ts],
             )?;
+            tx.commit()?;
             Ok(known.is_none())
         })
     }
@@ -1139,9 +1145,14 @@ impl Store {
     pub fn delete_message(&self, id: &str) -> Result<()> {
         self.with(|c| {
             let account = self.account();
-            c.execute("DELETE FROM reactions WHERE account = ?1 AND message_id = ?2", params![account, id])?;
-            forget_index(c, &account, id)?;
-            c.execute("DELETE FROM messages WHERE account = ?1 AND id = ?2", params![account, id])?;
+            // Three statements that have to go together: the reactions, the index entry and the row.
+            // Apart, a failure after the index delete leaves a message that is still on screen and
+            // can no longer be found by searching.
+            let tx = c.unchecked_transaction()?;
+            tx.execute("DELETE FROM reactions WHERE account = ?1 AND message_id = ?2", params![account, id])?;
+            forget_index(&tx, &account, id)?;
+            tx.execute("DELETE FROM messages WHERE account = ?1 AND id = ?2", params![account, id])?;
+            tx.commit()?;
             Ok(())
         })
     }
@@ -1354,19 +1365,26 @@ impl Store {
             let account = self.account();
             // The bridge keeps its copy, so what is gone has to stay gone: nothing
             // up to this moment is taken in again.
-            c.execute(
+            //
+            // The watermark, the index, the rows and the chat's own flags are one act. Apart, a
+            // failure after the watermark is set leaves messages that are still here, no longer
+            // searchable, and that the bridge will never hand back because `cleared_at` says they
+            // were cleared - history nothing can restore.
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
                 "UPDATE chats SET cleared_at = MAX(cleared_at, last_message_at, COALESCE(
                     (SELECT MAX(ts) FROM messages WHERE account = ?1 AND chat_jid = ?2), 0))
                  WHERE account = ?1 AND jid = ?2",
                 params![account, jid],
             )?;
-            forget_index_for_chat(c, &account, jid)?;
-            let n = forget_messages(c, &account, jid)?;
-            c.execute(
+            forget_index_for_chat(&tx, &account, jid)?;
+            let n = forget_messages(&tx, &account, jid)?;
+            tx.execute(
                 "UPDATE chats SET preview = NULL, preview_kind = NULL, unread = 0,
                     unread_count = 0 WHERE account = ?1 AND jid = ?2",
                 params![account, jid],
             )?;
+            tx.commit()?;
             Ok(n)
         })
     }
