@@ -214,6 +214,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             view_once,
             client_id,
         } => {
+            // A sidecar session hands the path on without opening it, so the check belongs here
+            // rather than only where the file is read.
+            if path.trim().is_empty() {
+                return Reply::err(
+                    id,
+                    ErrorCode::BadRequest,
+                    String::from("no file was named: give the path of a file that exists"),
+                );
+            }
             // A sidecar session sends the file itself. A reply or a view-once
             // message still needs the bridge's richer call, so those fall through
             // to the path below.
@@ -2468,6 +2477,12 @@ async fn save(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// A file somebody named, and what to call it on the other side.
 async fn read_file(path: &str) -> Result<(Vec<u8>, String), String> {
+    // A blank path is not a file that has gone missing: it is a request that never named one, and
+    // the operating system's sentence about it - "couldn't read : The system cannot find the path
+    // specified" - leaves out the only word that would help.
+    if path.trim().is_empty() {
+        return Err(String::from("no file was named: give the path of a file that exists"));
+    }
     let bytes = tokio::fs::read(path).await.map_err(|e| format!("couldn't read {path}: {e}"))?;
     let name = std::path::Path::new(path).file_name().map(|f| f.to_string_lossy().to_string());
     Ok((bytes, name.unwrap_or_else(|| "file".into())))
