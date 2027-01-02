@@ -1592,9 +1592,15 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 | Upload failed | Toast, previous photo restored |
 | Remove photo | Confirm: `remove your profile photo? contacts will see initials.` |
 
+**What the writes do and do not do.**
+
+- **A write is confirmed by its reply.** The row shows `saving…` where the value was, keeps the old value until the reply, and only then shows the new one. Nothing here is optimistic: a name that appears changed and was refused is a name the user will not try again.
+- **Removing a photo changes nothing for anyone who already has it.** Contacts with a cached avatar keep showing it until their client refetches, and the screen says so under the confirm rather than implying the picture is gone everywhere at once.
+- **A photo is a path, and the file is read at send time.** If the file moves or is unreadable between the picker and the send, the refusal is `io` with the path in it, and the previous photo stays.
+
 **Keys.** `e` edit the selected field, `c` change photo (file browser, images only, square crop preview), `Delete` remove photo (confirm), `Enter` save, `Esc` cancel.
 
-**Data.** `profile_get`, `profile_set{field: pushname|about|photo}`, `ProfileChanged`.
+**Data.** `profile_get`, `profile_set {field, value}` where `field` is `pushname`, `about` or `photo`, and `profile_photo_remove`. A photo is a **path**: the value is a file on this machine and the daemon reads it and uploads it, because bytes do not belong in a JSON command. There is no push for a profile change: `profile_set`'s reply is the confirmation, and a change made on the phone is discovered by re-reading `profile_get`.
 
 ### 10.24 Privacy
 
