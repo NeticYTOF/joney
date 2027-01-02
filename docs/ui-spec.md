@@ -1089,7 +1089,7 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **Flow.** `Enter` on a file opens a small confirm strip under the browser: `send report.pdf (2.1 MB) as a document · ctrl-o to add another · enter to send`. Images get a caption field; documents do not. `Enter` on a directory descends.
 
-**Keys.** `j/k`, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close.
+**Keys.** `j/k`, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close. The composer keys still work with a file selected: `Ctrl-T` records a voice note and `Ctrl-B` schedules one, because the picker is the composer with a file in it.
 
 **Data.** `send_media {chat_jid, path, kind, caption, reply_to, voice_note, view_once, client_id}`. `kind` is `image`, `video`, `gif`, `audio`, `voice`, `document` or `sticker`, and the picker picks it from the file rather than asking. `path` is a file on this machine and the daemon reads it at send time, so a file deleted between picking and sending is an `io` refusal with the path in it. `client_id` is the composer's, on the same rule as 10.7: it is how the optimistic row finds itself, and it is never reused after a failure. `caption` is only offered for images and video, and `view_once` only where the session supports it.
 
