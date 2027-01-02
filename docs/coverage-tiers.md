@@ -33,20 +33,26 @@ anybody's WhatsApp.
 
 **Broken, and this is the finding of the tier: pairing does not work against a real bridge.**
 `account_login_qr` answers `{"code":"bridge_error","message":"the bridge answered 404: Not Found"}`,
-although the daemon lists a device named `joney` and opens its socket for it. Two facts from the Go
-source and a direct probe:
+although the daemon lists a device named `joney` and opens its socket for it. Reproduced without the
+daemon at all, in three requests:
 
-- `POST /devices` on this bridge does **not** honour the name in the body: posting `{"name":"probe"}`
-  returns `{"id":"5f8f84a2-94be-4dff-81d5-a75457764c71","display_name":""}`. The id is the bridge's,
-  not the caller's.
-- `GET /devices/{id}/login` answers **404** when the usecase cannot find the device, and the handler
-  is a thin pass-through to it (`ui/rest/device.go`, `LoginDevice`).
+    POST /devices {"device_id":"joney"}   -> 200 {"id":"joney","state":"disconnected"}
+                                             bridge log: [DEVICE_MANAGER] created device placeholder joney
+    GET  /devices                         -> {"data":[{"id":"joney","state":"disconnected"}], "total":1}
+    GET  /devices/joney/login             -> 403, empty body
 
-So the daemon's `client.device_add("joney")` (`link.rs:167`) is asking for a device id the bridge will
-not give it, and the login then looks for a device the bridge does not have. The next step is to read
-the bridge's `AddDevice` usecase and use the id it returns, then ask for the login on that id - and to
-prove it by getting a `qr_link` back without scanning anything. **This is provable without his phone
-and has not been done yet.**
+So the daemon's request is right: `domains/device/interfaces.go` binds `device_id`, which is exactly
+what `client.device_add` sends, and the slot it makes is the slot the bridge lists. The refusal is
+inside the bridge's own login path (`usecase/app.go`, `Login` -> `ensureClient` -> `GetQRChannel`), and
+it answers 403 with no body - which is why the daemon can only pass on "the bridge answered 404"; the
+status even varies between 403 and 404 depending on when the placeholder was created relative to the
+request. That is a bridge-side question (oblak), or a bridge command that makes a device ready to pair.
+**The daemon has nothing to change until the bridge offers a QR.**
+
+A wrong first read, kept because it is the kind that costs an hour: I probed `POST /devices
+{"name":"probe"}`, got a UUID back, and concluded the bridge ignores the caller's id. The field is
+`device_id`; `name` is not a field at all, so the bridge made one up. A field-name diff is not
+evidence.
 
 ## Tier 3 - needs his phone
 
