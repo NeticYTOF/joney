@@ -1654,11 +1654,17 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.27 Diagnostics
 
-**States.** Loading (`reading the bridge…`), bridge unreachable (`the bridge is not running · joney doctor says why`), and a half that answered (`the bridge answered, the phone did not`), with the two halves shown on separate rows so the user can see which one failed.
+**Purpose.** The one screen that has to work when something else does not. Read-only, and it ends with the one action that helps.
 
 `Ctrl-L`. One screen, read-only, for when something is wrong. Sections: session (sidecar state, paired JID, last event time, reconnects since start), backend (version, socket path, store size, media cache size, queue depth), UI (frame time p50 and p99, resident memory, decoded images held, LRU entries), and the last 20 errors with their times. `Ctrl-R` reconnects the session, `Ctrl-Shift-R` restarts the backend, `y` copies everything as text for a bug report.
 
+**A count that could not be read says so.** `daemon_status` answers its message and chat counts as `null` when the store will not answer, and `storage_info` answers an error instead. Both are the same rule seen from two sides: a `0` on this screen reads as a daemon with no history, which is a different and much scarier thing than a daemon that could not count. Draw `unknown` for a `null`, and the error where the numbers were for a failure. Never draw `0`.
+
+**The log is part of the answer.** The daemon writes to `joney.log` in the config home, one megabyte with one rotated copy, and `daemon_status` reports the path. The last errors on this screen are the tail of that file: show the path beside them, so the user can send the whole file rather than the twenty lines that fit. When the file is not there, say `no log yet · it appears after the first warning`, not an empty box.
+
 **Data.** `diagnostics`, which answers the bridge's own counters (`GET /metrics` and `GET /app/metrics`) and names any half this bridge does not serve; `daemon_status` and `storage_info` for this side's own numbers.
+
+**States.** Loading (`reading the bridge…`), bridge unreachable (`the bridge is not running · joney doctor says why`), a half that answered (`the bridge answered, the phone did not`), with the two halves on separate rows so the user can see which one failed, and a count it could not read (`unknown`, never `0`).
 
 ### 10.28 Keyboard help
 
