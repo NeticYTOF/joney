@@ -268,7 +268,7 @@ Every one of these is achievable and is expected to be built. A screen that omit
 | Surface | Notes for the backend |
 |---|---|
 | **Group admin, in full** | Create, add (with `send_invite` fallback), remove, promote, demote, join requests approve and reject, invite link get and revoke, name, topic, photo set, locked, announce, member add mode, join approval, disappearing timer, leave, export participants. |
-| **Channels** | Directory with views and categories and cursor paging, follow, unfollow, mute, unmute, read posts, media download, counters (views, forwards, reactions). **Create a channel** and edit its name and description. |
+| **Channels** | Directory with views and categories and cursor paging, follow, unfollow, mute, unmute, read posts, media download, counters (views, forwards, reactions). **Create a channel.** Editing one is not: `channel_update` answers `unsupported`, because the bridge can start a channel and cannot change one, so a name or description is changed on the phone (10.19). This row said both until the handler was read, and it is the same shape as the privacy row below - a promise list is where a wrong word costs a whole screen. |
 | **Polls** | Create with question, options and max answers; vote and withdraw; results with counts. |
 | **Profile** | Push name, about, profile photo upload and removal. |
 | **Privacy** | Read last seen, profile photo, status, read receipts and group add, and show them. The **write** is not available: the bridge has no route that writes any of it, so `privacy_set` answers `unsupported` and the change is made on the phone (10.24). This row used to say "read and write", and that one word is where the whole writable-privacy screen came from. |
@@ -1491,7 +1491,7 @@ The live-update family is about counters, not posts: `channel_live_updates` list
 
 **Create.** `n` in the channel section opens a 52-column dialog: name (required, 1 to 25 characters) and description (optional, up to 512). `Ctrl-Enter` creates. On success the channel is opened and its info pane says `you own this channel`.
 
-**Owner panel.** `e` on a channel this app knows it owns opens a panel - and 10.18's gap is why that is not every channel it owns: rename, change description, change the picture, copy the invite link, and a `views` summary for recent posts. Each edit is a prompt or a file browser, saved on `Enter`, confirmed by a toast and the value changing in place.
+**Owner panel.** `e` on a channel this app knows it owns opens a panel - and 10.18's gap is why that is not every channel it owns. It holds what works: the invite link, copyable, and a `views` summary for recent posts. It does not hold rename, description or picture, because `channel_update` answers `unsupported` - the bridge can start a channel and cannot change one - so those rows say `edited on the phone` and are not controls. A panel of two working rows is honest; a panel of five where three refuse after the press is the thing 3.3's corrected row exists to prevent.
 
 **States.**
 
@@ -1501,19 +1501,20 @@ The live-update family is about counters, not posts: `channel_live_updates` list
 | Create: terms not accepted | `WhatsApp needs you to accept channel terms in the app first`, with the app's exact wording, and the dialog stays open |
 | Create: failed | Toast with the reason, dialog stays open with the text intact |
 | Owner edit in flight | The row shows `…`, the rest stays usable |
-| Not the owner | `only the owner can edit this channel` |
+| Not the owner | `only the owner can edit this channel`, and the panel is not offered |
+| Editing attempted elsewhere | `a channel's name and description are edited on the phone` in the status bar |
 
 **Keys.** `n` new, `e` owner panel, `Enter` save, `Esc` cancel.
 
-**Data.** `channel_create {name, description}`, `channel_update {channel_id, name, description}` where each field is optional and only what is sent is changed, and `channel_info {channel_id}` to read back what the channel now is. Ownership is not a separate command: `channel_info` says whether this account owns it, and that is what decides whether `e` does anything.
+**Data.** `channel_create {name, description}`, which answers the new channel as `channel_info` does, and `channel_info {channel_id}` to read a channel back. There is no update: `channel_update` exists in the contract and answers `unsupported`. And `channel_info` does not say who owns the channel - that is 10.18's gap - so `e` opens on what this app knows it created, not on a flag the reply carries.
 
-**Gaps.** None for creating and editing. Deleting a channel is not exposed and is not offered.
+**Gaps.** Creating works; editing does not, because the bridge has no route that changes a channel (3.3, corrected). Deleting a channel is not exposed either, and is not offered. The third is ownership itself: nothing on the wire says who created a channel, so the panel can only open where this app recorded that it did.
 
 ### 10.20 Status
 
 **Purpose.** Post a status, and manage what you posted.
 
-**Commands.** `status_list` for what is posted and still live, `status_privacy` for who may see it. A status expires on its own: the list is the truth and it is re-read when the screen opens, because a row that expired while the screen was closed must not be shown as live.
+**Commands.** `load_messages {chat_jid: status@broadcast}` for your posts, `send_status` to post one, `delete_status {post_id}` to take one down, and `privacy_get` for who may see them. `status_list` and `status_privacy` both answer `unsupported` - see Gaps - so this screen reads the status chat the posts are stored in rather than a projection of it.
 
 **Regions.** Rail section 2, status item.
 
@@ -1523,7 +1524,7 @@ The live-update family is about counters, not posts: `channel_live_updates` list
 │ ┌─────────────────────────────────────────────────────────┐ │
 │ │ type your status…                                       │ │
 │ └─────────────────────────────────────────────────────────┘ │
-│ background  ▮ ▮ ▮ ▮ ▮ ▮    font  ▾    a attach image        │
+│ background  ▮ ▮ ▮ ▮ ▮ ▮    font  ▾    a attach a file       │
 │                                                             │
 │ your posts                                                  │
 │   24 Dec 9:41 pm   text    "shipping day"        d delete   │
@@ -1538,25 +1539,27 @@ The live-update family is about counters, not posts: `channel_live_updates` list
 
 | State | Shows |
 |---|---|
-| Empty text | Post disabled, `write something or attach a picture` in the hint |
+| Empty text | Post disabled, `write something or attach a picture or a video` in the hint |
 | Too long | Counter appears at 600 characters, limit 700, post disabled past it |
 | Posting | `posting…` in the status bar, the button text becomes `posting` |
 | Posted | Row appears at the top of your posts with the right time |
 | Failed | Toast with the reason, text kept |
 | Media too large | Size checked before upload, message names both numbers |
 | Deleting | Confirm: `delete this status? it disappears for everyone who hasn't seen it.` |
-| Expired | Posts older than 24 hours drop off the list on their own; no tombstone |
+| Expired | Posts older than 24 hours drop off the list on their own; no tombstone. The screen decides that from `ts`, because nothing tells it |
 
 **Keys.** `Enter` post, `a` attach, `Tab` move between background, font and attach, `d` delete the selected post (confirm), `j/k`, `Esc`.
 
-**Data.** `send_status {kind, text, path, background, font, client_id}`, `delete_status {post_id}`, `status_list`, `status_privacy`. There is no status push: a post is confirmed by `send_result` carrying the composer's `client_id`, and a status that expires or is deleted elsewhere is discovered by re-reading `status_list`, not by a notification.
+**Data.** `send_status {kind, text, path, background, font, client_id}` where `kind` is `text`, `image` or `video`; `delete_status {post_id}`, which revokes on the status chat; `load_messages {chat_jid: status@broadcast, before, limit}` for your posts, because that is where they are stored; and `privacy_get`, whose `status` field is the audience. There is no status push: a post is confirmed by `send_result` carrying the composer's `client_id`, and a status deleted elsewhere is discovered by re-reading the chat, not by a notification.
 
 **Four things this screen must not invent.**
 
-- **Expiry is the list's job, not a clock's.** A status is live for 24 hours, and the screen learns that by re-reading `status_list` when it opens and when it is told to. It does not run a timer that removes rows: a terminal left open overnight would then disagree with the phone about what is still live, and the disagreement would be invisible until somebody replied to a status that was gone.
-- **A post is one kind or the other.** `kind` picks: a text status carries `text` with `background` and `font`, an image status carries `path` and a caption in `text`. A status is never both, so the composer disables the text box when an image is attached rather than sending a field that will be ignored.
-- **Privacy applies to the next post.** `status_privacy` is read and written on this screen, and changing it says `applies to your next status` under the control. The screen does not re-send or delete a live status when the audience changes: it has no way to know who already saw it.
+- **Expiry is decided from the post's own time, not by a timer.** A status is live for 24 hours, so a row is drawn only when its `ts` is inside that window, and the list is re-read when the screen opens. It does not run a timer that removes rows: a terminal left open overnight would then disagree with the phone about what is still live, and the disagreement would be invisible until somebody replied to a status that was gone.
+- **A post is one kind or the other.** `kind` picks: a text status carries `text` with `background` and `font`; an image or a video carries `path` and a caption in `text`. A status is never both, so the composer disables the text box when a file is attached rather than sending a field that will be ignored.
+- **Privacy is read, never written.** The audience comes from `privacy_get`'s `status` field and the control is read-only, saying `change it on the phone` - the write does not exist (3.2), and `status_privacy` answers `unsupported` because it is the same setting under another name. This screen does not re-send or delete a live status when the audience changes on the phone: it has no way to know who already saw it.
 - **Nothing posted yet is a state, not an empty list.** `you haven't posted a status` with `write one above` in the hint, because an empty table under a working composer looks like a failure.
+
+**Gaps.** There is no `status_list`: it answers `unsupported`, with the daemon's own note that the posts do arrive as messages on the status chat and what is missing is a projection, not the data. So this screen reads the chat and filters to its own posts, and computes expiry from `ts`. `status_privacy` is the other: it answers `unsupported` because it is `privacy_get`'s `status` setting under another name, and the write is not built.
 
 ### 10.21 Calls
 
