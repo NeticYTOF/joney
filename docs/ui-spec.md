@@ -1105,11 +1105,13 @@ Row plan, 2 lines, fixed:
 
 **Location.** No map tiles. Name, address, coordinates, and `o` opens the coordinates in the OS map handler.
 
-**Contact.** Name, phone, and `Enter` opens a chat with them (`contact_check` first; if not on WhatsApp, say so).
+**Contact.** Name, phone, and `Enter` opens a chat with them. Whether the number is on WhatsApp comes from `contact_info {jid}` and not from a separate check: if the answer says it is not registered, the viewer says `not on whatsapp` and `Enter` opens nothing rather than a chat that cannot send.
 
 **States.** Downloading (`downloading 62%` in the status bar, the pane shows the placeholder tile), failed (`couldn't download · r to retry`), expired (`this media is no longer available`), unsupported (`can't preview this type · o to open it`).
 
-**Data.** `download_media` returns `file_url` under the media cache; the backend fetches and caches it, the UI reads the local path.
+**Paging.** `[` and `]` move to the previous and next media in the same chat without closing the viewer, and each one is fetched the same way. That is the only navigation here: a viewer with a back button to the thread and no way forward is a viewer people stop opening.
+
+**Data.** `download_media {chat_jid, message_id, want}` where `want` is `thumb` or `full`: `thumb` is what the message row's tile uses, `full` is what this screen asks for. The reply carries `file_url` under the media cache, so the viewer reads a local path and never holds the bytes. Asking for `full` on something already cached at `thumb` downloads it again, which is the intended behaviour: the cache is keyed by what was asked for, not by what it hopes to find.
 
 ### 10.12 Message actions and message info
 
@@ -1201,7 +1203,9 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Keys.** Compose: `Enter`, `Backspace`, `Tab` between fields, `Ctrl-Enter` send, `Esc` cancel. Vote: `j/k`, `x`, `Enter`, `v`, `Esc`.
 
-**Data.** `send_poll{chat_jid, question, options[], max_answers}`, `poll_vote{chat_jid, message_id, options[]}` (empty array withdraws), `poll` on `Message`, `ReactionChanged`-style updates arrive as `MessageEdit` carrying new poll counts.
+**Data.** `send_poll {chat_jid, question, options, max_answers, client_id}`, `poll_vote {chat_jid, message_id, options}` where an empty array withdraws the vote, and the poll itself rides on `Message`. A change arrives as the `poll_changed` push carrying the whole poll, so the block is replaced rather than merged: two people voting at once is normal, and a merge would double-count the one who voted twice.
+
+A vote is the one place in the app where an optimistic update is right: the bars move at once, `saving vote…` goes in the status bar, and a refusal reverts them and says `couldn't record that vote`. The revert is exact because the push that follows carries the whole poll, so there is nothing to reconcile by hand.
 
 **Gaps.** None for polls. They are fully available.
 
