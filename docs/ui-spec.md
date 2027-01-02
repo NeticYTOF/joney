@@ -541,7 +541,7 @@ Every push lands somewhere specific. None of them causes a reload: each says wha
 | **Confirm** | Framed, question, the exact consequence in `dim`, two buttons | `Enter` confirm, `Esc` cancel, `y`/`n` |
 | **Menu** (message actions, chat actions) | Unframed list anchored at the row, `raised` background | `j/k`, `Enter`, `Esc` |
 | **Viewer** (image, document preview, poll results) | Full screen minus status bar | `Esc` close, `o` open external, `+`/`-` zoom where applicable |
-| **Call** | Full-width band at the top of the frame, not modal | `Ctrl-A` answer, `Ctrl-D` decline, `Esc` dismiss |
+| **Call** | Full-width band at the top of the frame, not modal | `Ctrl-X` decline, `Esc` dismiss. No answer key: this build cannot make calls, and an answer button that fails after it is pressed is worse than none (10.21) |
 
 ### 7.3 Confirmations
 
@@ -590,6 +590,7 @@ Two consequences worth writing down:
 | `Ctrl-K` | Quick switch: chats and contacts by name | Overlay, instant from local store |
 | `Ctrl-B` | Schedule the composer's text for later | Opens the time field from 10.29; the composer keeps its text |
 | `Ctrl-T` | Record a voice note | In the composer only; `Enter` sends, `Esc` cancels |
+| `Ctrl-X` | Decline an incoming call | The call band only; this build cannot answer (10.21) |
 | `Ctrl-F` | Search in the current context | Thread: in-conversation. List: chat filter. Channels: channel search |
 | `Ctrl-Shift-F` | Global message search | Section 10.6 |
 | `Ctrl-N` | New chat by number | Prompt |
@@ -1068,11 +1069,11 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **Sticker (`Ctrl-S`).** A grid of stickers seen in this chat and in recent chats, 4 per row, each 8x4 cells. First frame only. `Enter` sends immediately (stickers are not captioned). A `+` tile opens the file browser filtered to `.webp`, `.png`, `.jpg`, `.gif`; the backend converts on send.
 
-**GIF (`Ctrl-G`).** WhatsApp's GIF search is a client-side provider, not a session feature (3.2), so the picker is a **library**, not a search: GIFs previously sent or received in this chat and in recent chats, plus files from disk. A footer line states this plainly: `gifs come from your own history and files · whatsapp's gif search isn't available here`. Selecting one sends the file through `send_media{kind: video}`; the footer also says it will arrive as a looping video.
+**GIF (`Ctrl-G`).** WhatsApp's GIF search is a client-side provider, not a session feature (3.2), so the picker is a **library**, not a search: GIFs previously sent or received in this chat and in recent chats, plus files from disk. A footer line states this plainly: `gifs come from your own history and files · whatsapp's gif search isn't available here`. Selecting one sends the file through `send_media {kind: gif}`, and the daemon puts `gif_playback` on the wire so it loops for whoever receives it. Sending it as `kind: video` would work and would arrive as a plain video that does not loop, which is the whole difference between a GIF and a video.
 
 **States.** Loading (sticker grid first paint): empty grid, status bar `loading stickers…`. Empty: `no stickers in this chat yet` / `+ to send one`. Error: toast, grid keeps what it had.
 
-**Data.** `send_media{kind: sticker}`, `send_media{kind: video}`, `diagnostics` limits.
+**Data.** `send_media {kind: sticker}` for a sticker, `send_media {kind: gif}` for a GIF, and `diagnostics` for the size limits. The emoji picker sends nothing: it inserts a character into the composer, and the composer sends it as text.
 
 ### 10.9 Attach and file browser
 
@@ -1551,23 +1552,25 @@ The live-update family is about counters, not posts: `channel_live_updates` list
 
 **Purpose.** A declared surface, visibly unsupported in this build.
 
-**Commands.** `call_reject {call_id}` for `Ctrl-D`, `call_state {call_id, state}` for what the bridge says the call is doing when the screen opens, and nothing else. `call_start`, `call_answer` and `call_hangup` exist in the protocol and this build never sends them, and the log is drawn from stored rows rather than from a query. The band is drawn from the `call_offer` push (`call_id`, `from_jid`, `group_jid`). A builder who wires `call_answer` to a key has built the answer button this screen exists to not have.
+**Commands.** `call_reject {call_id}` for `Ctrl-X`, `call_state {call_id, state}` for what the bridge says the call is doing when the screen opens, and nothing else. `call_start`, `call_answer` and `call_hangup` exist in the protocol and this build never sends them, and the log is drawn from stored rows rather than from a query. The band is drawn from the `call_offer` push (`call_id`, `from_jid`, `group_jid`). A builder who wires `call_answer` to a key has built the answer button this screen exists to not have.
 
 Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large piece of work on its own, and it is not part of this build. The surface exists anyway, because a WhatsApp client that silently has no calls is more confusing than one that says what it is.
 
 **Incoming call.** A band across the top of the frame, `warn`:
 
 ```
-│ ☎  rahul · incoming voice call · calls aren't supported yet · ctrl-d decline │
+│ ☎  rahul · incoming voice call · calls aren't supported yet · ctrl-x decline │
 ```
 
-`Ctrl-D` declines. Nothing else is offered. There is no ringing screen, no answer button that would fail after the user pressed it, and no audio that pretends to connect.
+`Ctrl-X` declines. Nothing else is offered. There is no ringing screen, no answer button that would fail after the user pressed it, and no audio that pretends to connect.
+
+It is not `Ctrl-D`, which is what the app would use if it could answer: 8.4 forbids binding `Ctrl-D` outside a list, because some terminals read it as end-of-file and the app would lose its input, and a call band is not a list. The decline key has to be one that cannot close a terminal.
 
 **Call log.** Rail section 3 lists recorded calls: name, time, `missed` in `danger`, duration when known. `Enter` on a row says `calls aren't supported yet` in the status bar.
 
 **States.** Missed while away (a row appears in the log, no toast), declined (row appears), unsupported action attempted (one status bar line), calls disabled by the backend (`calls are disabled in this build` in the log's footer).
 
-**Keys.** `Ctrl-D` decline, `j/k`, `Enter` (explains), `Esc`.
+**Keys.** `Ctrl-X` decline, `j/k`, `Enter` (explains), `Esc`.
 
 **Data.** the `call_state` push and the stored call rows, `call_reject {call_id}`. The start, answer and hangup commands exist in the contract and return `unsupported` until the media path lands.
 
