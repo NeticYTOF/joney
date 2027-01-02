@@ -953,6 +953,8 @@ Row plan, 2 lines, fixed:
 
 ### 10.6 Search
 
+**Purpose.** Find a message in one chat or across all of them, from the local index.
+
 **Two modes, one visual language.** Both read the backend's local index, so both are instant and both work offline.
 
 **Commands.** `search_in_chat {chat_jid, query, limit}` for the in-thread mode and `search_all {query, chats}` for the global one. Neither is a fan-out across chats: the index is one table, and the grouping the overlay draws is a grouping of the answer, not a query per chat. `load_around {chat_jid, ts, limit}` is what a hit 8,000 messages back loads, and it is the only way the thread reaches a place it never paged to.
@@ -1043,6 +1045,8 @@ Row plan, 2 lines, fixed:
 
 ### 10.8 Emoji, sticker and GIF pickers
 
+**Purpose.** Three pickers that insert into the composer and do nothing else.
+
 **One overlay type, three datasets.**
 
 **Emoji (`Ctrl-E` or `:` shortcode).** 8 columns of emoji at 2 cells each, 6 rows visible, a search line, and a recent row of 8 on top. `j/k` move by row, `h/l` by cell, `Enter` insert at the cursor, `Tab` cycles category, `Esc` close. Search accepts `:fire` and plain words (`fire`, `laugh`) against a bundled name table. The table ships in the binary, roughly 1,800 emoji, no network.
@@ -1075,6 +1079,8 @@ Row plan, 2 lines, fixed:
 
 ### 10.10 Voice notes
 
+**Purpose.** Record, send and play a voice note.
+
 **Record.** `Ctrl-R` in the composer starts recording: the composer's hint line becomes a recording strip with a live level meter (8 cells, 8 fps, only while recording), the elapsed time, and `enter send · esc cancel · ctrl-r stop`.
 
 - Minimum duration 1 s; under that, `too short` and nothing is sent.
@@ -1106,6 +1112,8 @@ Row plan, 2 lines, fixed:
 **Data.** `download_media` returns `file_url` under the media cache; the backend fetches and caches it, the UI reads the local path.
 
 ### 10.12 Message actions and message info
+
+**Purpose.** Everything that can be done to one message, and what is known about it.
 
 **States.** Every action here can be refused, and the refusal is specific: `only admins can delete for everyone` (permission denied, the row disabled with the reason under it), `that message is gone` (`not_found`, and the row drops out of the thread), `WhatsApp refused that` plus the bridge's sentence (`bridge_error`). The menu stays open on a refusal and closes on success: an action that failed behind a menu that vanished is a user who does not know whether it happened.
 
@@ -1646,6 +1654,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.26 Starred and archived
 
+**Purpose.** The two saved views: what is starred, and what is archived.
+
 **States.** Empty (`nothing starred yet · s on a message to star it`, `nothing archived`), error (`couldn't load starred · Ctrl-R to retry`), and a starred message that was deleted on the phone (`that message is gone`, and the row drops out).
 
 **Starred.** A view, not a screen: `Ctrl-K` then `starred`, or the `+` chip in the chat list. Messages starred on this device, newest first, grouped by chat, each row opening its chat at that message. Empty: `nothing starred yet`. Subtitle states the scope: `starred on this device` when the session does not expose a readable star flag, nothing when it does.
@@ -1667,6 +1677,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 **States.** Loading (`reading the bridge…`), bridge unreachable (`the bridge is not running · joney doctor says why`), a half that answered (`the bridge answered, the phone did not`), with the two halves on separate rows so the user can see which one failed, and a count it could not read (`unknown`, never `0`).
 
 ### 10.28 Keyboard help
+
+**Purpose.** Every key in one table, for the person who has forgotten one.
 
 **States.** None. This screen reads a static table: nothing to load, nothing to fail, nothing that can go stale. It is the one screen in the app that looks the same offline.
 
@@ -1761,8 +1773,6 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 
 ### 10.31 Lists that are not chats
 
-**States.** Empty per section (`no groups`, `no channels`, `no communities`), loading per section, and error per section: one section failing never empties the others, because each is its own command and its own list.
-
 **Purpose.** Groups, channels, labels and stars are four lists the rail needs and none of them is the
 chat list.
 
@@ -1777,6 +1787,8 @@ chat, each opening at its position. Blocked: the number, and unblocking is `bloc
 also a chat, so opening one from Groups goes to the same conversation screen. Starred is the one that
 is a query rather than a place - it has no rail row of its own in the default layout, and `Ctrl-*`
 opens it as an overlay.
+
+**States.** Empty per section (`no groups`, `no channels`, `no communities`), loading per section, and error per section: one section failing never empties the others, because each is its own command and its own list.
 
 ### 10.32 Cache, storage and what the bridge thinks of itself
 
@@ -1809,6 +1821,8 @@ without those routes, and it is the one screen that has to open when everything 
 **States.** Loading (`measuring…`), error (`couldn't read the store · Ctrl-R to retry`, with the numbers left out rather than zeroed), and after a clear one line in the status bar (`cleared 128 MiB`), not a toast, because the number is the whole message.
 
 ### 10.33 Every command added after the first draft
+
+**Purpose.** An index of every command, and the screen each one belongs to.
 
 The block in §2.2 is the surface. This is the same surface with what each command puts on the screen
 and what the screen has to do to use it. The **Screen** column is where each command belongs: that section names the command and the fields it takes, and is the place to read before writing the call. A number with `+1` after it means a second screen uses the command as well.
