@@ -1354,7 +1354,13 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Keys.** As the table, plus `j/k` to move, `Enter` to activate, `Esc` back to group info.
 
-**Data.** `group_set{jid, field, value}` for every setting, `group_add {jid, participants}`, `group_remove`, `group_promote`, `group_demote`, `group_requests`, `group_request`, `group_invite`, `group_revoke_invite`, `group_leave`, `group_export`.
+**Data.** `group_set {jid, field, value}` for every setting, where `field` is one of the group's own field names rather than a label. Then `group_add {jid, participants, send_invite}` (`send_invite` is the field behind the "send invites instead" choice, so the picker sends one command either way), `group_remove {jid, participants}`, `group_promote {jid, participants}`, `group_demote {jid, participants}`, `group_requests {jid}`, `group_request {jid, participant, approve}`, `group_invite {jid}`, `group_revoke_invite {jid}`, `group_leave {jid}`, `group_export {jid}`.
+
+**One change, one announcement.** Every action here is answered twice: once by the command's own reply, and again by `group_participants_changed` or `group_info_changed` when the change comes back from the phone. The row updates from the reply, the push is applied to the same row without a second toast, and the toast names what happened once. Two announcements for one change reads as two changes, which is how a person comes to believe they removed somebody twice.
+
+**Losing admin while the screen is open.** Admin rights can go while this screen is showing: somebody else demotes the account. When that arrives, the screen re-renders in the read-only state in place, keeps the selection and the scroll, and puts `you are no longer an admin of this group` in the status bar once. It does not close and it does not silently drop the keys.
+
+**Leaving is one action in two places.** `L` here and `L` on group info (10.15) are the same command and the same confirmation, because a person who leaves twice has left a group they were still in.
 
 **Gaps.** None. Every action here is achievable.
 
