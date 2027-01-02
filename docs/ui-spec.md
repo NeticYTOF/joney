@@ -587,6 +587,7 @@ Two consequences worth writing down:
 | `Tab` / `Shift-Tab` | Next / previous pane | Skips panes that are hidden |
 | `Ctrl-Q` | Quit Joney | Confirm only if a draft or an unsent queue exists |
 | `Ctrl-K` | Quick switch: chats and contacts by name | Overlay, instant from local store |
+| `Ctrl-B` | Schedule the composer's text for later | Opens the time field from 10.29; the composer keeps its text |
 | `Ctrl-F` | Search in the current context | Thread: in-conversation. List: chat filter. Channels: channel search |
 | `Ctrl-Shift-F` | Global message search | Section 10.6 |
 | `Ctrl-N` | New chat by number | Prompt |
@@ -1701,10 +1702,8 @@ That table is section 8: the overlay renders it, so a key added there appears he
 **Purpose.** Write a message now, send it later, and be told when it did not go.
 
 **Regions.** The composer grows a clock affordance that opens a small date and time field over the
-composer, defaulting to one hour from now, with the timezone shown. It has no key of its own yet:
-`Ctrl-S` is the sticker picker and `Ctrl-D` is half-page-down in a list, and §8 says not to bind
-`Ctrl-D` outside lists at all, so pick one from the spare set and add it to the table in §8 rather
-than reusing either. A scheduled message is not a
+composer, defaulting to one hour from now, with the timezone shown. `Ctrl-B` opens it, and it is in the §8.2
+table for that reason: a key that only a screen knows is a key the help screen never shows. A scheduled message is not a
 message: it does not appear in the thread until it fires, because until then there is nothing in the
 conversation to draw. What the chat shows instead is a line in the header area - `⏱ 2 scheduled` -
 and the Scheduled view lists them.
@@ -1714,8 +1713,11 @@ answers the rows: id, chat, text, when, status, last error, and the recurrence -
 (`daily`, `weekly` or `monthly`, empty for a single send), `timezone`, `weekdays` (0 = Sunday),
 `day_of_month`, `end_at`, `occurrence_limit`, `occurrence_count`. A row that repeats has to say so:
 "every Mon, Wed, Fri at 09:00, 3 of 10 sent, ends 31 Jan" is the row; "09:00" alone is the same row
-lying about it, and the person finds out by receiving the message again. `schedule_change{schedule_id, action}` pauses,
-resumes or cancels one.
+lying about it, and the person finds out by receiving the message again. `schedule_change{schedule_id, action}` pauses, resumes or cancels one.
+
+**A repeat can be read, not written.** `Schedule` carries the whole recurrence vocabulary - `recurrence` (`daily`, `weekly` or `monthly`, empty for a one-shot), `timezone`, `weekdays` (0 = Sunday), `day_of_month`, `end_at`, `occurrence_limit` and `occurrence_count` - and `schedule_send` sets none of it. This build creates a one-shot send at a time in a zone; a row that repeats is one the phone created. The row still has to draw it properly, because a repeat read back as a single time is the row lying about itself.
+
+For a recurring row, show `next_run_at` and not `scheduled_at`: the first is when it will go next, the second is when the series started. A series that has run its `occurrence_limit` is finished even if `status` still says active, because the bridge has not caught up yet.
 
 **States.**
 
