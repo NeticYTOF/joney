@@ -391,8 +391,19 @@ func (s *session) downloadMedia(ctx context.Context, chat, id string) {
 		fail(err.Error())
 		return
 	}
+	// A message id arrives from the wire, and on Windows a backslash or a `..` in one walks
+	// out of the directory: `joney-..\..\x` resolves two levels up. Only letters, digits, a
+	// dash and an underscore survive; the id only has to stay unique, and the backend reads
+	// the path out of the frame rather than guessing it.
+	safe := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		}
+		return '_'
+	}, id)
 	dir := os.TempDir()
-	path := filepath.Join(dir, "joney-"+strings.ReplaceAll(id, "/", "_"))
+	path := filepath.Join(dir, "joney-"+safe)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		fail("could not write the file: " + err.Error())
 		return
