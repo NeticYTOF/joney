@@ -1703,30 +1703,33 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **Regions.** Full screen: label list left, 24 columns, colour swatch and chat count per row; the chats carrying the selected label on the right.
 
-**States.** No labels (`no labels yet` / `n to create one`, plus a note that WhatsApp may refuse labels on a non-business account), empty label (`no chats with this label`), create failed (`whatsapp refused the label`), rename failed, delete confirm (`deleting a label doesn't delete the chats`), apply failed (toast, the chat's row reverts).
-
-**Keys.** `n` new, `r` rename, `c` colour (palette of 20), `Delete` delete (confirm), `Enter` open the label as a filtered chat list, `j/k`, `Esc`.
-
-**Data.** `labels_list` for the set, `label_create {name, color}`, `label_rename {label_id, name, color}`, `label_delete {label_id}`, `label_add {chat_jid, label_id}`, `label_remove {chat_jid, label_id}`.
-
 **A label is a chat flag.** It belongs to chats, never to messages: `label_add` takes a `chat_jid`, and there is no message route here. A chat carries any number of labels, so the row in the chat list shows at most two chips and then `+2`, and the full set is on this screen.
 
 **`label_changed` carries the whole set.** It is a replacement, not a delta: the screen swaps its list for the one in the push. A label that has vanished from it leaves every chat row and every filter, and if it was the label being filtered on, the view returns to all chats with `that label was deleted` once in the status bar. A client that merges instead of replacing keeps showing a label nobody can remove.
 
 **The non-business note is there before the first attempt.** WhatsApp may refuse labels on an account that is not a business account, and the daemon cannot know that until it asks. So the note sits under the empty state from the start rather than appearing after a failure, and a refusal says `whatsapp refused the label` with the bridge's sentence under it, which is the only place the reason will be.
 
+**States.** No labels (`no labels yet` / `n to create one`, plus a note that WhatsApp may refuse labels on a non-business account), empty label (`no chats with this label`), create failed (`whatsapp refused the label`), rename failed, delete confirm (`deleting a label doesn't delete the chats`), apply failed (toast, the chat's row reverts).
+
+**Keys.** `n` new, `r` rename, `c` colour (a numbered palette; the number is what is sent), `Delete` delete (confirm), `Enter` open the label as a filtered chat list, `j/k`, `Esc`.
+
+**Data.** `labels_list` for the set, `label_create {name, color}`, `label_rename {label_id, name, color}`, `label_delete {label_id}`, `label_add {chat_jid, label_id}`, `label_remove {chat_jid, label_id}`. `color` is a **number**, not a name and not a hex: the daemon parses it and refuses anything else with `a label's colour is a number, not "teal"`, and the bridge decides which numbers exist, so a number it does not know comes back as a refusal rather than a silently wrong colour. The screen draws the swatches and sends the number under each.
+
 ### 10.26 Starred and archived
 
 **Purpose.** The two saved views: what is starred, and what is archived.
 
-**States.** Empty (`nothing starred yet · s on a message to star it`, `nothing archived`), error (`couldn't load starred · Ctrl-R to retry`), and a starred message that was deleted on the phone (`that message is gone`, and the row drops out).
-
-**Starred.** A view, not a screen: `Ctrl-K` then `starred`, or the `+` chip in the chat list. Messages starred on this device, newest first, grouped by chat, each row opening its chat at that message. Empty: `nothing starred yet`. Subtitle states the scope: `starred on this device` when the session does not expose a readable star flag, nothing when it does.
+**Starred.** A view, not a screen: `Ctrl-K` then `starred`, or the `+` chip in the chat list. Messages starred on this device, newest first, grouped by chat, each row opening its chat at that message. Empty: `nothing starred yet`. The subtitle always says `starred on this device`, because the session never exposes a readable star set: the bridge passes a star on to the phone and never lists one (12.2, answered). A subtitle that changed with a condition that can never be true is a subtitle that will read as a bug.
 
 **Starred truncates out loud.** `starred_list {limit}` answers the newest `limit` messages and no more, so the view says `newest 200 of 3,412 starred` in its subtitle whenever it is showing less than everything. The same rule as 10.31, for the same reason: a list that stops early without saying so reads as a list that is complete.
 
 **Archived.** A filter in the chat list (`+` chip, or `a` to archive the selected chat). Archived chats are hidden from All, shown under Archived, and unarchiving returns them. This is real app state, shared with the phone.
 
+**States.** Empty (`nothing starred yet · s on a message to star it`, `nothing archived`), error (`couldn't load starred · Ctrl-R to retry`), and a starred message that was deleted on the phone (`that message is gone`, and the row drops out).
+
+**Keys.** `Enter` opens the chat at that message, `s` unstars the selected row (the same key as the thread), `j/k`, `Esc`. The archived view is the chat list's own keys (8.3).
+
+**Data.** `starred_list {limit}` for the starred view, `star {chat_jid, message_id, on}` to change one, and `archive {chat_jid, on}` for the archive filter, which writes through app-state sync so the phone agrees. There is no archived list command: `chats_list {archived: true}` is the same call the chat list makes.
 ### 10.27 Diagnostics
 
 **Purpose.** The one screen that has to work when something else does not. Read-only, and it ends with the one action that helps.
