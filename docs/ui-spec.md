@@ -640,7 +640,8 @@ Filters are visible as a single row of chips at the top of the list, `accent` on
 | `f` | Forward: chat picker |
 | `s` | Star / unstar (local) |
 | `E` | Edit, only when `from_me` and under 15 minutes; otherwise the key explains why in the status bar |
-| `d` | Delete menu: for me, for everyone (confirm) |
+| `d` | Delete for everyone: your own message, or anyone's in a group you administer (confirm) |
+| `D` | Delete for me (no confirm) |
 | `i` | Message info: sender, time, id, delivery, edits |
 | `o` | Open media in the OS viewer, or the document in the OS handler |
 | `y` | Copy message text |
@@ -660,6 +661,7 @@ The message cursor is a `raised` background on the whole row plus an `accent` 1-
 | `Ctrl-E` | Emoji picker |
 | `Ctrl-S` | Sticker picker |
 | `Ctrl-G` | GIF picker |
+| `Ctrl-P` | New poll: opens the poll dialog when the input is empty (10.13) |
 | `Ctrl-O` | Attach: file browser |
 | `Ctrl-R` | Voice note: start, then `Enter` sends, `Esc` cancels |
 | `Ctrl-V` | Paste. A pasted image becomes an attachment; a pasted URL offers a link preview |
@@ -1132,7 +1134,7 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **Purpose.** Everything that can be done to one message, and what is known about it.
 
-**Commands.** `message_info {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `unreact {chat_jid, message_id}`, `star {chat_jid, message_id, on}`, `edit {chat_jid, message_id, text}`, `forward {chat_jid, message_id, to_jid}`, and the two deletes: `revoke {chat_jid, message_id}` for everyone and `delete_local {chat_jid, message_id}` for this device. The two deletes are different commands with different consequences, and the menu must not offer one and send the other.
+**Commands.** `message_info {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `react` and `unreact {chat_jid, message_id}`, `star {chat_jid, message_id, on}`, `edit {chat_jid, message_id, text}`, `forward {chat_jid, message_id, to_jid}`, and the two deletes: `revoke {chat_jid, message_id}` for everyone and `delete_local {chat_jid, message_id}` for this device. The two deletes are different commands with different consequences, and the menu must not offer one and send the other.
 
 **Actions.** `Space` on a message, or `Enter` on a text message, opens a menu anchored to the row:
 
@@ -1141,9 +1143,10 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 │ reply        r
 │ forward      f
 │ star         s
+│ pin          p
 │ copy         y
 │ edit         E     (own, under 15 min)
-│ delete for everyone   d   (own, and a confirm)
+│ delete for everyone   d   (your own, or anyone's as an admin; confirm)
 │ delete for me         D
 │ info         i
 ```
@@ -1160,7 +1163,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **A menu does not outlive its message.** If the message is deleted or revoked while the menu is open (`message_deleted`, `message_revoked`), the menu closes with `that message is gone` in the status bar. An action sent against a message that no longer exists is the one refusal that cannot be shown on the row it belongs to, because the row is gone.
 
-**Data.** `react`, `star`, `forward`, `edit`, `revoke`, `delete_local`, `message_info`.
+**Data.** `react` and `unreact`, `star`, `message_pin`, `forward`, `edit`, `revoke`, `delete_local`, `message_info`. Every one of them is a row in the menu, and the menu is the only place they are listed.
 
 **States.** Every action here can be refused, and the refusal is specific: `only admins can delete for everyone` (permission denied, the row disabled with the reason under it), `that message is gone` (`not_found`, and the row drops out of the thread), `WhatsApp refused that` plus the bridge's sentence (`bridge_error`). The menu stays open on a refusal and closes on success: an action that failed behind a menu that vanished is a user who does not know whether it happened.
 
@@ -1218,7 +1221,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 |---|---|
 | Composing, invalid | Send disabled, reason in the hint line |
 | Sending | The message in the thread with `◌` |
-| Send failed | Row turns `danger`, `not sent · enter to retry`, the dialog is gone but the draft is kept in the composer |
+| Send failed | Row turns `danger` with the poll still on it, `not sent · enter to retry`; `Enter` on that row reopens the dialog with its question and options, the way a failed text send keeps its text on the row (10.7) |
 | Voting | Bars update immediately, `saving vote…` in the status bar for the round trip |
 | Vote failed | Bars revert, toast `couldn't record that vote` |
 | No votes yet | `no votes yet` under the question, bars at zero |
@@ -1228,8 +1231,6 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 **Keys.** Compose: `Enter`, `Backspace`, `Tab` between fields, `Ctrl-Enter` send, `Esc` cancel. Vote: `j/k`, `x`, `Enter`, `v`, `Esc`.
 
 **Data.** `send_poll {chat_jid, question, options, max_answers, client_id}`, `poll_vote {chat_jid, message_id, options}` where an empty array withdraws the vote, and the poll itself rides on `Message`. A change arrives as the `poll_changed` push carrying the whole poll, so the block is replaced rather than merged: two people voting at once is normal, and a merge would double-count the one who voted twice.
-
-A vote is the one place in the app where an optimistic update is right: the bars move at once, `saving vote…` goes in the status bar, and a refusal reverts them and says `couldn't record that vote`. The revert is exact because the push that follows carries the whole poll, so there is nothing to reconcile by hand.
 
 **Gaps.** None for polls. They are fully available.
 
