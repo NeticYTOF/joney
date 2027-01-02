@@ -806,6 +806,10 @@ pub enum Command {
     /// Subscribe to the push stream. The socket sends events only after this,
     /// so a client can choose to read replies only.
     Subscribe,
+    /// Stop the daemon. It answers first and ends just after the answer, so whoever asked hears
+    /// that it worked rather than a socket closing under them. `joney stop` is the only caller: an
+    /// interface has no business sending this.
+    Shutdown,
 }
 
 /// What can be done to a scheduled send that has not fired.
@@ -956,6 +960,7 @@ impl Command {
             Command::Hello { .. } => "hello",
             Command::DaemonStatus => "daemon_status",
             Command::Subscribe => "subscribe",
+            Command::Shutdown => "shutdown",
         }
     }
 }

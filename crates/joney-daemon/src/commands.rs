@@ -32,6 +32,19 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
     match command {
         Command::Subscribe => Reply::ok_empty(id),
 
+        // The reply goes first and the process ends just after it. There is no graceful path to
+        // join yet - the accept loop is `serve`, which never returns - so the store is left in WAL
+        // mode for the next open to recover and the lock is released by the operating system. What
+        // matters is that the client that asked hears that it worked, rather than a socket closing
+        // under it and looking like a crash.
+        Command::Shutdown => {
+            tokio::spawn(async {
+                tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                std::process::exit(0);
+            });
+            Reply::ok_empty(id)
+        }
+
         Command::Hello { protocol } => Reply::ok(
             id,
             serde_json::json!({
