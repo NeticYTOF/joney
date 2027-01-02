@@ -814,6 +814,14 @@ shown.
 
 **Regions.** A list in the middle 60 columns: one row per account, 2 lines each. Line 1: display name and phone. Line 2: state, account id, unread total.
 
+**Keys.** `j/k`, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account: it asks for a slot id (or offers `joney` when that one is free) and goes to 10.2, because there is no separate command that creates a slot - `account_login_qr {device_id}` binds the slot as it pairs, and until the pair finishes the slot exists only in that call, `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
+
+**Data.** `account_list`, `account_login_qr {device_id}`, `account_login_code {device_id, phone}`, `account_logout {device_id}`, `account_reconnect {device_id}`, `device_remove {device_id}`.
+
+**The last slot.** Removing the last slot leaves Joney with no account at all, which is a legal state and not an error: the screen closes, 10.2 opens, and the confirm says `this removes the last account · you will need your phone to pair again`. Everything cached for that account stays on disk until something clears it (10.32), because a removal is about the session and not about the history.
+
+**Gaps.** These are accounts held by joney, not WhatsApp's linked-devices list. The screen is titled "Accounts" and says `these are the accounts joney holds, not the devices linked to your phone` in one `dim` line at the bottom.
+
 **States.**
 
 | State | Shows |
@@ -823,12 +831,6 @@ shown.
 | A slot that was never paired | `not paired · Enter to pair` |
 | A slot whose session died | `logged out · Enter to re-pair`, cached data still readable |
 | Bridge unreachable | The list from the local cache, dimmed, banner above |
-
-**Keys.** `j/k`, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account (creates a slot, goes to 10.2), `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
-
-**Data.** `account_list`, `account_login_qr {device_id}`, `account_login_code {device_id, phone}`, `account_logout {device_id}`, `account_reconnect {device_id}`, `device_remove {device_id}`.
-
-**Gaps.** These are accounts held by joney, not WhatsApp's linked-devices list. The screen is titled "Accounts" and says `these are the accounts joney holds, not the devices linked to your phone` in one `dim` line at the bottom.
 
 ### 10.4 Chat list
 
@@ -1000,6 +1002,8 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 **Keys.** `Enter` jumps to the message in its chat and selects it, `j/k` move, `Tab` switches between hit groups, `Ctrl-G` next group, `Esc` closes.
 
 **Data.** `search_in_chat {chat_jid, query, limit}` and `search_all {query, chats}`. There is no separate index-status command: what the index holds is what the footer counts, and it comes back with the answer. `backlog {chat_jid, count}` arrives when the phone has older messages this device has never seen, and `load_around {chat_jid, ts, limit}` is what a hit far back loads.
+
+**A cap is always said out loud.** `search_all {query, chats}` caps how many chats are searched, and `search_in_chat` caps how many hits one chat answers with. Either cap can hide the message the person is looking for, so both are in the footer in the same breath as the count: `3 results in 12 of 40 chats searched` and `12 of 200 matches`. A silent cap turns "it isn't there" into a wrong answer, which is the one thing a search must never do.
 
 **Gaps.** None, but the scope is honest: the index covers what has been synced to this device, not WhatsApp's entire history on the phone. The footer states the number of messages searched, which is the only honest way to present it.
 
