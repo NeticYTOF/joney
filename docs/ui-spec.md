@@ -1049,13 +1049,13 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 | Queued (offline or pacing) | `queued · sends when connected` in the status bar, count on the right |
 | Send failed | The row turns `danger`, the input is refilled only if the user asks with `Enter` on the failed row |
 | Too long | `WhatsApp's limit is 65,536 characters` and the counter appears at 60,000 |
-| Attachment too big | `that file is 68 MB, the limit is 50 MB`, the limit being the bridge's own (10.27) |
+| Attachment too big | `that file is 68 MB, the limit is 50 MB`, the limit being the bridge's own, from `daemon_status`'s `caps` (10.27) |
 | Not allowed | Announcement group and not admin: input replaced by `only admins can post here` |
 | Rate limited | `pacing · next in 6s` right-aligned, input stays usable, messages queue |
 
 **Keys.** Section 8.5.
 
-**Data.** `send_text {chat_jid, text, reply_to, mentions, client_id}`, `typing {chat_jid, state}`, `diagnostics` for the rate-limit behaviour. The media size limits are the bridge's own and are not on the wire yet (10.27). A paced send comes back as the `rate_limited` code with the bridge's own sentence in `message`, and the composer shows that sentence rather than composing its own.
+**Data.** `send_text {chat_jid, text, reply_to, mentions, client_id}`, `typing {chat_jid, state}`, `diagnostics` for the rate-limit behaviour. The media size limits are the bridge's own, read from `daemon_status`'s `caps`, which is absent until the bridge answers (10.27). A paced send comes back as the `rate_limited` code with the bridge's own sentence in `message`, and the composer shows that sentence rather than composing its own.
 
 **Gaps.** There is no delivery guarantee beyond what receipts report; a queued message that fails after a reconnect is reported once, not retried silently.
 
@@ -1073,7 +1073,7 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **States.** Loading (sticker grid first paint): empty grid, status bar `loading stickers…`. Empty: `no stickers in this chat yet` / `+ to send one`. Error: toast, grid keeps what it had.
 
-**Data.** `send_media {kind: sticker}` for a sticker, `send_media {kind: gif}` for a GIF, and `diagnostics` for the rate-limit behaviour; for a size limit, 10.27 says why it cannot be read. The emoji picker sends nothing: it inserts a character into the composer, and the composer sends it as text.
+**Data.** `send_media {kind: sticker}` for a sticker, `send_media {kind: gif}` for a GIF, and `diagnostics` for the rate-limit behaviour; for a size limit, `daemon_status`'s `caps`, which 10.27 explains is absent until the bridge answers. The emoji picker sends nothing: it inserts a character into the composer, and the composer sends it as text.
 
 ### 10.9 Attach and file browser
 
@@ -1100,7 +1100,7 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 **Record.** `Ctrl-T` in the composer starts recording: the composer's hint line becomes a recording strip with a live level meter (8 cells, 8 fps, only while recording), the elapsed time, and `enter send · esc cancel · ctrl-t stop`. It is not `Ctrl-R`: that is the global retry (8.2), and a key that means "retry" in one place and "record" in another is a key that eventually records over something the user meant to retry.
 
 - Minimum duration 1 s; under that, `too short` and nothing is sent.
-- Maximum from the bridge's own `max_file_size`, which is not on the wire yet (10.27): the strip warns at 80% of the configured default, and the bridge's refusal is the authority.
+- Maximum from the bridge's own `max_file_size` in `daemon_status`'s `caps`; while `caps` is absent the strip warns at 80% of the configured default and the bridge's refusal is the authority (10.27).
 - On send: the backend posts the file with `ptt=true`, which needs an ogg/opus encoder in the backend. If the backend reports the encoder is unavailable, the strip says `joney can't encode voice notes · send as audio file?` and `Enter` sends it as a normal audio file.
 
 **Playback.** `Enter` on a voice note starts it: the waveform fills left to right in `accent`, the duration counts down, `Space` pauses, `Esc` stops. Playing sends `mark_played` once, which is what turns the blue mic into a played receipt for the sender. Only one audio plays at a time; starting another stops the first.
@@ -1726,7 +1726,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **States.** Loading (`reading the bridge…`), bridge unreachable (`the bridge is not running · joney doctor says why`), a half that answered (`the bridge answered, the phone did not`), with the two halves on separate rows so the user can see which one failed, and a count it could not read (`unknown`, never `0`).
 
-**Gaps.** The bridge's media limits (`/app/info`: `max_file_size`, `max_video_size`, `max_image_size`) are not on the wire. The protocol defines a `BridgeCaps` type for them and no command returns it, so the four screens that need a limit - the composer, the pickers, voice notes and the file browser - work from a configured default, and the bridge's own refusal is the authority. One field on `daemon_status` closes it; until then no screen may claim to show a limit it did not read.
+**Gaps.** The bridge's media limits (`/app/info`: `max_file_size`, `max_video_size`, `max_image_size`) are not on the wire today. The protocol defines a `BridgeCaps` type for them and no command returns it, so the four screens that need a limit - the composer, the pickers, voice notes and the file browser - work from a configured default and the bridge's own refusal is the authority. **The field is specified here and the daemon is being built to it:** `daemon_status` answers `caps`, a typed `Option<BridgeCaps>`, absent when the bridge has not answered. The daemon already fetches `/app/info` at startup and prints the limits, so this is caching what it has and putting it on a reply it already sends, not a new command. A screen reads its limit from `caps` when it is there and says nothing about a limit when it is not: absent means not known yet, never zero, the same rule as the counts above.
 
 ### 10.28 Keyboard help
 
