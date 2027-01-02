@@ -588,6 +588,7 @@ Two consequences worth writing down:
 | `Ctrl-Q` | Quit Joney | Confirm only if a draft or an unsent queue exists |
 | `Ctrl-K` | Quick switch: chats and contacts by name | Overlay, instant from local store |
 | `Ctrl-B` | Schedule the composer's text for later | Opens the time field from 10.29; the composer keeps its text |
+| `Ctrl-T` | Record a voice note | In the composer only; `Enter` sends, `Esc` cancels |
 | `Ctrl-F` | Search in the current context | Thread: in-conversation. List: chat filter. Channels: channel search |
 | `Ctrl-Shift-F` | Global message search | Section 10.6 |
 | `Ctrl-N` | New chat by number | Prompt |
@@ -1076,13 +1077,13 @@ Row plan, 2 lines, fixed:
 
 **Keys.** `j/k`, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close.
 
-**Data.** `send_media{kind: document}`, `send_media{kind: image}`, `send_media{kind: video}`, each with `caption`, `reply_to` and `view_once` where the session supports it.
+**Data.** `send_media {chat_jid, path, kind, caption, reply_to, voice_note, view_once, client_id}`. `kind` is `image`, `video`, `gif`, `audio`, `voice`, `document` or `sticker`, and the picker picks it from the file rather than asking. `path` is a file on this machine and the daemon reads it at send time, so a file deleted between picking and sending is an `io` refusal with the path in it. `client_id` is the composer's, on the same rule as 10.7: it is how the optimistic row finds itself, and it is never reused after a failure. `caption` is only offered for images and video, and `view_once` only where the session supports it.
 
 ### 10.10 Voice notes
 
 **Purpose.** Record, send and play a voice note.
 
-**Record.** `Ctrl-R` in the composer starts recording: the composer's hint line becomes a recording strip with a live level meter (8 cells, 8 fps, only while recording), the elapsed time, and `enter send · esc cancel · ctrl-r stop`.
+**Record.** `Ctrl-T` in the composer starts recording: the composer's hint line becomes a recording strip with a live level meter (8 cells, 8 fps, only while recording), the elapsed time, and `enter send · esc cancel · ctrl-t stop`. It is not `Ctrl-R`: that is the global retry (8.2), and a key that means "retry" in one place and "record" in another is a key that eventually records over something the user meant to retry.
 
 - Minimum duration 1 s; under that, `too short` and nothing is sent.
 - Maximum from `diagnostics`' `max_file_size`; the strip warns at 80% of it.
@@ -1092,7 +1093,7 @@ Row plan, 2 lines, fixed:
 
 **States.** Recording, too short, transcoding, uploading (`uploading 40%`), playing, paused, played, unavailable (expired media: `this voice note expired`).
 
-**Data.** `send_media{kind: voice}` with `voice_note: true`, `download_media`, `mark_played`.
+**Data.** `send_media {chat_jid, path, kind: voice, voice_note: true, client_id}` for the send, `download_media {chat_jid, message_id, want: full}` to play one, `mark_played {chat_jid, message_id}` once when it starts. `voice_note` is what makes the file a voice note rather than an audio attachment, and it is a separate field from `kind` because the bridge reads it that way.
 
 ### 10.11 Media viewer
 
