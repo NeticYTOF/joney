@@ -924,9 +924,20 @@ Row plan, 2 lines, fixed:
 | Message not found (jump target) | `that message isn't in this chat any more` toast |
 | No permission (announcement group, not admin) | Composer replaced by `only admins can post here` |
 
+**Scroll and focus.** These four rules are the ones a thread gets wrong, and each of them is a lie to the other person when it is wrong.
+
+- **The viewport follows the bottom only if it was at the bottom.** A message that arrives while the user is at the bottom scrolls in. While they are scrolled up, nothing moves and the status bar counts: `3 new · End to jump`, cleared when they reach the bottom. A thread that jumps on every message is unusable in a busy group.
+- **A page never moves the viewport.** Rows from `load_messages` or `load_older` are added above, and the position is kept by anchoring on the message that was at the top of the pane, not by an offset in rows: the row heights are not known until they are drawn.
+- **`mark_read` needs focus and the bottom.** It is sent when the thread has focus and the viewport is at the bottom, and on each message that arrives while both are true. A window that is not focused, or a thread scrolled up, marks nothing: a read receipt for a message nobody saw is a lie to the person who sent it.
+- **A push for another chat does not redraw this one.** It updates the list. Only `message_new`, the message pushes, `receipt`, `reaction_changed`, `poll_changed`, `media_progress`, `media_ready`, `presence`, `chat_presence`, `backlog`, `group_participants_changed` and `group_info_changed` for the open chat touch the thread (6.5).
+
+**Draft.** The composer keeps one draft per chat, saved with `draft_set {chat_jid, text}` when the chat changes and after a pause in typing. Coming back to a chat restores it. There is one composer, so a draft belongs to the chat it was typed in, never to whichever chat is open when the send key is pressed.
+
+**No avatar column.** The thread has no avatars: the sender line carries the name, and avatars belong to list rows (4.3). That is what keeps the thread two columns wider than a phone would be, and it is why a message can be measured from its own width alone.
+
 **Keys.** Section 8.4.
 
-**Data.** `load_messages{chat_jid, limit: 50}` (returns newest-first; the UI reverses for display), `load_older` for older, `mark_read`, `mark_read`, `mark_played`, `download_media`, `typing` for typing.
+**Data.** `load_messages {chat_jid, before, limit}` answers newest-first and the UI reverses it for display; `before` is a message id, exclusive, and is left out for the newest page. `load_older {chat_jid, count}` asks the phone for older messages that the store does not have yet, which is a different thing from paging what the store holds. `mark_read {chat_jid, up_to_message_id}`, `mark_played {chat_jid, message_id}`, `download_media {chat_jid, message_id, want}`, `typing {chat_jid, state}`, `draft_set {chat_jid, text}`.
 
 **Gaps.** Ticks before any receipt event are `sent` only. Edits made before Joney's first run are unmarked (3.2). A delete-for-me removes the row entirely rather than leaving a tombstone, because that is what it means.
 
