@@ -1636,7 +1636,13 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **Keys.** `n` new, `r` rename, `c` colour (palette of 20), `Delete` delete (confirm), `Enter` open the label as a filtered chat list, `j/k`, `Esc`.
 
-**Data.** `label_create`, `label_rename`, `label_delete`, `label_add`, `label_remove`, `labels`.
+**Data.** `labels_list` for the set, `label_create {name, color}`, `label_rename {label_id, name, color}`, `label_delete {label_id}`, `label_add {chat_jid, label_id}`, `label_remove {chat_jid, label_id}`.
+
+**A label is a chat flag.** It belongs to chats, never to messages: `label_add` takes a `chat_jid`, and there is no message route here. A chat carries any number of labels, so the row in the chat list shows at most two chips and then `+2`, and the full set is on this screen.
+
+**`label_changed` carries the whole set.** It is a replacement, not a delta: the screen swaps its list for the one in the push. A label that has vanished from it leaves every chat row and every filter, and if it was the label being filtered on, the view returns to all chats with `that label was deleted` once in the status bar. A client that merges instead of replacing keeps showing a label nobody can remove.
+
+**The non-business note is there before the first attempt.** WhatsApp may refuse labels on an account that is not a business account, and the daemon cannot know that until it asks. So the note sits under the empty state from the start rather than appearing after a failure, and a refusal says `whatsapp refused the label` with the bridge's sentence under it, which is the only place the reason will be.
 
 ### 10.26 Starred and archived
 
