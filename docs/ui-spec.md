@@ -1026,9 +1026,18 @@ Row plan, 2 lines, fixed:
 | Not allowed | Announcement group and not admin: input replaced by `only admins can post here` |
 | Rate limited | `pacing · next in 6s` right-aligned, input stays usable, messages queue |
 
+**While it sends.** Six rules, and the first two are the ones that lose a person's words when they are wrong.
+
+- **The input is never blocked.** A send clears the box and the message appears in the thread at once, so the next one can be typed while the first is still queued. Nothing the composer does waits for a send.
+- **A failed send keeps its text on the row, not in the draft.** The text is on the failed row in the thread, and `Enter` on that row puts it back in the input. The draft for that chat is empty because the text was sent, so switching chats loses nothing and no half-sent message is ever typed twice.
+- **`typing` is on a timer, not on every keystroke.** Sent on the first keystroke, refreshed at most every 10 seconds while typing continues, and cancelled on send, on clearing the box, on switching chats, and after 10 seconds with no key. Never sent for a chat that cannot be posted in.
+- **The reply bar does not depend on the quoted message surviving.** If it is deleted before the reply is sent, the send still carries `reply_to`; if the daemon refuses it (`bridge_error`), the bar shows the refusal under the quote and the text stays in the input.
+- **The limit is enforced on input, not on send.** At 65,536 characters the input stops accepting text, and the counter is shown from 60,000. A paste longer than that is truncated at the limit with `pasted 60,000 of 71,204 characters`, so nothing is silently dropped.
+- **A paste keeps its newlines.** Pasted line breaks become newlines in the input, the same as `Ctrl-J`, and the composer grows to its five rows and then scrolls.
+
 **Keys.** Section 8.5.
 
-**Data.** `send_text` (`message`, `reply_message_id`, `mentions[]`, `duration`), `typing` for typing, `diagnostics` for limits, a rate-limited error code for pacing.
+**Data.** `send_text {chat_jid, text, reply_to, mentions, client_id}`, `typing {chat_jid, state}`, `diagnostics` for the size limits and the rate-limit behaviour. A paced send comes back as the `rate_limited` code with the bridge's own sentence in `message`, and the composer shows that sentence rather than composing its own.
 
 **Gaps.** There is no delivery guarantee beyond what receipts report; a queued message that fails after a reconnect is reported once, not retried silently.
 
