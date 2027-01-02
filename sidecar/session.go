@@ -114,9 +114,34 @@ func (s *session) run(ctx context.Context) {
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 		return
 	}
-	if err := s.client.Connect(); err != nil {
-		s.out.send(Frame{T: "error", What: "connect", Why: err.Error()})
-		return
+	// A connect that fails is retried, not given up on. The common failure is a machine that
+	// booted before its network came up, and the old code said so once and returned: the
+	// process stayed alive, so nothing restarted it, and the account read as disconnected
+	// until joney itself was restarted.
+	wait := 2 * time.Second
+	for {
+		if err := s.client.Connect(); err == nil {
+			break
+		} else {
+			if ctx.Err() != nil {
+				return
+			}
+			s.out.send(Frame{T: "error", What: "connect", Why: err.Error()})
+		}
+		if !s.paired() {
+			// The store lost its device while we were failing, which is what an unlink looks
+			// like. There is nothing left to connect with, so this stops instead of retrying.
+			s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if wait < 30*time.Second {
+			wait *= 2
+		}
 	}
 	<-ctx.Done()
 	s.client.Disconnect()
