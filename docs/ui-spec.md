@@ -750,7 +750,7 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 
 **Keys.** `Ctrl-R` retry, `Ctrl-,` settings, `Ctrl-L` diagnostics, `Ctrl-Q` quit.
 
-**Data.** `diagnostics` (the bridge's version, its media size limits, and what it serves), `account_list` (`is_connected`, `is_logged_in`, `jid`, `is_business`).
+**Data.** `diagnostics` for the bridge's version, its media size limits and what it serves, and `account_list` for the slots: `device_id`, `display_name`, `jid`, `phone`, `is_business` and `state`. `state` is the one that matters here: `disconnected`, `logged_in` or `logged_out`, and it is a state rather than a pair of booleans, so the screen branches on it once instead of asking two questions that can disagree.
 
 **Gaps.** None. This screen is the honest face of everything the session cannot tell us.
 
@@ -878,7 +878,7 @@ Row plan, 2 lines, fixed:
 
 **Keys.** Section 8.3. Plus `Space` opens the action menu for the selected chat.
 
-**Data.** `chats_list {archived}` answers the rows: `jid`, `name`, `last_message_time`, `archived`, `ephemeral_expiration`, `labels`. The label list for filters and the built-in Unread/Groups/Favourites lists comes from 10.25. Previews are the bridge's own field, pre-truncated by the daemon to one line (2.3), so the list never measures or slices a body on a frame. `avatar {jid}` fetches a DM avatar when the avatar column is on.
+**Data.** `chats_list {archived}` answers the rows, and every field the two lines need is on them: `jid`, `kind`, `name`, `last_message_at` (the sort key), `preview` and `preview_kind` (already truncated to 120 characters by the daemon, so the list never measures), `archived`, `ephemeral_secs` (0 is off), `labels`, `unread` (membership in WhatsApp's own Unread list, not a count), `unread_count` (`None` means unknown, drawn as a dot), `pinned`, `muted_until`, `draft` and `last_read_at`. Pinned and muted are local-only: the bridge accepts a pin and never reports one, so those two are the daemon's memory, not WhatsApp's. The label list for filters comes from 10.25. Previews are the bridge's own field, pre-truncated by the daemon to one line (2.3), so the list never measures or slices a body on a frame. `avatar {jid}` fetches a DM avatar when the avatar column is on.
 
 **Gaps.** Preview, unread count, pinned and muted state are all local or fetched per row, as 3.2 says. Sorting is client-side: pinned first, then `last_message_at` descending. The backend returns chats in `last_message_at` order; the UI re-sorts for pinning and must not trust the incoming order.
 
@@ -989,7 +989,7 @@ Row plan, 2 lines, fixed:
 
 **Keys.** `Enter` jumps to the message in its chat and selects it, `j/k` move, `Tab` switches between hit groups, `Ctrl-G` next group, `Esc` closes.
 
-**Data.** `search{query, chat_jid?, limit}`, `index_status{}`, `Backlog` when a jump needs a page the UI does not hold.
+**Data.** `search_in_chat {chat_jid, query, limit}` and `search_all {query, chats}`. There is no separate index-status command: what the index holds is what the footer counts, and it comes back with the answer. `backlog {chat_jid, count}` arrives when the phone has older messages this device has never seen, and `load_around {chat_jid, ts, limit}` is what a hit far back loads.
 
 **Gaps.** None, but the scope is honest: the index covers what has been synced to this device, not WhatsApp's entire history on the phone. The footer states the number of messages searched, which is the only honest way to present it.
 
