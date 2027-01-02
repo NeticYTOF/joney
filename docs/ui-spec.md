@@ -876,7 +876,7 @@ Row plan, 2 lines, fixed:
 
 **New chat by number.** `Ctrl-N` opens a one-line prompt over the list. The number is checked with `contact_check {phone}` before anything opens, and that command answers exactly one thing: whether the number is on WhatsApp. `Enter` on a number that is opens a chat; nothing is written and no chat is created until a message is sent. The two refusals are `that number isn't on whatsapp` and `that isn't a number`, both under the field rather than in the status bar, because the field is where the mistake is.
 
-**The JID is the gap.** `contact_check` answers `is_on_whatsapp` and no JID, and no command opens a chat by phone, so a chat with a number the store has never seen has to be addressed as `<digits>@s.whatsapp.net`, which the daemon derives from the digits rather than the UI inventing one. Until the daemon derives it, this prompt can only open chats that already exist and it says so, instead of failing at the first send.
+**The JID is a derived value, and that is a placeholder.** `contact_check` answers `is_on_whatsapp` and no JID, and no command opens a chat by phone, so a chat with a number the store has never seen is addressed as `<digits>@s.whatsapp.net`, which **the daemon** derives from the digits - the UI never builds a JID. **The caveat, and it has a known failure mode:** a derived JID is right for an individual contact and wrong for an account WhatsApp addresses by a LID, and there the derivation fails in a way that reads as `that number isn't on whatsapp` when the number is. **The real fix is upstream:** the bridge's own `/user/check` resolves the JID and returns only the boolean, so the derivation is a placeholder until that reply carries the JID it already looked up. Until then this prompt opens what it can and says what it cannot, rather than failing at the first send.
 
 **States.**
 
@@ -2001,6 +2001,8 @@ Done when: nothing in the tier-2 list is missing from a week of real use.
 ### How each screen is verified
 
 Every screen, state and overlay is **guilty until proven innocent**. A screen counts as done only when it has been rendered and looked at, at 140x40, 100x30 and 180x50, in each of its states, including the hard ones (offline, empty, no results, error, permission denied). A state that has never been drawn is not implemented, and a commit that adds one says which states were rendered.
+
+**A counter satisfied by the appendix rather than the product is not coverage.** This document's own checkers reported `0 commands without a screen` for hours while `contact_check` had no screen at all: 10.33 lists every command, the checker counted the list as a home, and the number went green. A green count is only worth what its weakest home is worth, so read what satisfied it before believing it.
 
 ---
 
