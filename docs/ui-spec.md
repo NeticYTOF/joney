@@ -1043,6 +1043,8 @@ Row plan, 2 lines, fixed:
 
 ### 10.12 Message actions and message info
 
+**States.** Every action here can be refused, and the refusal is specific: `only admins can delete for everyone` (permission denied, the row disabled with the reason under it), `that message is gone` (`not_found`, and the row drops out of the thread), `WhatsApp refused that` plus the bridge's sentence (`bridge_error`). The menu stays open on a refusal and closes on success: an action that failed behind a menu that vanished is a user who does not know whether it happened.
+
 **Commands.** `message_info {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `unreact {chat_jid, message_id}`, `star {chat_jid, message_id, on}`, `edit {chat_jid, message_id, text}`, `forward {chat_jid, message_id, to_jid}`, and the two deletes: `revoke {chat_jid, message_id}` for everyone and `delete_local {chat_jid, message_id}` for this device. The two deletes are different commands with different consequences, and the menu must not offer one and send the other.
 
 **Actions.** `Space` on a message, or `Enter` on a text message, opens a menu anchored to the row:
@@ -1563,17 +1565,23 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.26 Starred and archived
 
+**States.** Empty (`nothing starred yet · s on a message to star it`, `nothing archived`), error (`couldn't load starred · Ctrl-R to retry`), and a starred message that was deleted on the phone (`that message is gone`, and the row drops out).
+
 **Starred.** A view, not a screen: `Ctrl-K` then `starred`, or the `+` chip in the chat list. Messages starred on this device, newest first, grouped by chat, each row opening its chat at that message. Empty: `nothing starred yet`. Subtitle states the scope: `starred on this device` when the session does not expose a readable star flag, nothing when it does.
 
 **Archived.** A filter in the chat list (`+` chip, or `a` to archive the selected chat). Archived chats are hidden from All, shown under Archived, and unarchiving returns them. This is real app state, shared with the phone.
 
 ### 10.27 Diagnostics
 
+**States.** Loading (`reading the bridge…`), bridge unreachable (`the bridge is not running · joney doctor says why`), and a half that answered (`the bridge answered, the phone did not`), with the two halves shown on separate rows so the user can see which one failed.
+
 `Ctrl-L`. One screen, read-only, for when something is wrong. Sections: session (sidecar state, paired JID, last event time, reconnects since start), backend (version, socket path, store size, media cache size, queue depth), UI (frame time p50 and p99, resident memory, decoded images held, LRU entries), and the last 20 errors with their times. `Ctrl-R` reconnects the session, `Ctrl-Shift-R` restarts the backend, `y` copies everything as text for a bug report.
 
 **Data.** `diagnostics`, which answers the bridge's own counters (`GET /metrics` and `GET /app/metrics`) and names any half this bridge does not serve; `daemon_status` and `storage_info` for this side's own numbers.
 
 ### 10.28 Keyboard help
+
+**States.** None. This screen reads a static table: nothing to load, nothing to fail, nothing that can go stale. It is the one screen in the app that looks the same offline.
 
 `?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, current pane's group first. `Esc` closes.
 
@@ -1622,6 +1630,8 @@ which is why the failure is found by asking rather than announced.
 
 ### 10.30 Devices
 
+**States.** Loading (`reading the slots…`), no slots (`no devices · p to pair one`), a slot that needs a scan (`not linked · p to pair`), and bridge unreachable (`the bridge is not running`, the whole screen, since every row here comes from it). A refused command keeps its row and shows the bridge's sentence under it; removing a slot is a confirmation, not a state.
+
 **Purpose.** The slots this bridge serves, and the admin each one carries: pairing, the webhook its
 events are posted to, and the proxy it goes out through.
 
@@ -1657,6 +1667,8 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 
 ### 10.31 Lists that are not chats
 
+**States.** Empty per section (`no groups`, `no channels`, `no communities`), loading per section, and error per section: one section failing never empties the others, because each is its own command and its own list.
+
 **Purpose.** Groups, channels, labels and stars are four lists the rail needs and none of them is the
 chat list.
 
@@ -1673,6 +1685,8 @@ is a query rather than a place - it has no rail row of its own in the default la
 opens it as an overlay.
 
 ### 10.32 Cache, storage and what the bridge thinks of itself
+
+**States.** Loading (`measuring…`), error (`couldn't read the store · Ctrl-R to retry`), and after a clear one line in the status bar (`cleared 128 MiB`), not a toast, because the number is the whole message.
 
 **Purpose.** The three read-only screens that answer "is this thing healthy".
 
