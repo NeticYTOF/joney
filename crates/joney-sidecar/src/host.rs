@@ -27,6 +27,15 @@ const QR_TIMEOUT: Duration = Duration::from_secs(45);
 /// How long an ordinary request may take.
 const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// The longest the host holds the pipe while waiting for something to happen.
+///
+/// One lock guards the whole host, because two calls down one pipe would read each other's
+/// answers. `next_event` waits with nothing else to do, and it held that lock for the whole
+/// timeout: the daemon asks for thirty seconds at a time, so a send could stand behind an idle
+/// wait for half a minute before its frame was even written. Sliced, the lock is free between
+/// slices and the next call gets in.
+const EVENT_SLICE: Duration = Duration::from_millis(200);
+
 pub struct SidecarHost {
     exe: PathBuf,
     data: PathBuf,
@@ -356,27 +365,27 @@ impl SessionHost for SidecarHost {
         timeout: Duration,
     ) -> SessionFuture<'_, Option<SessionEvent>> {
         Box::pin(async move {
-            self.with("next_event", move |sidecar| {
-                let deadline = std::time::Instant::now() + timeout;
-                loop {
-                    let left = deadline.saturating_duration_since(std::time::Instant::now());
-                    if left.is_zero() {
-                        return Ok(None);
-                    }
-                    match sidecar.next_frame(left) {
-                        Ok(frame) => {
-                            if let Some(event) = as_event(frame) {
-                                return Ok(Some(event));
-                            }
-                            // Not an announcement; keep waiting for one.
-                            continue;
-                        }
-                        Err(crate::SidecarError::Timeout(..)) => return Ok(None),
-                        Err(e) => return Err(SessionError::Transport(e.to_string())),
-                    }
+            let deadline = std::time::Instant::now() + timeout;
+            loop {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                if left.is_zero() {
+                    return Ok(None);
                 }
-            })
-            .await
+                let slice = left.min(EVENT_SLICE);
+                let seen = self
+                    .with("next_event", move |sidecar| match sidecar.next_frame(slice) {
+                        Ok(frame) => Ok(Some(as_event(frame))),
+                        Err(crate::SidecarError::Timeout(..)) => Ok(None),
+                        Err(e) => Err(SessionError::Transport(e.to_string())),
+                    })
+                    .await?;
+                match seen {
+                    Some(Some(event)) => return Ok(Some(event)),
+                    // A frame that answers a request rather than announcing
+                    // something, or a slice that passed with nothing: keep waiting.
+                    Some(None) | None => continue,
+                }
+            }
         })
     }
 
