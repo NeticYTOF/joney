@@ -1168,6 +1168,14 @@ pub enum ProfileField {
 /// reverses for display.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MessagePage {
+    /// The chat this page is for.
+    ///
+    /// A reply is matched to its request by the command's name, not by the request's id, so
+    /// nothing else in this reply says which conversation the answer belongs to - and an empty
+    /// page for one chat was indistinguishable from an empty page for another, which reset the
+    /// loading state of whichever chat happened to be open.
+    #[serde(default)]
+    pub chat_jid: String,
     pub messages: Vec<Message>,
     /// True when the daemon has more older messages in its store.
     pub has_more: bool,

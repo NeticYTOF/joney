@@ -100,7 +100,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // One message is how the list asks for a preview, and it must never
             // touch the network: the row may be one nobody looks at.
             if limit == 1 && !messages.is_empty() {
-                return Reply::ok(id, MessagePage { messages, has_more, from_store: true });
+                return Reply::ok(id, MessagePage { chat_jid: chat_jid.clone(), messages, has_more, from_store: true });
             }
 
             // Scrolled past what is here. The bridge may have more, and the
@@ -137,7 +137,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
 
             let has_more = has_more || (!messages.is_empty() && !daemon.exhausted(&chat_jid));
-            Reply::ok(id, MessagePage { messages, has_more, from_store: true })
+            Reply::ok(id, MessagePage { chat_jid: chat_jid.clone(), messages, has_more, from_store: true })
         }
 
         Command::LoadOlder { chat_jid, count } => {
@@ -160,7 +160,7 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             match daemon.store.around(&chat_jid, ts, limit) {
                 Ok((messages, more)) => {
                     let has_more = more || (!messages.is_empty() && !daemon.exhausted(&chat_jid));
-                    Reply::ok(id, MessagePage { messages, has_more, from_store: true })
+                    Reply::ok(id, MessagePage { chat_jid: chat_jid.clone(), messages, has_more, from_store: true })
                 }
                 Err(e) => Reply::err(id, ErrorCode::Store, format!("couldn't read that from joney's own copy · {e} · restarting joney may clear it")),
             }

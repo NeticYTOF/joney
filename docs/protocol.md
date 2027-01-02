@@ -157,3 +157,19 @@ pass on the name, the role or the mute state that the webhook carries.
   (`Notice` with level `warn`) instead of being silently wrong. The UI refetches.
 - A stale Unix socket from a crashed daemon is removed on start; a Windows pipe
   name disappears with the process.
+
+## The id nobody uses
+
+A request carries an `id`, the reply echoes it, and the client does not read it. `on_reply` in
+`crates/joney-tui/src/app.rs` switches on the command name instead, so two requests of the same
+command in flight cannot be told apart: each handler has to re-check what it can - which chat a
+page is for, which popup asked for the contacts - and anything it cannot check is luck.
+
+Nothing has broken yet because nothing sends two of the same command at once. The first feature
+that does - two chats opened quickly, a retry while the first is still out, a page asked for
+twice - gets an answer it cannot attribute, and the failure looks like wrong data rather than a
+bug: another chat's messages, a list from a moment ago, a row that never resolves.
+
+So: if a reply can be matched by its id, match it by its id. A command name is a type; the id is
+the instance. The same shape is worth looking for anywhere a client mints an id, puts it on the
+wire, gets it back and then matches on something else.
