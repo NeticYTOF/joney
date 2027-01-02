@@ -359,6 +359,16 @@ pub async fn refresh_chats(daemon: &Arc<Daemon>) -> anyhow::Result<Vec<Behind>> 
             break;
         }
         for wire in &page.data {
+            // A chat with no address is not a chat: it cannot be opened, replied to or found again,
+            // and stored it becomes a row in the list that nothing can ever act on. A bridge that
+            // has lost a field, or renamed one, is exactly how this arrives.
+            if wire.jid.trim().is_empty() {
+                tracing::warn!(
+                    name = %wire.name,
+                    "the bridge listed a chat with no jid; leaving it out"
+                );
+                continue;
+            }
             seen.push(wire.jid.clone());
             let chat = chat_from_wire(wire);
             let before = daemon.store.chat(&chat.jid).ok().flatten();
