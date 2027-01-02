@@ -100,6 +100,9 @@ pub enum BridgeError {
     /// on is wrong, so this must not read as a complaint about it.
     #[error("the bridge gave no link for that file")]
     NoLink,
+    /// A request whose subject was never named: an empty device id, an empty chat address.
+    #[error("a request named nothing: the device or chat it is about was blank")]
+    NothingNamed,
     /// The bytes came back and could not be written where they belong. Not a bridge failure, but
     /// it travels the same way: whoever asked for the file is the one who has to hear it.
     #[error("the file could not be saved: {0}")]
@@ -254,6 +257,13 @@ impl Client {
     }
 
     fn url(&self, path: &str) -> Result<Url, BridgeError> {
+        // A path with an empty segment is a request about nothing: `/devices//proxy` is a device
+        // whose id was never given, `/chat//messages` is a chat with no address. Both used to go out
+        // and come back as the bridge's opinion of an address nobody named. Refused here, where
+        // every route passes, rather than at each of the calls that build one.
+        if path.trim_start_matches('/').split('/').any(str::is_empty) {
+            return Err(BridgeError::NothingNamed);
+        }
         let base = self.cfg.base_url.as_str().trim_end_matches('/');
         Url::parse(&format!("{base}{path}")).map_err(|e| BridgeError::Url(e.to_string()))
     }

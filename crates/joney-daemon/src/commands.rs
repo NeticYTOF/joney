@@ -2076,6 +2076,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::AccountLoginCode { device_id, phone } => {
+            // A blank number is not a number to pair: the code that came back would be for nobody,
+            // and the bridge would be the one deciding what an empty number means.
+            if phone.trim().is_empty() {
+                return Reply::err(
+                    id,
+                    ErrorCode::BadRequest,
+                    String::from("no number was named: pairing by code needs the phone to pair"),
+                );
+            }
             let client = daemon.bridge_client();
             match client.login_code(&device_id, &phone).await {
                 Ok(code) => Reply::ok(
