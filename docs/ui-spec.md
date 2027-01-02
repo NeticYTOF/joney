@@ -842,7 +842,7 @@ Row plan, 2 lines, fixed:
 
 **Purpose.** Read and act on one chat.
 
-**Commands.** `load_messages` for a page, `load_around {chat_jid, ts, limit}` for a jump into history, `chat_get {chat_jid}` for the header, `mark_read {chat_jid, up_to_message_id}` when the thread is opened and on each message that arrives while it is open. The actions: `unreact {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `mark_unread {chat_jid}`, `message_info {chat_jid, message_id}`. Reacting and unreacting are two commands, not one toggle: the daemon does not guess which one the user meant from what is on screen.
+**Commands.** `load_messages` for a page, `load_around {chat_jid, ts, limit}` for a jump into history, `chat_get {chat_jid}` for the header, `mark_read {chat_jid, up_to_message_id}` when the thread is opened and on each message that arrives while it is open. Leaving a chat is `chat_clear {chat_jid}` (the messages go, the chat stays) or `chat_delete {chat_jid}` (the chat goes, and it comes back if anyone writes again), and the two are offered as different rows with those words, never as "delete". The actions: `unreact {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `mark_unread {chat_jid}`, `message_info {chat_jid, message_id}`. Reacting and unreacting are two commands, not one toggle: the daemon does not guess which one the user meant from what is on screen.
 
 **Regions.**
 
@@ -1135,6 +1135,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** Who am I talking to.
 
+**Commands.** `contact_info {jid}` for the row itself, `contact_list` for the address book behind "add to contacts" and for the picker that starts a chat with someone who has never written.
+
 **Regions.** The info pane, 34 columns.
 
 ```
@@ -1294,6 +1296,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** Read a community: its announcement group and its sub-groups.
 
+**Commands.** The community's own info, `community_link {parent, child}` to add a group to it and `community_unlink {parent, child}` to take one out. Both are admin actions on two groups at once, so the confirmation names both: the group being moved and the community it is moving into or out of.
+
 **Regions.** A full screen at 60 columns. Parent group header with name, description and member count; then the announcement group; then sub-groups, each a row that opens as a chat.
 
 **States.**
@@ -1380,6 +1384,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** Post a status, and manage what you posted.
 
+**Commands.** `status_list` for what is posted and still live, `status_privacy` for who may see it. A status expires on its own: the list is the truth and it is re-read when the screen opens, because a row that expired while the screen was closed must not be shown as live.
+
 **Regions.** Rail section 2, status item.
 
 ```
@@ -1422,7 +1428,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** A declared surface, visibly unsupported in this build.
 
-**Commands.** `call_reject {call_id}` for `Ctrl-D`, and nothing else. `call_start`, `call_answer` and `call_hangup` exist in the protocol and this build never sends them, and the log is drawn from stored rows rather than from a query. The band is drawn from the `call_offer` push (`call_id`, `from_jid`, `group_jid`). A builder who wires `call_answer` to a key has built the answer button this screen exists to not have.
+**Commands.** `call_reject {call_id}` for `Ctrl-D`, `call_state {call_id, state}` for what the bridge says the call is doing when the screen opens, and nothing else. `call_start`, `call_answer` and `call_hangup` exist in the protocol and this build never sends them, and the log is drawn from stored rows rather than from a query. The band is drawn from the `call_offer` push (`call_id`, `from_jid`, `group_jid`). A builder who wires `call_answer` to a key has built the answer button this screen exists to not have.
 
 Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large piece of work on its own, and it is not part of this build. The surface exists anyway, because a WhatsApp client that silently has no calls is more confusing than one that says what it is.
 
