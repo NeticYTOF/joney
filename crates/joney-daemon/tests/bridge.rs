@@ -3052,3 +3052,26 @@ async fn a_webhook_patch_sends_the_events_as_one_string() {
     );
     joney.end();
 }
+
+/// Logging out a device the bridge has no session for says so, instead of naming a 404.
+///
+/// The real bridge answers `404 Not Found` for an unlinked device, which is its "there is nothing to
+/// log out" - a route that is missing is a different thing, and a person reading "the bridge answered
+/// 404" goes looking for a broken bridge (gowa v10.9.0, 2 January).
+#[tokio::test]
+async fn logging_out_something_that_is_not_linked_says_there_was_nothing_to_log_out() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "logout-unlinked").await;
+    fake.refuses("POST /devices/*/logout", 404, json!({}));
+
+    let refused = joney.ask(Command::AccountLogout { device_id: s("one") }).await;
+    let err = refused.error.expect("a refusal carries a reason");
+    assert!(
+        err.message.contains("nothing to log out"),
+        "it says there was nothing to log out: {}",
+        err.message
+    );
+    // The fake does not record a request it refuses - the refusal is checked before the log - so the
+    // message is the evidence here, not the route.
+    joney.end();
+}

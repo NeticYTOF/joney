@@ -48,6 +48,26 @@ pub fn chat_from_wire(chat: &WireChat) -> SessionChat {
     }
 }
 
+/// Which slot to speak to: the config's when it names one, otherwise the one the bridge lists -
+/// the slot the link made and the daemon is speaking for. An empty id asked the bridge about a
+/// device called `""`, and its 404 read as a broken bridge (found against gowa v10.9.0 on 2 January).
+async fn device_for(client: &Client, named: &str) -> Result<String, SessionError> {
+    let named = named.trim();
+    if !named.is_empty() {
+        return Ok(named.to_string());
+    }
+    match client.devices().await {
+        Ok(list) => match list.first().map(|d| d.id.clone()) {
+            Some(id) if !id.is_empty() => Ok(id),
+            _ => Err(SessionError::refused(
+                "nothing to talk to",
+                "the bridge has no device slot yet; it makes one when it first connects",
+            )),
+        },
+        Err(e) => Err(SessionError::Transport(e.plain())),
+    }
+}
+
 impl SessionHost for BridgeHost {
     fn name(&self) -> &'static str {
         "bridge"
@@ -57,25 +77,7 @@ impl SessionHost for BridgeHost {
         let client = self.client.clone();
         let device_id = self.device_id.clone();
         Box::pin(async move {
-            // Which slot? The config's, when it names one; otherwise the one the daemon is speaking
-            // for, which is the first the bridge lists - the same rule the link uses. An empty id
-            // asked the bridge to pair a device called `""`, and its 404 read as a broken bridge.
-            let device_id = if device_id.trim().is_empty() {
-                match client.devices().await {
-                    Ok(list) => match list.first().map(|d| d.id.clone()) {
-                        Some(id) if !id.is_empty() => id,
-                        _ => {
-                            return Err(SessionError::refused(
-                                "nothing to pair",
-                                "the bridge has no device slot yet; it makes one when it first connects",
-                            ));
-                        }
-                    },
-                    Err(e) => return Err(SessionError::Transport(e.plain())),
-                }
-            } else {
-                device_id
-            };
+            let device_id = device_for(&client, &device_id).await?;
             let qr = match client.login_qr(&device_id).await {
                 Ok(qr) => qr,
                 Err(e) => {
@@ -114,6 +116,7 @@ impl SessionHost for BridgeHost {
         let client = self.client.clone();
         let device_id = self.device_id.clone();
         Box::pin(async move {
+            let device_id = device_for(&client, &device_id).await?;
             let status: models::DeviceStatus = client
                 .device_status(&device_id)
                 .await
@@ -175,10 +178,21 @@ impl SessionHost for BridgeHost {
         let client = self.client.clone();
         let device_id = self.device_id.clone();
         Box::pin(async move {
-            client
-                .device_logout(&device_id)
-                .await
-                .map_err(|e| SessionError::Transport(e.plain()))
+            let device_id = device_for(&client, &device_id).await?;
+            match client.device_logout(&device_id).await {
+                Ok(()) => Ok(()),
+                // The bridge answers 404 for a device with no session: that is its "there is
+                // nothing to log out", not a route that is missing. "the bridge answered 404: Not
+                // Found" sends a person looking for a broken bridge (found by driving logout
+                // against gowa v10.9.0 on 2 January, unlinked).
+                Err(crate::BridgeError::Status { status: 404, .. }) => {
+                    Err(SessionError::refused(
+                        "nothing to log out",
+                        "the bridge does not know that device, or it has no session to unlink",
+                    ))
+                }
+                Err(e) => Err(SessionError::Transport(e.plain())),
+            }
         })
     }
 
