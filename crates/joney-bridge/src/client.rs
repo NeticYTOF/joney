@@ -651,7 +651,10 @@ impl Client {
         path: &std::path::Path,
     ) -> Result<u64, BridgeError> {
         use tokio::io::AsyncWriteExt;
-        let link = Url::parse(url).map_err(|e| BridgeError::Url(e.to_string()))?;
+        // The same rule as `fetch_bytes`: a link the bridge gives may be a path on the bridge, and
+        // this is the other half of the same mistake - fixing only `fetch_bytes` left every media
+        // download failing on exactly the bridge the QR fix was written for.
+        let link = self.link_for(url)?;
         // the bridge's password goes to the bridge and nobody else
         let client = if link.origin() == self.cfg.base_url.origin() {
             &self.http
