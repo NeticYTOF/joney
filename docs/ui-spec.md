@@ -258,6 +258,7 @@ Short list. Everything not on it is buildable and belongs in 3.3.
 | **Edit history beyond what we saw** | WhatsApp sends the new text only, never the previous versions. | Message info shows edits Joney observed while running. Earlier ones are simply absent, with no placeholder. |
 | **Who viewed your status, view counts** | Not delivered to linked devices. | Nothing. Own posts show no view count at all rather than `0 views`. |
 | **Group voice and video calls, community calls** | Only 1:1 calls have a protocol path worth having. | Calls are declared and visibly unsupported (10.21). |
+| **Writing privacy settings** | The bridge reads `GET /user/my/privacy` and has no route that writes any of it. | The privacy screen is read-only and says the change is made on the phone (10.24). |
 
 ### 3.3 Available, and therefore required
 
@@ -269,9 +270,9 @@ Every one of these is achievable and is expected to be built. A screen that omit
 | **Channels** | Directory with views and categories and cursor paging, follow, unfollow, mute, unmute, read posts, media download, counters (views, forwards, reactions). **Create a channel** and edit its name and description. |
 | **Polls** | Create with question, options and max answers; vote and withdraw; results with counts. |
 | **Profile** | Push name, about, profile photo upload and removal. |
-| **Privacy** | Read **and write** last seen, profile photo, about, status, read receipts, group add. |
-| **Presence and typing** | Subscribe per contact; receive and send typing. The notification caveat in 10.24 still applies and is still shown. |
-| **Calls** | 1:1 voice, beta: start, answer, reject, hang up, state, call log. Specced as declared-unsupported in 10.21, so the surface exists before the feature does. |
+| **Privacy** | Read last seen, profile photo, status, read receipts and group add, and show them. The **write** is not available: the bridge has no route that writes any of it, so `privacy_set` answers `unsupported` and the change is made on the phone (10.24). This row used to say "read and write", and that one word is where the whole writable-privacy screen came from. |
+| **Presence and typing** | Subscribe per contact; receive and send typing. The notification caveat in 10.22 still applies and is still shown: turning presence on stops the phone getting push notifications. |
+| **Calls** | Declared, not built: the start, answer and hangup commands exist and answer `unsupported` until the media path lands, so 10.21 shows an incoming band, declines with `call_reject`, and reads the log from stored rows. Specced as declared-unsupported in 10.21, so the surface exists before the feature does. |
 | **Labels** | Create, rename, recolour, delete, apply and remove on chats. |
 | **Blocklist** | List, block, unblock. |
 | **Chat state** | Pin, mute, archive, mark read and unread, disappearing timer, all through app-state sync so they match the phone. |
