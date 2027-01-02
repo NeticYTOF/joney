@@ -486,6 +486,40 @@ Five of the twenty-seven pushes are not a message arriving, and each one moves s
 
 `queue_depth` is the only honest source for "is anything waiting": do not count sends in the interface, because the transport's queue is not the interface's, and a send that is queued here and dropped there would never leave the status bar.
 
+### 6.5 The pushes, and what each one redraws
+
+Every push lands somewhere specific. None of them causes a reload: each says what changed, and the screen that shows that thing redraws that thing. A push for something that is not on screen updates the store and draws nothing.
+
+| Push | Lands in | What changes |
+|---|---|---|
+| `message_new {message}` | the thread, if that chat is open; the chat list, always | a row at the bottom of the thread and the row's preview, time and unread count in the list. If the chat is not open, the list is the only thing that moves. |
+| `message_edit {id, chat_jid, text, edited_at}` | the thread | that row's body, in place, with `edited` in `dim` after the time |
+| `message_revoked {id, chat_jid}` | the thread | the row becomes `this message was deleted` in `dim`; the body is gone from the store as well |
+| `message_deleted {id, chat_jid}` | the thread | the row leaves, with no placeholder: this was deleted for this device only |
+| `reaction_changed {message_id, chat_jid, reactions}` | the thread | the reaction strip under that message, replaced rather than merged: the push carries the whole set |
+| `poll_changed {message_id, chat_jid, poll}` | the thread | the poll block inside that message: counts, the winning option, and whether it is closed |
+| `receipt {message_ids, chat_jid, kind, from_jid}` | the thread, and the list's preview tick | the tick on those rows only. A receipt for a chat that is not open updates the store and draws nothing. |
+| `chat_upsert {chat}` | the chat list | that row, inserted or replaced; a chat that is new to the list also moves the rail's unread count |
+| `chat_removed {jid}` | the chat list | the row leaves. If it was the open chat, the thread closes and the list takes focus. |
+| `chat_flag_changed {jid, archived?, pinned?, muted?}` | the chat list | the row's position and its flag glyphs. A field that is absent means unchanged, so only what is present is applied. |
+| `presence {jid, state, last_seen?}` | the open thread's header, and contact info | `online`, or `last seen 9:41 pm`. Nobody else on screen changes. |
+| `chat_presence {jid, state}` | the open thread's header | `typing…` or `recording…`, and back to the member count when the state says so |
+| `group_participants_changed {group_jid, added, removed, promoted, demoted}` | group info, if open; the thread's header count | the member list and the count. The thread does not re-query. |
+| `group_info_changed {group_jid, fields}` | group info, and the thread's header | only the fields named in `fields`: a name change does not redraw the photo |
+| `label_changed {labels}` | the labels list, and every row's label chips | the whole set, replaced |
+| `newsletter_update {jid, kind}` | the channels list, and that channel's header | followed, unfollowed or muted |
+| `call_offer {call_id, from_jid, group_jid?}` | the call band | draws it. A second offer replaces the band rather than stacking: there is one call at a time. |
+| `call_state {call_id, state}` | the call band | the band's words. A state for a call that is not showing is ignored. |
+| `account_state {account}` | the accounts screen, the banner, and that row on the devices screen | linked, logged out, or needs pairing |
+| `send_queued {client_id, chat_jid}` | the composer's optimistic row | the row's tick becomes `queued` |
+| `send_result {client_id, ok, message_id?, error?}` | the composer's optimistic row | `✓` and the real id, or the row turns `danger`, keeps its text, and shows `error` under it |
+| `media_progress {message_id, chat_jid, percent}` | that message's row, or the media viewer if it is open | the progress line, nowhere else |
+| `media_ready {message_id, chat_jid, media}` | the same two places | the placeholder becomes the media; a voice note becomes playable |
+| `backlog {chat_jid, count}` | the thread | `count older messages arrived · Ctrl-U to load` in the status bar. Nothing moves until the user asks. |
+| `bridge_state {state, detail?}` | the banner | the banner's words, from `detail` when it is there |
+| `queue_depth {depth}` | the status bar's right slot | `2 queued`, and nothing at zero |
+| `notice {level, text}` | the status bar or a toast, by `level` | one line, once |
+
 ---
 
 ## 7. Overlays, dialogs, toasts
