@@ -1442,7 +1442,11 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 **Keys.** `f` follow/unfollow, `m` mute, `i` info, `Enter` open, `Ctrl-F` directory, `j/k`, `Esc`.
 
-**Data.** `channel_info`, `channel_messages`, `channel_follow`, `channel_mute`, `channel_directory`, `channel_update`.
+**Data.** `newsletters_list` for the channels this account follows or owns, `channel_info {channel_id}` for one, `channel_messages {channel_id, before, count}` for its posts paged backwards, and `channel_directory {view, query, cursor}` for finding new ones - the directory is **paged by cursor**, so the screen asks again while the cursor comes back rather than loading every channel on WhatsApp.
+
+`channel_follow {channel_id, on}` and `channel_mute {channel_id, on}` each do both directions with one flag, the same rule as `block`: there is no separate unfollow or unmute command, and inventing one would be a second way to do one thing.
+
+The live-update family is about counters, not posts: `channel_live_updates` lists the subscriptions this device holds, `channel_subscribe_live_updates {channel_id}` and `channel_unsubscribe_live_updates {channel_id}` change them, `channel_message_updates {channel_id, after, count}` asks what changed after a point, and `channel_download {channel_id, server_id}` fetches one post's media. A subscription is a promise the bridge keeps on this device, so the screen shows what `channel_live_updates` says rather than what the user once asked for.
 
 **Gaps.** Reacting to posts is unavailable (3.2); counts are shown instead. Views are only reported for channels the account owns, so non-owned channels show no view count at all rather than a zero.
 
@@ -1466,7 +1470,7 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 **Keys.** `n` new, `e` owner panel, `Enter` save, `Esc` cancel.
 
-**Data.** `channel_create{name, description}`, `channel_update{channel_id, name?, description?}`, `channel_info`.
+**Data.** `channel_create {name, description}`, `channel_update {channel_id, name, description}` where each field is optional and only what is sent is changed, and `channel_info {channel_id}` to read back what the channel now is. Ownership is not a separate command: `channel_info` says whether this account owns it, and that is what decides whether `e` does anything.
 
 **Gaps.** None for creating and editing. Deleting a channel is not exposed and is not offered.
 
