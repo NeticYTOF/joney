@@ -1690,6 +1690,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 `?`. An overlay listing every binding for the current context, generated from the same table the dispatcher uses, so it cannot go stale. Two columns, grouped by context, current pane's group first. `Esc` closes.
 
+That table is section 8: the overlay renders it, so a key added there appears here without a second edit. The consequence is the rule: a key a screen hands out in its own **Keys.** line must be in section 8 as well, or the help screen will never show it. A binding that exists only in a screen is a binding the user has to remember.
+
 ### 10.29 Scheduled sends
 
 **Purpose.** Write a message now, send it later, and be told when it did not go.
@@ -1790,11 +1792,13 @@ last post, mute. Labels: the colour dot and the count. Starred: the messages the
 chat, each opening at its position. Blocked: the number, and unblocking is `block{jid, on: false}`.
 
 **What the interface needs.** These are sections in the rail, not filters on the chat list: a group is
-also a chat, so opening one from Groups goes to the same conversation screen. Starred is the one that
-is a query rather than a place - it has no rail row of its own in the default layout, and `Ctrl-*`
-opens it as an overlay.
+also a chat, so opening one from Groups goes to the same conversation screen. Starred is the one that is a query rather than a place: it has no rail row of its own in the default layout, and `Ctrl-K` then `starred` opens it as an overlay.
 
-**States.** Empty per section (`no groups`, `no channels`, `no communities`), loading per section, and error per section: one section failing never empties the others, because each is its own command and its own list.
+**States.** Empty per section (`no groups`, `no channels`, `no labels`, `nothing starred`, `nobody blocked`), loading per section, and error per section: one section failing never empties the others, because each is its own command and its own list. A section that failed shows `couldn't load groups · Ctrl-R to retry` in its own space, not a toast over the whole rail.
+
+**One row, two places.** A label row here and a label row in 10.25 open the same filtered chat list, and a group row here opens the same conversation as its chat row. Nothing in this section is a second kind of thing: it is a different way into the ones the app already has.
+
+**Starred is a query, so it says when it truncated.** `starred_list {limit}` answers the newest `limit` messages, and the subtitle says `newest 200 of 3,412` rather than letting a person believe they have seen everything they starred.
 
 ### 10.32 Cache, storage and what the bridge thinks of itself
 
