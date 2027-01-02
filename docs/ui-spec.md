@@ -1040,6 +1040,8 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 | Not allowed | Announcement group and not admin: input replaced by `only admins can post here` |
 | Rate limited | `pacing · next in 6s` right-aligned, input stays usable, messages queue |
 
+**Several files are several messages.** The picker selects up to 10 (10.9) and the composer sends them one at a time, in the order they were picked, each with its own `client_id` and its own row: one send that carries ten files is ten things that can fail separately, and a single row would have to say which of them did. The hint line counts them (`3 attachments · enter send · ctrl-o add another · esc remove`), the caption applies to the first file only, and a failure on the fourth leaves the first three where they are.
+
 **While it sends.** Six rules, and the first two are the ones that lose a person's words when they are wrong.
 
 - **The input is never blocked.** A send clears the box and the message appears in the thread at once, so the next one can be typed while the first is still queued. Nothing the composer does waits for a send.
@@ -1702,6 +1704,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 **States.** Empty (`nothing starred yet · s on a message to star it`, `nothing archived`), error (`couldn't load starred · Ctrl-R to retry`), and a starred message that was deleted on the phone (`that message is gone`, and the row drops out).
 
 **Starred.** A view, not a screen: `Ctrl-K` then `starred`, or the `+` chip in the chat list. Messages starred on this device, newest first, grouped by chat, each row opening its chat at that message. Empty: `nothing starred yet`. Subtitle states the scope: `starred on this device` when the session does not expose a readable star flag, nothing when it does.
+
+**Starred truncates out loud.** `starred_list {limit}` answers the newest `limit` messages and no more, so the view says `newest 200 of 3,412 starred` in its subtitle whenever it is showing less than everything. The same rule as 10.31, for the same reason: a list that stops early without saying so reads as a list that is complete.
 
 **Archived.** A filter in the chat list (`+` chip, or `a` to archive the selected chat). Archived chats are hidden from All, shown under Archived, and unarchiving returns them. This is real app state, shared with the phone.
 
