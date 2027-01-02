@@ -795,6 +795,124 @@ mod tests {
             "the sidecar answered list_chats with: this store is not paired"
         );
     }
+
+    /// The test above proves each frame becomes its own variant. This one proves the fields inside
+    /// it arrive, because every field on every frame is `#[serde(default)]`: a sidecar that renamed
+    /// one - `last_ts` to `lastTs` - would parse, answer zero, and leave the tag test green. That
+    /// is the exact shape of the bug that put a whole history sync in 1970, and nothing here could
+    /// have seen it. When a frame gains a field, this is the test that has to learn about it.
+    #[test]
+    fn every_field_a_frame_carries_lands_where_it_is_expected() {
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"chats","chats":[{"jid":"9@s.whatsapp.net","name":"A","unread":2,"last_ts":17}]}"#,
+        )
+        .unwrap()
+        {
+            Frame::Chats { chats } => {
+                assert_eq!(chats[0].jid, "9@s.whatsapp.net");
+                assert_eq!(chats[0].name, "A");
+                assert_eq!(chats[0].unread, 2);
+                assert_eq!(chats[0].last_ts, 17, "the sort key");
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"message","chat":"1@s","id":"A","from":"2@s","from_me":true,"text":"hi","ts":18,"push_name":"Aarav"}"#,
+        )
+        .unwrap()
+        {
+            Frame::Message { chat, id, from, from_me, text, ts, push_name } => {
+                assert_eq!((chat.as_str(), id.as_str(), from.as_str()), ("1@s", "A", "2@s"));
+                assert!(from_me);
+                assert_eq!((text.as_str(), ts, push_name.as_str()), ("hi", 18, "Aarav"));
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"history_message","chat":"1@s","id":"B","from":"2@s","from_me":true,"text":"old","ts":21}"#,
+        )
+        .unwrap()
+        {
+            Frame::HistoryMessage { chat, id, from, from_me, text, ts } => {
+                assert_eq!((chat.as_str(), id.as_str(), from.as_str()), ("1@s", "B", "2@s"));
+                assert!(from_me);
+                assert_eq!((text.as_str(), ts), ("old", 21), "the timestamp a sync is dated by");
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"conversation","chat":"1@s","name":"A","unread":3,"ts":20}"#,
+        )
+        .unwrap()
+        {
+            Frame::Conversation { chat, name, unread, ts } => {
+                assert_eq!((chat.as_str(), name.as_str(), unread, ts), ("1@s", "A", 3, 20));
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"sent","client_id":"c1","id":"3EB0","jid":"9@s","ts":19}"#,
+        )
+        .unwrap()
+        {
+            Frame::Sent { client_id, id, jid, ts } => {
+                assert_eq!((client_id.as_str(), id.as_str(), jid.as_str(), ts), ("c1", "3EB0", "9@s", 19));
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"media","chat":"1@s","id":"C","kind":"image","mime":"image/jpeg","caption":"look","size":1234,"ts":22}"#,
+        )
+        .unwrap()
+        {
+            Frame::Media { chat, id, kind, mime, caption, size, ts } => {
+                assert_eq!((chat.as_str(), id.as_str(), kind.as_str()), ("1@s", "C", "image"));
+                assert_eq!((mime.as_str(), caption.as_str(), size, ts), ("image/jpeg", "look", 1234, 22));
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"media_file","chat":"1@s","id":"C","path":"a.jpg","size":1234}"#,
+        )
+        .unwrap()
+        {
+            Frame::MediaFile { chat, id, path, size } => {
+                assert_eq!((chat.as_str(), id.as_str(), path.as_str(), size), ("1@s", "C", "a.jpg", 1234));
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"receipt","chat":"1@s","from":"2@s","ids":["A","B"],"kind":"read","ts":23}"#,
+        )
+        .unwrap()
+        {
+            Frame::Receipt { chat, from, ids, kind, ts } => {
+                assert_eq!((chat.as_str(), from.as_str(), kind.as_str(), ts), ("1@s", "2@s", "read", 23));
+                assert_eq!(ids, ["A", "B"], "every message the receipt names");
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(
+            r#"{"t":"state","connected":true,"logged_in":false,"me":"9@s"}"#,
+        )
+        .unwrap()
+        {
+            Frame::State { connected, logged_in, me } => {
+                assert!(connected);
+                assert!(!logged_in, "paired and offline is a state of its own");
+                assert_eq!(me, "9@s");
+            }
+            other => panic!("{other:?}"),
+        }
+        match serde_json::from_str::<Frame>(r#"{"t":"ready","store":"s.db","paired":true,"me":"9@s"}"#)
+            .unwrap()
+        {
+            Frame::Ready { store, paired, me } => {
+                assert_eq!((store.as_str(), paired, me.as_str()), ("s.db", true, "9@s"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
 }
 
 #[cfg(test)]
