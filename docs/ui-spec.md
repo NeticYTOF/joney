@@ -253,7 +253,7 @@ Short list. Everything not on it is buildable and belongs in 3.3.
 |---|---|---|
 | **Viewing other people's statuses** | WhatsApp delivers contacts' status updates to the primary phone; a linked device is not handed the status list, and there is no query for it. Posting and deleting your own status do work. | The Status screen posts, lists your own posts and deletes them. One `dim` line says viewing others' statuses is not possible from a linked device. No fake viewer, no empty ring row. |
 | **Reacting to channel posts** | Channel messages live outside normal chat storage, and the reaction path is keyed by a chat message id. Reaction **counts** on channel posts are readable and are shown. Sending a reaction is not. | Channel posts show their reaction counts. `e` on a channel post says `reactions on channels can't be sent from a linked device` in the status bar and does nothing else. |
-| **Creating or administering a community** | No community creation, no community member list, no community-level admin actions are exposed to a linked device. | Communities are read-only: parent, announcement group, sub-groups, each openable as a chat. One `dim` line at the bottom of the screen says `read-only` rather than offering greyed buttons. |
+| **Listing or administering a community** | `community_info` answers `unsupported`: the bridge says whether a group belongs to a community and cannot list one or change it. So there is no way to enumerate a community's parent and sub-groups, and creation and admin are out too. | A group that belongs to a community says so from its own `group_info` (`linked_parent_jid`), and its announcement group opens as a chat. 10.17 shows that one link and says the sub-group list cannot be read, instead of drawing a tree it cannot fill. |
 | **WhatsApp's own linked-devices list** | The list of devices linked to the phone is a phone-side view; there is no query for it. | Settings shows Joney's own accounts instead, titled "Accounts", with a line saying they are not the phone's linked devices. |
 | **A second account, and Web's account switcher** | WhatsApp Web switches between accounts; a linked device holds one. The bridge serves many slots, but Joney's daemon holds one session host and pairing acts on that session, not on the slot id. | Settings → Devices lists and administers the slots the bridge already has - webhook, proxy, passkey, remove - and pairs the one session. No command creates a slot, because one would have nothing able to pair it. A second account needs a session host per slot, which is a daemon change and not a route (12.2). |
 | **Edit history beyond what we saw** | WhatsApp sends the new text only, never the previous versions. | Message info shows edits Joney observed while running. Earlier ones are simply absent, with no placeholder. |
@@ -273,7 +273,7 @@ Every one of these is achievable and is expected to be built. A screen that omit
 | **Profile** | Push name, about, profile photo upload and removal. |
 | **Privacy** | Read last seen, profile photo, status, read receipts and group add, and show them. The **write** is not available: the bridge has no route that writes any of it, so `privacy_set` answers `unsupported` and the change is made on the phone (10.24). This row used to say "read and write", and that one word is where the whole writable-privacy screen came from. |
 | **Presence and typing** | Subscribe per contact; receive and send typing. The notification caveat in 10.22 still applies and is still shown: turning presence on stops the phone getting push notifications. |
-| **Calls** | Declared, not built: the start, answer and hangup commands exist and answer `unsupported` until the media path lands, so 10.21 shows an incoming band, declines with `call_reject`, and reads the log from stored rows. Specced as declared-unsupported in 10.21, so the surface exists before the feature does. |
+| **Calls** | Declared, not built: start, answer, hangup **and decline** all answer `unsupported` until the media path lands. So 10.21 draws the band from the `call_offer` push and its one key clears the band on this screen without telling the phone; the log is read from stored rows. This row used to say it declines with `call_reject`, which the handler refuses, so the band promised an action that returns an error. |
 | **Labels** | Create, rename, recolour, delete, apply and remove on chats. |
 | **Blocklist** | List, block, unblock. |
 | **Chat state** | Pin, mute, archive, mark read and unread, disappearing timer, all through app-state sync so they match the phone. |
@@ -591,7 +591,7 @@ Two consequences worth writing down:
 | `Ctrl-K` | Quick switch: chats and contacts by name | Overlay, instant from local store |
 | `Ctrl-B` | Schedule the composer's text for later | Opens the time field from 10.29; the composer keeps its text |
 | `Ctrl-T` | Record a voice note | In the composer only; `Enter` sends, `Esc` cancels |
-| `Ctrl-X` | Decline an incoming call | The call band only; this build cannot answer (10.21) |
+| `Ctrl-X` | Hide the incoming call band on this screen | The call band only; nothing is sent, because `call_reject` answers `unsupported` too (10.21) |
 | `Ctrl-F` | Search in the current context | Thread: in-conversation. List: chat filter. Channels: channel search |
 | `Ctrl-Shift-F` | Global message search | Section 10.6 |
 | `Ctrl-N` | New chat by number | Prompt |
@@ -1415,30 +1415,31 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 ### 10.17 Communities
 
-**Purpose.** Read a community: its announcement group and its sub-groups.
+**Purpose.** What a community is, as far as a linked device can see it - which is one group, not a tree.
 
-**Commands.** `community_info {jid}` for the community, and `group_info {jid}` for the parent and for each child, because a community's groups are groups.
+**Commands.** `group_info {jid}` for the group that belongs to a community, and nothing else. `community_info` answers
+`unsupported`: the bridge says whether a group belongs to a community and cannot list one, so the parent and the
+sub-groups cannot be enumerated. `community_link` and `community_unlink` are refused for the same reason and this
+screen does not draw them.
 
-`community_link {parent, child}` and `community_unlink {parent, child}` are in the protocol and this screen does not send them: a linked device cannot add a group to a community or take one out, which is the read-only notice at the bottom of the screen. They are named here so that a builder who finds them in the contract knows they are deliberate, and so that the day a bridge can do it the screen has the two calls already written down. If one is ever sent, its confirmation must name both groups: the one being moved and the one it is moving into or out of.
-
-**Regions.** A full screen at 60 columns. Parent group header with name, description and member count; then the announcement group; then sub-groups, each a row that opens as a chat.
+**Regions.** A single pane, opened from a group whose `linked_parent_jid` is set (10.15). It shows that group's name,
+description and member count, the community it belongs to, and one `dim` line that says the rest of the community
+cannot be read from a linked device. There is no sub-group list, no community header and no tree.
 
 **States.**
 
 | State | Shows |
 |---|---|
-| Loading | `loading community…` |
-| Not a community | `this is a normal group` and a link to 10.15 |
-| No sub-groups | `this community has no groups yet` |
+| Loading | `loading group…` in the status bar, the name from the chat row at once |
+| Not a community | `this group isn't part of a community` and a link back to 10.15 |
+| Sub-groups unreadable | One `dim` line, always: `this device can't list a community's groups` |
 | Restricted | `only admins can see the member list` where the list would be |
-| Read-only notice | Always present, one `dim` line at the bottom |
 
-**Keys.** `j/k`, `Enter` open a group as a chat, `Esc` back.
+**Keys.** `j/k`, `Enter` opens the group as a chat, `Esc` back.
 
-**Data.** `community_info{jid}`, `group_info` for the parent and each child.
-
-**Gaps.** Creating a community, adding or removing its groups, and community-level admin are not available to a linked device (3.2). One `dim` line at the bottom of the screen says `read-only`, instead of controls it cannot honour.
-
+**Gaps.** Listing a community is the gap: `community_info` refuses, so the parent and sub-groups cannot be read and
+this screen shows one group rather than a community. Creating a community and administering one are unavailable for
+the same reason (3.2). A tree drawn here would be a tree with one node in it.
 ### 10.18 Channels
 
 **Purpose.** Following and reading channels.
@@ -1565,29 +1566,29 @@ The live-update family is about counters, not posts: `channel_live_updates` list
 
 **Purpose.** A declared surface, visibly unsupported in this build.
 
-**Commands.** `call_reject {call_id}` for `Ctrl-X`, `call_state {call_id, state}` for what the bridge says the call is doing when the screen opens, and nothing else. `call_start`, `call_answer` and `call_hangup` exist in the protocol and this build never sends them, and the log is drawn from stored rows rather than from a query. The band is drawn from the `call_offer` push (`call_id`, `from_jid`, `group_jid`). A builder who wires `call_answer` to a key has built the answer button this screen exists to not have.
+**Commands.** None. `call_reject`, `call_state`, `call_start`, `call_answer` and `call_hangup` all answer `unsupported` in this build, so this screen sends nothing at all: the band is drawn from the `call_offer` push, and the log from stored rows. `Ctrl-X` clears the band on this screen and tells the phone nothing, which is the honest version of a decline that would return an error. The band is drawn from the `call_offer` push (`call_id`, `from_jid`, `group_jid`). A builder who wires `call_answer` to a key has built the answer button this screen exists to not have.
 
 Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large piece of work on its own, and it is not part of this build. The surface exists anyway, because a WhatsApp client that silently has no calls is more confusing than one that says what it is.
 
 **Incoming call.** A band across the top of the frame, `warn`:
 
 ```
-│ ☎  rahul · incoming voice call · calls aren't supported yet · ctrl-x decline │
+│ ☎  rahul · incoming voice call · calls aren't supported yet · ctrl-x hide │
 ```
 
-`Ctrl-X` declines. Nothing else is offered. There is no ringing screen, no answer button that would fail after the user pressed it, and no audio that pretends to connect.
+`Ctrl-X` hides the band here; nothing is sent, so the call is still ringing on the phone. Nothing else is offered. There is no ringing screen, no answer button that would fail after the user pressed it, and no audio that pretends to connect.
 
 It is not `Ctrl-D`, which is what the app would use if it could answer: 8.4 forbids binding `Ctrl-D` outside a list, because some terminals read it as end-of-file and the app would lose its input, and a call band is not a list. The decline key has to be one that cannot close a terminal.
 
 **Call log.** Rail section 3 lists recorded calls: name, time, `missed` in `danger`, duration when known. `Enter` on a row says `calls aren't supported yet` in the status bar.
 
-**States.** Missed while away (a row appears in the log, no toast), declined (row appears), unsupported action attempted (one status bar line), calls disabled by the backend (`calls are disabled in this build` in the log's footer).
+**States.** Missed while away (a row appears in the log, no toast), band hidden (it goes, nothing is sent, nothing is logged), unsupported action attempted (one status bar line), calls disabled by the backend (`calls are disabled in this build` in the log's footer).
 
-**Keys.** `Ctrl-X` decline, `j/k`, `Enter` (explains), `Esc`.
+**Keys.** `Ctrl-X` hides the band, `j/k`, `Enter` (explains), `Esc`.
 
-**Data.** the `call_state` push and the stored call rows, `call_reject {call_id}`. The start, answer and hangup commands exist in the contract and return `unsupported` until the media path lands.
+**Data.** the `call_state` push and the stored call rows, and nothing else: every call command returns `unsupported` until the media path lands.
 
-**Gaps.** Everything except declining and reading the log. Written on screen, once, in the band and in the log footer.
+**Gaps.** Everything: this screen sends no command at all, so the band can be hidden and the log read, and nothing else. Written on screen, once, in the band and in the log footer.
 
 ---
 ### 10.22 Settings
@@ -1939,7 +1940,7 @@ and what the screen has to do to use it. The **Screen** column is where each com
 | `presence_set` | the account's own online state | Settings; turning it on stops the phone getting push notifications, so the copy has to say so | 10.22 |
 | `profile_photo_remove` | takes the profile photo off | the profile screen; the photo becomes the initials fallback | 10.23 |
 | `labels_list` | the labels and their colours | the rail's label section and the chips in the chat list | 10.31 |
-| `status_list` | status posts | the status screen; the viewer is 10.20 | 10.20 |
+| `status_list` | status posts | refused: no projection exists yet, so 10.20 reads the status chat itself (10.20) | 10.20 |
 | `status_privacy` | who can see statuses | read-only: `privacy_set` refuses, so do not draw an editable control | 10.20 |
 | `daemon_status` | the daemon's own state, store path, socket | diagnostics | 10.27 +2 |
 | `hello` | the handshake and the protocol version | a version mismatch is a banner, not a dialog | 10.32 |
@@ -2030,7 +2031,7 @@ Every screen, state and overlay is **guilty until proven innocent**. A screen co
 | `GroupDetail.*` | group info query plus participant query |
 | `ChannelInfo.*` | channel info query for id, name, description, subscribers and verification; `muted` and `following` from the `newsletter_update` push (6.5). **`owned` and `picture_url` have no source at all** - the query carries neither, see 10.18's gap |
 | `CommunityInfo.*` | parent group info plus child group list |
-| `PrivacySettings.*` | privacy query, written back through `privacy_set` |
+| `PrivacySettings.*` | `privacy_get` only. **Nothing writes them back**: `privacy_set` answers `unsupported` (3.2, 10.24) |
 | `Profile.*` | own profile query |
 | `StatusPost.*` | status send and delete results, kept locally |
 
