@@ -513,8 +513,8 @@ Every push lands somewhere specific. None of them causes a reload: each says wha
 | `call_offer {call_id, from_jid, group_jid?}` | the call band | draws it. A second offer replaces the band rather than stacking: there is one call at a time. |
 | `call_state {call_id, state}` | the call band | the band's words. A state for a call that is not showing is ignored. |
 | `account_state {account}` | the accounts screen, the banner, and that row on the devices screen | linked, logged out, or needs pairing |
-| `send_queued {client_id, chat_jid}` | the composer's optimistic row | the row's tick becomes `queued` |
-| `send_result {client_id, ok, message_id?, error?}` | the composer's optimistic row | `✓` and the real id, or the row turns `danger`, keeps its text, and shows `error` under it |
+| `send_queued {client_id, chat_jid}` | the thread's optimistic row | the row's tick becomes `queued` |
+| `send_result {client_id, ok, message_id?, error?}` | the thread's optimistic row | `✓` and the real id, or the row turns `danger`, keeps its text, and shows `error` under it |
 | `media_progress {message_id, chat_jid, percent}` | that message's row, or the media viewer if it is open | the progress line, nowhere else |
 | `media_ready {message_id, chat_jid, media}` | the same two places | the placeholder becomes the media; a voice note becomes playable |
 | `backlog {chat_jid, count}` | the thread | `count older messages arrived · Ctrl-U to load` in the status bar. Nothing moves until the user asks. |
@@ -573,13 +573,13 @@ When a key could mean two things, this order decides, first match wins:
 
 1. **Modal overlay.** If an overlay is open, it owns every key except `Ctrl-Q`.
 2. **Text capture.** If the composer or a search field has focus, printable keys insert text. `Esc` leaves capture. `Enter` sends or submits.
-3. **Pane-local bindings.** The focused pane's table in section 8.3.
+3. **Pane and screen bindings.** The focused pane's table (8.3, 8.4, 8.5), or, on a full screen, the keys that screen's own section lists under **Keys.**
 4. **Global bindings.** Section 8.2.
 
 Two consequences worth writing down:
 
 - No global binding is a bare printable character except `Esc`, `Tab`, and `?`. Everything else global is `Ctrl`-modified, so it can never collide with typing.
-- There is **no letter type-ahead** in the chat list. `q` quits, so letters are not safe for jump-to-name. Jumping by name is `/` (filter) or `Ctrl-K` (quick switch), both of which are instant and local.
+- There is **no letter type-ahead** in the chat list. bare letters are the list's own bindings (8.3), so a letter typed to jump would fire an action instead Jumping by name is `/` (filter) or `Ctrl-K` (quick switch), both of which are instant and local.
 
 ### 8.2 Global
 
@@ -895,7 +895,7 @@ Row plan, 2 lines, fixed:
 
 **Purpose.** Read and act on one chat.
 
-**Commands.** `load_messages` for a page, `load_around {chat_jid, ts, limit}` for a jump into history, `chat_get {chat_jid}` for the header, `mark_read {chat_jid, up_to_message_id}` when the thread is opened and on each message that arrives while it is open. Leaving a chat is `chat_clear {chat_jid}` (the messages go, the chat stays) or `chat_delete {chat_jid}` (the chat goes, and it comes back if anyone writes again), and the two are offered as different rows with those words, never as "delete". The thread-level actions are `mark_unread {chat_jid}` and `message_pin {chat_jid, message_id, on}`. Everything else that can be done to one message lives in the menu, which is 10.12: this section does not keep a second list of them, because two lists of actions is two places for one of them to go missing.
+**Commands.** `load_messages` for a page, `load_older {chat_jid, count}` when the oldest page in hand is the oldest the store has, `load_around {chat_jid, ts, limit}` for a jump into history, `chat_get {chat_jid}` for the header, `mark_read {chat_jid, up_to_message_id}` when the thread is opened and on each message that arrives while it is open. Leaving a chat is `chat_clear {chat_jid}` (the messages go, the chat stays) or `chat_delete {chat_jid}` (the chat goes, and it comes back if anyone writes again), and the two are offered as different rows with those words, never as "delete". The thread-level actions are `mark_unread {chat_jid}` and `message_pin {chat_jid, message_id, on}`. Everything else that can be done to one message lives in the menu, which is 10.12: this section does not keep a second list of them, because two lists of actions is two places for one of them to go missing.
 
 A refused action says so where the menu is, not in the thread: the row is unchanged and the reason is in the status bar and under the menu row that failed (10.12). The thread itself only ever changes from a push, so a refusal leaves it exactly as it was.
 
@@ -930,6 +930,17 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 - **Edited.** `(edited)` in `faint` after the body.
 - **Revoked.** `You deleted this message` / `This message was deleted` in `faint` italic-ish (use `dim`), the row stays in place.
 
+**Scroll and focus.** These four rules are the ones a thread gets wrong, and each of them is a lie to the other person when it is wrong.
+
+- **The viewport follows the bottom only if it was at the bottom.** A message that arrives while the user is at the bottom scrolls in. While they are scrolled up, nothing moves and the status bar counts: `3 new · End to jump`, cleared when they reach the bottom. A thread that jumps on every message is unusable in a busy group.
+- **A page never moves the viewport.** Rows from `load_messages` or `load_older` are added above, and the position is kept by anchoring on the message that was at the top of the pane, not by an offset in rows: the row heights are not known until they are drawn.
+- **`mark_read` needs focus and the bottom.** It is sent when the thread has focus and the viewport is at the bottom, and on each message that arrives while both are true. A window that is not focused, or a thread scrolled up, marks nothing: a read receipt for a message nobody saw is a lie to the person who sent it.
+- **A push for another chat does not redraw this one.** It updates the list. Only `message_new`, the message pushes, `receipt`, `reaction_changed`, `poll_changed`, `send_queued` and `send_result` (the optimistic row is a row in this thread, so a failed send has to be able to turn it red), `media_progress`, `media_ready`, `presence`, `chat_presence`, `backlog`, `group_participants_changed` and `group_info_changed` for the open chat touch the thread (6.5).
+
+**Draft.** The composer keeps one draft per chat, saved with `draft_set {chat_jid, text}` when the chat changes and after a pause in typing. Coming back to a chat restores it. There is one composer, so a draft belongs to the chat it was typed in, never to whichever chat is open when the send key is pressed.
+
+**No avatar column.** The thread has no avatars: the sender line carries the name, and avatars belong to list rows (4.3). That is what keeps the thread two columns wider than a phone would be, and it is why a message can be measured from its own width alone.
+
 **States.**
 
 | State | Shows |
@@ -944,17 +955,6 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 | Media failed | The tile becomes `couldn't load · r to retry` inside the message, not a toast |
 | Message not found (jump target) | `that message isn't in this chat any more` toast |
 | No permission (announcement group, not admin) | Composer replaced by `only admins can post here` |
-
-**Scroll and focus.** These four rules are the ones a thread gets wrong, and each of them is a lie to the other person when it is wrong.
-
-- **The viewport follows the bottom only if it was at the bottom.** A message that arrives while the user is at the bottom scrolls in. While they are scrolled up, nothing moves and the status bar counts: `3 new · End to jump`, cleared when they reach the bottom. A thread that jumps on every message is unusable in a busy group.
-- **A page never moves the viewport.** Rows from `load_messages` or `load_older` are added above, and the position is kept by anchoring on the message that was at the top of the pane, not by an offset in rows: the row heights are not known until they are drawn.
-- **`mark_read` needs focus and the bottom.** It is sent when the thread has focus and the viewport is at the bottom, and on each message that arrives while both are true. A window that is not focused, or a thread scrolled up, marks nothing: a read receipt for a message nobody saw is a lie to the person who sent it.
-- **A push for another chat does not redraw this one.** It updates the list. Only `message_new`, the message pushes, `receipt`, `reaction_changed`, `poll_changed`, `media_progress`, `media_ready`, `presence`, `chat_presence`, `backlog`, `group_participants_changed` and `group_info_changed` for the open chat touch the thread (6.5).
-
-**Draft.** The composer keeps one draft per chat, saved with `draft_set {chat_jid, text}` when the chat changes and after a pause in typing. Coming back to a chat restores it. There is one composer, so a draft belongs to the chat it was typed in, never to whichever chat is open when the send key is pressed.
-
-**No avatar column.** The thread has no avatars: the sender line carries the name, and avatars belong to list rows (4.3). That is what keeps the thread two columns wider than a phone would be, and it is why a message can be measured from its own width alone.
 
 **Keys.** Section 8.4.
 
@@ -1276,7 +1276,7 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 **Purpose.** What this group is, before touching it.
 
-**Commands.** `group_info_from_link {link}` for a group the user has been sent a link to and is not in yet, `group_export_participants {jid}` for the member list as a file, `groups_list` for every group the account is in (from the bridge, not from the chats seen so far), and `contact_info {jid}` for the row that opens a person.
+**Commands.** `group_info_from_link {link}` for a group the user has been sent a link to and is not in yet, `group_export_participants {jid}` for the member list as a file, `groups_list` for every group the account is in (from the bridge, not from the chats seen so far), and `contact_info {jid}` for the row that opens a person. Joining is `group_join {link}` after that preview, and it is the one command here that can refuse for a reason the user must read: an invite link can be expired, revoked, or for a group that has reached its size, and each of those is a `bridge_error` whose message is the only thing that says which.
 
 **Regions.** The info pane, or a full screen when the pane is narrow.
 
@@ -1328,7 +1328,7 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 **Purpose.** Every administrative action, each with the confirmation it deserves. This is a full screen, not a pane: 72 columns, sections stacked, one line per action with its current value on the right.
 
-**Commands.** `group_create {name, participants}`, `group_join {link}`, `group_photo {jid, path}`, and the per-member and per-setting commands the rows send. `group_join` is the one that can refuse for a reason the user must read: an invite link can be expired, revoked, or for a group that has reached its size, and each of those is a `bridge_error` whose message is the only thing that says which.
+**Commands.** `group_create {name, participants}`, `group_photo {jid, path}`, and the per-member and per-setting commands the rows send. Joining is not here: a link is opened with `group_info_from_link` and joined with `group_join` in 10.15, which is where a refusal about an expired, revoked or full link is read.
 
 ```
 ┌ Admin · Design crew ────────────────────────────────────────┐
@@ -1337,7 +1337,7 @@ A vote is the one place in the app where an optimistic update is right: the bars
 │   r  remove members                                         │
 │   p  promote to admin                                       │
 │   d  demote to member                                       │
-│   j  join requests                                  3 waiting│
+│   J  join requests                                  3 waiting│
 │ ─────────────────────────────────────────────────────────── │
 │ settings                                                    │
 │   n  name                              Design crew          │
@@ -1366,7 +1366,7 @@ A vote is the one place in the app where an optimistic update is right: the bars
 | `r` | Remove members | `Remove rahul from Design crew? They keep their history.` Danger button |
 | `p` | Promote | `Make priya an admin? Admins can remove members and edit the group.` |
 | `d` | Demote | `Make priya a member? They lose admin rights immediately.` |
-| `j` | Join requests | A list, `Enter` approves one, `r` rejects, each action confirmed once per person |
+| `J` | Join requests | A list, `Enter` approves one, `r` rejects, each action confirmed once per person |
 | `n` | Name | Prompt, 1 to 25 characters, `rename to "…"?` |
 | `t` | Topic | Prompt, up to 512 characters, counter in the corner |
 | `h` | Photo | File browser filtered to images, square crop preview in the confirm |
@@ -1384,7 +1384,7 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 | State | Shows |
 |---|---|
-| Not an admin | The screen opens read-only: settings rows `faint`, admin keys explain `only admins can do this` in the status bar, `L` and `c` still work |
+| Not an admin | The screen opens read-only: settings rows `faint`, admin keys explain `only admins can do this` in the status bar, `L` still works, and `c` copies the link only where it is readable - see the next row |
 | Action in flight | The row shows `…` in `dim` on the right; the rest of the screen stays usable |
 | Action succeeded | Row updates in place, toast with the result |
 | Action refused by WhatsApp | Toast with the reason, the row reverts |
@@ -1392,9 +1392,9 @@ A vote is the one place in the app where an optimistic update is right: the bars
 | Photo upload too big | `that image is 4.1 MB, the limit is 2 MB` in the confirm, before upload |
 | Requests list empty | `no one is waiting to join` |
 
-**Keys.** As the table, plus `j/k` to move, `Enter` to activate, `Esc` back to group info.
+**Keys.** As the table, plus `j/k` to move, `Enter` to activate, `Esc` back to group info. `j` moves and `J` opens the requests list: the table had taken `j`, and a screen cannot use one letter for two things.
 
-**Data.** `group_set {jid, field, value}` for every setting, where `field` is one of the group's own field names rather than a label. Then `group_add {jid, participants, send_invite}` (`send_invite` is the field behind the "send invites instead" choice, so the picker sends one command either way), `group_remove {jid, participants}`, `group_promote {jid, participants}`, `group_demote {jid, participants}`, `group_requests {jid}`, `group_request {jid, participant, approve}`, `group_invite {jid}`, `group_revoke_invite {jid}`, `group_leave {jid}`, `group_export {jid}`.
+**Data.** `group_set {jid, field, value}` for every setting, where `field` is one of the group's own field names rather than a label. The photo row sends `group_photo`; `group_set` with `field: photo` forwards to the same call, so the screen picks one and never both. Then `group_add {jid, participants, send_invite}` (`send_invite` is the field behind the "send invites instead" choice, so the picker sends one command either way), `group_remove {jid, participants}`, `group_promote {jid, participants}`, `group_demote {jid, participants}`, `group_requests {jid}`, `group_request {jid, participant, approve}`, `group_invite {jid}`, `group_revoke_invite {jid}`, `group_leave {jid}`, and `group_export_participants {jid}` for the export row: it builds the CSV from the participant list and answers the path with a count. `group_export {jid}` is the bridge's own CSV of the same list, written to the same directory, so the two are one artifact by two routes and the screen sends one of them - the first, because it can say how many rows it wrote.
 
 **One change, one announcement.** Every action here is answered twice: once by the command's own reply, and again by `group_participants_changed` or `group_info_changed` when the change comes back from the phone. The row updates from the reply, the push is applied to the same row without a second toast, and the toast names what happened once. Two announcements for one change reads as two changes, which is how a person comes to believe they removed somebody twice.
 
