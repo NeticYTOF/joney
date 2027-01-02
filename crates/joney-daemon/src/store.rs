@@ -115,10 +115,30 @@ fn keep_an_old_store_aside(path: &Path) -> Result<()> {
     if has_chats == 0 || has_account != 0 {
         return Ok(());
     }
+    // The newest rows may still be in the write-ahead log rather than in the file. Folding them in
+    // before it moves is what makes the kept copy the whole store instead of the store minus its
+    // last writes - and it is the only moment that can be done, because after the rename the log
+    // beside the old name belongs to nothing.
+    if let Ok(conn) = Connection::open(path) {
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+    }
     let mut kept = path.as_os_str().to_owned();
     kept.push(".before-accounts");
     let kept = std::path::PathBuf::from(kept);
     std::fs::rename(path, &kept)?;
+    // And the two sidecar files go with it. Left behind, a fresh store opened at the old name would
+    // find a log written by another database sitting next to it, and the kept copy would have lost
+    // its own.
+    for suffix in ["-wal", "-shm"] {
+        let mut from = path.as_os_str().to_owned();
+        from.push(suffix);
+        let from = std::path::PathBuf::from(from);
+        if from.exists() {
+            let mut to = kept.as_os_str().to_owned();
+            to.push(suffix);
+            let _ = std::fs::rename(&from, std::path::PathBuf::from(to));
+        }
+    }
     tracing::warn!(
         store = %kept.display(),
         "this store was written by an older joney that did not scope rows to an account, and this build cannot use it; it has been kept under that name and a fresh store started"
