@@ -193,21 +193,34 @@ where
     // queueing work the daemon has no room for.
     let asks = Arc::new(tokio::sync::Semaphore::new(64));
 
-    let mut lines = BufReader::new(rd).lines();
+    let mut lines = BufReader::new(rd);
     loop {
         // A writer that gave up is the end of the connection, not a pause in it.
+        let mut buf = String::new();
         let next = tokio::select! {
             biased;
             _ = closed.notified() => break,
-            next = lines.next_line() => next,
+            next = lines.read_line(&mut buf) => next,
         };
-        // End of file and a read that failed are not the same thing. The first is
-        // the client going away, which is ordinary and silent. The second is the
-        // connection breaking under it, and the client cannot tell the difference:
-        // it will simply look hung, so the reason goes in the log here.
+        // End of file and a read that failed are not the same thing. The first is the client going
+        // away, which is ordinary and silent - unless the line it ended on is unfinished: a request
+        // that stops in the middle and then ends is a connection that broke mid-request, and a
+        // client waiting for an answer to it will wait forever. The second is the connection
+        // breaking under it. Neither is visible to the client, so both go in the log and on screen.
         let line = match next {
-            Ok(Some(line)) => line,
-            Ok(None) => break,
+            Ok(0) => break,
+            Ok(_) if buf.ends_with('\n') => buf,
+            Ok(_) => {
+                tracing::warn!(
+                    bytes = buf.len(),
+                    "a client's connection ended in the middle of a request; closing it"
+                );
+                daemon.emit(joney_protocol::Event::Notice {
+                    level: joney_protocol::NoticeLevel::Warn,
+                    text: "the connection to joney ended in the middle of a request; it is being closed".into(),
+                });
+                break;
+            }
             Err(err) => {
                 // The client cannot tell a broken connection from a daemon that has stopped
                 // answering, so the log line is not enough: the window says what happened.

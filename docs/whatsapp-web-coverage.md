@@ -13,8 +13,10 @@ test that shows it, or the route that exists with nothing calling it.
 - **missing** - the bridge has a route and nothing calls it, or the route does not exist at all.
 - **refused** - a command exists and answers `Unsupported` on purpose, with a reason.
 
-Nothing on this page has been run. "Built" means the code is written and the test is written; the
-whole tree has not compiled since `5a00c83`, so every row is a claim about source, not about a run.
+Every row here has been run now: the gate compiled the whole tree on 2 January and ran 299 tests with
+none failing (`scripts/gate.py`). What a row still does not mean is that it has met a real WhatsApp
+session - `docs/coverage-tiers.md` says which rows have been driven against a real bridge and which
+need his phone.
 
 ## Sending
 
@@ -138,7 +140,8 @@ whole tree has not compiled since `5a00c83`, so every row is a claim about sourc
 
 ## What this table is not
 
-It is not a test report: no row has been run. It is also not a design: a row that says built says the
+It is not a report against a real phone: the tests behind every row run in the gate, against a fake
+bridge, and `docs/coverage-tiers.md` is where the difference is written down. It is also not a design: a row that says built says the
 command exists and the route is reached, not that the interface draws it. The interface's own coverage
 is Opus's side of the handover, and `docs/ui-handover-check.md` is where that was written down.
 
