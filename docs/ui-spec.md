@@ -750,7 +750,7 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 
 **Keys.** `Ctrl-R` retry, `Ctrl-,` settings, `Ctrl-L` diagnostics, `Ctrl-Q` quit.
 
-**Data.** `app_info` (version, media size limits, feature flags), `account_list`, `account_list` (`is_connected`, `is_logged_in`, `jid`, `is_business`).
+**Data.** `diagnostics` (the bridge's version, its media size limits, and what it serves), `account_list` (`is_connected`, `is_logged_in`, `jid`, `is_business`).
 
 **Gaps.** None. This screen is the honest face of everything the session cannot tell us.
 
@@ -820,7 +820,7 @@ shown.
 
 **Keys.** `j/k`, `Enter` switch to this account (the whole UI reloads from that account's store), `n` add an account (creates a slot, goes to 10.2), `Delete` remove the slot (confirm, says the session is destroyed), `r` reconnect, `l` log out (confirm).
 
-**Data.** `account_list`, `account_list`, `account_add`, `account_remove`, `account_logout`, `account_reconnect`.
+**Data.** `account_list`, `account_login_qr {device_id}`, `account_login_code {device_id, phone}`, `account_logout {device_id}`, `account_reconnect {device_id}`, `device_remove {device_id}`.
 
 **Gaps.** These are accounts held by joney, not WhatsApp's linked-devices list. The screen is titled "Accounts" and says `these are the accounts joney holds, not the devices linked to your phone` in one `dim` line at the bottom.
 
@@ -1022,13 +1022,13 @@ Row plan, 2 lines, fixed:
 | Queued (offline or pacing) | `queued · sends when connected` in the status bar, count on the right |
 | Send failed | The row turns `danger`, the input is refilled only if the user asks with `Enter` on the failed row |
 | Too long | `WhatsApp's limit is 65,536 characters` and the counter appears at 60,000 |
-| Attachment too big | `that file is 68 MB, the limit is 50 MB` from `app_info` |
+| Attachment too big | `that file is 68 MB, the limit is 50 MB` from `diagnostics` |
 | Not allowed | Announcement group and not admin: input replaced by `only admins can post here` |
 | Rate limited | `pacing · next in 6s` right-aligned, input stays usable, messages queue |
 
 **Keys.** Section 8.5.
 
-**Data.** `send_text` (`message`, `reply_message_id`, `mentions[]`, `duration`), `typing` for typing, `app_info` for limits, a rate-limited error code for pacing.
+**Data.** `send_text` (`message`, `reply_message_id`, `mentions[]`, `duration`), `typing` for typing, `diagnostics` for limits, a rate-limited error code for pacing.
 
 **Gaps.** There is no delivery guarantee beyond what receipts report; a queued message that fails after a reconnect is reported once, not retried silently.
 
@@ -1044,7 +1044,7 @@ Row plan, 2 lines, fixed:
 
 **States.** Loading (sticker grid first paint): empty grid, status bar `loading stickers…`. Empty: `no stickers in this chat yet` / `+ to send one`. Error: toast, grid keeps what it had.
 
-**Data.** `send_media{kind: sticker}`, `send_media{kind: video}`, `app_info` limits.
+**Data.** `send_media{kind: sticker}`, `send_media{kind: video}`, `diagnostics` limits.
 
 ### 10.9 Attach and file browser
 
@@ -1069,7 +1069,7 @@ Row plan, 2 lines, fixed:
 **Record.** `Ctrl-R` in the composer starts recording: the composer's hint line becomes a recording strip with a live level meter (8 cells, 8 fps, only while recording), the elapsed time, and `enter send · esc cancel · ctrl-r stop`.
 
 - Minimum duration 1 s; under that, `too short` and nothing is sent.
-- Maximum from `app_info`'s `max_file_size`; the strip warns at 80% of it.
+- Maximum from `diagnostics`' `max_file_size`; the strip warns at 80% of it.
 - On send: the backend posts the file with `ptt=true`, which needs an ogg/opus encoder in the backend. If the backend reports the encoder is unavailable, the strip says `joney can't encode voice notes · send as audio file?` and `Enter` sends it as a normal audio file.
 
 **Playback.** `Enter` on a voice note starts it: the waveform fills left to right in `accent`, the duration counts down, `Space` pauses, `Esc` stops. Playing sends `mark_played` once, which is what turns the blue mic into a played receipt for the sender. Only one audio plays at a time; starting another stops the first.
@@ -1345,7 +1345,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Keys.** As the table, plus `j/k` to move, `Enter` to activate, `Esc` back to group info.
 
-**Data.** `group_set{jid, field, value}` for every setting, `group_add` (with `send_invite`), `group_remove`, `group_promote`, `group_demote`, `group_requests`, `group_request`, `group_invite`, `group_revoke_invite`, `group_leave`, `group_export`.
+**Data.** `group_set{jid, field, value}` for every setting, `group_add {jid, participants}`, `group_remove`, `group_promote`, `group_demote`, `group_requests`, `group_request`, `group_invite`, `group_revoke_invite`, `group_leave`, `group_export`.
 
 **Gaps.** None. Every action here is achievable.
 
@@ -1503,7 +1503,7 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 
 **Keys.** `Ctrl-D` decline, `j/k`, `Enter` (explains), `Esc`.
 
-**Data.** `CallState` events, `call_log`, `call_reject`. The start, answer and hangup commands exist in the contract and return `unsupported` until the media path lands.
+**Data.** the `call_state` push and the stored call rows, `call_reject {call_id}`. The start, answer and hangup commands exist in the contract and return `unsupported` until the media path lands.
 
 **Gaps.** Everything except declining and reading the log. Written on screen, once, in the band and in the log footer.
 
