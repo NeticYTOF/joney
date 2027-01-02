@@ -31,6 +31,22 @@ anybody's WhatsApp.
 | metrics, and the half a bridge does not serve | `diagnostics` | real counters (`devices`, `system`, `go_version`, `uptime_seconds`) with `metrics: null` and `missing: ["metrics"]` - the command says which half it has |
 | a send with no account | `send_text` | `SendQueued`, then `SendResult { ok: false, error: "this account is not linked or not connected: WhatsApp client is not initialized" }` - the bridge's own words, carried to the interface |
 
+**The device-admin routes, driven against the real bridge on 2 January** (no session needed for any
+of them):
+
+| what | command | what the real bridge answered |
+| --- | --- | --- |
+| one device slot | `device_get` | `{id, state, created_at}` with `display_name`, `jid` and `phone_number` as `null` until linked |
+| its webhook config | `device_webhook` | `{url, events, secret_set, headers_set, insecure_skip_verify}` - the bridge's names are `webhook_*`; the daemon's reply renames them |
+| its proxy | `device_proxy` | `{device_id, proxy_url, effective_proxy_url, reconnected}` |
+| its passkey | `device_passkey` | `{status: "none", challenge: null, code: "", skip_handoff_ux: false}` |
+| setting a proxy | `device_proxy_set` | the same row with `effective_proxy_url` set, `reconnected: false` |
+| checking a dead proxy | `device_proxy_check` | `{reachable: false, error: "connection failed", latency_ms: 1, status_code: null}` |
+| a webhook patch | `device_webhook_patch` | **`webhook_events` is one comma-separated string, not a list.** A list gets a bare 400 "Invalid request body" - the field is a `*string` and the forwarder splits it on commas. The daemon joins a list now, and the test asserts the string that reaches the bridge |
+| a passkey assertion that is not one | `device_passkey_response` | the bridge's own validation, carried through: `400 id: cannot be blank; type: cannot be blank` |
+| reconnecting an unlinked slot | `account_reconnect` | `not_paired`: "this account is not linked or not connected: WhatsApp is not logged in" - the right code, in the bridge's words |
+| logging out an unlinked slot | `account_logout` | `the bridge answered 404: Not Found`, which is the bridge's "nothing to log out" and reads like a broken route. A message worth fixing |
+
 **Fixed, and this is the finding of the tier: the daemon asked the bridge to pair a device called
 `""`.** `account_login_qr` answered `{"code":"bridge_error","message":"the bridge answered 404: Not
 Found"}`, although the daemon listed a device named `joney` and opened its socket for it. The device id

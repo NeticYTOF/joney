@@ -3023,3 +3023,32 @@ async fn a_refused_pairing_names_the_device_and_what_the_bridge_knows() {
     );
     joney.end();
 }
+
+/// A webhook patch sends its events as the one comma-separated string the bridge takes.
+///
+/// `webhook_events` is a `*string` on the bridge and its forwarder splits it on commas; a list is the
+/// obvious thing to send and the real bridge answers it with a bare 400 "Invalid request body"
+/// (found by driving `device_webhook_patch` against gowa v10.9.0 on 2 January). The daemon joins it.
+#[tokio::test]
+async fn a_webhook_patch_sends_the_events_as_one_string() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "webhook-patch").await;
+
+    let _ = joney
+        .get(Command::DeviceWebhookPatch {
+            device_id: s("one"),
+            patch: json!({
+                "webhook_url": "http://127.0.0.1:9/hook",
+                "webhook_events": ["message", "receipt"]
+            }),
+        })
+        .await;
+
+    let asked = fake.asked("PATCH /devices/*/webhook");
+    assert_eq!(asked.len(), 1, "one patch: {asked:?}");
+    assert_eq!(
+        asked[0]["webhook_events"], "message,receipt",
+        "the bridge takes one comma-separated string: {asked:?}"
+    );
+    joney.end();
+}
