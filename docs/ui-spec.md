@@ -1244,7 +1244,9 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 **Keys.** `m` message, `c` call, `b` block/unblock (confirm), `l` labels, `x` clear chat (confirm), `y` copy number, `Esc` close.
 
-**Data.** `contact_info{jid}` (name, about, presence, business), `avatar{jid}`, `contact_check{jid}`, `business_profile{jid}`, `block{jid}` / `unblock{jid}`.
+**Data.** `contact_info {jid}` for the name, about and presence, `avatar {jid}` for the picture, `business_profile {jid}` when the contact is a business account, and `block {jid, on}` to block or unblock. There is one blocking command and `on` is the whole of it: `block {jid, on: false}` is unblock, and a second command for it would be two ways to do one thing.
+
+`contact_info` is also what says whether a number is on WhatsApp, so the `not on whatsapp` state comes from this one answer rather than from a check of its own.
 
 **Gaps.** No common-groups list: a linked device is not given the intersection cheaply, so that section is absent rather than empty.
 
@@ -1296,7 +1298,9 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 **Keys.** `a` opens the admin panel (10.16), `i` invite link (show and copy), `e` edit menu (name, topic, photo), `L` leave (confirm), `j/k` scroll, `Enter` on a member opens their contact info, `Esc` close.
 
-**Data.** `group_info{jid}`, `group_participants{jid}`, `group_invite{jid}`, `group_set{jid, field, value}`, `group_leave{jid}`.
+**Data.** `group_info {jid}` answers the group and its members in one reply: the name, topic, `participant_count`, `admin_count`, the settings (`is_locked`, `is_announce`, `is_ephemeral`, `disappearing_secs`, `is_join_approval_required`, `member_add_mode`) and a `participants` list. `group_participants {jid}` is a refresh of that list alone, not the first read: a screen that asks for both on open does twice the work to draw one header.
+
+`group_invite {jid}` is the link, `group_set {jid, field, value}` writes one setting, `group_leave {jid}` leaves. The settings are read from `group_info` and written with `group_set`, so the screen never guesses a value it can read.
 
 ### 10.16 Group admin
 
