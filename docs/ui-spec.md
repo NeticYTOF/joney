@@ -253,7 +253,7 @@ Short list. Everything not on it is buildable and belongs in 3.3.
 |---|---|---|
 | **Viewing other people's statuses** | WhatsApp delivers contacts' status updates to the primary phone; a linked device is not handed the status list, and there is no query for it. Posting and deleting your own status do work. | The Status screen posts, lists your own posts and deletes them. One `dim` line says viewing others' statuses is not possible from a linked device. No fake viewer, no empty ring row. |
 | **Reacting to channel posts** | Channel messages live outside normal chat storage, and the reaction path is keyed by a chat message id. Reaction **counts** on channel posts are readable and are shown. Sending a reaction is not. | Channel posts show their reaction counts. `e` on a channel post says `reactions on channels can't be sent from a linked device` in the status bar and does nothing else. |
-| **Creating or administering a community** | No community creation, no community member list, no community-level admin actions are exposed to a linked device. | Communities are read-only: parent, announcement group, sub-groups, each openable as a chat. The screen says `read-only` in its header rather than offering greyed buttons. |
+| **Creating or administering a community** | No community creation, no community member list, no community-level admin actions are exposed to a linked device. | Communities are read-only: parent, announcement group, sub-groups, each openable as a chat. One `dim` line at the bottom of the screen says `read-only` rather than offering greyed buttons. |
 | **WhatsApp's own linked-devices list** | The list of devices linked to the phone is a phone-side view; there is no query for it. | Settings shows Joney's own accounts instead, titled "Accounts", with a line saying they are not the phone's linked devices. |
 | **A second account, and Web's account switcher** | WhatsApp Web switches between accounts; a linked device holds one. The bridge serves many slots, but Joney's daemon holds one session host and pairing acts on that session, not on the slot id. | Settings → Devices lists and administers the slots the bridge already has - webhook, proxy, passkey, remove - and pairs the one session. No command creates a slot, because one would have nothing able to pair it. A second account needs a session host per slot, which is a daemon change and not a route (12.2). |
 | **Edit history beyond what we saw** | WhatsApp sends the new text only, never the previous versions. | Message info shows edits Joney observed while running. Earlier ones are simply absent, with no placeholder. |
@@ -773,8 +773,8 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 │ On your phone: WhatsApp → Settings → Linked devices →       │
 │ Link a device, then scan this code.                         │
 │                                                             │
-│        █▀▀▀▀▀█ ▄▀▄ █▀▀▀▀▀█        code refreshes in 18s    │
-│        █ ███ █ ▀▀▄ █ ███ █                                 │
+│        █▀▀▀▀▀█ ▄▀▄ █▀▀▀▀▀█        code refreshes in 18s     │
+│        █ ███ █ ▀▀▄ █ ███ █                                  │
 │        █▄▄▄▄▄█ █▀█ █▄▄▄▄▄█        [ p ] pair with a code    │
 │                                                             │
 │  waiting for scan…  Esc cancel                              │
@@ -916,10 +916,10 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 │  shipped the build                                           │  body, wrapped
 │  ✓✓                                                          │  receipt, own only, right
 │  ┌─────────────────────────────────────────────────────────┐ │
-│  │ rahul  you said: send me the logs                        │ │  quote block, 1..3 lines
-│  │ here they are                                            │ │
+│  │ rahul  you said: send me the logs                       │ │  quote block, 1..3 lines
+│  │ here they are                                           │ │
 │  └─────────────────────────────────────────────────────────┘ │
-│  👍 2  ❤️ 1                                                  │  reactions, dim
+│  👍 2  ❤️ 1                                                 │  reactions, dim
 └──────────────────────────────────────────────────────────────┘
   composer: reply bar (optional) + input + hint line
 ```
@@ -983,13 +983,13 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 ┌ Search all chats ────────────────────────────────────────────┐
 │ invoice                                                      │
 │ ──────────────────────────────────────────────────────────── │
-│ Design crew                                            2 hits │
+│ Design crew                                           2 hits │
 │   rahul  12 Dec  the invoice is attached                     │
 │   me     12 Dec  sent the invoice to accounts                │
-│ Accounts                                               1 hit  │
+│ Accounts                                              1 hit  │
 │   priya  9 Dec   invoice paid, thanks                        │
 │ ──────────────────────────────────────────────────────────── │
-│ 3 results in 12,480 messages on this device · esc to close    │
+│ 3 results in 12,480 messages on this device · esc to close   │
 └──────────────────────────────────────────────────────────────┘
 ```
 
@@ -1022,7 +1022,7 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 **Regions.** Pinned to the bottom of the thread, 3 rows when idle and up to 8 when the text grows.
 
 ```
-│ reply to rahul: send me the logs                      ⌫ cancel │  reply bar, only with context
+│ reply to rahul: send me the logs                      ⌫ cancel  │  reply bar, only with context
 │ rahul: shipped the build, here are the logs▌                    │  input, grows to 5 lines
 │ enter send · ctrl-j newline · @ mention · ctrl-e emoji          │  hint line, dim
 ```
@@ -1192,7 +1192,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 │                                                     │
 │ answers per person   1  ‹ ›      only one answer    │
 │                                                     │
-│ ctrl-enter send · enter next option · esc cancel     │
+│ ctrl-enter send · enter next option · esc cancel    │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -1207,8 +1207,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 ┌ lunch on friday? ───────────────────────────────────┐
 │ rahul · 2 answers allowed                           │
 │                                                     │
-│ ▇▇▇▇▇▇▇▇▇▇▇▇  pizza                        6  55%  │
-│ ▇▇▇▇▇▇▇▇      biryani                      4  36%  │
+│ ▇▇▇▇▇▇▇▇▇▇▇▇  pizza                        6  55%   │
+│ ▇▇▇▇▇▇▇▇      biryani                      4  36%   │
 │ ▇             momos                         1   9%  │
 │                                                     │
 │ x select · enter submit · esc close                 │
@@ -1245,7 +1245,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** Who am I talking to.
 
-**Commands.** `contact_info {jid}` for the row itself, `contact_list` for the address book behind "add to contacts" and for the picker that starts a chat with someone who has never written.
+**Commands.** `contact_info {jid}` for the row itself, `avatar {jid}` for the picture, `presence_subscribe {jid}` for the online line, `business_profile {jid}` when the contact is a business account, `block {jid, on}`, `chat_clear {chat_jid}` behind `x`, and `contact_list` for the address book behind "add to contacts" and for the picker that starts a chat with someone who has never written.
 
 **Regions.** The info pane, 34 columns.
 
@@ -1263,7 +1263,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 │ business account               │
 │ ────────────────────────────── │
 │ m  message                     │
-│ c  voice call          (beta)  │
+│ c  voice call        not yet   │
 │ b  block                       │
 │ l  add to label                │
 │ x  clear chat                  │
@@ -1272,11 +1272,11 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **States.** Loading (`loading…` in the status bar, the name from the chat row shown at once). No about (`no about`). No avatar (`initials`). Blocked (`blocked · b to unblock` in `danger`). Not on WhatsApp (`not on whatsapp` where the presence line is). Business (`business account` plus `view profile` when the backend returns business data).
 
-**Keys.** `m` message, `c` call, `b` block/unblock (confirm), `l` labels, `x` clear chat (confirm), `y` copy number, `Esc` close.
+**Keys.** `m` message, `c` call, `b` block/unblock (confirm), `l` labels, `x` clear chat (confirm), `y` copy number, `Esc` close. `c` does not place a call: `call_start` answers `unsupported`, and no screen sends it, so the key puts `calls aren't supported yet` in the status bar the way the call log does (10.21). A key that exists and explains is honest; a key that fails after the press is not.
 
-**Data.** `contact_info {jid}` for the name, about and presence, `avatar {jid}` for the picture, `business_profile {jid}` when the contact is a business account, and `block {jid, on}` to block or unblock. There is one blocking command and `on` is the whole of it: `block {jid, on: false}` is unblock, and a second command for it would be two ways to do one thing.
+**Data.** `contact_info {jid}` for the name, the phone, the about and whether it is a business account - and for nothing else: it carries no presence and no registration flag. The online line is `presence_subscribe {jid}` when the pane opens, drawn from the `presence` push (6.5). `avatar {jid}` for the picture, `business_profile {jid}` when the contact is a business account, and `block {jid, on}` to block or unblock. There is one blocking command and `on` is the whole of it: `block {jid, on: false}` is unblock, and a second command for it would be two ways to do one thing.
 
-`contact_info` is also what says whether a number is on WhatsApp, so the `not on whatsapp` state comes from this one answer rather than from a check of its own.
+`not on whatsapp` comes from `contact_check {phone}`, which answers that one boolean and nothing else. `contact_info` cannot answer it, so a screen that looked for the flag there would be reading a field that does not exist - and this section said it did until it was checked against the struct.
 
 **Gaps.** No common-groups list: a linked device is not given the intersection cheaply, so that section is absent rather than empty.
 
@@ -1341,11 +1341,11 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 ```
 ┌ Admin · Design crew ────────────────────────────────────────┐
 │ members                                                     │
-│   a  add members                              3 selected   │
+│   a  add members                              3 selected    │
 │   r  remove members                                         │
 │   p  promote to admin                                       │
 │   d  demote to member                                       │
-│   J  join requests                                  3 waiting│
+│   J  join requests                                 3 waiting│
 │ ─────────────────────────────────────────────────────────── │
 │ settings                                                    │
 │   n  name                              Design crew          │
@@ -1436,7 +1436,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Data.** `community_info{jid}`, `group_info` for the parent and each child.
 
-**Gaps.** Creating a community, adding or removing its groups, and community-level admin are not available to a linked device (3.2). The screen says `read-only` in its header instead of offering controls it cannot honour.
+**Gaps.** Creating a community, adding or removing its groups, and community-level admin are not available to a linked device (3.2). One `dim` line at the bottom of the screen says `read-only`, instead of controls it cannot honour.
 
 ### 10.18 Channels
 
@@ -1447,7 +1447,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 **Regions.** Rail section 2. The list is channels: name, subscriber count, last post time, `⌦` when muted. The thread is the channel: posts as messages, with reaction counts under each post, and `views`/`forwards` only when the account owns the channel.
 
 ```
-│ Design Weekly · 48.2k subscribers            ⌦        i    │
+│ Design Weekly · 48.2k subscribers            ⌦        i      │
 │ ──────────────────────────────────────────────────────────── │
 │                    12 December                               │
 │  new drop: the winter set                                    │
@@ -1618,7 +1618,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ```
 ┌ Profile ────────────────────────────────────────────────────┐
-│      ▛▀▀▀▀▜                                                │
+│      ▛▀▀▀▀▜                                                 │
 │      ▙▄▄▄▄▟         +91 98765 43210                         │
 │                     rahul@ s.whatsapp.net                   │
 │                                                             │
