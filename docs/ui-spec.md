@@ -838,7 +838,7 @@ shown.
 
 **Purpose.** The home screen. Everything starts here.
 
-**Commands.** `chats_list {archived}` fills the list; `chat_get {chat_jid}` refreshes one row when something about the chat itself changed (pinned, muted, archived, renamed) rather than a message arriving. A new message needs neither: it arrives as a push and the row is redrawn from it, which is why the list never re-queries on a message.
+**Commands.** `chats_list {archived}` fills the list, and it is the only read the list makes. `chat_get {chat_jid}` reads one row out of the daemon's own store, for a chat the list does not hold yet - opened from a notification or a deep link. Nothing about a chat needs a read after the fact: a whole chat arrives as `chat_upsert`, a pin, mute, archive or unread change arrives as `chat_flag_changed` carrying only the fields that changed, and a new message arrives as a message push the row is redrawn from. The list never re-queries because something moved.
 
 **Regions.**
 
@@ -864,6 +864,14 @@ Row plan, 2 lines, fixed:
 - Muted chats: the time and badge render in `faint` and the badge loses its fill.
 - Archived: not in the main list; the `+` chip opens them, or `a` moves a chat there.
 
+**Rows, and what moves them.** The row is two lines and everything on it comes from the chat row except the preview and the badge, which come from the last message. Five rules keep it honest:
+
+- **A chat that is open is read.** Messages arriving for the open chat, with the thread focused and at the bottom, do not raise the badge and do not bold the row. The badge counts what the user has not seen, not what arrived.
+- **A preview never shows what the user cannot see.** A view-once message previews as `photo` or `video` with no content. A deleted message previews as `this message was deleted` and stays until the next message replaces it. A poll previews as `poll: ` and its question. A system line previews as its own text. Anything else previews as its `preview_kind`: the row prints one short word per kind in 2.1, so `image` draws `photo` and `voice` draws `voice note 0:12`, and a kind the row does not know prints its own name rather than nothing.
+- **A send shows on the row it belongs to.** `send_queued` puts `queued` in `faint` after the preview; a failed `send_result` puts `failed · Ctrl-R to retry` in `danger` in the same place, and the row does not move.
+- **The selection survives the list.** When the selected row leaves (a delete, an archive, a filter change), the selection moves to the next row, or the previous one when it was the last, and focus stays in the list. The list never empties its selection and never takes focus back to the rail.
+- **Chips and the query compose.** The query filters within the active chip, so `unread` plus `rahul` means unread chats matching rahul. Archived chats are only in the archive view, and a query never pulls them back into the main list.
+
 **States.**
 
 | State | Shows |
@@ -875,16 +883,6 @@ Row plan, 2 lines, fixed:
 | Reconnecting | Same, different banner text |
 | Preview not yet fetched | Line 2 shows only the tick state; nothing else. No placeholder text, no shimmer |
 | Error loading | Keeps the cached list, toast, `Ctrl-R` |
-
-**Rows, and what moves them.** The row is two lines and everything on it comes from the chat row except the preview and the badge, which come from the last message. Five rules keep it honest:
-
-- **A chat that is open is read.** Messages arriving for the open chat, with the thread focused and at the bottom, do not raise the badge and do not bold the row. The badge counts what the user has not seen, not what arrived.
-- **A preview never shows what the user cannot see.** A view-once message previews as `photo` or `video` with no content. A deleted message previews as `this message was deleted` and stays until the next message replaces it. A poll previews as `poll: ` and its question. A system line previews as its own text. An attachment previews as its kind (`photo`, `voice note 0:12`, `document`).
-- **A send shows on the row it belongs to.** `send_queued` puts `queued` in `faint` after the preview; a failed `send_result` puts `failed · Ctrl-R to retry` in `danger` in the same place, and the row does not move.
-- **The selection survives the list.** When the selected row leaves (a delete, an archive, a filter change), the selection moves to the next row, or the previous one when it was the last, and focus stays in the list. The list never empties its selection and never takes focus back to the rail.
-- **Chips and the query compose.** The query filters within the active chip, so `unread` plus `rahul` means unread chats matching rahul. Archived chats are only in the archive view, and a query never pulls them back into the main list.
-
-`chat_get {chat_jid}` is for a chat-level change only. A row that arrives from `chat_upsert` carries the whole chat and needs no second read; a row whose flags changed arrives as `chat_flag_changed` and needs no read either. `chat_get` is for opening a chat the list has never seen.
 
 **Keys.** Section 8.3. Plus `Space` opens the action menu for the selected chat.
 
@@ -1803,6 +1801,7 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 
 **What the interface needs.**
 
+- **The two pairing commands do not go to the same place.** `account_login_qr` ignores `device_id` and asks the session host, because a sidecar has exactly one session and the slot is the bridge's idea; `account_login_code` passes the slot through to the bridge. On a bridge host the QR pairs the session, not the row the user picked, and the screen must not claim the QR belongs to the selected slot.
 - The passkey answer is the bridge's own object: `status`, `challenge`, `code`, `skip_handoff_ux`.
   The screen shows the status and the code and does not try to answer a WebAuthn assertion itself -
   that is the browser handoff's job, and a terminal cannot produce one.
@@ -1818,12 +1817,14 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 
 **Telling the states apart.** Four of these look alike from a distance and send the user to different places.
 
-- **A slot that is not linked, and a slot whose phone is offline, are different.** `GET /devices/{id}/login` answers 404 when the slot is not there at all and 403 when it is there and not logged in. 404 means the list is stale: re-read it, because the slot was removed somewhere else. 403 means the slot is real and wants pairing: show `not linked · p to pair`, not an error.
-- **The QR expires.** The code is good for about a minute. The screen counts it down (`expires in 42s`), and when it runs out it says `code expired · p for a new one` and stops showing a dead code. Nothing refreshes it behind the user's back: a QR that changes while it is being scanned is worse than one that expired.
+- **A slot that is not linked, and a slot whose phone is offline, are different.** `GET /devices/{id}/login` answers 404 when the slot is not there at all and 403 when it is there and not logged in. 404 means the list is stale: re-read it, because the slot was removed somewhere else. 403 means the slot is real and wants pairing: that is a state, not an error.
+- **The QR expires.** The code is good for about a minute. The screen counts it down (`expires in 42s`), and when it runs out it says so and stops showing a dead code. Nothing refreshes it behind the user's back: a QR that changes while it is being scanned is worse than one that expired.
 - **A successful remove takes the row with it.** The daemon re-reads the slots after `device_remove`, so the row leaves without a manual refresh. A device that was removed and stays on the screen is a device the user will try to remove again.
-- **Every row here comes from the bridge.** When the bridge is unreachable the screen is not empty and not an error toast: it says `the bridge is not running` once, in place of the rows, and `Ctrl-R` re-reads when it is back.
+- **Every row here comes from the bridge.** When the bridge is unreachable the screen is not empty and not an error toast: it says the bridge is not running once, in place of the rows, and `Ctrl-R` re-reads when it is back.
 
-**States.** Loading (`reading the slots…`), no slots (`no devices · p to pair one`), not linked (`not linked · p to pair`), code expired (`code expired · p for a new one`), bridge unreachable (`the bridge is not running`, in place of every row). A refused command keeps its row and shows the bridge's sentence under it; removing a slot is a confirmation, not a state.
+**States.** Loading (`reading the slots…`), no slots (`no devices`), not linked (`not linked · pair from the pairing group`), code expired (`code expired · pair again`), bridge unreachable (`the bridge is not running`, in place of every row). A refused command keeps its row and shows the bridge's sentence under it; removing a slot is a confirmation, not a state.
+
+**Gaps.** Nothing in the protocol creates a slot. The bridge client can (`POST /devices`, which takes a `device_id` and returns an empty slot for a phone to be linked to), but no command exposes that call, so an empty slot list stays empty: the empty state says `no devices` and offers nothing, because there is nothing this app can do about it. A slot is on this screen only when the bridge already had one.
 
 ### 10.31 Lists that are not chats
 
@@ -1997,137 +1998,6 @@ Every screen, state and overlay is **guilty until proven innocent**. A screen co
 ### 12.1 Where each entity field comes from
 
 | Entity field | Source |
-|---|---|---|---|
-| `Chat.jid`, `name`, `last_message_at`, `archived`, `ephemeral_secs`, `labels`, `unread`, `pinned`, `muted_until` | session app-state sync, normalised by the backend |
-| `Chat.preview`, `preview_kind` | the backend's own message store, last message per chat |
-| `Chat.unread_count` | backend count of incoming messages past the read watermark |
-| `Chat.draft`, `last_read_at` | local |
-| `Message.*` | session events and history sync, stored by the backend |
-| `Message.ack` | receipt events (`delivered`, `read`, `played`) |
-| `Message.edited_at` | edit events |
-| `Message.forwarded`, `view_once`, `expires_at`, `poll`, `location`, `contacts` | session message metadata |
-| `Media.*` | session metadata plus the backend's download cache |
-| `GroupDetail.*` | group info query plus participant query |
-| `ChannelInfo.*` | channel info query, `muted` and `following` from app state |
-| `CommunityInfo.*` | parent group info plus child group list |
-| `PrivacySettings.*` | privacy query, written back through `privacy_set` |
-| `Profile.*` | own profile query |
-| `StatusPost.*` | status send and delete results, kept locally |
-
-### 12.2 Open questions for whoever builds the backend
-
-These do not block the UI, but the UI assumes an answer:
-
-1. Does app-state sync give us pinned, muted and unread per chat reliably on a fresh pairing, or only after the phone pushes it? The UI shows a dot instead of a count when the count is not yet known, and the sort falls back to `last_message_at` alone when pinned state is empty.
-2. Does the sidecar surface a readable star flag, or do we keep stars local? The starred view's subtitle changes with the answer, and nothing else does.
-3. On reconnect, how much is refetched: the whole chat list, or a delta? The UI assumes the whole list plus the open chat's last page.
-4. Are receipt events reliable enough on a flaky link to drive ticks, or should the backend also reconcile own-message state after a reconnect?
-5. Does the local search index cover history the user has never opened? If it does not, the search overlay must state its scope in messages indexed, not in chats searched.
-
-**Answered since this was written**, because a spec that still asks is a spec that will be built
-twice:
-
-- 1. The backend keeps pinned, muted and unread itself and applies the phone's flags when app-state
-  sync delivers them (`ChatFlagChanged`), so the UI draws from local state. The dot-instead-of-count
-  rule still holds for a count that has not arrived yet.
-- 2. Stars are local. The bridge never lists a starred set - it only passes a star on to the phone -
-  so the starred view is joney's own, and its subtitle says so.
-- 3. The whole chat list, then a catch-up per chat that moved while the line was down
-  (`refresh_chats` then `history::catch_up`). Not a delta.
-- 4. Partly. A receipt that arrives is applied, and a store write that fails marks the chat to be
-  re-read from the phone on the next pass, so a lost tick repairs itself instead of waiting for
-  somebody to open the chat.
-- 5. Still open. The index covers what the store holds, which is what has been fetched, so the
-  overlay still states its scope in messages indexed.
-
-### 12.3 Deliberately out of scope for v1
-
-- Video playback inside the terminal.
-- Map tiles for locations.
-- WhatsApp's GIF search (a client-side provider, not part of the protocol) and the sticker pack directory. Both are replaced by libraries built from what the account already has, and both say so on screen.
-- Viewing other people's statuses (3.2).
-- Reacting to channel posts (3.2).
-- Creating or administering communities (3.2).
-- Group voice and video calls, and community calls.
-- Message translation, AI features, or anything that reads messages with a model.
-- Themes beyond one dark palette and one light palette.
-- Mouse support beyond the scroll wheel, if that turns out to be free.
-
-### 12.5 What is only true of the test fixture
-
-`crates/joney-daemon/tests/bridge.rs` stands in for the bridge in tests. It is faithful where it matters and wrong in a few named places, and these are the places a builder must not read as the shape of a live bridge.
-
-- **Delete, star and unstar answer with a `results` field.** The live bridge answers `Results: nil` on those routes. The daemon never reads the body there, so nothing breaks; a client that started reading it would pass in tests and fail live.
-- **`POST /devices` takes `device_id`.** There is no `name` field. A slot's login state comes from `GET /devices/{id}/login`: 404 when the slot is not there, 403 when it is there and not logged in.
-- **`DELETE /devices/*` drops the slot.** The fixture did not do that until it was fixed, and the gap hid a real defect: the daemon kept a removed device in its list. Treat the fixture's slot behaviour as proven, not as documentation of the bridge.
-- **The webhook events field is one comma-separated string,** not an array. `webhookFields` answers `webhook_url`, `webhook_secret_set`, `webhook_headers_set`, `webhook_events`, `webhook_insecure_skip_verify`.
-- **The fixture is always reachable.** It cannot produce `bridge_unavailable` or `timeout`; those are tested by pointing the client at a closed port and at a server that does not answer.
-
-### 12.4 One page summary, for the impatient
-
-Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
-
-## 11. Build order
-
-Four tiers. Tier 0 is the shortest path to a client that can be used for real messages, not a demo. Do not start a tier before the one below is finished and render-verified, because every later screen borrows the frame, the state vocabulary and the keymap from it.
-
-### Tier 0: a client he can actually use
-
-1. Frame and panes (section 5), palette (4.2), glyphs (4.3), status bar and banner (6).
-2. Connect and pair: 10.1, 10.2 with QR and pairing code.
-3. Chat list: 10.4 with All only, times, previews, sorting.
-4. Conversation: 10.5 with text, date dividers, grouping, own-message ticks, scroll and `PageUp` older.
-5. Composer: 10.7 with plain text, `Enter` send, `Ctrl-J` newline, optimistic send and reconcile.
-6. Live updates: `MessageNew`, `Receipt`, `AccountState`, plus the offline and reconnecting banner.
-7. Media, read-only: images as half-block tiles, documents as metadata rows, download on `Enter`.
-
-Done when: pair a real account, read a real conversation, send a real message, watch a reply arrive without touching anything, and the budgets in section 9 hold at 140x40.
-
-### Tier 1: it stops feeling like a viewer
-
-1. Unread, archive, pin, mute, all from app state, with mark read and unread.
-2. Message actions: reply, react, edit, revoke, delete, copy, star (10.12).
-3. Attachments out: image, document, video, with captions (10.9).
-4. Search: the local index (10.6) and jump to date.
-5. Message info, toasts and confirmations completed.
-6. Contact info (10.14) with avatars.
-
-Done when: a whole day of real use needs no other client for text, images and documents.
-
-### Tier 2: the rest of the composer and the social surfaces
-
-1. Emoji, sticker and GIF pickers (10.8).
-2. Voice notes: record, send, play, played receipt (10.10).
-3. Polls: compose, vote, results (10.13).
-4. Forwarding, multi-select, labels (10.25).
-5. Group info and the admin panel (10.15, 10.16), communities read-only (10.17).
-6. Channels: list, thread, info, directory (10.18) and channel creation (10.19).
-7. Settings: profile and photo (10.23), privacy (10.24), notifications, appearance, storage, accounts (10.22).
-8. Global search over the index (10.6).
-9. Starred view (10.26).
-
-Done when: nothing in the tier-2 list is missing from a week of real use.
-
-### Tier 3: the long tail
-
-1. Status posting and deleting (10.20).
-2. Diagnostics (10.27) and keyboard help generated from the dispatcher (10.28).
-3. Multi-account switching (10.3).
-4. Calls, as the declared surface in 10.21, wired to the real media path only if it is ever built.
-5. Scheduled sends, if they turn out to be wanted.
-6. Accessibility pass: an ascii glyph set, a light palette, and a contrast check at 4.5:1 for every colour pair.
-
-### How each screen is verified
-
-Every screen, state and overlay is **guilty until proven innocent**. A screen counts as done only when it has been rendered and looked at, at 140x40, 100x30 and 180x50, in each of its states, including the hard ones (offline, empty, no results, error, permission denied). A state that has never been drawn is not implemented, and a commit that adds one says which states were rendered.
-
----
-
-## 12. Appendix
-
-### 12.1 Where each entity field comes from
-
-| Entity field | Source |
 |---|---|
 | `Chat.jid`, `name`, `last_message_at`, `archived`, `ephemeral_secs`, `labels`, `unread`, `pinned`, `muted_until` | session app-state sync, normalised by the backend |
 | `Chat.preview`, `preview_kind` | the backend's own message store, last message per chat |
@@ -2184,6 +2054,10 @@ twice:
 - Themes beyond one dark palette and one light palette.
 - Mouse support beyond the scroll wheel, if that turns out to be free.
 
+### 12.4 One page summary, for the impatient
+
+Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
+
 ### 12.5 What is only true of the test fixture
 
 `crates/joney-daemon/tests/bridge.rs` stands in for the bridge in tests. It is faithful where it matters and wrong in a few named places, and these are the places a builder must not read as the shape of a live bridge.
@@ -2193,7 +2067,3 @@ twice:
 - **`DELETE /devices/*` drops the slot.** The fixture did not do that until it was fixed, and the gap hid a real defect: the daemon kept a removed device in its list. Treat the fixture's slot behaviour as proven, not as documentation of the bridge.
 - **The webhook events field is one comma-separated string,** not an array. `webhookFields` answers `webhook_url`, `webhook_secret_set`, `webhook_headers_set`, `webhook_events`, `webhook_insecure_skip_verify`.
 - **The fixture is always reachable.** It cannot produce `bridge_unavailable` or `timeout`; those are tested by pointing the client at a closed port and at a server that does not answer.
-
-### 12.4 One page summary, for the impatient
-
-Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
