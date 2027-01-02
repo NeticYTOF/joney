@@ -568,6 +568,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::SendLink { chat_jid, url, caption } => {
+            // A link message with no link in it is a message with nothing in it. The bridge takes
+            // whatever it is handed, so the refusal belongs here rather than at the other end.
+            if url.trim().is_empty() {
+                return Reply::err(
+                    id,
+                    ErrorCode::BadRequest,
+                    String::from("no link was named: a link message needs the address to send"),
+                );
+            }
             let client = daemon.bridge_client();
             let target = match target_for(&chat_jid) {
                 Ok(target) => target,
