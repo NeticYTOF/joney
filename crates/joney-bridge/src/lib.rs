@@ -36,6 +36,14 @@ pub use events::BridgeEvent;
 pub use ws::Socket;
 
 /// The phone digits of a phone JID, or `""` for a group/channel/lid.
+/// The device slot joney makes for itself on a bridge that has none.
+///
+/// One name, in one place: the link creates the slot with it, and the session host pairs through it.
+/// They were two literals - `"joney"` in `link.rs` and whatever the config said, which is empty by
+/// default - so the host asked the bridge to pair a device called `""` and the bridge answered 404,
+/// which read as "pairing is broken" rather than "we asked for the wrong slot".
+pub const DEFAULT_DEVICE: &str = "joney";
+
 pub fn phone_of(jid: &str) -> &str {
     joney_protocol::ChatKind::phone_of(jid)
 }

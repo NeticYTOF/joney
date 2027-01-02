@@ -171,6 +171,9 @@ impl Daemon {
         match section.host.trim() {
             "bridge" | "" => Ok(std::sync::Arc::new(joney_bridge::host::BridgeHost::new(
                 Client::new(config.bridge_config())?,
+                // Empty means "the slot the daemon is speaking for": the host asks the bridge for
+                // its list when it pairs, because which slot exists is not known until the link has
+                // made one (`host.rs`, `pair_start`).
                 config.bridge.device_id.clone(),
             ))),
             "sidecar" => {

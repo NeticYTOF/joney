@@ -2990,3 +2990,36 @@ async fn a_scheduled_reply_keeps_the_message_it_answers() {
     assert_eq!(sent["mentions"], json!(["30@s.whatsapp.net"]), "and keeps who it mentions");
     joney.end();
 }
+
+/// A bridge that will not start a pairing says which device it refused, and whether it knows it.
+///
+/// The real bridge answers 403 with no body for a slot it will not pair - gowa v10.9.0 does exactly
+/// that for a device its own list carries - so the person was left with "the bridge answered 403:
+/// Forbidden". The answer now says what happened, names the device, and says whether the bridge's own
+/// list has it, which is the difference between a bridge fault and a device that is not there.
+#[tokio::test]
+async fn a_refused_pairing_names_the_device_and_what_the_bridge_knows() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "pair-refused").await;
+    fake.refuses("GET /devices/*/login", 403, json!({}));
+
+    let refused = joney.ask(Command::AccountLoginQr { device_id: s("joney") }).await;
+    let err = refused.error.expect("a refusal carries a reason");
+    assert_eq!(err.code, ErrorCode::BridgeError, "a bridge that would not pair is a bridge error");
+    assert!(
+        err.message.contains("would not start a pairing"),
+        "what happened: {}",
+        err.message
+    );
+    assert!(
+        err.message.contains("one"),
+        "and which device - the slot the fake lists, not an empty name: {}",
+        err.message
+    );
+    assert!(
+        err.message.contains("bridge lists that device"),
+        "and that the bridge knows it: {}",
+        err.message
+    );
+    joney.end();
+}

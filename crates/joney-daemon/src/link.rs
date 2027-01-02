@@ -164,7 +164,7 @@ async fn connect_and_pump(daemon: Arc<Daemon>) -> anyhow::Result<Cycle> {
     // 2. Which slot are we? A bridge that has just been installed has none, and
     // a phone can only be linked to one that exists.
     if refresh_accounts(&daemon).await?.is_empty() {
-        client.device_add("joney").await?;
+        client.device_add(joney_bridge::DEFAULT_DEVICE).await?;
         refresh_accounts(&daemon).await?;
     }
     let Some(device) = daemon.active_device() else {

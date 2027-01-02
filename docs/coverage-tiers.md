@@ -31,28 +31,27 @@ anybody's WhatsApp.
 | metrics, and the half a bridge does not serve | `diagnostics` | real counters (`devices`, `system`, `go_version`, `uptime_seconds`) with `metrics: null` and `missing: ["metrics"]` - the command says which half it has |
 | a send with no account | `send_text` | `SendQueued`, then `SendResult { ok: false, error: "this account is not linked or not connected: WhatsApp client is not initialized" }` - the bridge's own words, carried to the interface |
 
-**Broken, and this is the finding of the tier: pairing does not work against a real bridge.**
-`account_login_qr` answers `{"code":"bridge_error","message":"the bridge answered 404: Not Found"}`,
-although the daemon lists a device named `joney` and opens its socket for it. Reproduced without the
-daemon at all, in three requests:
+**Fixed, and this is the finding of the tier: the daemon asked the bridge to pair a device called
+`""`.** `account_login_qr` answered `{"code":"bridge_error","message":"the bridge answered 404: Not
+Found"}`, although the daemon listed a device named `joney` and opened its socket for it. The device id
+came from `config.bridge.device_id`, which is empty by default, while the link creates its slot under a
+name of its own (`link.rs`) - so the request was `GET /devices//login`, and the bridge answered 404,
+which read as a broken bridge rather than as a request for the wrong slot.
 
-    POST /devices {"device_id":"joney"}   -> 200 {"id":"joney","state":"disconnected"}
-                                             bridge log: [DEVICE_MANAGER] created device placeholder joney
-    GET  /devices                         -> {"data":[{"id":"joney","state":"disconnected"}], "total":1}
-    GET  /devices/joney/login             -> 403, empty body
+The host now asks the bridge for its list when the config names no device, and pairs through the slot
+the daemon actually speaks for (`host.rs`, `pair_start`; `joney_bridge::DEFAULT_DEVICE` is the one name
+the link creates). Proven against gowa v10.9.0 with no phone linked:
 
-So the daemon's request is right: `domains/device/interfaces.go` binds `device_id`, which is exactly
-what `client.device_add` sends, and the slot it makes is the slot the bridge lists. The refusal is
-inside the bridge's own login path (`usecase/app.go`, `Login` -> `ensureClient` -> `GetQRChannel`), and
-it answers 403 with no body - which is why the daemon can only pass on "the bridge answered 404"; the
-status even varies between 403 and 404 depending on when the placeholder was created relative to the
-request. That is a bridge-side question (oblak), or a bridge command that makes a device ready to pair.
-**The daemon has nothing to change until the bridge offers a QR.**
+    account_login_qr -> {"ok": true, "result": {"expires_in": 30, "kind": "qr", "png": [137, 80, 78, 71, ...]}}
 
-A wrong first read, kept because it is the kind that costs an hour: I probed `POST /devices
-{"name":"probe"}`, got a UUID back, and concluded the bridge ignores the caller's id. The field is
-`device_id`; `name` is not a field at all, so the bridge made one up. A field-name diff is not
-evidence.
+A real PNG, fetched from the bridge's own `qr_link` (`http://127.0.0.1:3000/statics/qrcode/scan-qr-...png`).
+**Pairing works; only scanning the code needs his phone.**
+
+Two wrong reads on the way, kept because together they cost the hour: first I posted `{"name":"probe"}`
+to `POST /devices`, got a UUID back and concluded the bridge ignores the caller's id - the field is
+`device_id`, and `name` is not a field at all; then I concluded the bridge refuses to pair a placeholder
+device. Both times the daemon was asking for a slot that was not the one it was using. A field-name
+diff is not evidence, and a refusal is not a diagnosis until the request is read.
 
 ## Tier 3 - needs his phone
 
@@ -69,6 +68,7 @@ That is a morning thing, with him, not a 5am thing.
     $env:JONEY_HOME = <a scratch home>
     .\target\debug\joney.exe daemon  # in another window
     .\target\debug\joney.exe doctor
-    # then drive the pipe: subscribe, account_list, account_login_qr, diagnostics, send_text
+    # then drive the pipe: subscribe, account_list, account_login_qr (a QR comes back), diagnostics,
+    # and a send_text (refused, with the bridge's own words)
 
 Stop both afterwards. Nothing in this tier links an account, so nothing in it can send a message.
