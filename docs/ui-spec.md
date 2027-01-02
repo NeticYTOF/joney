@@ -1619,7 +1619,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **Purpose.** Your own identity as other people see it.
 
-**Commands.** `profile_photo_remove` and the photo set, and `contact_info {jid}` for the read-back. Removing a photo has no confirmation the other side can see: it disappears for everyone, and the screen says so before it sends.
+**Commands.** `profile_get` for the name and the about, `avatar {jid}` for the picture - `profile_get` carries no photo, and asking `contact_info` for your own profile is asking a contact-shaped reply for your own - `profile_set {field, value}` to write one of them, and `profile_photo_remove` to take the picture off. Removing a photo has no confirmation the other side can see: it disappears for everyone, and the screen says so before it sends.
 
 **Regions.** The Profile section, 60 columns.
 
@@ -1645,7 +1645,7 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 | Name empty | `a name can't be empty`, save disabled |
 | About too long | Counter at 130 characters, limit 139 |
 | Photo upload | `uploading…` on the row, progress in the status bar |
-| Photo too large | `that image is 4.1 MB, the limit is 2 MB`, nothing uploaded |
+| Photo too large | `that image is 4.1 MB, the limit is 2 MB`, nothing uploaded. The limit is the bridge's own and is not on the wire yet - `daemon_status`'s `caps` when it lands (10.27) |
 | Upload failed | Toast, previous photo restored |
 | Remove photo | Confirm: `remove your profile photo? contacts will see initials.` |
 
@@ -1657,13 +1657,13 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **Keys.** `e` edit the selected field, `c` change photo (file browser, images only, square crop preview), `Delete` remove photo (confirm), `Enter` save, `Esc` cancel.
 
-**Data.** `profile_get`, `profile_set {field, value}` where `field` is `pushname`, `about` or `photo`, and `profile_photo_remove`. A photo is a **path**: the value is a file on this machine and the daemon reads it and uploads it, because bytes do not belong in a JSON command. There is no push for a profile change: `profile_set`'s reply is the confirmation, and a change made on the phone is discovered by re-reading `profile_get`.
+**Data.** `profile_get`, which answers jid, phone, name, about and `is_business` and nothing else; `avatar {jid}` for the picture, cached as a 32x32 blob (9); `profile_set {field, value}` where `field` is `pushname`, `about` or `photo`; and `profile_photo_remove`. A photo is a **path**: the value is a file on this machine and the daemon reads it and uploads it, because bytes do not belong in a JSON command. There is no push for a profile change: `profile_set`'s reply is the confirmation, and a change made on the phone is discovered by re-reading `profile_get`.
 
 ### 10.24 Privacy
 
 **Purpose.** Read the account's privacy settings. This build cannot change them: the bridge reads them and has no route that writes one, so the change is made on the phone and the screen says so rather than offering a control that would fail.
 
-**Commands.** `privacy_get` answers every setting at once, in five fields: `last_seen`, `profile` (the photo), `status`, `read_receipts`, `group_add`. `privacy_set {field, value}` exists in the protocol and answers `unsupported` with the bridge's own sentence, so nothing on this screen may be wired to it: the row would move, the write would fail, and the user would believe a setting had changed that had not. `status_privacy` answers the same way and points at `privacy_get`.
+**Commands.** `privacy_get` answers the settings in the transport's own words, never in an enum of ours, because a wrong mapping silently sets the wrong thing: `last_seen`, `profile_photo`, `status`, `read_receipts`, `group_add`, and two fields that matter more than they look. **`about`** is a sixth setting the reply carries but cannot fill - the client's model does not name it, so the daemon cannot tell a setting the bridge left out from one it never sent, and it answers empty; the row is drawn only when it has a value, never as a blank setting that looks like "nobody". **`writable`** is the other, and it is false: `privacy_set {field, value}` answers `unsupported` whatever that flag says, so nothing here may be wired to a write - the row would move, the write would fail, and the user would believe a setting had changed that had not. `status_privacy` answers the same way and points at this reply.
 
 **Regions.** The Privacy section, one row per setting with its value on the right. There is no change column, because there is nothing to change here.
 
