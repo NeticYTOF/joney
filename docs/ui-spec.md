@@ -1515,6 +1515,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 **Purpose.** Read and write the account's privacy settings. Writable in this build; the session supports it.
 
+**Commands.** `privacy_get` for every setting at once, `privacy_set {field, value}` to write one. One command writes one field, so a screen that saves a whole form sends one command per changed row rather than one command with eleven fields: a refusal then names the row that was refused, and the rest of the form still saves. `field` is the name the reply used, not the label on screen.
+
 **Regions.** The Privacy section, one row per setting with its current value on the right.
 
 ```
@@ -1698,61 +1700,191 @@ without those routes, and it is the one screen that has to open when everything 
 ### 10.33 Every command added after the first draft
 
 The block in §2.2 is the surface. This is the same surface with what each command puts on the screen
-and what the screen has to do to use it. A command whose row says "see 10.30" is covered there in
-full; the rest are one line each.
+and what the screen has to do to use it. The **Screen** column is where each command belongs: that section names the command and the fields it takes, and is the place to read before writing the call. A number with `+1` after it means a second screen uses the command as well.
 
-| Command | What it shows | What the interface needs |
-|---|---|---|
-| `send_link` | a pasted link and its caption, as one message | the url comes from the composer's text; no preview is built here, so draw the link as a link |
-| `send_contact` | a contact card: name and number | name is required, phone is optional - the phone picks one when it is absent |
-| `send_location` | a pin with an optional label and address | there is no map in a terminal: take coordinates or a place name in a field, and show the label the bridge echoes |
-| `schedule_send` | the scheduled-send flow | see 10.29: the reply is a schedule id, not a message, and nothing is drawn in the thread |
-| `schedule_change` | pause, resume or cancel on one schedule | one command with an action; the row updates from the reply |
-| `schedules_list` | the pending and failed schedules | see 10.29 |
-| `chats_list` | the chat list, archived included or not | the first screen; `archived` decides whether archived chats sit in the list or behind the archive view |
-| `chat_get` | one chat's row | for a chat opened by id - a deep link, a notification - before the list has it |
-| `load_around` | the page of messages around a timestamp | jump-to-date; the reply is a page that need not touch what the thread already holds |
-| `search_all` | messages matching a query across chats | results grouped by chat with a count each; `chats` caps how many chats are searched, so say when the cap was hit |
-| `search_in_chat` | matches inside one chat | the in-conversation search; a result jumps to that message's position |
-| `starred_list` | starred messages | grouped by chat, newest first; the limit is the reply's, so say when it truncated |
-| `message_info` | ack, starred, edited_at and the message | the info panel; edits are a history - show the list, not just the last |
-| `message_pin` | pin or unpin one message | a pin bar in the conversation; the pinned set comes from the chat row, not from this reply |
-| `groups_list` | the groups this account is in | a rail section; a group row opens the same conversation as its chat row |
-| `group_create` | a new group | name plus a participant picker; the reply is the new group's id, so the screen can open it |
-| `group_photo` | a new group photo | a file picker; the photo is a path on this machine |
-| `group_export` | the member list as CSV | the reply is where the file was written: offer to reveal it, never render the CSV in the frame |
-| `group_export_participants` | the member list built here instead of fetched | for a bridge that cannot serve the CSV; prefer `group_export` when it can |
-| `group_info_from_link` | a preview of an invite before joining | show name, member count and inviter, then `group_join{link}`; never join on paste |
-| `newsletters_list` | channels followed or owned | a rail section; owned channels carry the admin controls |
-| `channel_live_updates` | which channels have live updates available | a badge in the channel list - availability, not a subscription |
-| `channel_subscribe_live_updates` | live updates on for one channel | a toggle in channel info; the bridge does not remember it for us |
-| `channel_unsubscribe_live_updates` | and off | the same toggle, the other way |
-| `channel_message_updates` | posts since a server id | the incremental read behind live updates; `after` is the last server id drawn |
-| `channel_download` | the file behind a post | the reply says where it landed; the same viewer as a message's media |
-| `chat_clear` | empties a chat, keeps the row | destructive, needs a confirm; the chat stays in the list |
-| `chat_delete` | removes a chat | destructive, needs a confirm; leave the conversation and return to the list |
-| `draft_set` | the unsent text in a chat | call it on blur and on switching chats, not on every keystroke |
-| `block` | block or unblock a person | contact info; a blocked person's messages still arrive and are marked |
-| `blocklist_list` | who is blocked | Settings; unblocking is `block{jid, on: false}` |
-| `contact_check` | whether a number is on WhatsApp | the new-chat field; it also answers the JID to send to |
-| `business_profile` | a business account's profile | contact info, when the account is a business |
-| `presence_set` | the account's own online state | Settings; turning it on stops the phone getting push notifications, so the copy has to say so |
-| `profile_photo_remove` | takes the profile photo off | the profile screen; the photo becomes the initials fallback |
-| `labels_list` | the labels and their colours | the rail's label section and the chips in the chat list |
-| `status_list` | status posts | the status screen; the viewer is 10.20 |
-| `status_privacy` | who can see statuses | read-only: `privacy_set` refuses, so do not draw an editable control |
-| `daemon_status` | the daemon's own state, store path, socket | diagnostics |
-| `hello` | the handshake and the protocol version | a version mismatch is a banner, not a dialog |
-| `diagnostics` | the bridge's counters and what it does not serve | see 10.32: it never fails, and a missing half is a normal answer |
-| `storage_info` | bytes and counts for the store and media cache | Settings, storage section |
-| `clear_cache` | empties one cache | the only destructive control there; needs a confirm |
-| `community_link`, `community_unlink` | refused | do not draw them: the bridge only says whether a group belongs to a community |
-| `device_get`, `device_remove` | one slot; removing it | see 10.30 |
-| `device_passkey`, `device_passkey_response`, `device_passkey_confirm` | the pairing challenge and its handoff | see 10.30: the terminal shows the status and the code, never answers an assertion |
-| `device_webhook`, `device_webhook_patch` | the webhook as it stands, and a partial change | see 10.30: credentials are write-only, a patch carries only what changed |
-| `device_proxy`, `device_proxy_set`, `device_proxy_check` | the proxy, setting it, checking it | see 10.30: an empty url means the global proxy |
+| Command | What it shows | What the interface needs | Screen |
+|---|---|---|---|
+| `send_link` | a pasted link and its caption, as one message | the url comes from the composer's text; no preview is built here, so draw the link as a link | 10.7 |
+| `send_contact` | a contact card: name and number | name is required, phone is optional - the phone picks one when it is absent | 10.7 |
+| `send_location` | a pin with an optional label and address | there is no map in a terminal: take coordinates or a place name in a field, and show the label the bridge echoes | 10.7 |
+| `schedule_send` | the scheduled-send flow | see 10.29: the reply is a schedule id, not a message, and nothing is drawn in the thread | 10.29 |
+| `schedule_change` | pause, resume or cancel on one schedule | one command with an action; the row updates from the reply | 10.29 |
+| `schedules_list` | the pending and failed schedules | see 10.29 | 10.29 |
+| `chats_list` | the chat list, archived included or not | the first screen; `archived` decides whether archived chats sit in the list or behind the archive view | 10.4 |
+| `chat_get` | one chat's row | for a chat opened by id - a deep link, a notification - before the list has it | 10.4 +1 |
+| `load_around` | the page of messages around a timestamp | jump-to-date; the reply is a page that need not touch what the thread already holds | 10.5 +1 |
+| `search_all` | messages matching a query across chats | results grouped by chat with a count each; `chats` caps how many chats are searched, so say when the cap was hit | 10.6 |
+| `search_in_chat` | matches inside one chat | the in-conversation search; a result jumps to that message's position | 10.6 |
+| `starred_list` | starred messages | grouped by chat, newest first; the limit is the reply's, so say when it truncated | 10.22 |
+| `message_info` | ack, starred, edited_at and the message | the info panel; edits are a history - show the list, not just the last | 10.5 +1 |
+| `message_pin` | pin or unpin one message | a pin bar in the conversation; the pinned set comes from the chat row, not from this reply | 10.5 +1 |
+| `groups_list` | the groups this account is in | a rail section; a group row opens the same conversation as its chat row | 10.15 +1 |
+| `group_create` | a new group | name plus a participant picker; the reply is the new group's id, so the screen can open it | 10.16 |
+| `group_photo` | a new group photo | a file picker; the photo is a path on this machine | 10.16 |
+| `group_export` | the member list as CSV | the reply is where the file was written: offer to reveal it, never render the CSV in the frame | 10.16 |
+| `group_export_participants` | the member list built here instead of fetched | for a bridge that cannot serve the CSV; prefer `group_export` when it can | 10.15 |
+| `group_info_from_link` | a preview of an invite before joining | show name, member count and inviter, then `group_join{link}`; never join on paste | 10.15 |
+| `newsletters_list` | channels followed or owned | a rail section; owned channels carry the admin controls | 10.18 +1 |
+| `channel_live_updates` | which channels have live updates available | a badge in the channel list - availability, not a subscription | 10.18 +1 |
+| `channel_subscribe_live_updates` | live updates on for one channel | a toggle in channel info; the bridge does not remember it for us | 10.18 |
+| `channel_unsubscribe_live_updates` | and off | the same toggle, the other way | 10.18 |
+| `channel_message_updates` | posts since a server id | the incremental read behind live updates; `after` is the last server id drawn | 10.18 |
+| `channel_download` | the file behind a post | the reply says where it landed; the same viewer as a message's media | 10.18 |
+| `chat_clear` | empties a chat, keeps the row | destructive, needs a confirm; the chat stays in the list | 10.5 |
+| `chat_delete` | removes a chat | destructive, needs a confirm; leave the conversation and return to the list | 10.5 |
+| `draft_set` | the unsent text in a chat | call it on blur and on switching chats, not on every keystroke | 10.7 |
+| `block` | block or unblock a person | contact info; a blocked person's messages still arrive and are marked | 10.1 +5 |
+| `blocklist_list` | who is blocked | Settings; unblocking is `block{jid, on: false}` | 10.31 |
+| `contact_check` | whether a number is on WhatsApp | the new-chat field; it also answers the JID to send to | 10.11 |
+| `business_profile` | a business account's profile | contact info, when the account is a business | 10.14 |
+| `presence_set` | the account's own online state | Settings; turning it on stops the phone getting push notifications, so the copy has to say so | 10.22 |
+| `profile_photo_remove` | takes the profile photo off | the profile screen; the photo becomes the initials fallback | 10.23 |
+| `labels_list` | the labels and their colours | the rail's label section and the chips in the chat list | 10.31 |
+| `status_list` | status posts | the status screen; the viewer is 10.20 | 10.20 |
+| `status_privacy` | who can see statuses | read-only: `privacy_set` refuses, so do not draw an editable control | 10.20 |
+| `daemon_status` | the daemon's own state, store path, socket | diagnostics | 10.27 +2 |
+| `hello` | the handshake and the protocol version | a version mismatch is a banner, not a dialog | 10.32 |
+| `diagnostics` | the bridge's counters and what it does not serve | see 10.32: it never fails, and a missing half is a normal answer | 10.27 +3 |
+| `storage_info` | bytes and counts for the store and media cache | Settings, storage section | 10.22 +2 |
+| `clear_cache` | empties one cache | the only destructive control there; needs a confirm | 10.22 +2 |
+| `community_link`, `community_unlink` | refused | do not draw them: the bridge only says whether a group belongs to a community | 10.17 |
+| `device_get`, `device_remove` | one slot; removing it | see 10.30 | 10.30 |
+| `device_passkey`, `device_passkey_response`, `device_passkey_confirm` | the pairing challenge and its handoff | see 10.30: the terminal shows the status and the code, never answers an assertion | 10.30 |
+| `device_webhook`, `device_webhook_patch` | the webhook as it stands, and a partial change | see 10.30: credentials are write-only, a patch carries only what changed | 10.30 |
+| `device_proxy`, `device_proxy_set`, `device_proxy_check` | the proxy, setting it, checking it | see 10.30: an empty url means the global proxy | 10.30 |
 
 ---
+
+## 11. Build order
+
+Four tiers. Tier 0 is the shortest path to a client that can be used for real messages, not a demo. Do not start a tier before the one below is finished and render-verified, because every later screen borrows the frame, the state vocabulary and the keymap from it.
+
+### Tier 0: a client he can actually use
+
+1. Frame and panes (section 5), palette (4.2), glyphs (4.3), status bar and banner (6).
+2. Connect and pair: 10.1, 10.2 with QR and pairing code.
+3. Chat list: 10.4 with All only, times, previews, sorting.
+4. Conversation: 10.5 with text, date dividers, grouping, own-message ticks, scroll and `PageUp` older.
+5. Composer: 10.7 with plain text, `Enter` send, `Ctrl-J` newline, optimistic send and reconcile.
+6. Live updates: `MessageNew`, `Receipt`, `AccountState`, plus the offline and reconnecting banner.
+7. Media, read-only: images as half-block tiles, documents as metadata rows, download on `Enter`.
+
+Done when: pair a real account, read a real conversation, send a real message, watch a reply arrive without touching anything, and the budgets in section 9 hold at 140x40.
+
+### Tier 1: it stops feeling like a viewer
+
+1. Unread, archive, pin, mute, all from app state, with mark read and unread.
+2. Message actions: reply, react, edit, revoke, delete, copy, star (10.12).
+3. Attachments out: image, document, video, with captions (10.9).
+4. Search: the local index (10.6) and jump to date.
+5. Message info, toasts and confirmations completed.
+6. Contact info (10.14) with avatars.
+
+Done when: a whole day of real use needs no other client for text, images and documents.
+
+### Tier 2: the rest of the composer and the social surfaces
+
+1. Emoji, sticker and GIF pickers (10.8).
+2. Voice notes: record, send, play, played receipt (10.10).
+3. Polls: compose, vote, results (10.13).
+4. Forwarding, multi-select, labels (10.25).
+5. Group info and the admin panel (10.15, 10.16), communities read-only (10.17).
+6. Channels: list, thread, info, directory (10.18) and channel creation (10.19).
+7. Settings: profile and photo (10.23), privacy (10.24), notifications, appearance, storage, accounts (10.22).
+8. Global search over the index (10.6).
+9. Starred view (10.26).
+
+Done when: nothing in the tier-2 list is missing from a week of real use.
+
+### Tier 3: the long tail
+
+1. Status posting and deleting (10.20).
+2. Diagnostics (10.27) and keyboard help generated from the dispatcher (10.28).
+3. Multi-account switching (10.3).
+4. Calls, as the declared surface in 10.21, wired to the real media path only if it is ever built.
+5. Scheduled sends, if they turn out to be wanted.
+6. Accessibility pass: an ascii glyph set, a light palette, and a contrast check at 4.5:1 for every colour pair.
+
+### How each screen is verified
+
+Every screen, state and overlay is **guilty until proven innocent**. A screen counts as done only when it has been rendered and looked at, at 140x40, 100x30 and 180x50, in each of its states, including the hard ones (offline, empty, no results, error, permission denied). A state that has never been drawn is not implemented, and a commit that adds one says which states were rendered.
+
+---
+
+## 12. Appendix
+
+### 12.1 Where each entity field comes from
+
+| Entity field | Source |
+|---|---|---|---|
+| `Chat.jid`, `name`, `last_message_at`, `archived`, `ephemeral_secs`, `labels`, `unread`, `pinned`, `muted_until` | session app-state sync, normalised by the backend |
+| `Chat.preview`, `preview_kind` | the backend's own message store, last message per chat |
+| `Chat.unread_count` | backend count of incoming messages past the read watermark |
+| `Chat.draft`, `last_read_at` | local |
+| `Message.*` | session events and history sync, stored by the backend |
+| `Message.ack` | receipt events (`delivered`, `read`, `played`) |
+| `Message.edited_at` | edit events |
+| `Message.forwarded`, `view_once`, `expires_at`, `poll`, `location`, `contacts` | session message metadata |
+| `Media.*` | session metadata plus the backend's download cache |
+| `GroupDetail.*` | group info query plus participant query |
+| `ChannelInfo.*` | channel info query, `muted` and `following` from app state |
+| `CommunityInfo.*` | parent group info plus child group list |
+| `PrivacySettings.*` | privacy query, written back through `privacy_set` |
+| `Profile.*` | own profile query |
+| `StatusPost.*` | status send and delete results, kept locally |
+
+### 12.2 Open questions for whoever builds the backend
+
+These do not block the UI, but the UI assumes an answer:
+
+1. Does app-state sync give us pinned, muted and unread per chat reliably on a fresh pairing, or only after the phone pushes it? The UI shows a dot instead of a count when the count is not yet known, and the sort falls back to `last_message_at` alone when pinned state is empty.
+2. Does the sidecar surface a readable star flag, or do we keep stars local? The starred view's subtitle changes with the answer, and nothing else does.
+3. On reconnect, how much is refetched: the whole chat list, or a delta? The UI assumes the whole list plus the open chat's last page.
+4. Are receipt events reliable enough on a flaky link to drive ticks, or should the backend also reconcile own-message state after a reconnect?
+5. Does the local search index cover history the user has never opened? If it does not, the search overlay must state its scope in messages indexed, not in chats searched.
+
+**Answered since this was written**, because a spec that still asks is a spec that will be built
+twice:
+
+- 1. The backend keeps pinned, muted and unread itself and applies the phone's flags when app-state
+  sync delivers them (`ChatFlagChanged`), so the UI draws from local state. The dot-instead-of-count
+  rule still holds for a count that has not arrived yet.
+- 2. Stars are local. The bridge never lists a starred set - it only passes a star on to the phone -
+  so the starred view is joney's own, and its subtitle says so.
+- 3. The whole chat list, then a catch-up per chat that moved while the line was down
+  (`refresh_chats` then `history::catch_up`). Not a delta.
+- 4. Partly. A receipt that arrives is applied, and a store write that fails marks the chat to be
+  re-read from the phone on the next pass, so a lost tick repairs itself instead of waiting for
+  somebody to open the chat.
+- 5. Still open. The index covers what the store holds, which is what has been fetched, so the
+  overlay still states its scope in messages indexed.
+
+### 12.3 Deliberately out of scope for v1
+
+- Video playback inside the terminal.
+- Map tiles for locations.
+- WhatsApp's GIF search (a client-side provider, not part of the protocol) and the sticker pack directory. Both are replaced by libraries built from what the account already has, and both say so on screen.
+- Viewing other people's statuses (3.2).
+- Reacting to channel posts (3.2).
+- Creating or administering communities (3.2).
+- Group voice and video calls, and community calls.
+- Message translation, AI features, or anything that reads messages with a model.
+- Themes beyond one dark palette and one light palette.
+- Mouse support beyond the scroll wheel, if that turns out to be free.
+
+### 12.5 What is only true of the test fixture
+
+`crates/joney-daemon/tests/bridge.rs` stands in for the bridge in tests. It is faithful where it matters and wrong in a few named places, and these are the places a builder must not read as the shape of a live bridge.
+
+- **Delete, star and unstar answer with a `results` field.** The live bridge answers `Results: nil` on those routes. The daemon never reads the body there, so nothing breaks; a client that started reading it would pass in tests and fail live.
+- **`POST /devices` takes `device_id`.** There is no `name` field. A slot's login state comes from `GET /devices/{id}/login`: 404 when the slot is not there, 403 when it is there and not logged in.
+- **`DELETE /devices/*` drops the slot.** The fixture did not do that until it was fixed, and the gap hid a real defect: the daemon kept a removed device in its list. Treat the fixture's slot behaviour as proven, not as documentation of the bridge.
+- **The webhook events field is one comma-separated string,** not an array. `webhookFields` answers `webhook_url`, `webhook_secret_set`, `webhook_headers_set`, `webhook_events`, `webhook_insecure_skip_verify`.
+- **The fixture is always reachable.** It cannot produce `bridge_unavailable` or `timeout`; those are tested by pointing the client at a closed port and at a server that does not answer.
+
+### 12.4 One page summary, for the impatient
+
+Four panes: rail, list, thread, info, with a status bar and a banner. One accent, no gradients, no emoji in chrome, 12-hour clock. One overlay at a time, one announcement per cause in the status bar, one banner for connection state, three toasts maximum. Keys are letters in lists and `Ctrl`-modified for anything global; `Esc` always goes back and `q` quits. Only what is on screen is rendered, decoded or fetched; media decodes at display size and is culled when it scrolls away; history loads only when asked for. Group admin, channels including creation, polls, profile and photo, privacy writes, presence and labels are all achievable and all specced. Where a linked device genuinely cannot do something, which is a short list in 3.2, the screen says so in one line instead of faking it.
 
 ## 11. Build order
 
