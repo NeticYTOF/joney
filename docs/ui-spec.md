@@ -663,7 +663,6 @@ The message cursor is a `raised` background on the whole row plus an `accent` 1-
 | `Ctrl-G` | GIF picker |
 | `Ctrl-P` | New poll: opens the poll dialog when the input is empty (10.13) |
 | `Ctrl-O` | Attach: file browser |
-| `Ctrl-R` | Voice note: start, then `Enter` sends, `Esc` cancels |
 | `Ctrl-V` | Paste. A pasted image becomes an attachment; a pasted URL offers a link preview |
 | `Up` when the composer is empty | Edit the last message you sent |
 | `@` | Mention autocomplete in a group |
@@ -757,7 +756,7 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 
 **Keys.** `Ctrl-R` retry, `Ctrl-,` settings, `Ctrl-L` diagnostics, `Ctrl-Q` quit.
 
-**Data.** `diagnostics` for the bridge's version, its media size limits and what it serves, and `account_list` for the slots: `device_id`, `display_name`, `jid`, `phone`, `is_business` and `state`. `state` is the one that matters here: `disconnected`, `logged_in` or `logged_out`, and it is a state rather than a pair of booleans, so the screen branches on it once instead of asking two questions that can disagree.
+**Data.** `daemon_status` for the bridge's version and reachability, `diagnostics` for the bridge's own counters, and `account_list` for the slots: `device_id`, `display_name`, `jid`, `phone`, `is_business` and `state`. `state` is the one that matters here: `disconnected`, `logged_in` or `logged_out`, and it is a state rather than a pair of booleans, so the screen branches on it once instead of asking two questions that can disagree.
 
 **When the daemon dies.** The interface starts the daemon, so it can also lose it. If the daemon exits after starting, this screen comes back with `can't reach the joney backend`, the address it tried, and the last line of the log under it, and `Ctrl-R` tries again. It does not freeze on the last frame it had: a screen that stops updating and says nothing is indistinguishable from an app that is working and has nothing to say.
 
@@ -1029,20 +1028,6 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 - **Hint line.** Contextual: default is the send/newline hint; in edit mode it is `editing · enter save · esc cancel`; with a pending attachment it is `1 attachment · enter send · ctrl-o add another · esc remove`.
 - **Edit mode.** Editing a message replaces the input content, the reply bar becomes `editing your message`, and the original message is dimmed in the thread with a marker.
 
-**States.**
-
-| State | Shows |
-|---|---|
-| Empty | Placeholder in `faint`: `message <chat name>` |
-| Draft restored | The draft text, and `draft restored` in the status bar once |
-| Sending | Message already in the thread with `◌`; input cleared immediately |
-| Queued (offline or pacing) | `queued · sends when connected` in the status bar, count on the right |
-| Send failed | The row turns `danger`, the input is refilled only if the user asks with `Enter` on the failed row |
-| Too long | `WhatsApp's limit is 65,536 characters` and the counter appears at 60,000 |
-| Attachment too big | `that file is 68 MB, the limit is 50 MB` from `diagnostics` |
-| Not allowed | Announcement group and not admin: input replaced by `only admins can post here` |
-| Rate limited | `pacing · next in 6s` right-aligned, input stays usable, messages queue |
-
 **Several files are several messages.** The picker selects up to 10 (10.9) and the composer sends them one at a time, in the order they were picked, each with its own `client_id` and its own row: one send that carries ten files is ten things that can fail separately, and a single row would have to say which of them did. The hint line counts them (`3 attachments · enter send · ctrl-o add another · esc remove`), the caption applies to the first file only, and a failure on the fourth leaves the first three where they are.
 
 **While it sends.** Six rules, and the first two are the ones that lose a person's words when they are wrong.
@@ -1054,9 +1039,23 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 - **The limit is enforced on input, not on send.** At 65,536 characters the input stops accepting text, and the counter is shown from 60,000. A paste longer than that is truncated at the limit with `pasted 60,000 of 71,204 characters`, so nothing is silently dropped.
 - **A paste keeps its newlines.** Pasted line breaks become newlines in the input, the same as `Ctrl-J`, and the composer grows to its five rows and then scrolls.
 
+**States.**
+
+| State | Shows |
+|---|---|
+| Empty | Placeholder in `faint`: `message <chat name>` |
+| Draft restored | The draft text, and `draft restored` in the status bar once |
+| Sending | Message already in the thread with `◌`; input cleared immediately |
+| Queued (offline or pacing) | `queued · sends when connected` in the status bar, count on the right |
+| Send failed | The row turns `danger`, the input is refilled only if the user asks with `Enter` on the failed row |
+| Too long | `WhatsApp's limit is 65,536 characters` and the counter appears at 60,000 |
+| Attachment too big | `that file is 68 MB, the limit is 50 MB`, the limit being the bridge's own (10.27) |
+| Not allowed | Announcement group and not admin: input replaced by `only admins can post here` |
+| Rate limited | `pacing · next in 6s` right-aligned, input stays usable, messages queue |
+
 **Keys.** Section 8.5.
 
-**Data.** `send_text {chat_jid, text, reply_to, mentions, client_id}`, `typing {chat_jid, state}`, `diagnostics` for the size limits and the rate-limit behaviour. A paced send comes back as the `rate_limited` code with the bridge's own sentence in `message`, and the composer shows that sentence rather than composing its own.
+**Data.** `send_text {chat_jid, text, reply_to, mentions, client_id}`, `typing {chat_jid, state}`, `diagnostics` for the rate-limit behaviour. The media size limits are the bridge's own and are not on the wire yet (10.27). A paced send comes back as the `rate_limited` code with the bridge's own sentence in `message`, and the composer shows that sentence rather than composing its own.
 
 **Gaps.** There is no delivery guarantee beyond what receipts report; a queued message that fails after a reconnect is reported once, not retried silently.
 
@@ -1074,7 +1073,7 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **States.** Loading (sticker grid first paint): empty grid, status bar `loading stickers…`. Empty: `no stickers in this chat yet` / `+ to send one`. Error: toast, grid keeps what it had.
 
-**Data.** `send_media {kind: sticker}` for a sticker, `send_media {kind: gif}` for a GIF, and `diagnostics` for the size limits. The emoji picker sends nothing: it inserts a character into the composer, and the composer sends it as text.
+**Data.** `send_media {kind: sticker}` for a sticker, `send_media {kind: gif}` for a GIF, and `diagnostics` for the rate-limit behaviour; for a size limit, 10.27 says why it cannot be read. The emoji picker sends nothing: it inserts a character into the composer, and the composer sends it as text.
 
 ### 10.9 Attach and file browser
 
@@ -1088,9 +1087,9 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **States.** Loading a directory (fast, local): no announcement under 100 ms, `reading…` in the status bar beyond that. Permission denied: `can't read that folder` in the path line, previous directory kept. Empty folder: `empty`. Selected file too large: the confirm says so before sending.
 
-**Flow.** `Enter` on a file opens a small confirm strip under the browser: `send report.pdf (2.1 MB) as a document · ctrl-o to add another · enter to send`. Images get a caption field; documents do not. `Enter` on a directory descends.
+**Flow.** `Enter` on a file opens a small confirm strip under the browser: `send report.pdf (2.1 MB) as a document · ctrl-o to add another · enter to send`. Images and video get a caption field; documents do not. `Enter` on a directory descends.
 
-**Keys.** `j/k`, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close. The composer keys still work with a file selected: `Ctrl-T` records a voice note and `Ctrl-B` schedules one, because the picker is the composer with a file in it.
+**Keys.** `j/k`, `h` up a directory, `l` or `Enter` into, `/` filter, `Space` select multiple (up to 10), `Enter` send, `Esc` close. `Ctrl-T` records a voice note while a file is selected, because the picker is the composer with a file in it. `Ctrl-B` is not offered here: `schedule_send` carries `text`, not a file.
 
 **Data.** `send_media {chat_jid, path, kind, caption, reply_to, voice_note, view_once, client_id}`. `kind` is `image`, `video`, `gif`, `audio`, `voice`, `document` or `sticker`, and the picker picks it from the file rather than asking. `path` is a file on this machine and the daemon reads it at send time, so a file deleted between picking and sending is an `io` refusal with the path in it. `client_id` is the composer's, on the same rule as 10.7: it is how the optimistic row finds itself, and it is never reused after a failure. `caption` is only offered for images and video, and `view_once` only where the session supports it.
 
@@ -1101,7 +1100,7 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 **Record.** `Ctrl-T` in the composer starts recording: the composer's hint line becomes a recording strip with a live level meter (8 cells, 8 fps, only while recording), the elapsed time, and `enter send · esc cancel · ctrl-t stop`. It is not `Ctrl-R`: that is the global retry (8.2), and a key that means "retry" in one place and "record" in another is a key that eventually records over something the user meant to retry.
 
 - Minimum duration 1 s; under that, `too short` and nothing is sent.
-- Maximum from `diagnostics`' `max_file_size`; the strip warns at 80% of it.
+- Maximum from the bridge's own `max_file_size`, which is not on the wire yet (10.27): the strip warns at 80% of the configured default, and the bridge's refusal is the authority.
 - On send: the backend posts the file with `ptt=true`, which needs an ogg/opus encoder in the backend. If the backend reports the encoder is unavailable, the strip says `joney can't encode voice notes · send as audio file?` and `Enter` sends it as a normal audio file.
 
 **Playback.** `Enter` on a voice note starts it: the waveform fills left to right in `accent`, the duration counts down, `Space` pauses, `Esc` stops. Playing sends `mark_played` once, which is what turns the blue mic into a played receipt for the sender. Only one audio plays at a time; starting another stops the first.
@@ -1726,6 +1725,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 **Data.** `diagnostics`, which answers the bridge's own counters (`GET /metrics` and `GET /app/metrics`) and names any half this bridge does not serve; `daemon_status` and `storage_info` for this side's own numbers.
 
 **States.** Loading (`reading the bridge…`), bridge unreachable (`the bridge is not running · joney doctor says why`), a half that answered (`the bridge answered, the phone did not`), with the two halves on separate rows so the user can see which one failed, and a count it could not read (`unknown`, never `0`).
+
+**Gaps.** The bridge's media limits (`/app/info`: `max_file_size`, `max_video_size`, `max_image_size`) are not on the wire. The protocol defines a `BridgeCaps` type for them and no command returns it, so the four screens that need a limit - the composer, the pickers, voice notes and the file browser - work from a configured default, and the bridge's own refusal is the authority. One field on `daemon_status` closes it; until then no screen may claim to show a limit it did not read.
 
 ### 10.28 Keyboard help
 
