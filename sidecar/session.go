@@ -554,7 +554,7 @@ func (s *session) streamHistory(v *events.HistorySync) {
 			JID:    jid,
 			Name:   c.GetName(),
 			Unread: int(c.GetUnreadCount()),
-			LastTS: int64(c.GetLastMsgTimestamp()),
+			LastTS: int64(c.GetLastMsgTimestamp()) * 1000,
 		}
 		s.mu.Unlock()
 
@@ -563,7 +563,7 @@ func (s *session) streamHistory(v *events.HistorySync) {
 			Chat:   jid,
 			Name:   c.GetName(),
 			Unread: int(c.GetUnreadCount()),
-			TS:     int64(c.GetLastMsgTimestamp()),
+			TS:     int64(c.GetLastMsgTimestamp()) * 1000,
 		})
 
 		messages := c.GetMessages()
@@ -582,6 +582,10 @@ func (s *session) streamHistory(v *events.HistorySync) {
 			if from == "" {
 				from = key.GetRemoteJID()
 			}
+			// The sync's own timestamps are seconds - whatsmeow turns the same field into a
+			// time with time.Unix(ts, 0) - and every other frame here carries milliseconds.
+			// Sent straight through, the first thing a newly paired account saw was its whole
+			// history dated 1970 and sorted below the last live message.
 			s.out.send(Frame{
 				T:      "history_message",
 				Chat:   jid,
@@ -589,7 +593,7 @@ func (s *session) streamHistory(v *events.HistorySync) {
 				From:   from,
 				FromMe: key.GetFromMe(),
 				Text:   text,
-				TS:     int64(info.GetMessageTimestamp()),
+				TS:     int64(info.GetMessageTimestamp()) * 1000,
 			})
 		}
 	}
