@@ -674,6 +674,13 @@ func (s *session) handle(evt any) {
 	case *events.Disconnected:
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: s.paired(), Me: s.me()})
 	case *events.LoggedOut:
+		// The phone unlinked this device. whatsmeow deletes the stored device before this
+		// arrives, so the account already reads as unpaired - but the conversations were left
+		// standing, and list_chats answers with them for an account that is not linked. That
+		// is the same reason logout clears them.
+		s.mu.Lock()
+		s.chats = map[string]Chat{}
+		s.mu.Unlock()
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 	case *events.Message:
 		s.emitMessage(v)
