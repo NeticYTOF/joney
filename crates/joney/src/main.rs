@@ -29,6 +29,10 @@ enum Cmd {
     Daemon,
     /// Check the bridge, the config and the store, then exit.
     Doctor,
+    /// Stop the daemon this computer is running, by asking it.
+    Stop,
+    /// One line: whether the daemon is running, its pid, and whether the bridge answers.
+    Status,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -51,6 +55,8 @@ fn main() -> anyhow::Result<()> {
             }
         }),
         Cmd::Demo => runtime.block_on(async { joney_tui::run_with(joney_tui::demo::conn(), None).await }),
+        Cmd::Stop => runtime.block_on(stop(&daemon_socket())),
+        Cmd::Status => runtime.block_on(status(&daemon_socket())),
         Cmd::Ui => {
             let socket = daemon_socket();
             runtime.block_on(async move {
@@ -133,6 +139,101 @@ fn daemon_socket() -> String {
     joney_daemon::config::Config::load_or_create(&joney_daemon::default_config_path())
         .map(|c| c.socket_path())
         .unwrap_or_else(|_| joney_daemon::config::default_socket())
+}
+
+/// The pid the daemon wrote into its lock file, if it wrote one.
+///
+/// Only ever printed. The socket decides whether a daemon is there: a pid in a file can belong to
+/// something else by the time it is read, and ending that would be a mistake nothing can undo.
+fn lock_pid() -> Option<String> {
+    let lock = joney_daemon::default_config_path().with_file_name("joney.lock");
+    std::fs::read_to_string(lock)
+        .ok()
+        .map(|text| text.trim().to_string())
+        .filter(|pid| !pid.is_empty())
+}
+
+/// Stop the daemon, by asking it to stop.
+///
+/// Asking rather than killing, for the reason `lock_pid` gives. If nothing answers, this says so
+/// and prints the pid it found; it never falls back to ending a process itself.
+async fn stop(socket: &str) -> anyhow::Result<()> {
+    let conn = match joney_tui::ipc::Conn::connect(socket).await {
+        Ok(conn) => conn,
+        Err(err) => {
+            return Err(match lock_pid() {
+                Some(pid) => anyhow::anyhow!(
+                    "nothing is answering on {socket} ({err}). The lock file says pid {pid} - if a \
+                     joney daemon is stuck there, end it yourself"
+                ),
+                None => anyhow::anyhow!(
+                    "nothing is answering on {socket} ({err}), and there is no lock file: no daemon \
+                     is running"
+                ),
+            });
+        }
+    };
+    let mut client = conn.into_client();
+    client.send(joney_protocol::Command::Shutdown).await;
+    // The daemon answers before it goes, so this waits for the answer instead of assuming one.
+    for _ in 0..50 {
+        match client.waiting() {
+            Ok(Some(joney_tui::ipc::Incoming::Reply(reply))) if reply.ok => {
+                println!(
+                    "joney stopped{}",
+                    lock_pid().map(|pid| format!(" (pid {pid})")).unwrap_or_default()
+                );
+                return Ok(());
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::bail!("the daemon did not say it was stopping; it may still be running")
+}
+
+/// One line about the daemon: whether it is running, its pid, and whether the bridge answers.
+async fn status(socket: &str) -> anyhow::Result<()> {
+    let pid = lock_pid();
+    let Ok(conn) = joney_tui::ipc::Conn::connect(socket).await else {
+        println!(
+            "not running{}",
+            pid.map(|pid| format!(" (the lock file still says pid {pid}, which may be stale)"))
+                .unwrap_or_default()
+        );
+        return Ok(());
+    };
+    let mut client = conn.into_client();
+    client.send(joney_protocol::Command::DaemonStatus).await;
+    for _ in 0..30 {
+        match client.waiting() {
+            Ok(Some(joney_tui::ipc::Incoming::Reply(reply))) if reply.ok => {
+                let result = reply.result.unwrap_or_default();
+                let bridge = match result.get("bridge_reachable").and_then(|v| v.as_bool()) {
+                    Some(true) => "bridge reachable",
+                    Some(false) => "bridge not reachable",
+                    None => "bridge state unknown",
+                };
+                let count = |key: &str| {
+                    result.get(key).and_then(|v| v.as_u64()).map_or_else(|| String::from("?"), |n| n.to_string())
+                };
+                println!(
+                    "running{} · {bridge} · {} chats, {} messages",
+                    pid.map(|pid| format!(" (pid {pid})")).unwrap_or_default(),
+                    count("chats_stored"),
+                    count("messages_stored"),
+                );
+                return Ok(());
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => {}
+            Err(_) => break,
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    anyhow::bail!("the daemon did not answer on {socket}")
 }
 
 /// Attach to the daemon, starting one if there is none.

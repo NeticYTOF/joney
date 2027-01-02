@@ -65,7 +65,7 @@ async fn a_paired_host_reports_paired_and_gives_chats_with_a_real_unread_count()
     let chats = host.list_chats().await.expect("chats");
     assert_eq!(chats.len(), 2);
     assert_eq!(chats[0].unread, Some(1));
-    assert_eq!(chats[0].last_ts, Some(5));
+    assert_eq!(chats[0].last_ts, Some(1_700_000_000_005));
 }
 
 #[tokio::test]

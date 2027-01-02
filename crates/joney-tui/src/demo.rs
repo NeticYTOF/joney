@@ -146,7 +146,7 @@ impl Phone {
                 let all = self.talk.get(chat_jid).cloned().unwrap_or_default();
                 let mut messages = if before.is_some() { Vec::new() } else { all };
                 messages.reverse();
-                result = give(&MessagePage { messages, has_more: false, from_store: true });
+                result = give(&MessagePage { chat_jid: chat_jid.clone(), messages, has_more: false, from_store: true });
             }
             Command::PresenceSubscribe { jid } => {
                 push(200, Event::Presence { jid: jid.clone(), state: PresenceState::Available, last_seen: None });

@@ -806,6 +806,10 @@ pub enum Command {
     /// Subscribe to the push stream. The socket sends events only after this,
     /// so a client can choose to read replies only.
     Subscribe,
+    /// Stop the daemon. It answers first and ends just after the answer, so whoever asked hears
+    /// that it worked rather than a socket closing under them. `joney stop` is the only caller: an
+    /// interface has no business sending this.
+    Shutdown,
 }
 
 /// What can be done to a scheduled send that has not fired.
@@ -956,6 +960,7 @@ impl Command {
             Command::Hello { .. } => "hello",
             Command::DaemonStatus => "daemon_status",
             Command::Subscribe => "subscribe",
+            Command::Shutdown => "shutdown",
         }
     }
 }
@@ -1163,6 +1168,14 @@ pub enum ProfileField {
 /// reverses for display.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct MessagePage {
+    /// The chat this page is for.
+    ///
+    /// A reply is matched to its request by the command's name, not by the request's id, so
+    /// nothing else in this reply says which conversation the answer belongs to - and an empty
+    /// page for one chat was indistinguishable from an empty page for another, which reset the
+    /// loading state of whichever chat happened to be open.
+    #[serde(default)]
+    pub chat_jid: String,
     pub messages: Vec<Message>,
     /// True when the daemon has more older messages in its store.
     pub has_more: bool,

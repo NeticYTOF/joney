@@ -114,9 +114,34 @@ func (s *session) run(ctx context.Context) {
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 		return
 	}
-	if err := s.client.Connect(); err != nil {
-		s.out.send(Frame{T: "error", What: "connect", Why: err.Error()})
-		return
+	// A connect that fails is retried, not given up on. The common failure is a machine that
+	// booted before its network came up, and the old code said so once and returned: the
+	// process stayed alive, so nothing restarted it, and the account read as disconnected
+	// until joney itself was restarted.
+	wait := 2 * time.Second
+	for {
+		if err := s.client.Connect(); err == nil {
+			break
+		} else {
+			if ctx.Err() != nil {
+				return
+			}
+			s.out.send(Frame{T: "error", What: "connect", Why: err.Error()})
+		}
+		if !s.paired() {
+			// The store lost its device while we were failing, which is what an unlink looks
+			// like. There is nothing left to connect with, so this stops instead of retrying.
+			s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		if wait < 30*time.Second {
+			wait *= 2
+		}
 	}
 	<-ctx.Done()
 	s.client.Disconnect()
@@ -366,8 +391,19 @@ func (s *session) downloadMedia(ctx context.Context, chat, id string) {
 		fail(err.Error())
 		return
 	}
+	// A message id arrives from the wire, and on Windows a backslash or a `..` in one walks
+	// out of the directory: `joney-..\..\x` resolves two levels up. Only letters, digits, a
+	// dash and an underscore survive; the id only has to stay unique, and the backend reads
+	// the path out of the frame rather than guessing it.
+	safe := strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			return r
+		}
+		return '_'
+	}, id)
 	dir := os.TempDir()
-	path := filepath.Join(dir, "joney-"+strings.ReplaceAll(id, "/", "_"))
+	path := filepath.Join(dir, "joney-"+safe)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		fail("could not write the file: " + err.Error())
 		return
@@ -471,6 +507,14 @@ func (s *session) emitMessage(v *events.Message) {
 			text = ext.GetText()
 		}
 	}
+	kind, mime, caption, size, ok := describeMedia(v.Message)
+	if text == "" && ok {
+		// The caption is the words of the message, and it is the only copy of them: the
+		// media frame carries it too, but the backend stores a message's body and does not
+		// read that field - the bridge path has always put the caption in the text. Without
+		// this, a photo sent with a line under it arrived with nothing written.
+		text = caption
+	}
 	s.out.send(Frame{
 		T:        "message",
 		Chat:     v.Info.Chat.String(),
@@ -483,7 +527,7 @@ func (s *session) emitMessage(v *events.Message) {
 	})
 	// The descriptor comes after the message, because the backend writes the
 	// media onto a row that has to exist already.
-	if kind, mime, caption, size, ok := describeMedia(v.Message); ok {
+	if ok {
 		s.rememberMedia(v.Info.ID, v.Message)
 		s.out.send(Frame{
 			T:       "media",
@@ -554,7 +598,7 @@ func (s *session) streamHistory(v *events.HistorySync) {
 			JID:    jid,
 			Name:   c.GetName(),
 			Unread: int(c.GetUnreadCount()),
-			LastTS: int64(c.GetLastMsgTimestamp()),
+			LastTS: int64(c.GetLastMsgTimestamp()) * 1000,
 		}
 		s.mu.Unlock()
 
@@ -563,7 +607,7 @@ func (s *session) streamHistory(v *events.HistorySync) {
 			Chat:   jid,
 			Name:   c.GetName(),
 			Unread: int(c.GetUnreadCount()),
-			TS:     int64(c.GetLastMsgTimestamp()),
+			TS:     int64(c.GetLastMsgTimestamp()) * 1000,
 		})
 
 		messages := c.GetMessages()
@@ -582,6 +626,10 @@ func (s *session) streamHistory(v *events.HistorySync) {
 			if from == "" {
 				from = key.GetRemoteJID()
 			}
+			// The sync's own timestamps are seconds - whatsmeow turns the same field into a
+			// time with time.Unix(ts, 0) - and every other frame here carries milliseconds.
+			// Sent straight through, the first thing a newly paired account saw was its whole
+			// history dated 1970 and sorted below the last live message.
 			s.out.send(Frame{
 				T:      "history_message",
 				Chat:   jid,
@@ -589,7 +637,7 @@ func (s *session) streamHistory(v *events.HistorySync) {
 				From:   from,
 				FromMe: key.GetFromMe(),
 				Text:   text,
-				TS:     int64(info.GetMessageTimestamp()),
+				TS:     int64(info.GetMessageTimestamp()) * 1000,
 			})
 		}
 	}
@@ -645,6 +693,13 @@ func (s *session) handle(evt any) {
 	case *events.Disconnected:
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: s.paired(), Me: s.me()})
 	case *events.LoggedOut:
+		// The phone unlinked this device. whatsmeow deletes the stored device before this
+		// arrives, so the account already reads as unpaired - but the conversations were left
+		// standing, and list_chats answers with them for an account that is not linked. That
+		// is the same reason logout clears them.
+		s.mu.Lock()
+		s.chats = map[string]Chat{}
+		s.mu.Unlock()
 		s.out.send(Frame{T: "state", Connected: false, LoggedIn: false})
 	case *events.Message:
 		s.emitMessage(v)

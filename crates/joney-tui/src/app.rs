@@ -380,6 +380,17 @@ impl App {
     /// asked for by a chat that has since been closed.
     pub fn on_page(&mut self, page: joney_protocol::MessagePage) {
         let Some(open) = &mut self.open else { return };
+        // The reply says which chat it is for, and that is what it is checked against. The check
+        // used to be "no message disagrees", which an empty page satisfies trivially: a page for
+        // one chat could clear the loading state of another. A reply with no chat named at all is
+        // not evidence either way, so an empty one is refused rather than applied.
+        if page.chat_jid.is_empty() {
+            if page.messages.is_empty() {
+                return;
+            }
+        } else if page.chat_jid != open.jid {
+            return;
+        }
         if page.messages.iter().any(|m| m.chat_jid != open.jid) {
             return;
         }
@@ -1606,11 +1617,11 @@ mod tests {
     #[test]
     fn older_messages_go_above_the_ones_already_there() {
         let mut app = talking();
-        app.on_reply(answer("load_messages", MessagePage { messages: vec![message("n", 20, "new")], has_more: true, from_store: true }));
+        app.on_reply(answer("load_messages", MessagePage { chat_jid: DM.into(), messages: vec![message("n", 20, "new")], has_more: true, from_store: true }));
         app.reach.set(0);
         app.scroll(3);
         assert!(matches!(&app.out[..], [Command::LoadMessages { before: Some(id), .. }] if id == "n"));
-        app.on_reply(answer("load_messages", MessagePage { messages: vec![message("o", 10, "old")], has_more: false, from_store: true }));
+        app.on_reply(answer("load_messages", MessagePage { chat_jid: DM.into(), messages: vec![message("o", 10, "old")], has_more: false, from_store: true }));
         let ids: Vec<_> = app.open.as_ref().unwrap().messages.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["o", "n"]);
     }
@@ -1620,8 +1631,20 @@ mod tests {
         let mut app = talking();
         let mut stray = message("s", 1, "x");
         stray.chat_jid = "team@g.us".into();
-        app.on_reply(answer("load_messages", MessagePage { messages: vec![stray], has_more: false, from_store: true }));
+        app.on_reply(answer("load_messages", MessagePage { chat_jid: DM.into(), messages: vec![stray], has_more: false, from_store: true }));
         assert!(app.open.as_ref().unwrap().messages.is_empty());
+    }
+
+    #[test]
+    fn an_empty_page_for_another_chat_leaves_this_one_alone() {
+        let mut app = talking();
+        app.open.as_mut().unwrap().loading = true;
+        let page = MessagePage { chat_jid: "team@g.us".into(), ..MessagePage::default() };
+        app.on_reply(answer("load_messages", page));
+        assert!(
+            app.open.as_ref().unwrap().loading,
+            "another chat's empty page cleared the open chat's loading state"
+        );
     }
 
     #[test]

@@ -101,7 +101,15 @@ async fn live(terminal: &mut Terminal, app: &mut App, conn: Conn, settings: Opti
         app.pictures.borrow_mut().collect();
         app.tick();
         for command in std::mem::take(&mut app.out) {
-            client.send(command).await;
+            // A command that cannot be written has not been sent. The result was thrown away, so
+            // a broken write side left the window looking alive while every keypress went nowhere:
+            // the row was drawn, no tick ever came, and nothing said why. The read side stays open
+            // in that state, so `waiting` never reports the connection gone either.
+            if client.send(command).await.is_none() && linked {
+                linked = false;
+                app.link = joney_protocol::BridgeConnState::Offline;
+                app.say("joney's helper has stopped. Close joney and open it again.", Tone::Bad);
+            }
         }
         outside(app, settings);
         if app.quit {

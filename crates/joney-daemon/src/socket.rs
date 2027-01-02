@@ -504,11 +504,41 @@ mod platform {
         }
     }
 
+    /// Open the pipe, waiting out a daemon that is between clients.
+    ///
+    /// The listener keeps exactly one spare instance - it creates the next before it connects the
+    /// current one - which covers a single client arriving and not a burst. Windows answers the
+    /// third client in that moment with `ERROR_PIPE_BUSY`, and the honest thing to do is what
+    /// Windows documents: wait for an instance to come free. Bounded, because a retry with no
+    /// ceiling turns a daemon that will never have room into a hang, and the sentence at the end
+    /// says who is holding it rather than handing over a raw OS error.
     pub async fn connect(path: &str) -> std::io::Result<Conn> {
-        let client = ClientOptions::new().open(path)?;
-        Ok(Conn {
-            inner: Box::new(client),
-        })
+        const ERROR_PIPE_BUSY: i32 = 231;
+        const PATIENCE: std::time::Duration = std::time::Duration::from_millis(1000);
+        let mut waited = std::time::Duration::ZERO;
+        let mut wait = std::time::Duration::from_millis(20);
+        loop {
+            match ClientOptions::new().open(path) {
+                Ok(client) => {
+                    return Ok(Conn {
+                        inner: Box::new(client),
+                    })
+                }
+                Err(err) if err.raw_os_error() == Some(ERROR_PIPE_BUSY) => {
+                    if waited >= PATIENCE {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::WouldBlock,
+                            "joney's daemon is busy: every pipe instance it has was taken and none \
+                             came free within a second - another client is holding it",
+                        ));
+                    }
+                    tokio::time::sleep(wait).await;
+                    waited += wait;
+                    wait = (wait * 2).min(std::time::Duration::from_millis(200));
+                }
+                Err(err) => return Err(err),
+            }
+        }
     }
 }
 

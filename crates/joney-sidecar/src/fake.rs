@@ -57,7 +57,7 @@ fn main() {
                 if paired {
                     send(
                         &mut out,
-                        r#"{"t":"chats","chats":[{"jid":"919999999999@s.whatsapp.net","name":"Aarav","unread":1,"last_ts":5},{"jid":"120363000000000000@g.us","name":"A group","unread":0,"last_ts":9}]}"#.into(),
+                        r#"{"t":"chats","chats":[{"jid":"919999999999@s.whatsapp.net","name":"Aarav","unread":1,"last_ts":1700000000005},{"jid":"120363000000000000@g.us","name":"A group","unread":0,"last_ts":1700000000009}]}"#.into(),
                     );
                 } else {
                     send(
@@ -81,7 +81,7 @@ fn main() {
             "inject_media" => {
                 send(
                     &mut out,
-                    r#"{"t":"message","chat":"919999999999@s.whatsapp.net","id":"FAKE-3EB3","from":"919999999999@s.whatsapp.net","from_me":false,"text":"","ts":1700000000222}"#.into(),
+                    r#"{"t":"message","chat":"919999999999@s.whatsapp.net","id":"FAKE-3EB3","from":"919999999999@s.whatsapp.net","from_me":false,"text":"look","ts":1700000000222}"#.into(),
                 );
                 send(
                     &mut out,
@@ -135,7 +135,7 @@ fn main() {
                             r#"{{"t":"error","what":"send_media","why":"this store is not paired, so there is nothing to send from","client_id":"{client_id}"}}"#
                         ),
                     );
-                } else if kind == "unknown" {
+                } else if !matches!(kind, "image" | "video" | "gif" | "audio" | "voice" | "document") {
                     send(
                         &mut out,
                         format!(

@@ -56,7 +56,7 @@ fn a_paired_store_gives_its_chats_back_typed_and_ordered() {
     assert_eq!(chats[0].jid, "919999999999@s.whatsapp.net");
     assert_eq!(chats[0].name, "Aarav");
     assert_eq!(chats[0].unread, 1);
-    assert_eq!(chats[1].last_ts, 9);
+    assert_eq!(chats[1].last_ts, 1_700_000_000_009);
     sidecar.shutdown().expect("shutdown");
 }
 

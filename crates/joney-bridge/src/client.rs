@@ -96,6 +96,13 @@ pub enum BridgeError {
     NoDevice,
     #[error("bad bridge url: {0}")]
     Url(String),
+    /// A file route answered with no link at all. Nothing about the address the bridge was asked
+    /// on is wrong, so this must not read as a complaint about it.
+    #[error("the bridge gave no link for that file")]
+    NoLink,
+    /// A request whose subject was never named: an empty device id, an empty chat address.
+    #[error("a request named nothing: the device or chat it is about was blank")]
+    NothingNamed,
     /// The bytes came back and could not be written where they belong. Not a bridge failure, but
     /// it travels the same way: whoever asked for the file is the one who has to hear it.
     #[error("the file could not be saved: {0}")]
@@ -250,6 +257,13 @@ impl Client {
     }
 
     fn url(&self, path: &str) -> Result<Url, BridgeError> {
+        // A path with an empty segment is a request about nothing: `/devices//proxy` is a device
+        // whose id was never given, `/chat//messages` is a chat with no address. Both used to go out
+        // and come back as the bridge's opinion of an address nobody named. Refused here, where
+        // every route passes, rather than at each of the calls that build one.
+        if path.trim_start_matches('/').split('/').any(str::is_empty) {
+            return Err(BridgeError::NothingNamed);
+        }
         let base = self.cfg.base_url.as_str().trim_end_matches('/');
         Url::parse(&format!("{base}{path}")).map_err(|e| BridgeError::Url(e.to_string()))
     }
@@ -572,11 +586,32 @@ impl Client {
             .await
     }
 
+    /// The address a file link means.
+    ///
+    /// The bridge serves its QR from its own statics and may answer with a path rather than a
+    /// whole URL (`/statics/qr.png`, with `base_path` in front when it is mounted under one). A
+    /// path is the bridge talking about itself, so it is resolved against the address the bridge
+    /// was asked on. A link that is empty is not a bad address: the route was answered and there
+    /// is no file to fetch, which is a different thing to say and points somewhere else.
+    fn link_for(&self, url: &str) -> Result<Url, BridgeError> {
+        if url.trim().is_empty() {
+            return Err(BridgeError::NoLink);
+        }
+        match Url::parse(url) {
+            Ok(link) => Ok(link),
+            Err(_) => self
+                .cfg
+                .base_url
+                .join(url)
+                .map_err(|e| BridgeError::Url(e.to_string())),
+        }
+    }
+
     /// Fetch a file the bridge serves under `/statics` (a QR image, or media
     /// after a download). Statics need the same basic auth when
     /// `/app/info` says `statics_require_auth`.
     pub async fn fetch_bytes(&self, url: &str) -> Result<Vec<u8>, BridgeError> {
-        let link = Url::parse(url).map_err(|e| BridgeError::Url(e.to_string()))?;
+        let link = self.link_for(url)?;
         // the bridge's password goes to the bridge and nobody else
         let client = if link.origin() == self.cfg.base_url.origin() {
             &self.http
@@ -616,7 +651,10 @@ impl Client {
         path: &std::path::Path,
     ) -> Result<u64, BridgeError> {
         use tokio::io::AsyncWriteExt;
-        let link = Url::parse(url).map_err(|e| BridgeError::Url(e.to_string()))?;
+        // The same rule as `fetch_bytes`: a link the bridge gives may be a path on the bridge, and
+        // this is the other half of the same mistake - fixing only `fetch_bytes` left every media
+        // download failing on exactly the bridge the QR fix was written for.
+        let link = self.link_for(url)?;
         // the bridge's password goes to the bridge and nobody else
         let client = if link.origin() == self.cfg.base_url.origin() {
             &self.http
@@ -1700,5 +1738,30 @@ mod tests {
     fn jids_are_path_safe() {
         assert_eq!(encode_jid("a@g.us"), "a%40g.us");
         assert_eq!(escape("my slot/1", "@"), "my%20slot%2F1");
+    }
+
+    /// The bridge may name its QR with a path. A path has to land on the bridge's own host, which
+    /// is also the only host the bridge's password is allowed to travel to.
+    #[test]
+    fn a_relative_link_resolves_to_the_bridge() {
+        let client = Client::new(BridgeConfig::local()).expect("a client");
+        let link = client.link_for("/statics/qr.png").expect("a link");
+        assert_eq!(link.as_str(), "http://127.0.0.1:3000/statics/qr.png");
+        assert_eq!(link.origin(), client.cfg.base_url.origin());
+        // a path with no slash in front is a path too
+        let bare = client.link_for("statics/qr.png").expect("a link");
+        assert_eq!(bare.as_str(), "http://127.0.0.1:3000/statics/qr.png");
+    }
+
+    /// A file route answered with nothing in it has given nothing to fetch. Saying "bad bridge
+    /// url" about that sends a person to edit the one line that is right.
+    #[test]
+    fn an_empty_link_says_the_bridge_gave_none() {
+        let client = Client::new(BridgeConfig::local()).expect("a client");
+        match client.link_for("") {
+            Err(e) => assert_eq!(e.plain(), "the bridge gave no link for that file"),
+            Ok(link) => panic!("an empty link is not an address: {link}"),
+        }
+        assert!(client.link_for("   ").is_err(), "whitespace is not a link either");
     }
 }

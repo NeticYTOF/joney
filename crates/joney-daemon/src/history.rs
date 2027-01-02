@@ -226,7 +226,10 @@ pub async fn older(daemon: &Daemon, jid: &str, limit: u32) -> Result<u32, Bridge
     let size = limit.clamp(20, PAGE);
     // The bridge keeps whole seconds and includes the one it is asked about, so
     // the page starts with messages that are here already.
-    let until = chrono::DateTime::from_timestamp_millis(oldest + 999)
+    // `saturating_add`, because `oldest` is a number out of the store: a row whose timestamp is the
+    // largest an i64 holds would panic a debug build on the way to asking for a page, and a store
+    // that has been edited or a bridge that once sent nonsense is enough to put one there.
+    let until = chrono::DateTime::from_timestamp_millis(oldest.saturating_add(999))
         .unwrap_or_default()
         .to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
     for n in 0..PAGES {
