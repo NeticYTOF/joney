@@ -794,6 +794,8 @@ shown.
 
 **Purpose.** The home screen. Everything starts here.
 
+**Commands.** `chats_list {archived}` fills the list; `chat_get {chat_jid}` refreshes one row when something about the chat itself changed (pinned, muted, archived, renamed) rather than a message arriving. A new message needs neither: it arrives as a push and the row is redrawn from it, which is why the list never re-queries on a message.
+
 **Regions.**
 
 ```
@@ -839,6 +841,8 @@ Row plan, 2 lines, fixed:
 ### 10.5 Conversation
 
 **Purpose.** Read and act on one chat.
+
+**Commands.** `load_messages` for a page, `load_around {chat_jid, ts, limit}` for a jump into history, `chat_get {chat_jid}` for the header, `mark_read {chat_jid, up_to_message_id}` when the thread is opened and on each message that arrives while it is open. The actions: `unreact {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `mark_unread {chat_jid}`, `message_info {chat_jid, message_id}`. Reacting and unreacting are two commands, not one toggle: the daemon does not guess which one the user meant from what is on screen.
 
 **Regions.**
 
@@ -896,6 +900,8 @@ Row plan, 2 lines, fixed:
 
 **Two modes, one visual language.** Both read the backend's local index, so both are instant and both work offline.
 
+**Commands.** `search_in_chat {chat_jid, query, limit}` for the in-thread mode and `search_all {query, chats}` for the global one. Neither is a fan-out across chats: the index is one table, and the grouping the overlay draws is a grouping of the answer, not a query per chat. `load_around {chat_jid, ts, limit}` is what a hit 8,000 messages back loads, and it is the only way the thread reaches a place it never paged to.
+
 **In-conversation (`Ctrl-F` in the thread).** A search line appears under the header and the thread filters to matching messages, term highlighted in `accent`, with `3 of 12` and `n`/`N` moving between matches and scrolling to each. `Esc` clears and restores the unfiltered thread. The query is scoped to the open chat, but not to the loaded window: the index covers everything the backend has stored for that chat, so a match 8,000 messages back is found and loads its page around itself.
 
 **Global (`Ctrl-Shift-F`).** A full-pane overlay: query line, then results grouped by chat, newest first within each chat.
@@ -935,6 +941,8 @@ Row plan, 2 lines, fixed:
 ### 10.7 Composer
 
 **Purpose.** Everything about writing and sending.
+
+**Commands.** `send_text {chat_jid, text, reply_to, mentions, client_id}`, `send_link {chat_jid, url, caption}`, `send_contact {chat_jid, name, phone}`, `send_location {chat_jid, latitude, longitude, name, address}`, `draft_set {chat_jid, text}` for the draft, and `typing {chat_jid, state}` while there is text in the box. `client_id` is the composer's own and comes back in `send_queued` and `send_result`: it is how the optimistic row finds itself again, so it is unique per send and never reused, including after a failure. A caption is a field of the link, not a separate message.
 
 **Regions.** Pinned to the bottom of the thread, 3 rows when idle and up to 8 when the text grows.
 
@@ -1034,6 +1042,8 @@ Row plan, 2 lines, fixed:
 **Data.** `download_media` returns `file_url` under the media cache; the backend fetches and caches it, the UI reads the local path.
 
 ### 10.12 Message actions and message info
+
+**Commands.** `message_info {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `unreact {chat_jid, message_id}`, `star {chat_jid, message_id, on}`, `edit {chat_jid, message_id, text}`, `forward {chat_jid, message_id, to_jid}`, and the two deletes: `revoke {chat_jid, message_id}` for everyone and `delete_local {chat_jid, message_id}` for this device. The two deletes are different commands with different consequences, and the menu must not offer one and send the other.
 
 **Actions.** `Space` on a message, or `Enter` on a text message, opens a menu anchored to the row:
 
@@ -1160,6 +1170,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** What this group is, before touching it.
 
+**Commands.** `group_info_from_link {link}` for a group the user has been sent a link to and is not in yet, `group_export_participants {jid}` for the member list as a file, `groups_list` for every group the account is in (from the bridge, not from the chats seen so far), and `contact_info {jid}` for the row that opens a person.
+
 **Regions.** The info pane, or a full screen when the pane is narrow.
 
 ```
@@ -1207,6 +1219,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 ### 10.16 Group admin
 
 **Purpose.** Every administrative action, each with the confirmation it deserves. This is a full screen, not a pane: 72 columns, sections stacked, one line per action with its current value on the right.
+
+**Commands.** `group_create {name, participants}`, `group_join {link}`, `group_photo {jid, path}`, and the per-member and per-setting commands the rows send. `group_join` is the one that can refuse for a reason the user must read: an invite link can be expired, revoked, or for a group that has reached its size, and each of those is a `bridge_error` whose message is the only thing that says which.
 
 ```
 ┌ Admin · Design crew ────────────────────────────────────────┐
@@ -1301,6 +1315,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 ### 10.18 Channels
 
 **Purpose.** Following and reading channels.
+
+**Commands.** `newsletters_list`, `channel_live_updates` (the subscriptions this device holds), `channel_subscribe_live_updates {channel_id}`, `channel_unsubscribe_live_updates {channel_id}`, `channel_message_updates` and `channel_download`. A subscription is a promise the bridge keeps on this device, so the screen shows what is subscribed rather than what the user once asked for: `channel_live_updates` is the truth, and it is re-read when the screen opens.
 
 **Regions.** Rail section 2. The list is channels: name, subscriber count, last post time, `⌦` when muted. The thread is the channel: posts as messages, with reaction counts under each post, and `views`/`forwards` only when the account owns the channel.
 
@@ -1406,6 +1422,8 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** A declared surface, visibly unsupported in this build.
 
+**Commands.** `call_reject {call_id}` for `Ctrl-D`, and nothing else. `call_start`, `call_answer` and `call_hangup` exist in the protocol and this build never sends them, and the log is drawn from stored rows rather than from a query. The band is drawn from the `call_offer` push (`call_id`, `from_jid`, `group_jid`). A builder who wires `call_answer` to a key has built the answer button this screen exists to not have.
+
 Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large piece of work on its own, and it is not part of this build. The surface exists anyway, because a WhatsApp client that silently has no calls is more confusing than one that says what it is.
 
 **Incoming call.** A band across the top of the frame, `warn`:
@@ -1431,6 +1449,8 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 
 **Purpose.** Everything configurable, with the line between what WhatsApp owns and what Joney owns drawn on every row.
 
+**Commands.** `presence_set {available}` (the online switch, and it stops the phone's push notifications while it is on), `presence_subscribe {jid}` for the online state of the people in an open thread, `starred_list {limit}`, `storage_info`, `clear_cache {what}`. `clear_cache` takes a kind rather than a flag, so the screen must say which kind each row clears; an empty kind means everything and that is a different row.
+
 Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearance, Storage, Accounts, Presence, Calls, About). Right: the section's fields. Every row shows its owner: `whatsapp` for things the session writes, `joney` for local settings, `read-only` where nothing can write.
 
 **States.**
@@ -1450,6 +1470,8 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 ### 10.23 Profile and photo
 
 **Purpose.** Your own identity as other people see it.
+
+**Commands.** `profile_photo_remove` and the photo set, and `contact_info {jid}` for the read-back. Removing a photo has no confirmation the other side can see: it disappears for everyone, and the screen says so before it sends.
 
 **Regions.** The Profile section, 60 columns.
 
