@@ -236,6 +236,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     String::from("no file was named: give the path of a file that exists"),
                 );
             }
+            // The sidecar path below sends straight from the address it is handed, so the chat is
+            // checked here as well as at the bridge target further down.
+            if let Err(why) = target_for(&chat_jid) {
+                return Reply::err(id, ErrorCode::BadRequest, why);
+            }
             // A sidecar session sends the file itself. A reply or a view-once
             // message still needs the bridge's richer call, so those fall through
             // to the path below.
@@ -689,14 +694,16 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // Starred is joney's own set, because the bridge never lists one. It
             // does pass a star on, so the phone hears about it, and whether it
             // did is not worth waiting for.
+            // The address is checked here rather than inside the task below: a task returns
+            // nothing, so a refusal has to be made where there is still somebody to answer.
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             match daemon.store.set_star(&message_id, on) {
                 Ok(()) => {
                     let client = daemon.bridge_client();
                     tokio::spawn(async move {
-                    let target = match target_for(&chat_jid) {
-                        Ok(target) => target,
-                        Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
-                    };
                         let sent = if on {
                             client.message_star(&message_id, &target).await
                         } else {
