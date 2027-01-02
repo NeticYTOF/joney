@@ -1386,7 +1386,9 @@ A vote is the one place in the app where an optimistic update is right: the bars
 
 **Purpose.** Read a community: its announcement group and its sub-groups.
 
-**Commands.** The community's own info, `community_link {parent, child}` to add a group to it and `community_unlink {parent, child}` to take one out. Both are admin actions on two groups at once, so the confirmation names both: the group being moved and the community it is moving into or out of.
+**Commands.** `community_info {jid}` for the community, and `group_info {jid}` for the parent and for each child, because a community's groups are groups.
+
+`community_link {parent, child}` and `community_unlink {parent, child}` are in the protocol and this screen does not send them: a linked device cannot add a group to a community or take one out, which is the read-only notice at the bottom of the screen. They are named here so that a builder who finds them in the contract knows they are deliberate, and so that the day a bridge can do it the screen has the two calls already written down. If one is ever sent, its confirmation must name both groups: the one being moved and the one it is moving into or out of.
 
 **Regions.** A full screen at 60 columns. Parent group header with name, description and member count; then the announcement group; then sub-groups, each a row that opens as a chat.
 
@@ -1554,7 +1556,9 @@ Calls exist in the protocol as 1:1 voice, beta. The voice media path is a large 
 
 **Purpose.** Everything configurable, with the line between what WhatsApp owns and what Joney owns drawn on every row.
 
-**Commands.** `presence_set {available}` (the online switch, and it stops the phone's push notifications while it is on), `presence_subscribe {jid}` for the online state of the people in an open thread, `starred_list {limit}`, `storage_info`, `clear_cache {what}`. `clear_cache` takes a kind rather than a flag, so the screen must say which kind each row clears; an empty kind means everything and that is a different row.
+**Commands.** `presence_set {available}` for the online switch - it stops the phone's push notifications while it is on, and the row says so - and `presence_subscribe {jid}` for the online state of the people in an open thread. The Storage section reads `storage_info` and clears with `clear_cache {what}`, which takes a kind rather than a flag, so the screen says which kind each row clears.
+
+**There is no settings command.** Nothing in the protocol writes a setting: WhatsApp's own settings are read (`profile_get`, `privacy_get`) and changed on the phone, and Joney's own are this app's file, not the daemon's. So every `joney` row on this screen is written by the interface itself and read by nobody else, and a builder must not go looking for a command to save one. What the daemon does read from its config is its paths and its bridge url, which this screen shows and does not edit.
 
 Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearance, Storage, Accounts, Presence, Calls, About). Right: the section's fields. Every row shows its owner: `whatsapp` for things the session writes, `joney` for local settings, `read-only` where nothing can write.
 
