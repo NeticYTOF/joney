@@ -156,6 +156,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             mentions,
             client_id,
         } => {
+            // The sidecar path below suffixes the address itself and the bridge path uses the
+            // checked target, so the refusal belongs here, before either has run.
+            if let Err(why) = target_for(&chat_jid) {
+                return Reply::err(id, ErrorCode::BadRequest, why);
+            }
             let ts = now_ms();
             let mut optimistic = Message::new(client_id.clone(), chat_jid.clone(), ts);
             optimistic.from_me = true;
@@ -185,7 +190,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                     .map_err(|e| e.to_string())
             } else {
                 let client = daemon.bridge_client();
-                let target = joney_bridge::as_send_target(&chat_jid);
+                let target = match target_for(&chat_jid) {
+                    Ok(target) => target,
+                    Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+                };
                 from_bridge_send(
                     client
                         .send_text(&target, &text, reply_to.as_deref(), mentions, None, None)
@@ -294,7 +302,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 chat_jid: chat_jid.clone(),
             });
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let result = client
                 .send_media(
                     &target,
@@ -343,7 +354,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             emoji,
         } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             match client.message_react(&message_id, &target, &emoji).await {
                 Ok(()) => {
                     // Reflect it locally at once; the bridge's own event will
@@ -378,7 +392,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
         } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             match client.message_react(&message_id, &target, "").await {
                 Ok(()) => {
                     let me = daemon.me().map(|a| a.jid).unwrap_or_default();
@@ -412,7 +429,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             text,
         } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             // WhatsApp ignores a plain edit of a caption
             let captioned = match daemon.store.message(&message_id).ok().flatten().map(|m| m.kind) {
                 Some(joney_protocol::MessageKind::Image) => Some("image"),
@@ -448,7 +468,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
         } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             match client.message_revoke(&message_id, &target).await {
                 Ok(()) => {
                     if let Err(err) = daemon.store.mark_revoked(&message_id) {
@@ -480,7 +503,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // "Delete for me" is local by definition, but the bridge keeps the
             // row too; telling it keeps a later refetch from bringing it back.
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             if let Err(err) = client.message_delete(&message_id, &target).await {
                 // The local row goes either way, because that is what was asked for.
                 // What a refused bridge means is that the next refetch can bring the
@@ -510,7 +536,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             // Not in the transcript until it fires: the bridge keeps the schedule, and what comes
             // back is a schedule id rather than a message.
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let stamp = chrono::DateTime::from_timestamp_millis(at)
                 .map(|t| t.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
             let Some(stamp) = stamp else {
@@ -540,7 +569,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::SendLink { chat_jid, url, caption } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let client_id = format!("link-{}", now_ms());
             let result = client.send_link(&target, &url, &caption).await;
             let result = from_bridge_send(result);
@@ -556,7 +588,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::SendContact { chat_jid, name, phone } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let client_id = format!("card-{}", now_ms());
             let result = client.send_contact(&target, &name, phone.as_deref()).await;
             let result = from_bridge_send(result);
@@ -576,7 +611,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::SendLocation { chat_jid, latitude, longitude, name, address } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let client_id = format!("loc-{}", now_ms());
             // The bridge takes the numbers as strings, and it is the bridge's own field names that
             // decide what a pin is: a place, a name and an address, with the last two optional.
@@ -638,7 +676,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 Ok(()) => {
                     let client = daemon.bridge_client();
                     tokio::spawn(async move {
-                        let target = joney_bridge::as_send_target(&chat_jid);
+                    let target = match target_for(&chat_jid) {
+                        Ok(target) => target,
+                        Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+                    };
                         let sent = if on {
                             client.message_star(&message_id, &target).await
                         } else {
@@ -706,7 +747,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
             let receipts = matches!(ChatKind::of_jid(&chat_jid), ChatKind::Dm | ChatKind::Group);
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             tokio::spawn(async move {
                 for id in ids.iter().rev().filter(|_| receipts) {
                     if let Err(err) = client.message_read(id, &target).await {
@@ -750,7 +794,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::MarkUnread { chat_jid } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let _ = client.chat_read(&target, false).await;
             if let Err(err) = daemon.store.set_chat_flags(
                 &chat_jid,
@@ -781,13 +828,19 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             message_id,
         } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             done(id, client.message_played(&message_id, &target).await)
         }
 
         Command::Typing { chat_jid, state } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let action = match state {
                 joney_protocol::TypingState::Start => "start",
                 joney_protocol::TypingState::Stop => "stop",
@@ -801,7 +854,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         // -- chat flags -------------------------------------------------
         Command::Pin { chat_jid, on } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             if let Err(e) = client.chat_pin(&target, on).await {
                 return refuse(id, e);
             }
@@ -829,7 +885,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::Mute { chat_jid, until } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let muted = until.is_some();
             let duration = until.map(|t| mute_length((t - now_ms()) / 1000));
             if let Err(e) = client.chat_mute(&target, muted, duration).await {
@@ -872,7 +931,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::Archive { chat_jid, on } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             match client.chat_archive(&target, on).await {
                 Ok(()) => {
                     if let Err(err) = daemon.store.set_chat_flags(
@@ -904,7 +966,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::Disappearing { chat_jid, secs } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             done(id, client.chat_disappearing(&target, secs).await)
         }
 
@@ -1342,7 +1407,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
                 chat_jid: chat_jid.clone(),
             });
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let result = client
                 .send_poll(&target, &question, options.clone(), max_answers)
                 .await;
@@ -1372,7 +1440,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         Command::PollVote { chat_jid, message_id, options } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let result = client.poll_vote(&message_id, &target, options.clone()).await;
             if result.is_ok()
                 && let Ok(Some(message)) = daemon.store.vote(&message_id, "", true, &options)
@@ -1646,7 +1717,10 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         // -- built now -----------------------------------------------------
         Command::ChatDelete { chat_jid } => {
             let client = daemon.bridge_client();
-            let target = joney_bridge::as_send_target(&chat_jid);
+            let target = match target_for(&chat_jid) {
+                Ok(target) => target,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             // if the phone still has it, taking it away here only hides it
             if let Err(e) = client.chat_delete(&target).await {
                 return refuse(id, e);
@@ -2475,6 +2549,31 @@ async fn save(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+/// The bridge's name for a chat, or the sentence to say when there is not one to name.
+///
+/// `as_send_target` puts `@s.whatsapp.net` on anything without an `@` in it, so a blank chat
+/// address becomes `@s.whatsapp.net` - an address shaped like a jid, belonging to nobody, and
+/// handed to the bridge as though somebody had named it. A blank or a spaced-out address is refused
+/// here, before anything is queued, stored or sent. What is left is the bridge's to judge: it is
+/// the side that knows which servers exist.
+fn target_for(chat_jid: &str) -> Result<String, String> {
+    let jid = chat_jid.trim();
+    if jid.is_empty() {
+        return Err(String::from(
+            "no chat was named: a send needs the address of the chat to send to",
+        ));
+    }
+    if jid.chars().any(char::is_whitespace) {
+        return Err(String::from(
+            "that chat address has a space in it, so it is not one",
+        ));
+    }
+    if jid.split('@').next().unwrap_or("").is_empty() {
+        return Err(String::from("that chat address has nothing in front of the @"));
+    }
+    Ok(joney_bridge::as_send_target(jid))
+}
+
 /// A file somebody named, and what to call it on the other side.
 async fn read_file(path: &str) -> Result<(Vec<u8>, String), String> {
     // A blank path is not a file that has gone missing: it is a request that never named one, and
@@ -2904,6 +3003,33 @@ mod schedule_failure_tests {
             failed_schedule_text("the bridge said 429"),
             "a scheduled message failed to send: the bridge said 429",
             "and the reason, when there is one, is the part a person needs"
+        );
+    }
+}
+
+#[cfg(test)]
+mod target_tests {
+    use super::target_for;
+
+    /// A blank chat is not an address: it used to become `@s.whatsapp.net`, which is shaped like
+    /// one and belongs to nobody.
+    #[test]
+    fn a_blank_chat_has_no_target() {
+        assert!(target_for("").is_err());
+        assert!(target_for("   ").is_err());
+        assert!(target_for("@s.whatsapp.net").is_err());
+    }
+
+    #[test]
+    fn a_real_chat_keeps_its_shape() {
+        assert_eq!(target_for("919812345678").expect("a number"), "919812345678@s.whatsapp.net");
+        assert_eq!(
+            target_for(" 120363012345678901@g.us ").expect("a group"),
+            "120363012345678901@g.us"
+        );
+        assert_eq!(
+            target_for("910000000001@s.whatsapp.net\n").expect("a trailing newline"),
+            "910000000001@s.whatsapp.net"
         );
     }
 }
