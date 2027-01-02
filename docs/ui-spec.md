@@ -1774,12 +1774,9 @@ opens it as an overlay.
 
 ### 10.32 Cache, storage and what the bridge thinks of itself
 
-**States.** Loading (`measuring…`), error (`couldn't read the store · Ctrl-R to retry`), and after a clear one line in the status bar (`cleared 128 MiB`), not a toast, because the number is the whole message.
-
 **Purpose.** The three read-only screens that answer "is this thing healthy".
 
-**Data.** `daemon_status`, `hello{protocol}`, `storage_info{what}`, `clear_cache{what}`,
-`diagnostics{}`.
+**Data.** `daemon_status`, `hello {protocol}`, `storage_info`, `clear_cache {what}`, `diagnostics`. Only `clear_cache` takes a field, and it takes a kind rather than a flag: `media`, `avatars`, `decoded` or `all`.
 
 **What each shows.**
 
@@ -1793,11 +1790,17 @@ opens it as an overlay.
 - `diagnostics`: `GET /metrics` and `GET /app/metrics` from the bridge, and which of the two this
   bridge does not serve.
 
+**Numbers that must not lie.** `storage_info` answers counts (messages, chats), the store's path and size, and the media cache's bytes and file count. If the count cannot be read, the command answers the `store` code with the reason and does not answer zeros: zeros look like an empty store, which is a lie about the user's own history, and it is the one lie this screen must never tell. The screen shows the error where the numbers were, with `Ctrl-R` to try again, and never draws `0` for a number it did not receive.
+
+A clear names its kind in the confirmation and its size before it clears (`clear 412 MB of media?`), because "clear cache" with no number is a button nobody presses twice.
+
 **What the interface needs.** `diagnostics` never fails: a bridge built without the operations routes
 answers 404 on both, and the command answers `metrics: null`, `app_metrics: null` and a `missing` list
 naming them. The screen shows the halves it has and says "this bridge does not serve metrics" for the
 ones it does not. Do not treat that as an error state: it is the normal answer from a bridge built
 without those routes, and it is the one screen that has to open when everything else is wrong.
+
+**States.** Loading (`measuring…`), error (`couldn't read the store · Ctrl-R to retry`, with the numbers left out rather than zeroed), and after a clear one line in the status bar (`cleared 128 MiB`), not a toast, because the number is the whole message.
 
 ### 10.33 Every command added after the first draft
 
