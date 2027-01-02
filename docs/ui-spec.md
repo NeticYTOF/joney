@@ -888,7 +888,9 @@ Row plan, 2 lines, fixed:
 
 **Purpose.** Read and act on one chat.
 
-**Commands.** `load_messages` for a page, `load_around {chat_jid, ts, limit}` for a jump into history, `chat_get {chat_jid}` for the header, `mark_read {chat_jid, up_to_message_id}` when the thread is opened and on each message that arrives while it is open. Leaving a chat is `chat_clear {chat_jid}` (the messages go, the chat stays) or `chat_delete {chat_jid}` (the chat goes, and it comes back if anyone writes again), and the two are offered as different rows with those words, never as "delete". The actions: `unreact {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `mark_unread {chat_jid}`, `message_info {chat_jid, message_id}`. Reacting and unreacting are two commands, not one toggle: the daemon does not guess which one the user meant from what is on screen.
+**Commands.** `load_messages` for a page, `load_around {chat_jid, ts, limit}` for a jump into history, `chat_get {chat_jid}` for the header, `mark_read {chat_jid, up_to_message_id}` when the thread is opened and on each message that arrives while it is open. Leaving a chat is `chat_clear {chat_jid}` (the messages go, the chat stays) or `chat_delete {chat_jid}` (the chat goes, and it comes back if anyone writes again), and the two are offered as different rows with those words, never as "delete". The thread-level actions are `mark_unread {chat_jid}` and `message_pin {chat_jid, message_id, on}`. Everything else that can be done to one message lives in the menu, which is 10.12: this section does not keep a second list of them, because two lists of actions is two places for one of them to go missing.
+
+A refused action says so where the menu is, not in the thread: the row is unchanged and the reason is in the status bar and under the menu row that failed (10.12). The thread itself only ever changes from a push, so a refusal leaves it exactly as it was.
 
 **Regions.**
 
