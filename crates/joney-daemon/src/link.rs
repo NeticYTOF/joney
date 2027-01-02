@@ -821,6 +821,14 @@ pub fn poll_changed(daemon: &Daemon, message: Message) {
 
 async fn apply_message(daemon: &Arc<Daemon>, p: joney_bridge::models::MessagePayload) {
     let ts = joney_bridge::events::parse_ts(&p.timestamp).unwrap_or_else(now_ms);
+    // A message with no id cannot be kept as itself. The store keys a message on its id, so every
+    // one of these lands on the same row and each overwrites the last, and the duplicate filter
+    // below would call the second one a repeat of the first - so a bridge that loses the id field
+    // turns a conversation into its last line, silently. Better said than eaten.
+    if p.id.trim().is_empty() {
+        tracing::warn!(ts = %ts, "a message arrived with no id; leaving it out");
+        return;
+    }
     // The bridge can deliver the same message twice; the second one would look
     // like the person said it again.
     if !daemon.first_sight(format!("message:{}:{}", p.id, ts)) {
