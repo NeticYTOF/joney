@@ -1492,9 +1492,14 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Keys.** `Enter` post, `a` attach, `Tab` move between background, font and attach, `d` delete the selected post (confirm), `j/k`, `Esc`.
 
-**Data.** `send_status{kind, text?, path?, background?, font?}`, `delete_status{post_id}`, `StatusChanged` events.
+**Data.** `send_status {kind, text, path, background, font, client_id}`, `delete_status {post_id}`, `status_list`, `status_privacy`. There is no status push: a post is confirmed by `send_result` carrying the composer's `client_id`, and a status that expires or is deleted elsewhere is discovered by re-reading `status_list`, not by a notification.
 
-**Gaps.** Viewing others' statuses and view counts are unavailable (3.2). The screen states it once, at the bottom, in `dim`.
+**Four things this screen must not invent.**
+
+- **Expiry is the list's job, not a clock's.** A status is live for 24 hours, and the screen learns that by re-reading `status_list` when it opens and when it is told to. It does not run a timer that removes rows: a terminal left open overnight would then disagree with the phone about what is still live, and the disagreement would be invisible until somebody replied to a status that was gone.
+- **A post is one kind or the other.** `kind` picks: a text status carries `text` with `background` and `font`, an image status carries `path` and a caption in `text`. A status is never both, so the composer disables the text box when an image is attached rather than sending a field that will be ignored.
+- **Privacy applies to the next post.** `status_privacy` is read and written on this screen, and changing it says `applies to your next status` under the control. The screen does not re-send or delete a live status when the audience changes: it has no way to know who already saw it.
+- **Nothing posted yet is a state, not an empty list.** `you haven't posted a status` with `write one above` in the hint, because an empty table under a working composer looks like a failure.
 
 ### 10.21 Calls
 
