@@ -73,6 +73,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             before,
             limit,
         } => {
+            // A chat that was never named reads back as an empty thread, which looks exactly like a
+            // chat with nothing in it. The same rule as a send: there has to be an address.
+            if let Err(why) = target_for(&chat_jid) {
+                return Reply::err(id, ErrorCode::BadRequest, why);
+            }
             let limit = limit.clamp(1, 500);
             let (mut messages, mut has_more) = match daemon.store.messages(&chat_jid, before.as_deref(), limit)
             {
@@ -596,6 +601,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::SendContact { chat_jid, name, phone } => {
+            // An empty string is not "no number": it is a field that reached the wire without being
+            // filled, and a card carrying a number that is not one is worse than a card with none.
+            let phone = phone.filter(|number| !number.trim().is_empty());
             let client = daemon.bridge_client();
             let target = match target_for(&chat_jid) {
                 Ok(target) => target,
@@ -713,7 +721,11 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             let client = daemon.bridge_client();
             let mut failures = Vec::new();
             for to in to_jid {
-                match client.message_forward(&message_id, &joney_bridge::as_send_target(&to)).await {
+                let target = match target_for(&to) {
+                    Ok(target) => target,
+                    Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+                };
+                match client.message_forward(&message_id, &target).await {
                     Ok(sent) => {
                         let mut copy = Message::new(sent.message_id, to, now_ms());
                         copy.kind = message.kind;
@@ -736,6 +748,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
 
         // -- receipts ---------------------------------------------------
         Command::MarkRead { chat_jid, up_to_message_id } => {
+            if let Err(why) = target_for(&chat_jid) {
+                return Reply::err(id, ErrorCode::BadRequest, why);
+            }
             let before = daemon.store.chat(&chat_jid).ok().flatten();
             // Two different things: the chat's own flag, which my phone sees, and
             // a receipt for each message, which is the other side's blue ticks.
@@ -1463,6 +1478,9 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
 
         Command::PresenceSubscribe { jid } => {
+            if let Err(why) = target_for(&jid) {
+                return Reply::err(id, ErrorCode::BadRequest, why);
+            }
             let client = daemon.bridge_client();
             let phone = number(&jid);
             // A subscription that did not happen means presence never arrives, and the
