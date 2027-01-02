@@ -874,6 +874,10 @@ Row plan, 2 lines, fixed:
 - **The selection survives the list.** When the selected row leaves (a delete, an archive, a filter change), the selection moves to the next row, or the previous one when it was the last, and focus stays in the list. The list never empties its selection and never takes focus back to the rail.
 - **Chips and the query compose.** The query filters within the active chip, so `unread` plus `rahul` means unread chats matching rahul. Archived chats are only in the archive view, and a query never pulls them back into the main list.
 
+**New chat by number.** `Ctrl-N` opens a one-line prompt over the list. The number is checked with `contact_check {phone}` before anything opens, and that command answers exactly one thing: whether the number is on WhatsApp. `Enter` on a number that is opens a chat; nothing is written and no chat is created until a message is sent. The two refusals are `that number isn't on whatsapp` and `that isn't a number`, both under the field rather than in the status bar, because the field is where the mistake is.
+
+**The JID is the gap.** `contact_check` answers `is_on_whatsapp` and no JID, and no command opens a chat by phone, so a chat with a number the store has never seen has to be addressed as `<digits>@s.whatsapp.net`, which the daemon derives from the digits rather than the UI inventing one. Until the daemon derives it, this prompt can only open chats that already exist and it says so, instead of failing at the first send.
+
 **States.**
 
 | State | Shows |
@@ -1107,6 +1111,8 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **States.** Recording, too short, transcoding, uploading (`uploading 40%`), playing, paused, played, unavailable (expired media: `this voice note expired`).
 
+**Keys.** `Ctrl-T` starts and stops recording (8.2), `Enter` sends while recording and plays when not, `Space` pauses playback, `Esc` cancels a recording or stops playback.
+
 **Data.** `send_media {chat_jid, path, kind: voice, voice_note: true, client_id}` for the send, `download_media {chat_jid, message_id, want: full}` to play one, `mark_played {chat_jid, message_id}` once when it starts. `voice_note` is what makes the file a voice note rather than an audio attachment, and it is a separate field from `kind` because the bridge reads it that way.
 
 ### 10.11 Media viewer
@@ -1117,15 +1123,17 @@ A refused action says so where the menu is, not in the thread: the row is unchan
 
 **Video.** No playback. Poster frame if present, duration, size, `o` opens the OS player, `y` copies the path.
 
-**Document.** Metadata block (name, type, size, sender, time) and, when the backend has text extraction for text-ish types, the first 200 lines in a scrollable pane. `o` opens it, `y` copies the path, `s` saves it to a chosen directory.
+**Document.** Metadata block (name, type, size, sender, time) and, for text-ish types, the first 200 lines in a scrollable pane, read by the UI from the file in the media cache - there is no extraction field on the wire, and the file is already local by the time the viewer opens it. `o` opens it, `y` copies the path, `s` saves it to a chosen directory.
 
 **Location.** No map tiles. Name, address, coordinates, and `o` opens the coordinates in the OS map handler.
 
-**Contact.** Name, phone, and `Enter` opens a chat with them. Whether the number is on WhatsApp comes from `contact_info {jid}` and not from a separate check: if the answer says it is not registered, the viewer says `not on whatsapp` and `Enter` opens nothing rather than a chat that cannot send.
+**Contact.** Name, phone, and `Enter` opens a chat with them. Whether the number is on WhatsApp is the one thing `contact_check {phone}` answers - `contact_info {jid}` does not carry it, so a screen that read it there would be reading a field that does not exist. When the check says no, the viewer says `not on whatsapp` and `Enter` opens nothing rather than a chat that cannot send. Opening a chat for a number the store has never seen needs the JID the daemon derives (10.4).
+
+**Paging.** `[` and `]` move to the previous and next media in the same chat without closing the viewer, and each one is fetched the same way. That is the only navigation here: a viewer with a back button to the thread and no way forward is a viewer people stop opening.
 
 **States.** Downloading (`downloading 62%` in the status bar, the pane shows the placeholder tile), failed (`couldn't download · r to retry`), expired (`this media is no longer available`), unsupported (`can't preview this type · o to open it`).
 
-**Paging.** `[` and `]` move to the previous and next media in the same chat without closing the viewer, and each one is fetched the same way. That is the only navigation here: a viewer with a back button to the thread and no way forward is a viewer people stop opening.
+**Keys.** `+`/`-` step the three zoom buckets, `o` opens the original in the OS handler, `y` copies the path, `s` saves a document, `[`/`]` previous and next media in the chat, `r` retries a failed download, `Enter` plays a voice note or opens a chat from a contact card, `Space` pauses, `Esc` closes.
 
 **Data.** `download_media {chat_jid, message_id, want}` where `want` is `thumb` or `full`: `thumb` is what the message row's tile uses, `full` is what this screen asks for. The reply carries `file_url` under the media cache, so the viewer reads a local path and never holds the bytes. Asking for `full` on something already cached at `thumb` downloads it again, which is the intended behaviour: the cache is keyed by what was asked for, not by what it hopes to find.
 
@@ -1920,7 +1928,7 @@ and what the screen has to do to use it. The **Screen** column is where each com
 | `draft_set` | the unsent text in a chat | call it on blur and on switching chats, not on every keystroke | 10.7 |
 | `block` | block or unblock a person | contact info; a blocked person's messages still arrive and are marked | 10.1 +5 |
 | `blocklist_list` | who is blocked | Settings; unblocking is `block{jid, on: false}` | 10.31 |
-| `contact_check` | whether a number is on WhatsApp | the new-chat field; it also answers the JID to send to | 10.11 |
+| `contact_check` | whether a number is on WhatsApp | the new-chat prompt; the answer is one boolean and no JID, so the daemon derives the JID from the digits | 10.4 |
 | `business_profile` | a business account's profile | contact info, when the account is a business | 10.14 |
 | `presence_set` | the account's own online state | Settings; turning it on stops the phone getting push notifications, so the copy has to say so | 10.22 |
 | `profile_photo_remove` | takes the profile photo off | the profile screen; the photo becomes the initials fallback | 10.23 |
