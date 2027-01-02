@@ -146,3 +146,13 @@ does not expose, and what joney does instead.
 
 Anything not in that table is fully supported and should be built without
 apology.
+
+## One field that is a string when it looks like a list
+
+`device_webhook_patch`'s `webhook_events` is a `*string` on the bridge, and its forwarder splits it
+on commas (`infrastructure/whatsapp/webhook_forward.go`). A list of event names is the obvious thing
+to send, and the real bridge answers it with a bare `400 Invalid request body` - found by driving the
+command against gowa v10.9.0 on 2 January. The daemon joins a list into that string, and refuses a
+list holding something that is not a name with a sentence that says what the field wants. Everything
+else in the patch keeps the bridge's names: `webhook_url`, `webhook_secret`,
+`webhook_insecure_skip_verify`, `webhook_headers`.

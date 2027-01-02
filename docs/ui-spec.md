@@ -1569,7 +1569,7 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 | slots | `account_list`, `device_get`, `device_remove` | id, status, paired phone; remove asks for the id typed back |
 | pairing | `account_login_qr`, `account_login_code`, `account_reconnect`, `account_logout` | QR or code, the reconnect state |
 | passkey | `device_passkey`, `device_passkey_response`, `device_passkey_confirm` | the challenge status, the code to type on the phone |
-| webhook | `device_webhook`, `device_webhook_patch` | url, whether a secret is set, the subscribed events |
+| webhook | `device_webhook`, `device_webhook_patch` | url, whether a secret is set, the subscribed events. The patch takes the bridge's own names - `webhook_url`, `webhook_secret`, `webhook_events`, `webhook_insecure_skip_verify`, `webhook_headers` - and `webhook_events` is **one comma-separated string** on the bridge: send a list of names and the daemon joins it, send anything else and it says what the field wants |
 | proxy | `device_proxy`, `device_proxy_set`, `device_proxy_check` | the url, a check button, and the result |
 
 **What the interface needs.**
