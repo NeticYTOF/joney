@@ -266,32 +266,73 @@ async fn a_client_that_stops_reading_does_not_stall_its_own_lanes() {
 /// A read error on a connection is not silent.
 ///
 /// The daemon tells the interface, not only the log: a warn `Notice` goes out before the connection
-/// closes (`socket.rs`). The test is written and has not been executed - it is the one socket
-/// invariant with no green run behind it, which is what the ignore now says.
-#[ignore = "written, not yet executed"]
+/// closes (`socket.rs`). Run since 2 January; it was the last test in the repo marked
+/// written-not-run.
 #[tokio::test]
 async fn a_read_error_is_not_silent() {
     let dir = scratch("read-error");
     let daemon = Daemon::new(config_for(&dir)).unwrap();
     let mut events = daemon.events.subscribe();
-    let path = dir.join("sock").to_string_lossy().into_owned();
+    // A Windows pipe name is `\\.\pipe\...`; a filesystem path is what a Unix socket wants.
+    let path = if cfg!(windows) {
+        format!(r"\\.\pipe\joney-test-{}-read-error", std::process::id())
+    } else {
+        dir.join("sock").to_string_lossy().into_owned()
+    };
     let serving_path = path.clone();
-    tokio::spawn(async move { socket::serve(daemon, &serving_path).await });
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    let serving = tokio::spawn(async move { socket::serve(daemon, &serving_path).await });
 
-    let mut client = socket::Conn::connect(&path).await.expect("a client");
+    let mut client = {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            match socket::Conn::connect(&path).await {
+                Ok(client) => break client,
+                Err(e) if tokio::time::Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    let _ = e;
+                }
+                Err(e) => {
+                    let why = match serving.await {
+                        Ok(Ok(())) => String::from("returned with no error"),
+                        Ok(Err(err)) => format!("failed: {err}"),
+                        Err(err) => format!("panicked: {err}"),
+                    };
+                    panic!("a client: {e} - the server {why}");
+                }
+            }
+        }
+    };
     client.write_all(b"{\"id\":\"1\",\"cmd\":\"daemon_status\"").await.expect("a half line");
+    // A moment, so the daemon has the half line in hand before the client vanishes. Without it the
+    // write and the disconnect race, and on Windows the pipe can take the connection down with the
+    // bytes still in it - which is a client that connected and left, not one that died mid-request.
+    tokio::time::sleep(Duration::from_millis(200)).await;
     client.shutdown().await.expect("and then the client goes away");
+    // Dropped, not only shut down: the handle is what keeps the pipe open, and a read that waits on
+    // a handle somebody still holds is a client that has not gone anywhere.
+    drop(client);
 
     let mut said = false;
+    let mut seen: Vec<String> = Vec::new();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     while tokio::time::Instant::now() < deadline {
-        if let Ok(Ok(Event::Notice { .. })) = tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
-            said = true;
-            break;
+        match tokio::time::timeout(Duration::from_millis(300), events.recv()).await {
+            Ok(Ok(event)) => {
+                let notice = matches!(event, Event::Notice { .. });
+                seen.push(format!("{event:?}"));
+                if notice {
+                    said = true;
+                    break;
+                }
+            }
+            Ok(Err(e)) => seen.push(format!("recv error: {e}")),
+            Err(_) => seen.push(String::from("(nothing in 300ms)")),
         }
     }
-    assert!(said, "a connection died mid-request and nothing was said about it");
+    assert!(
+        said,
+        "a connection died mid-request and nothing was said about it; events seen: {seen:?}"
+    );
 }
 
 // --------------------------------------------------------- T5 socket stealing

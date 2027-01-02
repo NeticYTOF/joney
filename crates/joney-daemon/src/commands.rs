@@ -1875,6 +1875,15 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
             }
         }
         Command::DeviceWebhookPatch { device_id, patch } => {
+            // `webhook_events` is one comma-separated string on the bridge - its forwarder does
+            // `strings.Split(cfg.WebhookEvents, ",")` - and nothing said so. A list of event names is
+            // the obvious thing to send, and the bridge answers it with a bare 400 "Invalid request
+            // body". A list is joined here; a list holding something that is not a name is refused
+            // here, where the answer can say what the field wants.
+            let patch = match webhook_patch(patch) {
+                Ok(patch) => patch,
+                Err(why) => return Reply::err(id, ErrorCode::BadRequest, why),
+            };
             let client = daemon.bridge_client();
             match client.device_webhook_patch(&device_id, &patch).await {
                 Ok(v) => typed::<joney_protocol::WebhookConfig>(id, v),
@@ -1904,7 +1913,17 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
         Command::DeviceRemove { device_id } => {
             let client = daemon.bridge_client();
-            done(id, client.device_delete(&device_id).await)
+            let reply = done(id, client.device_delete(&device_id).await);
+            if reply.ok {
+                // The slot is gone on the bridge, so it has to be gone here too: the device screen
+                // reads this list, and a refresh only runs when the list is empty, so a removed
+                // device would sit there until the next link cycle. Found by removing a device
+                // against the real bridge and asking for the list after it.
+                if let Err(err) = link::refresh_accounts(&daemon).await {
+                    tracing::warn!(error = %err, "the device list could not be refreshed after a remove");
+                }
+            }
+            reply
         }
         Command::PresenceSet { available } => {
             let client = daemon.bridge_client();
@@ -2346,6 +2365,28 @@ fn number(jid: &str) -> &str {
 
 /// WhatsApp mutes for eight hours, a week, or for good, which is 0. A little
 /// over is still that length: the clock moved while the question was asked.
+/// The bridge's webhook patch takes `webhook_events` as one comma-separated string, not a list.
+fn webhook_patch(mut patch: serde_json::Value) -> Result<serde_json::Value, String> {
+    if !patch.is_object() {
+        return Err(String::from("a webhook patch is an object of the fields to change"));
+    }
+    if let Some(items) = patch.get("webhook_events").and_then(|v| v.as_array()) {
+        let mut words: Vec<String> = Vec::new();
+        for item in items {
+            match item.as_str() {
+                Some(word) => words.push(word.to_string()),
+                None => {
+                    return Err(String::from(
+                        "webhook_events is a list of event names, and one of them is not a name",
+                    ));
+                }
+            }
+        }
+        patch["webhook_events"] = serde_json::Value::String(words.join(","));
+    }
+    Ok(patch)
+}
+
 fn mute_length(seconds: i64) -> i64 {
     // WhatsApp snaps to the nearest of its three lengths, so the boundary between two of them is
     // the midpoint, not the top of the shorter one. Fourteen hours is nearer eight hours than a

@@ -923,8 +923,13 @@ impl Fake {
                 "status": format!("Update message success {phone} (server timestamp: {stamp})")}),
             "POST /message/*/reaction" => json!({"message_id": id,
                 "status": format!("Reaction sent to {phone} (server timestamp: {stamp})")}),
-            // `RemoveDevice` answers with no results.
-            "DELETE /devices/*" => return (200, json!({"code": "SUCCESS", "message": words})),
+            // `RemoveDevice` answers with no results, and the slot stops existing: a later
+            // `GET /devices` must not list it, or the refresh after a remove looks like a no-op
+            // and the test that reads the list after a remove would pass with the fix taken out.
+            "DELETE /devices/*" => {
+                self.slots.lock().unwrap().retain(|s| s.0 != id);
+                return (200, json!({"code": "SUCCESS", "message": words}));
+            }
             // nothing to say, and the bridge does not say it
             _ => return (200, json!({"code": "SUCCESS", "message": words})),
         };
@@ -2507,6 +2512,30 @@ async fn removing_a_device_is_a_delete() {
     joney.end();
 }
 
+/// A remove takes the slot out of the list too, not only off the bridge.
+///
+/// The device screen reads the slots from the daemon, and that list is only refreshed when it is
+/// empty, so a removed device stayed in it until the next link cycle and the screen went on
+/// showing a device that does not exist. Found by running the remove against the real bridge and
+/// asking for the list after it.
+#[tokio::test]
+async fn a_removed_device_leaves_the_list() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "devices").await;
+
+    let reply = joney.ask(Command::AccountList).await;
+    let before = reply.result.expect("the list answers");
+    assert_eq!(before.as_array().map(|a| a.len()), Some(1), "one slot to start: {before}");
+
+    let reply = joney.ask(Command::DeviceRemove { device_id: s("one") }).await;
+    assert!(reply.ok, "the remove answers ok: {:?}", reply.error);
+
+    let reply = joney.ask(Command::AccountList).await;
+    let after = reply.result.expect("the list answers");
+    assert_eq!(after.as_array().map(|a| a.len()), Some(0), "and the list is empty after: {after}");
+    joney.end();
+}
+
 /// The online state is a switch: on, and then off again.
 ///
 /// Turning it on stops the phone getting push notifications, so the half that matters is the one
@@ -2988,5 +3017,90 @@ async fn a_scheduled_reply_keeps_the_message_it_answers() {
     assert!(sent["scheduled_at"].as_str().is_some_and(|s| !s.is_empty()), "it is still a scheduled send");
     assert_eq!(sent["reply_message_id"], "m300", "a scheduled reply is still a reply");
     assert_eq!(sent["mentions"], json!(["30@s.whatsapp.net"]), "and keeps who it mentions");
+    joney.end();
+}
+
+/// A bridge that will not start a pairing says which device it refused, and whether it knows it.
+///
+/// The real bridge answers 403 with no body for a slot it will not pair - gowa v10.9.0 does exactly
+/// that for a device its own list carries - so the person was left with "the bridge answered 403:
+/// Forbidden". The answer now says what happened, names the device, and says whether the bridge's own
+/// list has it, which is the difference between a bridge fault and a device that is not there.
+#[tokio::test]
+async fn a_refused_pairing_names_the_device_and_what_the_bridge_knows() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "pair-refused").await;
+    fake.refuses("GET /devices/*/login", 403, json!({}));
+
+    let refused = joney.ask(Command::AccountLoginQr { device_id: s("joney") }).await;
+    let err = refused.error.expect("a refusal carries a reason");
+    assert_eq!(err.code, ErrorCode::BridgeError, "a bridge that would not pair is a bridge error");
+    assert!(
+        err.message.contains("would not start a pairing"),
+        "what happened: {}",
+        err.message
+    );
+    assert!(
+        err.message.contains("one"),
+        "and which device - the slot the fake lists, not an empty name: {}",
+        err.message
+    );
+    assert!(
+        err.message.contains("bridge lists that device"),
+        "and that the bridge knows it: {}",
+        err.message
+    );
+    joney.end();
+}
+
+/// A webhook patch sends its events as the one comma-separated string the bridge takes.
+///
+/// `webhook_events` is a `*string` on the bridge and its forwarder splits it on commas; a list is the
+/// obvious thing to send and the real bridge answers it with a bare 400 "Invalid request body"
+/// (found by driving `device_webhook_patch` against gowa v10.9.0 on 2 January). The daemon joins it.
+#[tokio::test]
+async fn a_webhook_patch_sends_the_events_as_one_string() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "webhook-patch").await;
+
+    let _ = joney
+        .get(Command::DeviceWebhookPatch {
+            device_id: s("one"),
+            patch: json!({
+                "webhook_url": "http://127.0.0.1:9/hook",
+                "webhook_events": ["message", "receipt"]
+            }),
+        })
+        .await;
+
+    let asked = fake.asked("PATCH /devices/*/webhook");
+    assert_eq!(asked.len(), 1, "one patch: {asked:?}");
+    assert_eq!(
+        asked[0]["webhook_events"], "message,receipt",
+        "the bridge takes one comma-separated string: {asked:?}"
+    );
+    joney.end();
+}
+
+/// Logging out a device the bridge has no session for says so, instead of naming a 404.
+///
+/// The real bridge answers `404 Not Found` for an unlinked device, which is its "there is nothing to
+/// log out" - a route that is missing is a different thing, and a person reading "the bridge answered
+/// 404" goes looking for a broken bridge (gowa v10.9.0, 2 January).
+#[tokio::test]
+async fn logging_out_something_that_is_not_linked_says_there_was_nothing_to_log_out() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "logout-unlinked").await;
+    fake.refuses("POST /devices/*/logout", 404, json!({}));
+
+    let refused = joney.ask(Command::AccountLogout { device_id: s("one") }).await;
+    let err = refused.error.expect("a refusal carries a reason");
+    assert!(
+        err.message.contains("nothing to log out"),
+        "it says there was nothing to log out: {}",
+        err.message
+    );
+    // The fake does not record a request it refuses - the refusal is checked before the log - so the
+    // message is the evidence here, not the route.
     joney.end();
 }

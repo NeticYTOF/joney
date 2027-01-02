@@ -448,6 +448,44 @@ This is a hard rule, because it is the thing naive implementations get wrong: **
 4. **Errors keep the data.** A failed refresh never empties a pane that had content.
 5. **The toast stack is three deep, one line each, four seconds,** bottom-right of the list pane, `raised` background. Destructive confirmations never use toasts; they use dialogs.
 
+### 6.3 The wire codes, and the state each one becomes
+
+Every refusal carries a `code` and a `message`. The `code` picks the state from 6.1; the `message` is the sentence under it, printed whole, because it is the only text that knows what actually failed. Never branch on the HTTP status or on the message: the status is a category and the code is the meaning.
+
+| `code` | What it means | Retrying can help | The state it becomes (6.1) | The line the interface shows |
+|---|---|---|---|---|
+| `bad_request` | The daemon refused the request itself: a field missing, an id that is not an id, a body over the limit. The interface sent something wrong. | No, and it is a bug in the interface | Error, logged with the command name | `the interface asked for something impossible · {message}` |
+| `unsupported` | The daemon knows the command and has not built it yet. | No | Error once, then the control is disabled | `not built yet · {message}` |
+| `not_found` | The thing is gone: the chat, the message, the device slot, the label. | No | Error, and that one row drops out rather than the list | `that is gone now · {message}` |
+| `bridge_unavailable` | The bridge process is not running, or not listening where it should be. | Yes, and it is the banner rather than an error | Offline | `offline · retrying in 4s · Ctrl-R now` |
+| `bridge_error` | The bridge answered, and the answer was a refusal: WhatsApp said no, or the shape did not parse. | Only if the message itself names pacing or a retry | Refused by WhatsApp, or Error | `{message}`, the bridge's own sentence, never paraphrased |
+| `not_paired` | The account needs pairing, or was logged out on the phone. | Only after a scan | Logged out | `this account was logged out on the phone · Ctrl-L to pair again` |
+| `rate_limited` | WhatsApp's own send pacing. The daemon does not wait: the send has already returned. | Later, not now | Rate limited / pacing | `pacing · {message}` |
+| `store` | The local database failed. | Once; a second failure in a row is not transient | Error, and the pane keeps what it had | `couldn't save · {message}` |
+| `io` | A file could not be read or written: an attachment, an avatar, an export. | Once | Error on the row that needed it, not on the pane | `couldn't open that file · {message}` |
+| `timeout` | The bridge was there and WhatsApp did not answer in time. A different thing from unreachable, and it sends the user to a different place. | Yes | Error, retryable with Ctrl-R | `no answer in time · Ctrl-R to retry` |
+| `wrong_chat_kind` | The command does not apply to this kind of chat: a poll in a channel, a member list in a direct chat. | No | Not an error: the control is disabled before it is asked | `not available in this chat` |
+
+Three of these are not toasts and must never be shown as one: `bridge_unavailable` is the banner, `not_paired` is the banner with the pair key, and `rate_limited` belongs on the composer's own row. A toast for any of the three tells the user to fix something that is already being handled.
+
+The `message` is the daemon's, not the interface's: a bridge sentence (`the bridge answered 500: ...`), a store sentence, or a path. Print it after the interface's own clause, in `dim`. Do not reword it.
+
+`wrong_chat_kind` should never arrive: the screen knows the chat's kind and disables the control before it is asked (section 10.5). If it does arrive, a screen read the kind wrong, and the toast is the evidence.
+
+### 6.4 The five pushes a first draft forgets
+
+Five of the twenty-seven pushes are not a message arriving, and each one moves something the user may be looking at. A client that ignores them is not broken, it is stale, which is worse: it shows a poll with last night's counts and a banner that says connected.
+
+| Push | When it arrives | What it changes | What to do if the thing is not on screen |
+|---|---|---|---|
+| `queue_depth` | Whenever the number of sends waiting on the transport changes, including to zero | The status bar's right slot: `2 queued` when it is not zero, nothing at zero | Nothing. It is global. |
+| `bridge_state` | The bridge connects, drops, retries, or comes back | The banner, in the words of `detail` when it carries one (`retrying in 4s`) | Nothing: the banner is global. Do not compose your own sentence when `detail` is there. |
+| `poll_changed` | Someone votes, or a poll is closed | The poll block inside that message, in place: counts, and the winning option | Nothing. A poll is only ever drawn inside its message, and it is refetched with the message. |
+| `newsletter_update` | A channel is followed, unfollowed, muted, or renamed | That channel's row, and the channel screen's header | Nothing if the list is closed; the row is refetched when it opens. |
+| `call_offer` | An incoming call starts | The call overlay (section 10.21), from `call_id`, the caller, and `group_jid` when it is set | Draw it anyway. A call the user cannot see is a call they miss. |
+
+`queue_depth` is the only honest source for "is anything waiting": do not count sends in the interface, because the transport's queue is not the interface's, and a send that is queued here and dropped there would never leave the status bar.
+
 ---
 
 ## 7. Overlays, dialogs, toasts
@@ -1569,7 +1607,7 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 | slots | `account_list`, `device_get`, `device_remove` | id, status, paired phone; remove asks for the id typed back |
 | pairing | `account_login_qr`, `account_login_code`, `account_reconnect`, `account_logout` | QR or code, the reconnect state |
 | passkey | `device_passkey`, `device_passkey_response`, `device_passkey_confirm` | the challenge status, the code to type on the phone |
-| webhook | `device_webhook`, `device_webhook_patch` | url, whether a secret is set, the subscribed events |
+| webhook | `device_webhook`, `device_webhook_patch` | url, whether a secret is set, the subscribed events. The patch takes the bridge's own names - `webhook_url`, `webhook_secret`, `webhook_events`, `webhook_insecure_skip_verify`, `webhook_headers` - and `webhook_events` is **one comma-separated string** on the bridge: send a list of names and the daemon joins it, send anything else and it says what the field wants |
 | proxy | `device_proxy`, `device_proxy_set`, `device_proxy_check` | the url, a check button, and the result |
 
 **What the interface needs.**
@@ -1804,6 +1842,16 @@ twice:
 - Message translation, AI features, or anything that reads messages with a model.
 - Themes beyond one dark palette and one light palette.
 - Mouse support beyond the scroll wheel, if that turns out to be free.
+
+### 12.5 What is only true of the test fixture
+
+`crates/joney-daemon/tests/bridge.rs` stands in for the bridge in tests. It is faithful where it matters and wrong in a few named places, and these are the places a builder must not read as the shape of a live bridge.
+
+- **Delete, star and unstar answer with a `results` field.** The live bridge answers `Results: nil` on those routes. The daemon never reads the body there, so nothing breaks; a client that started reading it would pass in tests and fail live.
+- **`POST /devices` takes `device_id`.** There is no `name` field. A slot's login state comes from `GET /devices/{id}/login`: 404 when the slot is not there, 403 when it is there and not logged in.
+- **`DELETE /devices/*` drops the slot.** The fixture did not do that until it was fixed, and the gap hid a real defect: the daemon kept a removed device in its list. Treat the fixture's slot behaviour as proven, not as documentation of the bridge.
+- **The webhook events field is one comma-separated string,** not an array. `webhookFields` answers `webhook_url`, `webhook_secret_set`, `webhook_headers_set`, `webhook_events`, `webhook_insecure_skip_verify`.
+- **The fixture is always reachable.** It cannot produce `bridge_unavailable` or `timeout`; those are tested by pointing the client at a closed port and at a server that does not answer.
 
 ### 12.4 One page summary, for the impatient
 

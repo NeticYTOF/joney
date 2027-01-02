@@ -48,6 +48,26 @@ pub fn chat_from_wire(chat: &WireChat) -> SessionChat {
     }
 }
 
+/// Which slot to speak to: the config's when it names one, otherwise the one the bridge lists -
+/// the slot the link made and the daemon is speaking for. An empty id asked the bridge about a
+/// device called `""`, and its 404 read as a broken bridge (found against gowa v10.9.0 on 2 January).
+async fn device_for(client: &Client, named: &str) -> Result<String, SessionError> {
+    let named = named.trim();
+    if !named.is_empty() {
+        return Ok(named.to_string());
+    }
+    match client.devices().await {
+        Ok(list) => match list.first().map(|d| d.id.clone()) {
+            Some(id) if !id.is_empty() => Ok(id),
+            _ => Err(SessionError::refused(
+                "nothing to talk to",
+                "the bridge has no device slot yet; it makes one when it first connects",
+            )),
+        },
+        Err(e) => Err(SessionError::Transport(e.plain())),
+    }
+}
+
 impl SessionHost for BridgeHost {
     fn name(&self) -> &'static str {
         "bridge"
@@ -57,10 +77,29 @@ impl SessionHost for BridgeHost {
         let client = self.client.clone();
         let device_id = self.device_id.clone();
         Box::pin(async move {
-            let qr = client
-                .login_qr(&device_id)
-                .await
-                .map_err(|e| SessionError::Transport(e.plain()))?;
+            let device_id = device_for(&client, &device_id).await?;
+            let qr = match client.login_qr(&device_id).await {
+                Ok(qr) => qr,
+                Err(e) => {
+                    // "the bridge answered 404: Not Found" is a status with nothing a person can do
+                    // with it. The one fact that turns it into something actionable is whether the
+                    // bridge knows the device it refused for, and that is one request away.
+                    let listed = client
+                        .devices()
+                        .await
+                        .map(|list| list.iter().any(|d| d.id == device_id))
+                        .unwrap_or(false);
+                    let where_it_is = if listed {
+                        "the bridge lists that device, so it is refusing to start a pairing for a slot it knows"
+                    } else {
+                        "and the bridge's list does not have that device"
+                    };
+                    return Err(SessionError::refused(
+                        &format!("the bridge would not start a pairing for device {device_id}"),
+                        format!("{} - {where_it_is}", e.plain()),
+                    ));
+                }
+            };
             let png = client
                 .fetch_bytes(&qr.qr_link)
                 .await
@@ -77,6 +116,7 @@ impl SessionHost for BridgeHost {
         let client = self.client.clone();
         let device_id = self.device_id.clone();
         Box::pin(async move {
+            let device_id = device_for(&client, &device_id).await?;
             let status: models::DeviceStatus = client
                 .device_status(&device_id)
                 .await
@@ -138,10 +178,21 @@ impl SessionHost for BridgeHost {
         let client = self.client.clone();
         let device_id = self.device_id.clone();
         Box::pin(async move {
-            client
-                .device_logout(&device_id)
-                .await
-                .map_err(|e| SessionError::Transport(e.plain()))
+            let device_id = device_for(&client, &device_id).await?;
+            match client.device_logout(&device_id).await {
+                Ok(()) => Ok(()),
+                // The bridge answers 404 for a device with no session: that is its "there is
+                // nothing to log out", not a route that is missing. "the bridge answered 404: Not
+                // Found" sends a person looking for a broken bridge (found by driving logout
+                // against gowa v10.9.0 on 2 January, unlinked).
+                Err(crate::BridgeError::Status { status: 404, .. }) => {
+                    Err(SessionError::refused(
+                        "nothing to log out",
+                        "the bridge does not know that device, or it has no session to unlink",
+                    ))
+                }
+                Err(e) => Err(SessionError::Transport(e.plain())),
+            }
         })
     }
 
