@@ -923,8 +923,13 @@ impl Fake {
                 "status": format!("Update message success {phone} (server timestamp: {stamp})")}),
             "POST /message/*/reaction" => json!({"message_id": id,
                 "status": format!("Reaction sent to {phone} (server timestamp: {stamp})")}),
-            // `RemoveDevice` answers with no results.
-            "DELETE /devices/*" => return (200, json!({"code": "SUCCESS", "message": words})),
+            // `RemoveDevice` answers with no results, and the slot stops existing: a later
+            // `GET /devices` must not list it, or the refresh after a remove looks like a no-op
+            // and the test that reads the list after a remove would pass with the fix taken out.
+            "DELETE /devices/*" => {
+                self.slots.lock().unwrap().retain(|s| s.0 != id);
+                return (200, json!({"code": "SUCCESS", "message": words}));
+            }
             // nothing to say, and the bridge does not say it
             _ => return (200, json!({"code": "SUCCESS", "message": words})),
         };
@@ -2504,6 +2509,30 @@ async fn removing_a_device_is_a_delete() {
     assert_eq!(asked.len(), 1, "one delete");
     assert_eq!(asked[0]["id"], json!("sales"), "of the slot that was asked for");
     assert!(fake.asked("POST /devices").is_empty(), "and not the create route");
+    joney.end();
+}
+
+/// A remove takes the slot out of the list too, not only off the bridge.
+///
+/// The device screen reads the slots from the daemon, and that list is only refreshed when it is
+/// empty, so a removed device stayed in it until the next link cycle and the screen went on
+/// showing a device that does not exist. Found by running the remove against the real bridge and
+/// asking for the list after it.
+#[tokio::test]
+async fn a_removed_device_leaves_the_list() {
+    let fake = Fake::start(true).await;
+    let mut joney = Joney::start(&fake, "devices").await;
+
+    let reply = joney.ask(Command::AccountList).await;
+    let before = reply.result.expect("the list answers");
+    assert_eq!(before.as_array().map(|a| a.len()), Some(1), "one slot to start: {before}");
+
+    let reply = joney.ask(Command::DeviceRemove { device_id: s("one") }).await;
+    assert!(reply.ok, "the remove answers ok: {:?}", reply.error);
+
+    let reply = joney.ask(Command::AccountList).await;
+    let after = reply.result.expect("the list answers");
+    assert_eq!(after.as_array().map(|a| a.len()), Some(0), "and the list is empty after: {after}");
     joney.end();
 }
 

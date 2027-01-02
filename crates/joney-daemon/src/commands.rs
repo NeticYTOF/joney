@@ -1913,7 +1913,17 @@ pub async fn handle(daemon: Arc<Daemon>, id: String, command: Command) -> Reply 
         }
         Command::DeviceRemove { device_id } => {
             let client = daemon.bridge_client();
-            done(id, client.device_delete(&device_id).await)
+            let reply = done(id, client.device_delete(&device_id).await);
+            if reply.ok {
+                // The slot is gone on the bridge, so it has to be gone here too: the device screen
+                // reads this list, and a refresh only runs when the list is empty, so a removed
+                // device would sit there until the next link cycle. Found by removing a device
+                // against the real bridge and asking for the list after it.
+                if let Err(err) = link::refresh_accounts(&daemon).await {
+                    tracing::warn!(error = %err, "the device list could not be refreshed after a remove");
+                }
+            }
+            reply
         }
         Command::PresenceSet { available } => {
             let client = daemon.bridge_client();
