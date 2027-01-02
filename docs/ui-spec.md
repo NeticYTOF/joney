@@ -255,6 +255,7 @@ Short list. Everything not on it is buildable and belongs in 3.3.
 | **Reacting to channel posts** | Channel messages live outside normal chat storage, and the reaction path is keyed by a chat message id. Reaction **counts** on channel posts are readable and are shown. Sending a reaction is not. | Channel posts show their reaction counts. `e` on a channel post says `reactions on channels can't be sent from a linked device` in the status bar and does nothing else. |
 | **Creating or administering a community** | No community creation, no community member list, no community-level admin actions are exposed to a linked device. | Communities are read-only: parent, announcement group, sub-groups, each openable as a chat. The screen says `read-only` in its header rather than offering greyed buttons. |
 | **WhatsApp's own linked-devices list** | The list of devices linked to the phone is a phone-side view; there is no query for it. | Settings shows Joney's own accounts instead, titled "Accounts", with a line saying they are not the phone's linked devices. |
+| **A second account, and Web's account switcher** | WhatsApp Web switches between accounts; a linked device holds one. The bridge serves many slots, but Joney's daemon holds one session host and pairing acts on that session, not on the slot id. | Settings → Devices lists and administers the slots the bridge already has - webhook, proxy, passkey, remove - and pairs the one session. No command creates a slot, because one would have nothing able to pair it. A second account needs a session host per slot, which is a daemon change and not a route (12.2). |
 | **Edit history beyond what we saw** | WhatsApp sends the new text only, never the previous versions. | Message info shows edits Joney observed while running. Earlier ones are simply absent, with no placeholder. |
 | **Who viewed your status, view counts** | Not delivered to linked devices. | Nothing. Own posts show no view count at all rather than `0 views`. |
 | **Group voice and video calls, community calls** | Only 1:1 calls have a protocol path worth having. | Calls are declared and visibly unsupported (10.21). |
@@ -1824,7 +1825,7 @@ Right: the selected slot's detail, in four groups: pairing, webhook, proxy, dang
 
 **States.** Loading (`reading the slots…`), no slots (`no devices`), not linked (`not linked · pair from the pairing group`), code expired (`code expired · pair again`), bridge unreachable (`the bridge is not running`, in place of every row). A refused command keeps its row and shows the bridge's sentence under it; removing a slot is a confirmation, not a state.
 
-**Gaps.** Nothing in the protocol creates a slot. The bridge client can (`POST /devices`, which takes a `device_id` and returns an empty slot for a phone to be linked to), but no command exposes that call, so an empty slot list stays empty: the empty state says `no devices` and offers nothing, because there is nothing this app can do about it. A slot is on this screen only when the bridge already had one.
+**Gaps.** This screen administers slots that already exist; nothing here creates one. The bridge client can create a slot (`POST /devices`, which takes a `device_id` and returns an empty slot for a phone to be linked to) and no command exposes that call, deliberately: `account_login_qr` pairs the daemon's one session host and ignores `device_id`, so a slot created here would have nothing able to pair it. A command that made the screen look complete while the flow behind it could not work would be worse than an empty state that tells the truth, so the empty state says `no devices` and offers nothing. **A second account is therefore not possible in this app**, and that is a real gap against WhatsApp Web rather than a deliberate exclusion - Web has an account switcher. What it needs is a session host that can speak to a specific slot: a daemon change, not a route, so a create command on its own would not get there (12.2).
 
 ### 10.31 Lists that are not chats
 
@@ -2024,6 +2025,7 @@ These do not block the UI, but the UI assumes an answer:
 3. On reconnect, how much is refetched: the whole chat list, or a delta? The UI assumes the whole list plus the open chat's last page.
 4. Are receipt events reliable enough on a flaky link to drive ticks, or should the backend also reconcile own-message state after a reconnect?
 5. Does the local search index cover history the user has never opened? If it does not, the search overlay must state its scope in messages indexed, not in chats searched.
+6. Does the daemon grow a session host per slot? That is what a second account needs, and it is the one question here that costs more than a route.
 
 **Answered since this was written**, because a spec that still asks is a spec that will be built
 twice:
@@ -2040,6 +2042,10 @@ twice:
   somebody to open the chat.
 - 5. Still open. The index covers what the store holds, which is what has been fetched, so the
   overlay still states its scope in messages indexed.
+- 6. Not answered, and it is the only one left that is a change to the daemon rather than a fact
+  to look up. A second account needs a session host per slot; `account_login_qr` pairs the one
+  session and ignores `device_id`, so a create-slot command without that host would produce a slot
+  nothing can pair (10.30, 3.2).
 
 ### 12.3 Deliberately out of scope for v1
 
