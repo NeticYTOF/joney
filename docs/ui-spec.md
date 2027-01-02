@@ -1119,8 +1119,6 @@ Row plan, 2 lines, fixed:
 
 **Purpose.** Everything that can be done to one message, and what is known about it.
 
-**States.** Every action here can be refused, and the refusal is specific: `only admins can delete for everyone` (permission denied, the row disabled with the reason under it), `that message is gone` (`not_found`, and the row drops out of the thread), `WhatsApp refused that` plus the bridge's sentence (`bridge_error`). The menu stays open on a refusal and closes on success: an action that failed behind a menu that vanished is a user who does not know whether it happened.
-
 **Commands.** `message_info {chat_jid, message_id}`, `message_pin {chat_jid, message_id, on}`, `unreact {chat_jid, message_id}`, `star {chat_jid, message_id, on}`, `edit {chat_jid, message_id, text}`, `forward {chat_jid, message_id, to_jid}`, and the two deletes: `revoke {chat_jid, message_id}` for everyone and `delete_local {chat_jid, message_id}` for this device. The two deletes are different commands with different consequences, and the menu must not offer one and send the other.
 
 **Actions.** `Space` on a message, or `Enter` on a text message, opens a menu anchored to the row:
@@ -1132,7 +1130,8 @@ Row plan, 2 lines, fixed:
 │ star         s
 │ copy         y
 │ edit         E     (own, under 15 min)
-│ delete       d
+│ delete for everyone   d   (own, and a confirm)
+│ delete for me         D
 │ info         i
 ```
 
@@ -1140,7 +1139,17 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Info.** An overlay, 50 columns: sender name and JID, time in full, message id (copyable with `y`), delivery state for own messages with the time of each receipt, edit history when the backend has it (old text in `dim`, newest first), and whether it is starred locally.
 
-**Data.** `react`, `star`, `forward`, `edit`, `revoke`, `delete_local`.
+**Two deletes, two rows.** `revoke` deletes for everyone and cannot be taken back; `delete_local` deletes on this device and leaves the message where it is for the other person. They are two rows in the menu with those words, never one row called "delete" with a follow-up question, because the question is the part people answer without reading. Only `revoke` confirms: it is the one that changes what somebody else sees.
+
+**Reacting again removes the reaction.** `react` adds one and `unreact` takes one off; the menu shows `remove reaction` when this account has one on that message, so the key that put it there is the key that takes it away. The reaction strip under the message shows the whole set, replaced by `reaction_changed`, so nothing is counted twice.
+
+**Forwarding can go to several chats.** `forward {chat_jid, message_id, to_jid}` takes a list, so the picker is a multi-select and one confirm covers all of them. A forward that fails for one target says which one and still delivers the rest.
+
+**A menu does not outlive its message.** If the message is deleted or revoked while the menu is open (`message_deleted`, `message_revoked`), the menu closes with `that message is gone` in the status bar. An action sent against a message that no longer exists is the one refusal that cannot be shown on the row it belongs to, because the row is gone.
+
+**Data.** `react`, `star`, `forward`, `edit`, `revoke`, `delete_local`, `message_info`.
+
+**States.** Every action here can be refused, and the refusal is specific: `only admins can delete for everyone` (permission denied, the row disabled with the reason under it), `that message is gone` (`not_found`, and the row drops out of the thread), `WhatsApp refused that` plus the bridge's sentence (`bridge_error`). The menu stays open on a refusal and closes on success: an action that failed behind a menu that vanished is a user who does not know whether it happened.
 
 ### 10.13 Polls
 
