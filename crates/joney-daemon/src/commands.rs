@@ -3063,6 +3063,9 @@ mod target_tests {
         assert!(target_for("@s.whatsapp.net").is_err());
     }
 
+    /// A guard rather than a proof: this passes with or without the refusal above, because
+    /// `as_send_target` does the same thing to a real address either way. What it protects is the
+    /// other failure - a check that refuses too much - which no other test would catch.
     #[test]
     fn a_real_chat_keeps_its_shape() {
         assert_eq!(target_for("919812345678").expect("a number"), "919812345678@s.whatsapp.net");
