@@ -1590,21 +1590,21 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 
 ### 10.24 Privacy
 
-**Purpose.** Read and write the account's privacy settings. Writable in this build; the session supports it.
+**Purpose.** Read the account's privacy settings. This build cannot change them: the bridge reads them and has no route that writes one, so the change is made on the phone and the screen says so rather than offering a control that would fail.
 
-**Commands.** `privacy_get` for every setting at once, `privacy_set {field, value}` to write one. One command writes one field, so a screen that saves a whole form sends one command per changed row rather than one command with eleven fields: a refusal then names the row that was refused, and the rest of the form still saves. `field` is the name the reply used, not the label on screen.
+**Commands.** `privacy_get` answers every setting at once, in five fields: `last_seen`, `profile` (the photo), `status`, `read_receipts`, `group_add`. `privacy_set {field, value}` exists in the protocol and answers `unsupported` with the bridge's own sentence, so nothing on this screen may be wired to it: the row would move, the write would fail, and the user would believe a setting had changed that had not. `status_privacy` answers the same way and points at `privacy_get`.
 
-**Regions.** The Privacy section, one row per setting with its current value on the right.
+**Regions.** The Privacy section, one row per setting with its value on the right. There is no change column, because there is nothing to change here.
 
 ```
 ┌ Privacy ────────────────────────────────────────────────────┐
-│   last seen            everyone                    change   │
-│   profile photo        contacts                    change   │
-│   about                everyone                    change   │
-│   status               contacts                    change   │
-│   read receipts        on                          toggle   │
-│   group add            contacts                    change   │
+│   last seen            everyone                             │
+│   profile photo        contacts                             │
+│   status               contacts                             │
+│   read receipts        on                                   │
+│   group add            contacts                             │
 │                                                             │
+│ read from the bridge · changed on the phone                 │
 │ read receipts off also stops you seeing other people's.     │
 └─────────────────────────────────────────────────────────────┘
 ```
@@ -1614,17 +1614,17 @@ Rail section 4. Left column: sections (Profile, Privacy, Notifications, Appearan
 | State | Shows |
 |---|---|
 | Loading | `loading privacy…` |
-| Unsupported value | The value prints as the raw enum, never blank |
-| Changing | Menu of allowed values for that setting, `Enter` applies |
-| Applied | Row updates in place, toast `last seen: contacts` |
-| Refused | Toast with the reason, value reverts |
-| Read receipts off | The consequence line appears under the rows, in `dim` |
+| Read | One row per setting, value right-aligned |
+| Bridge unreachable | `couldn't read privacy · Ctrl-R to retry`, and nothing else |
+| Unsupported value | The raw value as the bridge sent it, never blank |
+| Read receipts off | The consequence line under the rows, in `dim` |
 
-**Keys.** `Enter` open the value menu, `j/k`, `Space` toggles read receipts, `Esc` back.
+**Keys.** `j/k`, `Ctrl-R` to re-read, `Esc` back. Nothing on this screen is editable, so nothing here opens a menu.
 
-**Data.** `privacy_get`, `privacy_set{field, value}`, `PrivacyChanged`.
+**Data.** `privacy_get`. There is no push for a privacy change: a setting changed on the phone is discovered by re-reading, which is why `Ctrl-R` is on this screen at all.
 
-**Gaps.** None, if the sidecar exposes the writes. If a specific field turns out not to be settable, that row becomes `read-only` and says so; the screen does not lie about which ones.
+**Gaps.** The write is the gap. The bridge has no route that writes any of it, so the daemon refuses `privacy_set` rather than pretending, and the screen shows the truth instead of a dead toggle. If a later bridge grows the route, the rows become editable and `field` is the name the reply used, not the label on screen. `about` is not one of these settings: the bridge's privacy answer has five fields and `about` is not among them, so the row would be invented.
+
 
 ### 10.25 Labels
 
