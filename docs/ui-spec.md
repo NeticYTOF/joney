@@ -111,7 +111,7 @@ ChannelInfo
   id, name, description, subscriber_count, verification?, invite_code?
   muted                bool
   following            bool
-  owned                bool     created by this account
+  owned                bool     created by this account (no wire source, 10.18)
   picture_url?         channel art, when WhatsApp returns one
 
 CommunityInfo
@@ -1324,11 +1324,12 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 | Pending requests | `3 waiting` row in `warn`, `Enter` opens 10.16's request list |
 | Not a member any more | `you're no longer in this group`, pane read-only |
 | Restricted info | `only admins can see the member list` where the list would be |
+| Invite link not readable | `only admins can read the link` where the link would be, and `i` says the same in the status bar - the same rule 10.16 states for its invite row |
 | Member without a name | Phone digits when known, else `member ··1234` from the JID's tail, never a raw `@lid` |
 
 **Keys.** `a` opens the admin panel (10.16), `i` invite link (show and copy), `e` edit menu (name, topic, photo), `L` leave (confirm), `j/k` scroll, `Enter` on a member opens their contact info, `Esc` close.
 
-**Data.** `group_info {jid}` answers the group and its members in one reply: the name, topic, `participant_count`, `admin_count`, the settings (`is_locked`, `is_announce`, `is_ephemeral`, `disappearing_secs`, `is_join_approval_required`, `member_add_mode`) and a `participants` list. `group_participants {jid}` is a refresh of that list alone, not the first read: a screen that asks for both on open does twice the work to draw one header.
+**Data.** `group_info {jid}` answers the group and its members in one reply: the name, topic, `participant_count`, `admin_count`, the settings (`is_locked`, `is_announce`, `is_ephemeral`, `disappearing_secs`, `is_join_approval_required`, `member_add_mode`) and a `participants` list. `group_participants {jid}` is a refresh of that list alone, not the first read: a screen that asks for both on open does twice the work to draw one header. The reply also carries `is_parent` and `linked_parent_jid`, which is the only way a group can say which community it belongs to: when they are set the pane shows that line and opens 10.17, and when they are not the line is absent rather than empty.
 
 `group_invite {jid}` is the link, `group_set {jid, field, value}` writes one setting, `group_leave {jid}` leaves. The settings are read from `group_info` and written with `group_set`, so the screen never guesses a value it can read.
 
@@ -1442,7 +1443,7 @@ Unavailable actions are present but `faint` with the reason in the status bar on
 
 **Purpose.** Following and reading channels.
 
-**Commands.** `newsletters_list`, `channel_live_updates` (the subscriptions this device holds), `channel_subscribe_live_updates {channel_id}`, `channel_unsubscribe_live_updates {channel_id}`, `channel_message_updates` and `channel_download`. A subscription is a promise the bridge keeps on this device, so the screen shows what is subscribed rather than what the user once asked for: `channel_live_updates` is the truth, and it is re-read when the screen opens.
+**Commands.** `newsletters_list`, `channel_info {channel_id}`, `channel_messages {channel_id, before, count}`, `channel_directory {view, query, cursor}`, `channel_follow {channel_id, on}`, `channel_mute {channel_id, on}`, `channel_live_updates` (the subscriptions this device holds), `channel_subscribe_live_updates {channel_id}`, `channel_unsubscribe_live_updates {channel_id}`, `channel_message_updates` and `channel_download`. A subscription is a promise the bridge keeps on this device, so the screen shows what is subscribed rather than what the user once asked for: `channel_live_updates` is the truth, and it is re-read when the screen opens.
 
 **Regions.** Rail section 2. The list is channels: name, subscriber count, last post time, `⌦` when muted. The thread is the channel: posts as messages, with reaction counts under each post, and `views`/`forwards` only when the account owns the channel.
 
@@ -1482,13 +1483,15 @@ The live-update family is about counters, not posts: `channel_live_updates` list
 
 **Gaps.** Reacting to posts is unavailable (3.2); counts are shown instead. Views are only reported for channels the account owns, so non-owned channels show no view count at all rather than a zero.
 
+**And ownership is not on the wire, which is the larger gap.** The bridge's newsletter row is id, name, description, invite, subscribers and verification, and says nothing about who created the channel; non-zero `views` are a hint at it, not a flag, and a channel with no posts has none. So `owned` in 2.1 has no source: the owner panel (10.19) and the owner-only counters wait on a row that says who owns the channel. Until it does, the panel can only open for a channel this app created and recorded itself, and a channel created on the phone never shows it. Channel art is in the same position - `picture_url` has no field either, so the tile falls back to initials.
+
 ### 10.19 Creating and owning a channel
 
 **Purpose.** The surfaces a channel owner needs, since creating one is achievable.
 
 **Create.** `n` in the channel section opens a 52-column dialog: name (required, 1 to 25 characters) and description (optional, up to 512). `Ctrl-Enter` creates. On success the channel is opened and its info pane says `you own this channel`.
 
-**Owner panel.** `e` on an owned channel opens a panel: rename, change description, change the picture, copy the invite link, and a `views` summary for recent posts. Each edit is a prompt or a file browser, saved on `Enter`, confirmed by a toast and the value changing in place.
+**Owner panel.** `e` on a channel this app knows it owns opens a panel - and 10.18's gap is why that is not every channel it owns: rename, change description, change the picture, copy the invite link, and a `views` summary for recent posts. Each edit is a prompt or a file browser, saved on `Enter`, confirmed by a toast and the value changing in place.
 
 **States.**
 
@@ -2022,7 +2025,7 @@ Every screen, state and overlay is **guilty until proven innocent**. A screen co
 | `Message.forwarded`, `view_once`, `expires_at`, `poll`, `location`, `contacts` | session message metadata |
 | `Media.*` | session metadata plus the backend's download cache |
 | `GroupDetail.*` | group info query plus participant query |
-| `ChannelInfo.*` | channel info query, `muted` and `following` from app state |
+| `ChannelInfo.*` | channel info query for id, name, description, subscribers and verification; `muted` and `following` from the `newsletter_update` push (6.5). **`owned` and `picture_url` have no source at all** - the query carries neither, see 10.18's gap |
 | `CommunityInfo.*` | parent group info plus child group list |
 | `PrivacySettings.*` | privacy query, written back through `privacy_set` |
 | `Profile.*` | own profile query |
