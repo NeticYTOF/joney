@@ -866,9 +866,19 @@ Row plan, 2 lines, fixed:
 | Preview not yet fetched | Line 2 shows only the tick state; nothing else. No placeholder text, no shimmer |
 | Error loading | Keeps the cached list, toast, `Ctrl-R` |
 
+**Rows, and what moves them.** The row is two lines and everything on it comes from the chat row except the preview and the badge, which come from the last message. Five rules keep it honest:
+
+- **A chat that is open is read.** Messages arriving for the open chat, with the thread focused and at the bottom, do not raise the badge and do not bold the row. The badge counts what the user has not seen, not what arrived.
+- **A preview never shows what the user cannot see.** A view-once message previews as `photo` or `video` with no content. A deleted message previews as `this message was deleted` and stays until the next message replaces it. A poll previews as `poll: ` and its question. A system line previews as its own text. An attachment previews as its kind (`photo`, `voice note 0:12`, `document`).
+- **A send shows on the row it belongs to.** `send_queued` puts `queued` in `faint` after the preview; a failed `send_result` puts `failed · Ctrl-R to retry` in `danger` in the same place, and the row does not move.
+- **The selection survives the list.** When the selected row leaves (a delete, an archive, a filter change), the selection moves to the next row, or the previous one when it was the last, and focus stays in the list. The list never empties its selection and never takes focus back to the rail.
+- **Chips and the query compose.** The query filters within the active chip, so `unread` plus `rahul` means unread chats matching rahul. Archived chats are only in the archive view, and a query never pulls them back into the main list.
+
+`chat_get {chat_jid}` is for a chat-level change only. A row that arrives from `chat_upsert` carries the whole chat and needs no second read; a row whose flags changed arrives as `chat_flag_changed` and needs no read either. `chat_get` is for opening a chat the list has never seen.
+
 **Keys.** Section 8.3. Plus `Space` opens the action menu for the selected chat.
 
-**Data.** `load_chats` (`jid`, `name`, `last_message_time`, `archived`, `ephemeral_expiration`, `labels`), `labels` for filters and the built-in Unread/Groups/Favourites lists, the backend's own preview field for previews, `avatar` for DM avatars when the avatar column is on.
+**Data.** `chats_list {archived}` answers the rows: `jid`, `name`, `last_message_time`, `archived`, `ephemeral_expiration`, `labels`. The label list for filters and the built-in Unread/Groups/Favourites lists comes from 10.25. Previews are the bridge's own field, pre-truncated by the daemon to one line (2.3), so the list never measures or slices a body on a frame. `avatar {jid}` fetches a DM avatar when the avatar column is on.
 
 **Gaps.** Preview, unread count, pinned and muted state are all local or fetched per row, as 3.2 says. Sorting is client-side: pinned first, then `last_message_at` descending. The backend returns chats in `last_message_at` order; the UI re-sorts for pinning and must not trust the incoming order.
 
