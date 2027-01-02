@@ -496,6 +496,14 @@ func (s *session) emitMessage(v *events.Message) {
 			text = ext.GetText()
 		}
 	}
+	kind, mime, caption, size, ok := describeMedia(v.Message)
+	if text == "" && ok {
+		// The caption is the words of the message, and it is the only copy of them: the
+		// media frame carries it too, but the backend stores a message's body and does not
+		// read that field - the bridge path has always put the caption in the text. Without
+		// this, a photo sent with a line under it arrived with nothing written.
+		text = caption
+	}
 	s.out.send(Frame{
 		T:        "message",
 		Chat:     v.Info.Chat.String(),
@@ -508,7 +516,7 @@ func (s *session) emitMessage(v *events.Message) {
 	})
 	// The descriptor comes after the message, because the backend writes the
 	// media onto a row that has to exist already.
-	if kind, mime, caption, size, ok := describeMedia(v.Message); ok {
+	if ok {
 		s.rememberMedia(v.Info.ID, v.Message)
 		s.out.send(Frame{
 			T:       "media",
