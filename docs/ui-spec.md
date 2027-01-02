@@ -754,6 +754,8 @@ Each screen below gives its purpose, its regions with sizes, every state it can 
 
 **Data.** `diagnostics` for the bridge's version, its media size limits and what it serves, and `account_list` for the slots: `device_id`, `display_name`, `jid`, `phone`, `is_business` and `state`. `state` is the one that matters here: `disconnected`, `logged_in` or `logged_out`, and it is a state rather than a pair of booleans, so the screen branches on it once instead of asking two questions that can disagree.
 
+**When the daemon dies.** The interface starts the daemon, so it can also lose it. If the daemon exits after starting, this screen comes back with `can't reach the joney backend`, the address it tried, and the last line of the log under it, and `Ctrl-R` tries again. It does not freeze on the last frame it had: a screen that stops updating and says nothing is indistinguishable from an app that is working and has nothing to say.
+
 **Gaps.** None. This screen is the honest face of everything the session cannot tell us.
 
 ### 10.2 Pairing and login
@@ -800,7 +802,9 @@ shown.
 
 **Keys.** `p` pair with a phone number (prompt, digits with country code), `r` refresh, `Esc` cancel and return to the account list, `Ctrl-Q` quit.
 
-**Data.** `account_login_qr` (image, lifetime), `account_login_code` (the code to type), `AccountState` event, `account_list`.
+**Data.** `account_login_qr {device_id}` answers the QR (as a PNG or as the pairing string, per the states above) with its lifetime; `account_login_code {device_id, phone}` answers the code to type on the phone. The slot is the device id, which is why pairing needs one: the bridge binds the login to a slot and there is nothing to bind to until the slot exists. Progress arrives as the `AccountState` push, not as a poll, so the screen waits on the push rather than asking again.
+
+**A slot that is already linked does not need this screen.** If the chosen slot is already paired, pairing it again is refused by the bridge and the refusal is shown as it came. The way back to a session that has stopped is `account_reconnect {device_id}` on 10.30, which is a different thing from pairing and does not need the phone in hand.
 
 **Gaps.** Passkey pairing needs a WebAuthn assertion the terminal cannot produce. The screen says `passkey pairing needs a browser` and offers QR instead.
 
